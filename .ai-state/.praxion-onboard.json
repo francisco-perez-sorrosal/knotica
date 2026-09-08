@@ -1,7 +1,7 @@
 {
   "plugin": "i-am@bit-agora",
-  "onboarded_with_version": "0.21.1",
-  "onboarded_at": "2026-08-02T20:11:44Z",
+  "onboarded_with_version": "0.29.0",
+  "onboarded_at": "2026-09-08T02:27:51Z",
   "scope": "user",
   "artifacts": {
     "hooks": [
