@@ -13,6 +13,6 @@ jobs:
     permissions:
       issues: write
       contents: read
-    uses: francisco-perez-sorrosal/praxion/.github/workflows/reusable-labels-reconcile.yml@0e092e5fecaa918bbb98b241eed07e0bf2d5e0cf
+    uses: francisco-perez-sorrosal/praxion/.github/workflows/reusable-labels-reconcile.yml@e50fdc7247079b13dc9fd5a3a24d9a2209003483
     with:
       manifest_path: .github/labels.yml

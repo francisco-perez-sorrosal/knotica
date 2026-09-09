@@ -14,4 +14,4 @@
 .ai-state/observations.jsonl merge=union
 
 # Praxion semantic merge drivers — see rules/swe/agent-intermediate-documents.md
-.ai-state/observations.jsonl merge=observations-jsonl
+.ai-state/observations_summary.jsonl merge=observations-jsonl
