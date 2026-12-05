@@ -230,6 +230,26 @@ def test_vault_template_prompt_filenames_match_the_four_mcp_prompt_names() -> No
 
 _SEEDED_PAGE = "agent-memory"
 
+#: A page `write_page` accepts. Without the frontmatter block both legs are
+#: refused identically, and the comparison proves only that a refusal routes
+#: the same.
+_VALID_PAGE = """\
+---
+type: concept
+topic: agentic-systems
+created: 2026-07-03
+updated: 2026-07-03
+confidence: high
+sources: [wang2024awm]
+status: active
+tags: [routing]
+---
+
+# Lane Equivalence Proof
+
+Written to prove flat/lane routing agree.
+"""
+
 #: One representative call per stays-flat, lane-reachable verb, reused
 #: across every lane it is a member of -- same rationale as the absorbed-verb
 #: suite: routing equivalence does not depend on which lane's narration
@@ -241,7 +261,7 @@ _STAYS_FLAT_REPRESENTATIVE: dict[str, RepresentativeCall] = {
         {
             "topic": TOPIC,
             "page": "lane-equivalence-proof",
-            "content": "# Lane Equivalence Proof\n\nWritten to prove flat/lane routing agree.\n",
+            "content": _VALID_PAGE,
             "summary": "lane-equivalence regression net",
         },
         mutating=True,
@@ -350,6 +370,10 @@ def test_lane_action_matches_the_flat_tool_for_a_verb_that_stays_flat(
 
     flat, routed = _flat_and_lane_payloads(verb, lane, vault_seed, tmp_path, monkeypatch)
 
+    assert "error" not in flat, (
+        f"the representative {verb}() call was refused, so comparing the two legs would "
+        f"prove only that a refusal routes the same: {flat.get('error')}"
+    )
     assert _verb_payload(routed, spec.volatile) == _comparable(flat, spec.volatile), (
         f"{lane}(action={verb!r}) must reproduce the flat {verb}() tool's payload, "
         "even though the flat registration is kept permanently"
