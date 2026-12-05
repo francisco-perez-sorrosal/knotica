@@ -42,6 +42,8 @@ Done means all of these hold on the evidence base:
   restricted to an allowlist of principals.
 - An agent on any machine finds the right vault through the catalog, and a change it makes reaches
   every other copy only through the gate.
+- The owner watches the whole memory system from one control center: every vault, connected to
+  the catalog or managed on its own, with its state and what needs attention.
 
 Non-goals: changing model weights; a multi-tenant hosted product (named collaborators on the
 owner's own deployment are in scope, self-serve tenants are not); letting the system edit its own
@@ -78,6 +80,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
+| 1.6 | Control center: the cross-vault view | — | no | planned | | |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
@@ -135,6 +138,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | NVIDIA Auto Ontology is not adopted: it models database schemas and single chat transcripts, detects no topics, builds no hierarchy, and runs as a multi-service stack. Three ideas stay as candidates, each built only when a measurement asks for it: closed relations between claims (supersedes, contradicts, refines, precedes), computed where possible and each carrying a quoted source; a coverage score for the catalog's answerability check; and aliases in a page's frontmatter that search matches. Closes O-12 |
 | 2026-12-05 | The hosted memory uses Wasmer's free plan for the experiment and for read-only hosting, and the paid plan from the moment a hosted vault holds episodes that exist nowhere else. Closes O-13 |
 | 2026-12-05 | Ephemeral knowledge is recognized when it enters, and retiring it rewrites no pointers. A source declares its lifetime at ingest — durable, or ephemeral with a review date — and may name the source it supersedes. Retirement shrinks a source in place, under the same citation key, to the passages pages cite, a short abstract and the commit that holds the full text. Staleness travels as claim status: a claim resting only on ephemeral or superseded sources is flagged and re-grounded one at a time, when the verify pass reaches it or something contradicts it, never in bulk. Closes O-15 |
+| 2026-12-05 | A visual control center covers the whole memory system: every vault, whether connected to the catalog or managed on its own. It is the existing dashboard generalized by one level, not a second application. It is built in parallel with the system — each step adds its view in the same commit range — so the memory can be watched from it as it grows |
 
 ### Open
 
@@ -248,6 +252,9 @@ A step is done when all of these hold.
    a branch.
 8. **Deployable.** The rules in [§ 8](#8-deployment-readiness-rules) hold.
 9. **Tracked.** The tracker row changes in the same commit range.
+10. **Visible.** Whatever a step adds that an operator would watch — a metric, a queue, a state —
+    appears in the control center in the same commit range, read through tools alone (rule D7).
+    This applies from step 1.6 on.
 
 ## 8. Deployment-readiness rules
 
@@ -401,6 +408,27 @@ No behavior changes.
   change to the scalar or the harness fingerprint, so no baseline re-freezes.
 - **See.** The share of failures by cause over time.
 - **Falsifier.** If recall is at ceiling on every topic, the diagnostic can wait for step 3.6.
+
+#### 1.6 Control center: the cross-vault view
+
+- **Why.** The dashboard works on one vault at a time, so nothing shows the memory system as a
+  whole. The owner wants to watch it grow from one place, starting now and not after the remote
+  stage.
+- **Lands.** One level above the vault in the existing dashboard: a landing view that lists every
+  vault this machine knows, each with its topics, its score and trend, its last activity, what
+  needs attention, and whether it is managed on its own or connected to the catalog. Selecting a
+  vault opens the six lanes on it, as today. The view reads only through tools, so an agent can
+  ask for the same overview. It is not a second application: one codebase, one design language
+  and, later, one login.
+- **Grows with the plan.** From here on a step adds its own view in the same commit range
+  (quality bar, item 10): the human-touch metric of step 1.1, the noise band of 1.3, the canary
+  of 1.4, the catalog of 2.3, the sync state of 3.7. On the hosted plane the catalog app opens on
+  this view (step 6.7).
+- **See.** One screen showing the evidence base beside the owner's other vaults, their states side
+  by side.
+- **Order.** May run first in its stage, so the steps after it have somewhere to show their work.
+- **Falsifier.** If the owner still opens each vault in turn to learn its state, the overview is
+  not carrying the right information.
 
 ### Stage 2 — Harness
 
@@ -685,9 +713,9 @@ is [§ 11](#11-remote-target).
 
 - **Lands.** The app configuration, secrets and domain; a runbook; connections from Claude Code, omp
   and Grok Bot; the dashboard on the remote mount. One app per vault and one catalog app, because
-  the platform gives each app one database. The catalog app is the hub: it lists every vault with
-  its repository and current head. A local Obsidian copy stays current by pulling the vault's
-  repository.
+  the platform gives each app one database. The catalog app is the hub: it opens on the control
+  center of step 1.6 and lists every vault with its repository and current head. A local Obsidian
+  copy stays current by pulling the vault's repository.
 - **See.** A personal agent that checks the `home` inbox on a schedule and acts on it.
 
 #### 6.8 Database tier
