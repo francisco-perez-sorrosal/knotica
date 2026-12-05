@@ -55,3 +55,51 @@ against the live module before capture.
 [praxion#58](https://github.com/francisco-perez-sorrosal/praxion/issues/58) on 2026-08-04
 (labels `bug`, `auto-filed`, `from-managed-project`). The arming label `ecosystem-feedback` was
 deliberately **not** applied — it is maintainer-applied and arms the P5 issue-autofix agent.
+
+## 2026-12-01 — `praxion-project` lists unchecked machine prerequisites as "Yours to do"
+
+**Severity:** a wording defect. Nothing breaks, but every `plan` and `status` tells the operator
+there is work to do when it never checked, and on an installed machine there is none. An
+operator, or an agent relaying the plan, reads it as an open to-do list.
+
+**The defect.** `scripts/_project_render.py` heads every `External` row with:
+
+```python
+EXTERNAL_LABEL = "Yours to do — outside this repo"
+```
+
+`External` rows are, by the module's own docstring, "reported, never planned". The two the
+`obsidian` capability declares in `scripts/_contract_obsidian.py` carry no `check`:
+
+```python
+_row("obsidian-claude-cli",    Klass.MACHINERY, External("claude"),            scope=Scope.OUTSIDE)
+_row("obsidian-skills-plugin", Klass.MACHINERY, External(PLUGIN_INSTALLER),    scope=Scope.OUTSIDE)
+```
+
+So the tool cannot know whether they are satisfied, yet frames them unconditionally as pending:
+
+```
+Yours to do — outside this repo (2)
+  obsidian  run: claude
+  obsidian  run: install.sh code
+```
+
+**Observed here (praxion 0.71.0).** Both prerequisites were already met. `./install.sh code
+--check` reported `✓ obsidian@obsidian-skills installed at user scope` and `✓ Obsidian CLI found
+on PATH`, and `claude` was on PATH. The operator asked what to run and where, and the answer was
+"nothing".
+
+Secondary: `run: claude` names a binary that has to be present, not something to run. Read
+as an instruction, it means "start a Claude session", which is not what the row means.
+
+**Candidate fixes** (upstream's call):
+1. Give `obsidian-skills-plugin` its existing check, `install.sh code --check`, which already
+   reports both the plugin and the `obsidian` CLI. `codex` rows already carry a `check`.
+2. Label by what the tool knows: "Needs, outside this repo — not checked" for rows without a
+   `check`, and "Yours to do" only for rows whose `check` ran and failed.
+3. Render `obsidian-claude-cli` as a requirement ("needs: claude CLI"), not `run: claude`.
+
+**Discovered by:** `/praxion:upgrade-project` on this project; renderer and contract rows read
+from the installed 0.71.0 plugin before capture.
+
+**Status:** pending — not yet filed upstream.
