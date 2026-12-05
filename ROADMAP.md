@@ -10,6 +10,7 @@
 |---|---|
 | **Status** | Plan of record. No step started |
 | **Created** | 2026-11-22 |
+| **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
 | **Origin** | The proposal "Knotica: a self-improving memory core" (2026-11), reviewed against the code and its four source posts on 2026-11-22 — see [§ 6](#6-what-changed-from-the-proposal) |
 | **Evidence base** | Private vault `meta-memory` (repo `francisco-perez-sorrosal/knotica-meta-memory`), first topic `memory-core`: a knotica knowledge base about building this feature, updated at the end of every step |
@@ -24,6 +25,12 @@ canary), and everything between the two runs on its own, measured, budgeted and 
 core serves two profiles — a topic wiki and an agent's memory — and can run locally or behind an
 authenticated remote endpoint that a personal agent operates.
 
+Knowledge is held in one vault per project. A generated catalog tells an agent which vault covers a
+question, and a vault is shared — across the owner's machines, with remote agents and with named
+collaborators — through one sync protocol in which the gate is the only writer to a vault's main
+line. Self-improvement belongs to the memory profile exactly as it does to a wiki topic: whatever
+the loop improves is versioned, measured and gated.
+
 Done means all of these hold on the evidence base:
 
 - Human touches per merged change fall from the baseline recorded in step 0.2 to four kinds only:
@@ -33,9 +40,12 @@ Done means all of these hold on the evidence base:
   the time.
 - A remote personal agent can read, write and operate a vault through an authenticated endpoint,
   restricted to an allowlist of principals.
+- An agent on any machine finds the right vault through the catalog, and a change it makes reaches
+  every other copy only through the gate.
 
-Non-goals: changing model weights; a multi-tenant hosted product; letting the system edit its own
-instrument; replacing Obsidian as the reading surface.
+Non-goals: changing model weights; a multi-tenant hosted product (named collaborators on the
+owner's own deployment are in scope, self-serve tenants are not); letting the system edit its own
+instrument; replacing Obsidian as the reading surface, where it is read-only.
 
 ## 2. How to use this file
 
@@ -43,8 +53,9 @@ instrument; replacing Obsidian as the reading surface.
   that land a step update its row in the same change.
 - **One integration branch, one commit range per step.** Every step lands as direct commits on
   `docs/memory-core-roadmap`, which is kept rebased on `main` and stays open as a draft pull request
-  so that CI runs on every push. When that branch merges into `main` is open decision O-10. A step
-  that moves an invariant starts with its ADR draft and the `DESIGN.md` amendment, before code.
+  so that CI runs on every push. The branch merges into `main` at each stage boundary, so decision
+  records receive their permanent numbers stage by stage. A step that moves an invariant starts
+  with its ADR draft and the `DESIGN.md` amendment, before code.
 - **Step ids are stable.** Never renumber; a new step takes the next free number in its stage. Code
   and tests never cite a step id — the id-citation gate treats them as ephemeral. They cite ADRs.
 - **Changing the plan is a commit to this file** plus an entry in
@@ -59,8 +70,9 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 
 | Id | Step | Proposal | Bills | Status | Commits | ADRs |
 |---|---|---|---|---|---|---|
-| 0.1 | Portable baseline | — | no | planned | | |
+| 0.1 | Timing-independent baseline | — | no | planned | | |
 | 0.2 | Meta-memory knowledge base, version 0 | — | first scalar only | planned | | |
+| 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | planned | | |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
@@ -68,12 +80,14 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
+| 2.3 | Charters and the vault catalog | — | no | planned | | |
 | 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | planned | | |
 | 3.2 | Real arena | PR 5 | yes | planned | | |
 | 3.3 | Budgets and adaptive depth | — | no | planned | | |
 | 3.4 | Worker seam and the headless-client worker | PR 7 | yes | planned | | |
 | 3.5 | Rubric evaluator | PR 6 (half) | yes | planned | | |
 | 3.6 | Scale benchmark | — | no | planned | | |
+| 3.7 | Sync protocol for shared vaults | — | no | planned | | |
 | 4.1 | Autonomy levels and escalation | PR 8 | yes | planned | | |
 | 4.2 | Sampled audits and circuit breaker | PR 9 | no | planned | | |
 | 4.3 | Screener-assisted instrument review | PR 10 | yes | planned | | |
@@ -88,6 +102,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 6.5 | Authentication and authorization | — | no | planned | | |
 | 6.6 | Jobs and the worker plane | — | yes | planned | | |
 | 6.7 | Deploy and connect agents | — | no | planned | | |
+| 6.8 | Database tier | — | no | planned | | |
 
 "Bills" means the step cannot be demonstrated without an LLM credential
 (`CLAUDE_CODE_OAUTH_TOKEN` preferred, `ANTHROPIC_API_KEY` as the metered fallback).
@@ -105,6 +120,17 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-11-22 | This file is the plan of record and lives at the repository root |
 | 2026-11-22 | The remote target is Wasmer Edge, driven by a remote personal agent, behind authorization. Everything runs locally first; the architecture is kept deployable from step 1.2 on ([§ 8](#8-deployment-readiness-rules)) |
 | 2026-12-04 | Every step lands as direct commits on the integration branch `docs/memory-core-roadmap`, one commit range per step, with no pull request per step. The branch is kept rebased on `main` and stays open as a draft pull request, which is what runs CI on each push. It is developed from two machines, which meet only in the remote. Supersedes the 2026-11-22 decision of one branch and one pull request per step |
+| 2026-12-05 | The integration branch merges into `main` at each stage boundary. Closes O-10 |
+| 2026-12-05 | Step 0.1 fixes only the timing-dependent test that reddens CI. The two tests that fail only on the second machine move to step 0.3, done when that machine is in use |
+| 2026-12-05 | Audiences: the owner and their agents on two machines, remote personal agents, named collaborators, and other projects. Sharing with people means named collaborators granted rights per vault on the owner's deployment |
+| 2026-12-05 | One vault per project. A catalog, generated from each vault's own charter, tells an agent which vault covers a question. Vault repositories live on a git forge; the hosted app holds the catalog and never the repositories |
+| 2026-12-05 | The storage rule: whatever the loop improves, measures against or gates lives in git; what it learns from (session notes, episodes) and whatever can be rebuilt from git may live in a database; evaluations read frozen exports of database content. A plain local vault needs no database |
+| 2026-12-05 | The sync protocol: an agent finds the vault in the catalog, clones or pulls it, works on a branch, pushes that branch, and the gate merges or quarantines it. Only the gate writes a shared vault's main line. Related micro-edits share one work-item branch. Until step 3.7 lands, a shared vault has one writing machine at a time, handed over by a push and a pull |
+| 2026-12-05 | Self-improvement is part of the memory profile: its capture and consolidation prompts are evolvable substrate in the vault and pass the same gate as a wiki topic's |
+| 2026-12-05 | Capture is two-tier: a session note only when a session produced a decision, a correction, a surprise or a measurement, and one retrospective per step distilled from those notes |
+| 2026-12-05 | Obsidian is read-only on these vaults. The owner's own thoughts enter through note capture |
+| 2026-12-05 | Wasmer Edge stays the remote target. The evidence for what it carries is the owner's two deployment ledgers and Wasmer's own Edge skill ([§ 13](#13-sources)), which outrank vendor posts |
+| 2026-12-05 | The review and the three research reports of 2026-11-22 no longer exist. Their conclusions survive in [§ 6](#6-what-changed-from-the-proposal) and [§ 11](#11-remote-target), and step 0.2 ingests the sources that replace them. Research reports are ingested as sources from now on |
 
 ### Open
 
@@ -115,11 +141,15 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
 | O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach | 4.3 |
 | O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
-| O-6 | Are episodes captured on every `query`, or only on an explicit call? | Explicit and batched — `query` commits nothing today and should stay a read | 5.1 |
+| O-6 | Are episodes captured on every `query`, or only on an explicit call? | Explicit — `query` commits nothing today and should stay a read. Batched where episodes are files in the vault, unbatched where they are rows in the database tier | 5.1 |
 | O-7 | Where does claim status live: page frontmatter or inline markup? | Decide with a spike on the guillotine's passage model | 5.3 |
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
-| O-10 | When does the integration branch merge into `main`? ADR drafts are numbered only when they land there, and `DESIGN.md` and `docs/` may link only numbered records | Merge at each stage boundary; the alternative is draft ids until one final merge | 1.1 (first ADR) |
+| O-11 | Does meta-memory start with one topic or two? | Two: `memory-core` for reference knowledge and `build-journal` for build experience, so each keeps its own score and the second becomes the memory profile at step 5.2 | 0.2 |
+| O-12 | Is anything taken from NVIDIA Auto Ontology? Studied on 2026-12-05: it models database schemas and single chat transcripts, detects no topics, builds no hierarchy, and runs as a multi-service stack | Nothing as a dependency. Three ideas, each only if a measurement asks for it: closed relations between claims (supersedes, contradicts, refines, precedes), computed where possible and each carrying a quoted source (5.3); coverage graded as the share of a question's entities the catalog can place (2.3); aliases written in a page's frontmatter and matched by search, once step 1.5 shows vocabulary mismatch costs recall | 2.3 |
+| O-13 | Which Wasmer plan? Database backups, scheduled jobs and teams need the paid one | The paid plan from the moment a hosted vault holds episodes that exist nowhere else | 6.8 |
+| O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
+| O-15 | How is a stored source retired once its knowledge is distilled? Removing it today orphans every citation that points at it | Re-ground or drop each citation in the same candidate, then remove the file; git history keeps the text | 5.3 |
 
 ## 5. Where knotica stands
 
@@ -149,6 +179,18 @@ launch path needs only `mcp` and `pydantic`.
 `127.0.0.1`, allows every origin, and has no authentication. The write path depends on the `git`
 binary, `fcntl.flock`, git worktrees on local disk and runtime files under `.knotica/locks/`
 ([§ 11](#11-remote-target)).
+
+**Missing for sharing:** nothing synchronizes a vault with its own remote — the loop pushes only
+from its clone back to the live vault. The list of vaults is a configuration file on each machine.
+A vault can list its topic names, but nothing describes what it covers. A normal ingest commits
+straight to the main line, so two machines writing the same vault diverge.
+
+**Measured on 2026-12-05,** as a rough probe on synthetic vaults, not the benchmark of step 3.6.
+Search has no index and its cost grows with the bytes scanned: about 25 ms over a topic of 100
+pages and their sources, 0.2 s over a topic of 1,000, and 2 s over a whole vault of 10,000, with
+the pure-Python engine as fast as ripgrep on broad queries. A local commit takes 34 to 67 ms. The
+answer path searches one topic and keeps the top five lexical hits, so what limits it is topic
+size and a question that uses different words than the page, not vault size.
 
 ## 6. What changed from the proposal
 
@@ -214,7 +256,7 @@ to all new code from step 1.2 on. Step 1.2 turns D2, D3 and D6 into tests.
 
 | Rule | Statement |
 |---|---|
-| D1 | **No new local state.** Whatever must outlive a call is a commit or a ref in the vault, or goes through the runtime-state seam of step 6.4 |
+| D1 | **No new local state.** Whatever must outlive a call is a commit or a ref in the vault, a row in the database tier of step 6.8, or goes through the runtime-state seam of step 6.4 |
 | D2 | **No new process or OS coupling.** No new use of `subprocess`, `fcntl`, the home directory or the temp directory outside the modules that use them today |
 | D3 | **Every verb is classified.** Its capability class is declared once in `src/knotica/core/process_model.py`; an unclassified verb fails the build, and access is denied by default |
 | D4 | **Every commit names its principal** |
@@ -222,6 +264,7 @@ to all new code from step 1.2 on. Step 1.2 turns D2, D3 and D6 into tests.
 | D6 | **The lean path stays lean.** Importing the server pulls in `mcp` and `pydantic` only, and runs on Python 3.12 and 3.13 |
 | D7 | **Tools are sufficient.** No capability is reachable only through MCP prompts, resources or the MCP App, because a personal agent may support tools alone |
 | D8 | **Time, randomness and identity are injected**, so audits and samples are reproducible |
+| D9 | **The loop's substrate is in git.** Pages, sources, the instrument, prompts and schemas — whatever the loop improves, measures against or gates — are versioned in the vault. A database holds only experience and data that can be rebuilt from git, and an evaluation reads database content only through a frozen, content-addressed export |
 
 ## 9. Metrics
 
@@ -235,6 +278,7 @@ base.
 | Canary scalar | Improvement that is not overfitting | flat or up | 1.4 |
 | Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 |
 | Goal pass rate | Coverage of the charter | up | 2.1 |
+| Catalog routing accuracy | Whether an agent is sent to the vault that holds the answer | up | 2.3 |
 | Tokens per answered question | Memory efficiency | down | 0.2 |
 | Spend per merged change | Cost of autonomy | bounded | 3.3 |
 | Audit agreement | Whether autonomy is trustworthy | at least 90% | 4.2 |
@@ -251,32 +295,44 @@ measurement that would prove the step wrong.
 
 No behavior changes.
 
-#### 0.1 Portable baseline
+#### 0.1 Timing-independent baseline
 
-- **Why.** Three tests are tied to the machine or the moment they run on, so `make verify` cannot be
-  relied on everywhere. `test_uvx_missing_skips_the_nudge_entirely` strips every `PATH` directory
-  holding `uvx`, which removes `sh` when uv is system-installed; it fails every time on such a
-  machine. `test_watch_mode_observes_once_the_quiet_window_elapses` replaces `time.sleep` on the
-  shared module, so the standard library's own subprocess polling is counted as loop ticks; it is
-  timing-dependent, and on Fedora it failed five runs and passed one on 2026-11-22.
+- **Why.** CI runs on every push to the integration branch and is the gate for each step, so a test
+  that fails at random makes every red run ambiguous.
   `test_lane_action_matches_the_flat_tool_for_a_verb_that_stays_flat[learn-ingest_progress]`
   compares the payloads of two successive calls, and the event timestamp inside them (`event.ts`,
   one-second resolution) is not among the fields it treats as volatile; it fails whenever the two
   calls straddle a second, as it did in CI on 2026-12-05 (UTC).
-- **Lands.** All three tests made independent of machine layout and timing.
-- **See.** `make verify` green on Fedora and in CI.
+- **Lands.** That test made independent of the clock.
+- **See.** The test passes with the two calls forced a second apart, and CI stays green.
 
 #### 0.2 Meta-memory knowledge base, version 0
 
 - **Why.** The starting state has to be on record before anything changes, and every later step
   needs somewhere real to be demonstrated.
-- **Lands.** The private repo and vault; topic `memory-core`; sources ingested by a normal
-  client-driven session — the proposal, its four source posts, the LLM-wiki gist, the review, this
-  roadmap and the three research reports of 2026-11-22; pages; a golden set that the owner reviews
-  and freezes; the first eval.
+- **Lands.** The private repo and vault, built with knotica 0.4.0 as it is, with the topics decided
+  in O-11. Sources ingested by a normal client-driven session: the proposal, its four source posts,
+  the LLM-wiki gist, this roadmap, the owner's two Wasmer deployment ledgers, Wasmer's Edge skill,
+  and the research of 2026-12-05 on Wasmer, on hosted reading surfaces and on Auto Ontology. Pages;
+  a golden set that the owner reviews and freezes; the first eval. Capture starts in its two tiers,
+  with session notes kept as unscored notes in the vault.
 - **See.** A browsable vault, a baseline scalar, and a hand count of every human touch it took.
 - **Needs.** The LLM credential for the golden bootstrap and the first eval; the owner's review of
   the golden candidates.
+- **Sharing, until step 3.7.** One machine writes the vault at a time: the other pulls before it
+  starts, and the writer pushes when it stops. Obsidian only reads.
+
+#### 0.3 Second-machine baseline
+
+- **Why.** Two tests are tied to the machine they were written on, so `make verify` cannot be
+  relied on there. `test_uvx_missing_skips_the_nudge_entirely` strips every `PATH` directory
+  holding `uvx`, which removes `sh` when uv is system-installed; it fails every time on such a
+  machine. `test_watch_mode_observes_once_the_quiet_window_elapses` replaces `time.sleep` on the
+  shared module, so the standard library's own subprocess polling is counted as loop ticks; it is
+  timing-dependent, and on Fedora it failed five runs and passed one on 2026-11-22.
+- **Lands.** Both tests made independent of machine layout and timing.
+- **See.** `make verify` green on Fedora.
+- **When.** The first job on the second machine, before any other step is worked on there.
 
 ### Stage 1 — Measure and identify
 
@@ -355,8 +411,9 @@ Still client-driven. No invariant changes.
 - **Lands.** `<topic>/.knotica/goals.json` as a versioned record family, with one operation that
   flips `passes` and that only the gate principal may call. `progress.md`, one entry per session.
   `HOT.md` with a hard cap (open decision O-3). A charter step, client-driven: the owner writes a few
-  sentences, the client drafts goals and coverage areas, the owner approves the list. The goal check
-  defined by an ADR: answered through the real `query` path, citing a source that matches
+  sentences, the client drafts goals and coverage areas, the owner approves the list. The charter is
+  also the topic's self-description — what it covers and what it leaves out — which step 2.3 reads.
+  The goal check defined by an ADR: answered through the real `query` path, citing a source that matches
   `must_cite`, with full citation validity. A rule that a closed goal proposes a sibling held-out
   question into the instrument's staging area.
 - **See.** A goal pass rate starting at 0 of N; the hot layer printed at session start.
@@ -373,10 +430,29 @@ Still client-driven. No invariant changes.
   and exactly one recommended work item. A deterministic `end` that refuses an unclean exit, appends
   the progress entry and makes one commit. The claim on a work item is the existence of its
   work-in-progress branch, so two sessions cannot take the same item and no new local state is
-  needed.
+  needed. Related micro-edits are commits on that one branch, so the gate judges them once, as a
+  group.
 - **See.** One `progress.md` entry per working session on the evidence base — the build journal of
   this feature.
 - **Falsifier.** Sessions that routinely need information the bearings do not carry.
+
+#### 2.3 Charters and the vault catalog
+
+- **Why.** With one vault per project and an open-ended number of topics, an agent first has to
+  find where an answer lives. Today the list of vaults is a configuration file on each machine, and
+  nothing describes what a vault covers.
+- **Lands.** A charter at the vault root, beside the topic charters of step 2.1: what the vault
+  covers, in the owner's words. A catalog generated mechanically from those charters and from each
+  vault's index — never edited by hand, so it cannot drift — listing every vault with its
+  repository, its topics and what each covers. An answerability check over the catalog: for a
+  question, the vaults and topics that cover it, how well, and what nothing covers, which is filed
+  as a gap. Locally the catalog is a small generated vault that the existing search reads; its
+  hosted form arrives with step 6.8.
+- **See.** An agent asked about something it has no vault open for names the right vault before
+  opening any, and a question nothing covers comes back as a gap, not a guess.
+- **Falsifier.** If routing through the catalog is no more accurate than searching every vault
+  directly at the sizes of step 3.6, the catalog is overhead and only the shared list of vaults
+  should be kept.
 
 ### Stage 3 — Generate and evaluate
 
@@ -451,6 +527,30 @@ Still client-driven. No invariant changes.
   is introduced behind the existing `SearchBackend` seam.
 - **See.** A measurement report and a go or no-go on a retrieval upgrade.
 
+#### 3.7 Sync protocol for shared vaults
+
+- **Why.** A vault is now worked on from several machines and by several principals. A normal
+  ingest commits straight to the main line, so two writers diverge, and nothing synchronizes a
+  vault with its own remote.
+- **Lands.** The candidate path the loop already uses on one machine, extended across machines. An
+  agent finds the vault in the catalog, clones or pulls it, and works on a work-item branch. It
+  pushes that branch to the vault's remote under the candidate namespace, never the main line. The
+  gate, on the worker plane, takes the candidate against the latest main line and merges or
+  quarantines it; a candidate that conflicts returns to its author, and nothing is resolved
+  automatically except the append-only log. On a merge, derived data is rebuilt from the new head
+  and stamped with the commit it was built from, and batched session notes are uploaded under
+  unique ids, so a repeated upload changes nothing. The vault's `index.md` is regenerated at merge
+  rather than edited page by page. Every edit takes this path, interactive ones included; the
+  deterministic floors of step 3.1 and the adaptive depth of step 3.3 keep a small edit from
+  costing a full evaluation.
+- **Amends.** "One git commit per mutating vault operation" holds on the work-item branch. The
+  main line of a shared vault gains one rule: only the gate writes it.
+- **See.** Two machines edit the same vault in the same hour, and both changes reach both machines
+  through the gate with no manual merge.
+- **Depends on.** Steps 2.2, 3.1 and 3.3. Until it lands, the one-writer rule of step 0.2 holds.
+- **Falsifier.** Any sequence of pushes that leaves two copies with different main lines, found by
+  a planted-divergence test; or interactive edits whose wait at the gate makes people bypass it.
+
 ### Stage 4 — Autonomy
 
 #### 4.1 Autonomy levels and escalation
@@ -481,9 +581,13 @@ Still client-driven. No invariant changes.
 #### 5.1 Episodes and capture
 
 - **Lands.** An unscored, append-only, secret-scrubbed `episodes` family: experience as it happened —
-  task outcomes, corrections, session summaries. Capture is explicit and batched (open decision
-  O-6). The plugin gains a hook that records a session summary. A retention rule: episodes age out
-  after they are distilled.
+  task outcomes, corrections, session summaries. It sits behind an experience-store seam with two
+  adapters: files in the vault, which is all a plain local wiki needs, and rows in the database
+  tier of step 6.8. Capture is explicit (open decision O-6). The plugin gains a hook that records a
+  session summary. A retention rule: episodes age out after they are distilled. The session notes
+  kept since step 0.2 move into it.
+- **Reproducible.** An evaluation that reads episodes reads a frozen export named by its content
+  hash (rule D9).
 - **See.** The sessions that build this feature land in the evidence base as raw experience.
 - **Care.** Episodes can hold private text and are pushed to the vault's remote.
 
@@ -493,6 +597,9 @@ Still client-driven. No invariant changes.
   goals, rubric, dream passes, retention, hot-layer cap. Tools `remember`, `recall` and
   `hot_context`. Grading for the memory profile by replay: build memory from episodes up to a point
   in time and test it on what came after.
+- **Self-improving.** The memory profile's capture and consolidation prompts live in the vault's
+  prompt directory beside the wiki ones, so the arena and the gate improve them the same way, with
+  replay as their instrument.
 - **See.** A memory-profile topic beside the wiki one in the evidence base.
 
 #### 5.3 Dream passes and claim status
@@ -501,7 +608,9 @@ Still client-driven. No invariant changes.
   order: link repair, driven by lint's unresolved links; verify, which re-grounds claims against
   sources and episodes and records a status and an evidence pointer (open decision O-7); dedupe;
   promote and demote for the hot layer, verified claims only; prune. Guillotine trials for
-  retractions. A budgeted scheduler: after sessions and nightly.
+  retractions. Source retirement (open decision O-15): a stored source whose knowledge is distilled
+  is removed only in a candidate that re-grounds or drops every citation to it. A budgeted
+  scheduler: after sessions and nightly.
 - **See.** Dangling links and stale claims fixed overnight as reviewable candidates.
 - **Falsifier.** Passes whose candidates the gate refuses more often than it keeps.
 
@@ -529,9 +638,11 @@ is [§ 11](#11-remote-target).
 - **Why.** Several facts about the platform are unknown and decide the design of step 6.3.
 - **Lands.** A time-boxed experiment, not a feature: the lean server booted on Python 3.13 on the
   platform; read tools against a snapshot; a commit and a push attempted two ways, through a forge's
-  HTTP API and through a pure-Python git; request timeout, memory ceiling and cold start measured.
-- **See.** A measurement report and the answer to open decision O-8.
-- **Needs.** A Wasmer account and CLI. May run any time after step 1.2.
+  HTTP API and through a pure-Python git; a Postgres round trip with a pure-Python driver; token
+  validation without `cryptography`; request timeout, memory ceiling and cold start measured.
+- **See.** A measurement report and the answers to open decisions O-8 and O-14.
+- **Needs.** A Wasmer account and CLI, both of which the owner has. The platform has no local
+  emulator, so every run is a real deploy. May run any time after step 1.2.
 
 #### 6.3 Edge version-control adapter
 
@@ -567,20 +678,43 @@ is [§ 11](#11-remote-target).
 #### 6.7 Deploy and connect agents
 
 - **Lands.** The app configuration, secrets and domain; a runbook; connections from Claude Code, omp
-  and Grok Bot; the dashboard on the remote mount.
+  and Grok Bot; the dashboard on the remote mount. One app per vault and one catalog app, because
+  the platform gives each app one database. The catalog app is the hub: it lists every vault with
+  its repository and current head. A local Obsidian copy stays current by pulling the vault's
+  repository.
 - **See.** A personal agent that checks the `home` inbox on a schedule and acts on it.
+
+#### 6.8 Database tier
+
+- **Why.** On the hosted plane a commit is several web requests, so frequent small writes are slow
+  there, and search without an index reads every file. Rule D9 says what may leave git.
+- **Lands.** Managed Postgres, one database per app, reached with a pure-Python driver. Three
+  uses, each behind a seam with a file-backed counterpart, so a plain local vault needs none of
+  them: the experience store of step 5.1; derived data — the search index and the catalog of step
+  2.3 — rebuilt from git and stamped with the commit it came from; and runtime state such as jobs
+  and ingest staging. Hosted writes to git are batched: one commit per ingest or consolidation,
+  made by the worker plane.
+- **See.** A hosted vault answers a search from its index, records an episode in milliseconds, and
+  is rebuilt in full from its repository after its database is dropped — losing only episodes not
+  yet distilled, which is what the backup decision (O-13) covers.
+- **Falsifier.** If the index and the repository disagree after the planted-divergence test of
+  step 3.7, derived data is not being rebuilt from the right commit.
 
 ## 11. Remote target
 
-Researched on 2026-11-22. Facts marked *unverified* were not found in documentation and are settled
-by step 6.2.
+Researched on 2026-11-22 and revised on 2026-12-05 against first-hand evidence: the owner's two
+Wasmer deployment ledgers and Wasmer's own Edge skill ([§ 13](#13-sources)). Each fact names its
+ground — *run*: the owner deployed it; *skill*: Wasmer's skill file, verified by its authors
+against CLI 7.2.1; *docs*: vendor documentation only. Facts marked *unverified* are settled by
+step 6.2.
 
-### Four planes
+### Five planes
 
 | Plane | Does | Runs on | Requires |
 |---|---|---|---|
-| Control | MCP tools, authorization, dashboard | Wasmer Edge, or any ASGI host | `mcp` and `pydantic`; no `git` binary; no local state |
+| Control | MCP tools, authorization, dashboard, catalog | Wasmer Edge, one app per vault and one catalog app; or any ASGI host | `mcp` and `pydantic`; no `git` binary; no local state outside its database |
 | Data | The vaults | A git forge, private repositories | It is the source of truth and, through ref compare-and-swap, the lock |
+| Database | Episodes, search index, catalog, job state | Managed Postgres, one per app | Rebuildable from git, except episodes not yet distilled (rule D9) |
 | Worker | Evals, gate, arena, compile, worker sessions, dream passes | The owner's machine and CI on the vault repository | git, Python, an LLM credential |
 | Agents | Reading, writing, operating | Claude, omp, Grok Bot | HTTPS and a bearer credential |
 
@@ -590,18 +724,24 @@ branches — so the remote design extends the current one rather than replacing 
 
 ### What the platform allows
 
-| Fact about Wasmer Edge | Consequence |
-|---|---|
-| Python apps were announced as beta and no general-availability notice was found; the builder targets Python 3.13 only | The lean path is tested on 3.13 (rule D6) |
-| A FastMCP server over stateless Streamable HTTP under uvicorn is an officially exemplified shape | The transport needs no change |
-| Native wheels come from a platform index; `pydantic-core` and `jiter` are present; an exact pin with no matching wheel fails the build | Native pins on the lean path are kept loose and checked in the spike |
-| There is no official `git` binary, and running child processes has open defects | The control plane cannot shell out to git (steps 6.1, 6.3) |
-| `flock` is very likely unavailable | Exclusion is by ref compare-and-swap |
-| Instances are ephemeral, scale out and scale to zero; no single-instance cap is documented | No local state on the control plane (rule D1, step 6.4) |
-| Volumes are shared read-write, single-region, and documented as unsuited to single-writer use | The vault is not kept on a volume |
-| Scheduled jobs need the paid plan and default to a 180-second timeout | Long work runs on the worker plane (step 6.6) |
-| Outbound HTTPS works; there is no built-in access control | Authorization is in the app (step 6.5) |
-| *Unverified:* request timeout, memory ceiling, Python cold start, whether a pure-Python git runs there | Step 6.2 |
+| Fact about Wasmer Edge | Ground | Consequence |
+|---|---|---|
+| A stateless MCP server over Streamable HTTP runs there. It must bind `0.0.0.0` on the injected port and accept the platform's host header | run | The transport needs no change; bind and host handling are deployment configuration |
+| Managed Postgres and MySQL: one database per app, in a database-capable region to which the app is then pinned. Credentials arrive as five `DB_*` variables, and TLS uses a private CA | run, skill | One app per vault and one catalog app (step 6.8) |
+| From Python, `pg8000` works; `psycopg-binary` crashed the instance and `asyncpg` took 17 seconds to connect | run | The database tier uses a pure-Python driver |
+| Native wheels come from a platform index that lags PyPI. A rebuild under an unchanged version has changed a wheel's ABI, and `cryptography` has failed to import through `cffi` | run | Native pins on the lean path are explicit and checked on every deploy; token validation does not assume `cryptography` (O-14) |
+| The Python image ships no CA certificate store | run | Outbound HTTPS carries its own certificate bundle |
+| A native-extension crash surfaces as a bare HTTP 500 with no traceback or log line, and there is no local emulator | run | A health endpoint reports what is loaded; every end-to-end check is a real deploy |
+| Python apps were announced as beta and no general-availability notice was found; the registry's Python is 3.13 | docs | The lean path is tested on 3.13 (rule D6) |
+| There is no `git` program, and running child processes has open defects | docs | The control plane cannot shell out to git (steps 6.1, 6.3) |
+| `flock` is very likely unavailable | docs | Exclusion is by ref compare-and-swap |
+| Instances are stateless, stop after minutes idle and live about an hour. A warmed snapshot removes most of the cold-start cost | skill | No local state on the control plane (rule D1, step 6.4) |
+| Volumes are persistent and S3-accessible, but a write reaches other instances seconds later | skill | The vault is not kept on a volume |
+| Cron jobs call the app or run a command in its image, at a uniform interval of five minutes or more. A run's output is readable only through the GraphQL API | run, skill | Short maintenance runs as a job; long work runs on the worker plane (step 6.6) |
+| Each deploy is a version with its own URL, and an earlier version can be reactivated | skill | A deploy is checked on its own URL before it serves, and is reversible |
+| There is no built-in access control | docs | Authorization is in the app (step 6.5) |
+| The Wasmer SDK runs sandboxes on the host. It cannot run on Edge and does not deploy to it | run, docs | It plays no part in hosting |
+| *Unverified:* request timeout, memory ceiling, cold-start time for this server, and whether a pure-Python git or a forge commit over HTTPS works from an app | — | Step 6.2 |
 
 The documentation page first cited for this target (`docs.wasmer.io/runtime/python/`) describes
 embedding the runtime inside a Python program. Deploying Python apps is documented under
@@ -653,8 +793,13 @@ credential, short calls. Rules D5 and D7 exist because of this table.
 | Auto-ingested web sources and licensing | Reputability floor, human approval below L2 |
 | Episodes holding private text | Unscored, scrubbed, explicit capture, private remote |
 | The platform cannot carry the vault layer | Early spike (6.2), container fallback |
-| The 1.x SDK line ends before the remote stage ships | Keep the `mcp<2` bound; schedule the migration as its own step when 6.5 starts |
+| The 1.x SDK line ends before the remote stage ships | Keep the `mcp<2` bound; schedule the migration as its own step when 6.5 starts. The owner's two Edge servers already run the 2.x line, so the migration has a worked example |
 | Unattended prompt mutation with no off switch (td-050) | The switch lands with step 3.2, before the arena is made real |
+| The platform's index changes a native wheel under an unchanged version and the app stops starting | Explicit native pins, a health endpoint that reports what loaded, a new version checked on its own URL before it serves |
+| Two stores with different guarantees drift apart | Rule D9; derived data stamped with its commit; the planted-divergence test of step 3.7 |
+| Episodes not yet distilled exist only in the database | Backups on the paid plan (O-13); short distillation cycles |
+| A shared vault's copies diverge before step 3.7 lands | One writing machine at a time, handed over by a push and a pull |
+| The gate makes a small interactive edit slow or costly, and people bypass it | Floors before any model call (3.1), adaptive depth (3.3), related micro-edits judged once as a group (2.2) |
 
 ## 13. Sources
 
@@ -670,6 +815,11 @@ credential, short calls. Rules D5 and D7 exist because of this table.
   <https://docs.wasmer.io/edge/learn/supported-frameworks-and-languages> ·
   <https://docs.wasmer.io/edge/learn/volumes>
 - Personal agents: <https://docs.x.ai/grok-bot/computer-and-apps> · <https://omp.sh/docs/mcp>
+- First-hand Wasmer evidence: the deployment ledgers (`FEEDBACK.md`) in the owner's `cv-forge` and
+  `wasmer-sdk-mcp` repositories, and Wasmer's Edge skill:
+  <https://github.com/wasmerio/docs.wasmer.io/blob/main/.agents/skills/wasmer-edge/SKILL.md>
+- Auto Ontology, studied on 2026-12-05 (O-12): <https://github.com/NVIDIA/auto-ontology>
 
-The full research reports of 2026-11-22, with a quotation for each fact, are ingested into the
-evidence base at step 0.2.
+The review and the three research reports of 2026-11-22 no longer exist. The research of
+2026-12-05 — on Wasmer Edge, the Wasmer SDK, hosted reading surfaces and Auto Ontology — is
+ingested into the evidence base at step 0.2, with the sources above.
