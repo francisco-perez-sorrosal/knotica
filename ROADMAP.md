@@ -39,13 +39,15 @@ instrument; replacing Obsidian as the reading surface.
 
 ## 2. How to use this file
 
-- **The tracker in [§ 3](#3-progress-tracker) is the single place progress is recorded.** The PR that
-  lands a step updates its row in the same change.
-- **One branch and one pull request per step**, against `main`. A step that moves an invariant starts
-  with its ADR draft and the `DESIGN.md` amendment, before code.
+- **The tracker in [§ 3](#3-progress-tracker) is the single place progress is recorded.** The commits
+  that land a step update its row in the same change.
+- **One integration branch, one commit range per step.** Every step lands as direct commits on
+  `docs/memory-core-roadmap`, which is kept rebased on `main` and stays open as a draft pull request
+  so that CI runs on every push. When that branch merges into `main` is open decision O-10. A step
+  that moves an invariant starts with its ADR draft and the `DESIGN.md` amendment, before code.
 - **Step ids are stable.** Never renumber; a new step takes the next free number in its stage. Code
   and tests never cite a step id — the id-citation gate treats them as ephemeral. They cite ADRs.
-- **Changing the plan is a pull request against this file** plus an entry in
+- **Changing the plan is a commit to this file** plus an entry in
   [§ 4](#4-decisions). Reordering inside a stage is free; moving a step across a dependency named in
   its block is not.
 - **Each step begins by re-reading its block** and restating its falsifier. A step whose falsifier
@@ -55,7 +57,7 @@ instrument; replacing Obsidian as the reading surface.
 
 Status values: `planned` · `in progress` · `landed` · `dropped`.
 
-| Id | Step | Proposal | Bills | Status | PR | ADRs |
+| Id | Step | Proposal | Bills | Status | Commits | ADRs |
 |---|---|---|---|---|---|---|
 | 0.1 | Portable baseline | — | no | planned | | |
 | 0.2 | Meta-memory knowledge base, version 0 | — | first scalar only | planned | | |
@@ -98,10 +100,11 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 |---|---|
 | 2026-11-22 | The worker is a **headless client first**: a non-interactive Claude Code (or other agent) session that fulfils the existing `handoff` stage through the MCP surface, behind a `Worker` seam. A server-side generator may follow as a second adapter. Client-as-brain is not amended |
 | 2026-11-22 | The evidence base is the private repo `knotica-meta-memory`, vault name `meta-memory`, first topic `memory-core`, built with knotica 0.4.0 as it is so the starting state is on record |
-| 2026-11-22 | One branch and one pull request per step |
+| 2026-11-22 | One branch and one pull request per step. Superseded on 2026-12-04 |
 | 2026-11-22 | The LLM credential is supplied on request, at the first step that bills |
 | 2026-11-22 | This file is the plan of record and lives at the repository root |
 | 2026-11-22 | The remote target is Wasmer Edge, driven by a remote personal agent, behind authorization. Everything runs locally first; the architecture is kept deployable from step 1.2 on ([§ 8](#8-deployment-readiness-rules)) |
+| 2026-12-04 | Every step lands as direct commits on the integration branch `docs/memory-core-roadmap`, one commit range per step, with no pull request per step. The branch is kept rebased on `main` and stays open as a draft pull request, which is what runs CI on each push. It is developed from two machines, which meet only in the remote. Supersedes the 2026-11-22 decision of one branch and one pull request per step |
 
 ### Open
 
@@ -116,6 +119,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-7 | Where does claim status live: page frontmatter or inline markup? | Decide with a spike on the guillotine's passage model | 5.3 |
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
+| O-10 | When does the integration branch merge into `main`? ADR drafts are numbered only when they land there, and `DESIGN.md` and `docs/` may link only numbered records | Merge at each stage boundary; the alternative is draft ids until one final merge | 1.1 (first ADR) |
 
 ## 5. Where knotica stands
 
@@ -188,8 +192,8 @@ A step is done when all of these hold.
 2. **Tests carry the behavior.** New behavior is specified by tests; every new invariant gets a
    fitness test that was seen to fail; no test touches the network (`FakeLLMClient`, a scripted fake
    worker); every new test file is registered in `.ai-state/TEST_TOPOLOGY.md`.
-3. **The gate is green.** `make verify` locally and CI on the pull request; the 800-line file
-   ceiling holds; the dashboard artifact is rebuilt when its source changes.
+3. **The gate is green.** `make verify` locally and CI on the push that lands the step; the 800-line
+   file ceiling holds; the dashboard artifact is rebuilt when its source changes.
 4. **Docs match the code.** `DESIGN.md` § 3 inventory and `docs/architecture.md` for structure;
    `docs/reference.md` for every verb and flag, each with its default; the feature page for the
    mechanism.
@@ -198,10 +202,10 @@ A step is done when all of these hold.
 6. **Evidence on the evidence base.** Before and after are measured on `meta-memory`; a measurement
    an ADR names as its falsifier is written under `.ai-state/measurements/`; a retrospective is
    stored in the knowledge base.
-7. **Reversible.** One pull request is one revertable unit; every vault effect is a commit or a
-   branch.
+7. **Reversible.** One step's commit range is one revertable unit; every vault effect is a commit or
+   a branch.
 8. **Deployable.** The rules in [§ 8](#8-deployment-readiness-rules) hold.
-9. **Tracked.** The tracker row changes in the same pull request.
+9. **Tracked.** The tracker row changes in the same commit range.
 
 ## 8. Deployment-readiness rules
 
@@ -249,13 +253,17 @@ No behavior changes.
 
 #### 0.1 Portable baseline
 
-- **Why.** Two tests are tied to the machine they were written on, so `make verify` cannot be
+- **Why.** Three tests are tied to the machine or the moment they run on, so `make verify` cannot be
   relied on everywhere. `test_uvx_missing_skips_the_nudge_entirely` strips every `PATH` directory
   holding `uvx`, which removes `sh` when uv is system-installed; it fails every time on such a
   machine. `test_watch_mode_observes_once_the_quiet_window_elapses` replaces `time.sleep` on the
   shared module, so the standard library's own subprocess polling is counted as loop ticks; it is
   timing-dependent, and on Fedora it failed five runs and passed one on 2026-11-22.
-- **Lands.** Both tests made independent of machine layout and timing.
+  `test_lane_action_matches_the_flat_tool_for_a_verb_that_stays_flat[learn-ingest_progress]`
+  compares the payloads of two successive calls, and the event timestamp inside them (`event.ts`,
+  one-second resolution) is not among the fields it treats as volatile; it fails whenever the two
+  calls straddle a second, as it did in CI on 2026-12-05 (UTC).
+- **Lands.** All three tests made independent of machine layout and timing.
 - **See.** `make verify` green on Fedora and in CI.
 
 #### 0.2 Meta-memory knowledge base, version 0
