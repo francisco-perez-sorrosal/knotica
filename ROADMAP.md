@@ -13,7 +13,7 @@
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
 | **Origin** | The proposal "Knotica: a self-improving memory core" (2026-11), reviewed against the code and its four source posts on 2026-11-22 — see [§ 6](#6-what-changed-from-the-proposal) |
-| **Evidence base** | Private vault `meta-memory` (repo `francisco-perez-sorrosal/knotica-meta-memory`), first topic `memory-core`: a knotica knowledge base about building this feature, updated at the end of every step |
+| **Evidence base** | Private vault `meta-memory` (repo `francisco-perez-sorrosal/knotica-meta-memory`), two topics, `memory-core` for reference knowledge and `build-journal` for build experience: a knotica knowledge base about building this feature, updated at the end of every step |
 
 ## 1. Goal
 
@@ -131,6 +131,10 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | Obsidian is read-only on these vaults. The owner's own thoughts enter through note capture |
 | 2026-12-05 | Wasmer Edge stays the remote target. The evidence for what it carries is the owner's two deployment ledgers and Wasmer's own Edge skill ([§ 13](#13-sources)), which outrank vendor posts |
 | 2026-12-05 | The review and the three research reports of 2026-11-22 no longer exist. Their conclusions survive in [§ 6](#6-what-changed-from-the-proposal) and [§ 11](#11-remote-target), and step 0.2 ingests the sources that replace them. Research reports are ingested as sources from now on |
+| 2026-12-05 | Meta-memory starts with two topics: `memory-core` for reference knowledge and `build-journal` for build experience. Each keeps its own score, and the second becomes the memory profile at step 5.2. Closes O-11 |
+| 2026-12-05 | NVIDIA Auto Ontology is not adopted: it models database schemas and single chat transcripts, detects no topics, builds no hierarchy, and runs as a multi-service stack. Three ideas stay as candidates, each built only when a measurement asks for it: closed relations between claims (supersedes, contradicts, refines, precedes), computed where possible and each carrying a quoted source; a coverage score for the catalog's answerability check; and aliases in a page's frontmatter that search matches. Closes O-12 |
+| 2026-12-05 | The hosted memory uses Wasmer's free plan for the experiment and for read-only hosting, and the paid plan from the moment a hosted vault holds episodes that exist nowhere else. Closes O-13 |
+| 2026-12-05 | Ephemeral knowledge is recognized when it enters, and retiring it rewrites no pointers. A source declares its lifetime at ingest — durable, or ephemeral with a review date — and may name the source it supersedes. Retirement shrinks a source in place, under the same citation key, to the passages pages cite, a short abstract and the commit that holds the full text. Staleness travels as claim status: a claim resting only on ephemeral or superseded sources is flagged and re-grounded one at a time, when the verify pass reaches it or something contradicts it, never in bulk. Closes O-15 |
 
 ### Open
 
@@ -145,11 +149,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-7 | Where does claim status live: page frontmatter or inline markup? | Decide with a spike on the guillotine's passage model | 5.3 |
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
-| O-11 | Does meta-memory start with one topic or two? | Two: `memory-core` for reference knowledge and `build-journal` for build experience, so each keeps its own score and the second becomes the memory profile at step 5.2 | 0.2 |
-| O-12 | Is anything taken from NVIDIA Auto Ontology? Studied on 2026-12-05: it models database schemas and single chat transcripts, detects no topics, builds no hierarchy, and runs as a multi-service stack | Nothing as a dependency. Three ideas, each only if a measurement asks for it: closed relations between claims (supersedes, contradicts, refines, precedes), computed where possible and each carrying a quoted source (5.3); coverage graded as the share of a question's entities the catalog can place (2.3); aliases written in a page's frontmatter and matched by search, once step 1.5 shows vocabulary mismatch costs recall | 2.3 |
-| O-13 | Which Wasmer plan? Database backups, scheduled jobs and teams need the paid one | The paid plan from the moment a hosted vault holds episodes that exist nowhere else | 6.8 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
-| O-15 | How is a stored source retired once its knowledge is distilled? Removing it today orphans every citation that points at it | Re-ground or drop each citation in the same candidate, then remove the file; git history keeps the text | 5.3 |
 
 ## 5. Where knotica stands
 
@@ -310,8 +310,8 @@ No behavior changes.
 
 - **Why.** The starting state has to be on record before anything changes, and every later step
   needs somewhere real to be demonstrated.
-- **Lands.** The private repo and vault, built with knotica 0.4.0 as it is, with the topics decided
-  in O-11. Sources ingested by a normal client-driven session: the proposal, its four source posts,
+- **Lands.** The private repo and vault, built with knotica 0.4.0 as it is, with two topics,
+  `memory-core` and `build-journal`. Sources ingested by a normal client-driven session: the proposal, its four source posts,
   the LLM-wiki gist, this roadmap, the owner's two Wasmer deployment ledgers, Wasmer's Edge skill,
   and the research of 2026-12-05 on Wasmer, on hosted reading surfaces and on Auto Ontology. Pages;
   a golden set that the owner reviews and freezes; the first eval. Capture starts in its two tiers,
@@ -608,8 +608,11 @@ Still client-driven. No invariant changes.
   order: link repair, driven by lint's unresolved links; verify, which re-grounds claims against
   sources and episodes and records a status and an evidence pointer (open decision O-7); dedupe;
   promote and demote for the hot layer, verified claims only; prune. Guillotine trials for
-  retractions. Source retirement (open decision O-15): a stored source whose knowledge is distilled
-  is removed only in a candidate that re-grounds or drops every citation to it. A budgeted
+  retractions. Source lifetime: a source declares at ingest whether it is durable or ephemeral,
+  with a review date, and may name the source it supersedes. Retiring a source shrinks it in
+  place, under the same citation key, to the passages pages cite, an abstract and the commit that
+  holds the full text, so no citation is rewritten. A claim that rests only on ephemeral or
+  superseded sources is flagged and re-grounded one at a time, never in bulk. A budgeted
   scheduler: after sessions and nightly.
 - **See.** Dangling links and stale claims fixed overnight as reviewable candidates.
 - **Falsifier.** Passes whose candidates the gate refuses more often than it keeps.
@@ -696,7 +699,7 @@ is [§ 11](#11-remote-target).
   made by the worker plane.
 - **See.** A hosted vault answers a search from its index, records an episode in milliseconds, and
   is rebuilt in full from its repository after its database is dropped — losing only episodes not
-  yet distilled, which is what the backup decision (O-13) covers.
+  yet distilled, which is why the paid plan and its backups start when hosted episodes do.
 - **Falsifier.** If the index and the repository disagree after the planted-divergence test of
   step 3.7, derived data is not being rebuilt from the right commit.
 
@@ -797,7 +800,7 @@ credential, short calls. Rules D5 and D7 exist because of this table.
 | Unattended prompt mutation with no off switch (td-050) | The switch lands with step 3.2, before the arena is made real |
 | The platform's index changes a native wheel under an unchanged version and the app stops starting | Explicit native pins, a health endpoint that reports what loaded, a new version checked on its own URL before it serves |
 | Two stores with different guarantees drift apart | Rule D9; derived data stamped with its commit; the planted-divergence test of step 3.7 |
-| Episodes not yet distilled exist only in the database | Backups on the paid plan (O-13); short distillation cycles |
+| Episodes not yet distilled exist only in the database | Backups on the paid plan, which starts when hosted episodes do; short distillation cycles |
 | A shared vault's copies diverge before step 3.7 lands | One writing machine at a time, handed over by a push and a pull |
 | The gate makes a small interactive edit slow or costly, and people bypass it | Floors before any model call (3.1), adaptive depth (3.3), related micro-edits judged once as a group (2.2) |
 
@@ -818,7 +821,7 @@ credential, short calls. Rules D5 and D7 exist because of this table.
 - First-hand Wasmer evidence: the deployment ledgers (`FEEDBACK.md`) in the owner's `cv-forge` and
   `wasmer-sdk-mcp` repositories, and Wasmer's Edge skill:
   <https://github.com/wasmerio/docs.wasmer.io/blob/main/.agents/skills/wasmer-edge/SKILL.md>
-- Auto Ontology, studied on 2026-12-05 (O-12): <https://github.com/NVIDIA/auto-ontology>
+- Auto Ontology, studied on 2026-12-05 and not adopted: <https://github.com/NVIDIA/auto-ontology>
 
 The review and the three research reports of 2026-11-22 no longer exist. The research of
 2026-12-05 — on Wasmer Edge, the Wasmer SDK, hosted reading surfaces and Auto Ontology — is
