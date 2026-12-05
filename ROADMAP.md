@@ -13,7 +13,7 @@
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
 | **Origin** | The proposal "Knotica: a self-improving memory core" (2026-11), reviewed against the code and its four source posts on 2026-11-22 — see [§ 6](#6-what-changed-from-the-proposal) |
-| **Evidence base** | Private vault `meta-memory` (repo `francisco-perez-sorrosal/knotica-meta-memory`), two topics, `memory-core` for reference knowledge and `build-journal` for build experience: a knotica knowledge base about building this feature, updated at the end of every step |
+| **Evidence base** | Private vault `knotica-memory` (repo `francisco-perez-sorrosal/knotica-memory`), the knotica project's own vault, with two topics, `memory-core` for reference knowledge and `build-journal` for build experience: a knotica knowledge base about building this feature, updated at the end of every step |
 
 ## 1. Goal
 
@@ -73,7 +73,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | Id | Step | Proposal | Bills | Status | Commits | ADRs |
 |---|---|---|---|---|---|---|
 | 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
-| 0.2 | Meta-memory knowledge base, version 0 | — | first scalar only | planned | | |
+| 0.2 | Knotica project vault, version 0 | — | first scalar only | planned | | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | planned | | |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
@@ -117,7 +117,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | Date | Decision |
 |---|---|
 | 2026-11-22 | The worker is a **headless client first**: a non-interactive Claude Code (or other agent) session that fulfils the existing `handoff` stage through the MCP surface, behind a `Worker` seam. A server-side generator may follow as a second adapter. Client-as-brain is not amended |
-| 2026-11-22 | The evidence base is the private repo `knotica-meta-memory`, vault name `meta-memory`, first topic `memory-core`, built with knotica 0.4.0 as it is so the starting state is on record |
+| 2026-11-22 | The evidence base is the private repo `knotica-meta-memory`, vault name `meta-memory`, first topic `memory-core`, built with knotica 0.4.0 as it is so the starting state is on record. Renamed on 2026-12-05 |
 | 2026-11-22 | One branch and one pull request per step. Superseded on 2026-12-04 |
 | 2026-11-22 | The LLM credential is supplied on request, at the first step that bills |
 | 2026-11-22 | This file is the plan of record and lives at the repository root |
@@ -134,11 +134,13 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | Obsidian is read-only on these vaults. The owner's own thoughts enter through note capture |
 | 2026-12-05 | Wasmer Edge stays the remote target. The evidence for what it carries is the owner's two deployment ledgers and Wasmer's own Edge skill ([§ 13](#13-sources)), which outrank vendor posts |
 | 2026-12-05 | The review and the three research reports of 2026-11-22 no longer exist. Their conclusions survive in [§ 6](#6-what-changed-from-the-proposal) and [§ 11](#11-remote-target), and step 0.2 ingests the sources that replace them. Research reports are ingested as sources from now on |
-| 2026-12-05 | Meta-memory starts with two topics: `memory-core` for reference knowledge and `build-journal` for build experience. Each keeps its own score, and the second becomes the memory profile at step 5.2. Closes O-11 |
+| 2026-12-05 | The evidence base starts with two topics: `memory-core` for reference knowledge and `build-journal` for build experience. Each keeps its own score, and the second becomes the memory profile at step 5.2. Closes O-11 |
 | 2026-12-05 | NVIDIA Auto Ontology is not adopted: it models database schemas and single chat transcripts, detects no topics, builds no hierarchy, and runs as a multi-service stack. Three ideas stay as candidates, each built only when a measurement asks for it: closed relations between claims (supersedes, contradicts, refines, precedes), computed where possible and each carrying a quoted source; a coverage score for the catalog's answerability check; and aliases in a page's frontmatter that search matches. Closes O-12 |
 | 2026-12-05 | The hosted memory uses Wasmer's free plan for the experiment and for read-only hosting, and the paid plan from the moment a hosted vault holds episodes that exist nowhere else. Closes O-13 |
 | 2026-12-05 | Ephemeral knowledge is recognized when it enters, and retiring it rewrites no pointers. A source declares its lifetime at ingest — durable, or ephemeral with a review date — and may name the source it supersedes. Retirement shrinks a source in place, under the same citation key, to the passages pages cite, a short abstract and the commit that holds the full text. Staleness travels as claim status: a claim resting only on ephemeral or superseded sources is flagged and re-grounded one at a time, when the verify pass reaches it or something contradicts it, never in bulk. Closes O-15 |
 | 2026-12-05 | A visual control center covers the whole memory system: every vault, whether connected to the catalog or managed on its own. It is the existing dashboard generalized by one level, not a second application. It is built in parallel with the system — each step adds its view in the same commit range — so the memory can be watched from it as it grows |
+| 2026-12-05 | The evidence base is named `knotica-memory`, vault and repository alike: it is the knotica project's own vault. "Meta-memory" now names the general layer, the catalog and the control center. Supersedes the names in the 2026-11-22 decision |
+| 2026-12-05 | Vaults come in three kinds, which the catalog records. A subject vault holds knowledge about a subject, like the owner's `agentic-systems` and `decision-making` vaults. A project vault holds what one project draws on and the journal of building it; `knotica-memory` is the first. A personal vault holds what follows the owner across projects; it is wanted and not yet scheduled |
 
 ### Open
 
@@ -245,7 +247,7 @@ A step is done when all of these hold.
    mechanism.
 5. **Off by default.** Anything that raises autonomy or spend ships disabled and is switched on per
    topic.
-6. **Evidence on the evidence base.** Before and after are measured on `meta-memory`; a measurement
+6. **Evidence on the evidence base.** Before and after are measured on `knotica-memory`; a measurement
    an ADR names as its falsifier is written under `.ai-state/measurements/`; a retrospective is
    stored in the knowledge base.
 7. **Reversible.** One step's commit range is one revertable unit; every vault effect is a commit or
@@ -316,7 +318,7 @@ No behavior changes.
   lanes before the fix. Of the six verbs the test covers, only this one carried an unlisted
   clock-derived field. The retrospective is stored when step 0.2 creates the evidence base.
 
-#### 0.2 Meta-memory knowledge base, version 0
+#### 0.2 Knotica project vault, version 0
 
 - **Why.** The starting state has to be on record before anything changes, and every later step
   needs somewhere real to be demonstrated.
@@ -473,7 +475,7 @@ Still client-driven. No invariant changes.
   find where an answer lives. Today the list of vaults is a configuration file on each machine, and
   nothing describes what a vault covers.
 - **Lands.** A charter at the vault root, beside the topic charters of step 2.1: what the vault
-  covers, in the owner's words. A catalog generated mechanically from those charters and from each
+  covers, in the owner's words, and which kind it is — subject, project or personal. A catalog generated mechanically from those charters and from each
   vault's index — never edited by hand, so it cannot drift — listing every vault with its
   repository, its topics and what each covers. An answerability check over the catalog: for a
   question, the vaults and topics that cover it, how well, and what nothing covers, which is filed
