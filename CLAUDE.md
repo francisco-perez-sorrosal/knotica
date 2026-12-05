@@ -63,3 +63,73 @@ For the inner loop, `make test-groups` lists the groups and `make test-group GRO
 - **Never bump a version by hand.** `cz bump`, dispatched through `.github/workflows/release.yml`, is the only mechanism that changes one — see [CONTRIBUTING.md](CONTRIBUTING.md#releases). A bump must move `uv.lock` with `pyproject.toml`, because CI runs `uv sync --locked`; Commitizen's `uv` version provider is what does that, and swapping it for the obvious-looking `pep621` turns `main` red on the release commit itself.
 - **The dashboard's built artifact is committed.** CI rebuilds and `git diff --exit-code`s it, so a source change without a rebuild fails.
 - **Docs are ground-truthed against code, not against other docs.** State defaults explicitly; a flag documented without its default is half-documented.
+
+## Agent Pipeline
+
+This project follows Praxion's tier-driven agent pipeline (Direct → Lightweight → Standard → Full, plus exploratory Spike) under the **Understand, Plan, Verify** methodology. Ephemeral pipeline artifacts live in `.ai-work/<task-slug>/` (deleted after use); permanent decisions and design docs live in `.ai-state/` (committed to git).
+
+When Praxion's assistant tooling is active, its agent coordination protocol rule and `software-planning` skill carry the full agent roster, delegation checklists, and pipeline-branch handling. Always include expected deliverables when delegating to an agent.
+
+Human-readable process overview: [Praxion documentation](https://github.com/francisco-perez-sorrosal/praxion#readme).
+
+## Behavioral Contract
+
+Four non-negotiable behaviors for any agent (including Claude itself) writing, planning, or reviewing code:
+
+- **Surface Assumptions** — state your interpretation upfront and surface each gap-filling assumption as you make it, unconditionally — a plausible default never *feels* like ambiguity. Pause before acting only when a surfaced assumption is load-bearing and hard to reverse, or could produce the wrong artifact.
+- **Register Objection** — when a request violates scope, structure, or evidence: state the conflict with a reason before complying or declining. Silent agreement is a contract violation.
+- **Stay Surgical** — touch only what the change requires; if scope grew, stop and re-scope instead of silently expanding.
+- **Simplicity First** — prefer the smallest solution that meets the behavior; every added line, file, or dependency must earn its place.
+
+Self-test: did I state my assumptions, flag conflicts with reasons, stay in scope, and pick the simplest path?
+
+## Compaction Guidance
+
+When this conversation compacts, always preserve: the active pipeline stage and task slug, the current WIP step number and status, acceptance criteria from the systems plan, and the list of files modified in the current step. The Praxion `PreCompact` hook snapshots in-flight pipeline documents to `.ai-work/PIPELINE_STATE.md` (one consolidated snapshot at the `.ai-work/` root, with a per-task-slug section for each active pipeline) — re-read that file after compaction to restore orientation.
+
+## Obsidian Integration
+
+This project is configured for **Obsidian integration**: the vault lives inside the project repository, and the agent has access to kepano/obsidian-skills for vault navigation and note manipulation. Kepano skills are discovered automatically once `obsidian@obsidian-skills` is installed at user scope. If the plugin is absent from a session, run `./install.sh code` in your Praxion checkout first.
+
+### CLI Allowlist
+
+The `obsidian` CLI is available for file CRUD, search, link analysis, properties, tags, outline, structured queries (`base:query`), templates, and read-only sync/publish diagnostics.
+
+**Allowed subcommands include:** `read`, `create`, `append`, `prepend`, `delete` (without `--permanent`), `search`, `search:context`, `backlinks`, `links`, `unresolved`, `orphans`, `deadends`, `outline`, `tags`, `tag`, `properties`, `base:query`, `daily`, `daily:read`, `daily:append`, `template:read`, `template:insert`, `unique`, `publish:list`, `publish:status`, `sync:status`, `sync:history`, `sync:read`.
+
+**Denied subcommands — blocked at the tool-permission layer:**
+
+| Subcommand | Reason |
+|---|---|
+| `obsidian eval` (any args) | Executes arbitrary JavaScript in the renderer — remote code execution risk |
+| `obsidian plugin:install`, `plugin:enable`, `plugin:disable`, `plugin:uninstall` | Plugin lifecycle commands expose OS-level attack surface |
+| `obsidian theme:set`, `theme:install` | Theme code runs with full app privileges |
+| `obsidian delete --permanent` | Bypasses Obsidian's trash; operation is unrecoverable |
+| `obsidian move`, `rename` | Renaming/moving a tracked file through Obsidian can rewrite link bodies across the repo and hides the rename from git. Use `git mv` so git tracks the rename and project link conventions stay intact. |
+
+**Why you may see permission errors:** The denied subcommands above are enforced mechanically via `.claude/settings.json` `permissions.deny` rules written by the onboarding step. If a `Bash(obsidian ...)` call is rejected by the harness, check this list — the subcommand is intentionally blocked, not broken. Use an allowed alternative or ask the user to perform the operation manually.
+
+### Link safety
+
+Because the repository doubles as a vault, Obsidian's default link behavior is pinned so vault tooling cannot corrupt project-artifact links (standard Markdown `[text](path)` links and ADR id cross-references). The onboarding step writes two keys into `.obsidian/app.json` (merged non-destructively, committed so every clone inherits them):
+
+- `useMarkdownLinks: true` — any link Obsidian authors uses Markdown `[text](path)` form, never `[[wikilink]]` (which Praxion's docs and cross-reference validators do not use).
+- `alwaysUpdateLinks: false` — Obsidian never auto-rewrites links across files when a file is renamed or moved.
+
+This is why `move`/`rename` are denied above: file renames go through `git mv`, so git tracks them and no link bodies are silently rewritten.
+
+### Opt-out
+
+Obsidian integration is the optional `obsidian` capability: decline it when `/onboard-project` offers the capabilities, or add it later by running `/onboard-project` again and choosing it. Choosing it again changes nothing already in place.
+
+### Reference
+
+See `docs/obsidian-integration.md` for installation, configuration, troubleshooting, and the full allowlist rationale.
+
+## Praxion Process
+
+Apply Praxion's tier-driven pipeline for non-trivial work. Use the tier selector from `rules/swe/swe-agent-coordination-protocol.md`: Direct (single-file fix/typo) or Lightweight (2–3 files) may skip the full pipeline; Standard or Full tier work requires researcher → systems-architect → implementation-planner → implementer + test-engineer → verifier.
+
+**Rule-inheritance corollary.** When delegating to any subagent — Praxion-native or host-native (Explore, Plan, general-purpose) — carry the behavioral contract into every delegation prompt. Explore, Plan and any agent that omits the instruction files start without CLAUDE.md, so the delegation prompt is the one path that reaches every subagent.
+
+**Orchestrator obligation.** Every delegation prompt must name the task slug, expected deliverables, and the behavioral contract (Surface Assumptions · Register Objection · Stay Surgical · Simplicity First).

@@ -1,26 +1,58 @@
 {
-  "plugin": "i-am@bit-agora",
-  "onboarded_with_version": "0.30.0",
-  "onboarded_at": "2026-09-09T05:16:25Z",
-  "scope": "user",
-  "artifacts": {
-    "hooks": [
-      "pre-commit",
-      "post-merge",
-      "post-commit",
-      "post-checkout"
+  "answers": {
+    "capabilities": [
+      "core",
+      "observability",
+      "quality",
+      "obsidian"
     ],
-    "merge_drivers": [
-      "observations-jsonl"
-    ],
-    "gitattributes": [
-      ".ai-state/observations_summary.jsonl merge=observations-jsonl"
-    ],
-    "ci_autofix": {
-      "caller": ".github/workflows/ci-autofix.yml",
-      "policy": ".github/autofix-policy.yml",
-      "hub_sha": "bec2259f583d86a69c95c051bdf038d9c1d2ee6f"
+    "mode": "full",
+    "placement": "in-repo"
+  },
+  "contract": "0.71.0",
+  "first": {
+    "at": "2026-09-09T05:16:25Z",
+    "version": "0.30.0"
+  },
+  "plugin": "praxion",
+  "profile": "managed",
+  "schema": 2,
+  "surfaces": {
+    "claude-md-agent-pipeline": {
+      "baseline": "dcede62a4f52aa3824e54199b17457e8165971abd2541c8c8819c0c0c390ed4e"
     },
-    "praxion_feedback": ".ai-state/praxion_feedback/PENDING.md"
+    "claude-md-behavioral-contract": {
+      "baseline": "36525196b15323ae9c68af9849fcb51c8a956beddab754b8e4248fd75a2a5cc8"
+    },
+    "claude-md-compaction-guidance": {
+      "baseline": "0f0da04f7e0dbb6f0733c37a362a67671cef7412e63ec54e218da015c117da62"
+    },
+    "claude-md-obsidian-integration": {
+      "baseline": "40ec96a3aeb1148f495d1201d4074552aa385d7638056b5b9621a9f80380027b"
+    },
+    "claude-md-praxion-process": {
+      "baseline": "5b22e8f274605963f497b30f1c1df5eda5a066da7f8368a4b9dd17055fe08353"
+    },
+    "consult-costs": {
+      "baseline": "cfe63f28abbf35d07189a86a564cf2c818f5dbb01fe630551c3864b745c1e600"
+    },
+    "consult-ledger": {
+      "baseline": "02f4ed5db8bea7b92ebe5771bf3c839f99215695f9aa049f30a057245a4cb367"
+    },
+    "consult-priors": {
+      "baseline": "5f14ce5a776554d723a3b9cf564e3d4225e0159862051c4b701be69bdec59848"
+    },
+    "obsidian-link-safety-alwaysUpdateLinks": {
+      "baseline": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+    },
+    "obsidian-link-safety-useMarkdownLinks": {
+      "baseline": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "quality-editorconfig": {
+      "baseline": "adfb17935b833aff6093bc46f0a96f25070e17f4a89811f234635fc7867070f2"
+    },
+    "tech-debt-ledger": {
+      "baseline": "a3fe8a7691098ae7d2e61554a2f4325067b05df7834470283c7072f5741ad1eb"
+    }
   }
 }

@@ -71,3 +71,12 @@ skills-lock.json
 .env.*
 .env.local
 .ai-state/observations.jsonl
+.ai-state/observations.jsonl.*
+
+# Obsidian
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/cache/
+.obsidian/appearance.json
+.obsidian/*.compat.json
+.obsidian/hotkeys.json
