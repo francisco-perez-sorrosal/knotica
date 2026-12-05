@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. No step started |
+| **Status** | Plan of record. Stage 0 in progress: step 0.1 landed |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -70,7 +70,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 
 | Id | Step | Proposal | Bills | Status | Commits | ADRs |
 |---|---|---|---|---|---|---|
-| 0.1 | Timing-independent baseline | — | no | planned | | |
+| 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
 | 0.2 | Meta-memory knowledge base, version 0 | — | first scalar only | planned | | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | planned | | |
@@ -305,6 +305,9 @@ No behavior changes.
   calls straddle a second, as it did in CI on 2026-12-05 (UTC).
 - **Lands.** That test made independent of the clock.
 - **See.** The test passes with the two calls forced a second apart, and CI stays green.
+- **Landed.** 2026-12-05. A second test steps the clock one second per read; it failed on both
+  lanes before the fix. Of the six verbs the test covers, only this one carried an unlisted
+  clock-derived field. The retrospective is stored when step 0.2 creates the evidence base.
 
 #### 0.2 Meta-memory knowledge base, version 0
 
