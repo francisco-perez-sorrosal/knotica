@@ -79,6 +79,7 @@ describe("previewing and then confirming a billed evaluation run", () => {
     expect(host.calls).toHaveLength(1);
     expect(host.calls[0].name).toBe("improve");
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       action: "loop",
       loop_action: "run_eval",
       topic: "physics",
@@ -120,6 +121,7 @@ describe("previewing and then confirming a billed evaluation run", () => {
     await host.client.loopRunEval("physics", "nonce-1", 8, "research");
 
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       action: "loop",
       loop_action: "run_eval",
       topic: "physics",
@@ -153,6 +155,7 @@ describe("previewing and then confirming a billed gap drain", () => {
     expect(host.calls).toHaveLength(1);
     expect(host.calls[0].name).toBe("fill");
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       action: "gapfill_discover",
       topic: "physics",
       max_gaps: 0,
@@ -195,6 +198,7 @@ describe("previewing and then confirming a billed gap drain", () => {
     await host.client.gapfillDiscover("physics", 5, "drain-nonce", "research");
 
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       action: "gapfill_discover",
       topic: "physics",
       max_gaps: 5,
@@ -232,10 +236,12 @@ describe("previewing and then confirming a single billed loop pass", () => {
       "action",
       "confirm",
       "loop_action",
+      "principal_surface",
       "topic",
       "vault",
     ]);
     expect(sent).toEqual({
+      principal_surface: "dashboard",
       action: "loop",
       loop_action: "run_once",
       topic: "physics",
@@ -248,6 +254,7 @@ describe("previewing and then confirming a single billed loop pass", () => {
     await host.client.loopRunOnce("physics");
 
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       action: "loop",
       loop_action: "run_once",
       topic: "physics",
