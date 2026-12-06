@@ -35,6 +35,7 @@ from mcp.types import CallToolResult
 
 from knotica.core.notes.store import list_notes
 from knotica.core.notes_config import resolve_notes_config
+from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.mcp_server.tools_dispatch_notes_common import (
     _ALL_FILTER,
@@ -64,7 +65,7 @@ from knotica.mcp_server.tools_dispatch_notes_read import (
     _status_counts as _status_counts,
 )
 from knotica.mcp_server import tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_dispatch_notes_tools"]
@@ -198,6 +199,9 @@ def register_dispatch_notes_tools(mcp: FastMCP) -> None:
         answer: tool_params.Answer = "",
         verdict: tool_params.Verdict = _DEFAULT_VERDICT,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -219,6 +223,7 @@ def register_dispatch_notes_tools(mcp: FastMCP) -> None:
                 question=question,
                 answer=answer,
                 verdict=verdict,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -242,6 +247,7 @@ def _dispatch_payload(
     question: str,
     answer: str,
     verdict: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action, _DISPATCHER, _ACTIONS)
     cleaned_topic = _validate_topic(store, topic)
@@ -259,6 +265,7 @@ def _dispatch_payload(
             mode=mode,
             page=page,
             quote=quote,
+            principal=principal,
             guess_threshold=notes_config.guess_threshold,
             complete_orphan_threshold=notes_config.complete_orphan_threshold,
         )
@@ -271,6 +278,7 @@ def _dispatch_payload(
             note_id=note_id,
             anchor_index=anchor,
             mode=mode,
+            principal=principal,
             guess_threshold=notes_config.guess_threshold,
             complete_orphan_threshold=notes_config.complete_orphan_threshold,
         )
@@ -286,6 +294,7 @@ def _dispatch_payload(
             question=question,
             answer=answer,
             verdict=verdict,
+            principal=principal,
             guess_threshold=notes_config.guess_threshold,
             complete_orphan_threshold=notes_config.complete_orphan_threshold,
         )
@@ -297,6 +306,7 @@ def _dispatch_payload(
             cleaned_topic,
             note_id=note_id,
             mode=mode,
+            principal=principal,
             guess_threshold=notes_config.guess_threshold,
             complete_orphan_threshold=notes_config.complete_orphan_threshold,
         )

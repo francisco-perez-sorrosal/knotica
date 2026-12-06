@@ -36,9 +36,10 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.notes.store import ResolvedNote, read_note
 from knotica.core.notes_config import resolve_notes_config
 from knotica.core.operations.capture_note import capture_note
+from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.mcp_server import tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_notes_tools", "render_anchors"]
@@ -134,6 +135,9 @@ def register_notes_tools(mcp: FastMCP) -> None:
         # never mutated; the wire schema needs a literal `default: []`
         tags: _NoteTags = [],
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -146,6 +150,7 @@ def register_notes_tools(mcp: FastMCP) -> None:
                 pages=tuple(pages),
                 intent=intent,
                 tags=tuple(tags),
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -160,6 +165,7 @@ def _capture_payload(
     pages: tuple[str, ...],
     intent: str,
     tags: tuple[str, ...],
+    principal: Principal,
 ) -> dict[str, Any]:
     """Capture the note, then compose the wire envelope around what landed."""
     vcs = VaultVcs(vault_path)
@@ -174,6 +180,7 @@ def _capture_payload(
             pages=pages,
             intent=intent,
             tags=tags,
+            principal=principal,
         )
     )
     _raise_if_error(result)

@@ -237,9 +237,13 @@ def register_write_tools(mcp: FastMCP) -> None:
         pages_used: _PagesUsed = None,
         notes: _CurationNotes = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return _write(
-            lambda store, root: operations.curate_example(
+        return _write_as(
+            (principal_kind, principal_id, principal_surface),
+            lambda store, root, principal: operations.curate_example(
                 store,
                 root,
                 topic,
@@ -248,6 +252,7 @@ def register_write_tools(mcp: FastMCP) -> None:
                 answer,
                 verdict,
                 notes=notes or None,
+                principal=principal,
             ),
             vault=vault,
             activity=lambda result: {

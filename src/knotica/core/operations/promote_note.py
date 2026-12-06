@@ -47,8 +47,9 @@ from knotica.core.notes.anchor import (
     live_anchors,
     parse_note,
 )
-from knotica.core.page import set_frontmatter_scalar
 from knotica.core.operations.curate_example import curate_example
+from knotica.core.page import set_frontmatter_scalar
+from knotica.core.principal import Principal
 from knotica.store import VaultStore
 
 __all__ = ["GAP_ELIGIBLE_INTENTS", "gap_intent_message", "no_live_pages_message", "promote_note"]
@@ -126,6 +127,7 @@ def promote_note(
     question: str = "",
     answer: str = "",
     verdict: str = "good",
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Promote one note's derived question across the notes/KB boundary.
 
@@ -140,6 +142,8 @@ def promote_note(
             already is a question) is the dispatcher's job, not this one.
         answer: The grounded answer, used only by ``target="trainset"``.
         verdict: ``"good"`` or ``"bad"``, used only by ``target="trainset"``.
+        principal: Who acted, forwarded to whichever delegate commits so it records
+            the same principal; ``None`` writes no block.
 
     Returns:
         A success envelope (the delegate's own), or a typed failure envelope.
@@ -173,9 +177,17 @@ def promote_note(
                 question=question,
                 answer=answer,
                 verdict=verdict,
+                principal=principal,
             )
         return _promote_to_gap(
-            store, vault_root, topic, document, path, pages_used, question=question
+            store,
+            vault_root,
+            topic,
+            document,
+            path,
+            pages_used,
+            question=question,
+            principal=principal,
         )
     except KnoticaError as error:
         return error.envelope()
@@ -192,6 +204,7 @@ def _promote_to_trainset(
     question: str,
     answer: str,
     verdict: str,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Append one curated example, reusing ``curate_example`` -- no re-implementation.
 
@@ -243,6 +256,7 @@ def _promote_to_trainset(
         answer,
         verdict,
         extra_writes=stamp_note,
+        principal=principal,
     )
 
 
@@ -255,6 +269,7 @@ def _promote_to_gap(
     pages_used: tuple[str, ...],
     *,
     question: str,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """File one reported gap, reusing ``report_gap`` -- no re-implementation."""
     if document.intent not in GAP_ELIGIBLE_INTENTS:
@@ -276,6 +291,7 @@ def _promote_to_gap(
         question,
         reason=reported_reason,
         reference_pages=pages_used,
+        principal=principal,
     )
     return ok(
         {

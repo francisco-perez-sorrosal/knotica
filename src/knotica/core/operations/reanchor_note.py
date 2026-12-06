@@ -48,16 +48,13 @@ from knotica.core.notes.anchor import (
 )
 from knotica.core.notes.resolve import resolve_anchor
 from knotica.core.notes_config import resolve_notes_config
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
 
 __all__ = ["archive", "detach", "reanchor"]
-
-#: Operation names stamped on the commit subject and the operation log.
-_REANCHOR_OP = "note_reanchor"
-_DETACH_OP = "note_detach"
-_ARCHIVE_OP = "note_archive"
 
 _NOTES_DIRECTORY_TEMPLATE = "notes/{topic}"
 _MARKDOWN_SUFFIX = ".md"
@@ -92,6 +89,7 @@ def reanchor(
     *,
     page: str = "",
     quote: str = "",
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Append a new anchor correcting ``anchor``, leaving it byte-unchanged.
 
@@ -106,6 +104,8 @@ def reanchor(
         page: The page to re-pin to. Empty (with ``quote``) means "accept the
             currently-resolved projection".
         quote: The passage to pin. Empty (with ``page``) means the same.
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope ``{note_id, path, anchor_index, kind, commit}``,
@@ -150,10 +150,11 @@ def reanchor(
             vault_root,
             document,
             new_anchor,
-            op=_REANCHOR_OP,
+            TransactionOperation.NOTE_REANCHOR,
             topic=topic,
             note_id=note_id,
             path=path,
+            principal=principal,
         )
     except KnoticaError as error:
         return error.envelope()
@@ -166,6 +167,7 @@ def detach(
     topic: str,
     note_id: str,
     anchor: int,
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Append a terminal ``detached`` record for ``anchor``'s page.
 
@@ -176,6 +178,8 @@ def detach(
         topic: The note's owning topic.
         note_id: The note's id (its filename stem).
         anchor: 0-based index into the note's anchor history; must be live.
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope ``{note_id, path, anchor_index, kind, commit}``,
@@ -196,10 +200,11 @@ def detach(
             vault_root,
             document,
             new_anchor,
-            op=_DETACH_OP,
+            TransactionOperation.NOTE_DETACH,
             topic=topic,
             note_id=note_id,
             path=path,
+            principal=principal,
         )
     except KnoticaError as error:
         return error.envelope()
@@ -211,6 +216,7 @@ def archive(
     vcs: VaultVcs,
     topic: str,
     note_id: str,
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Set the note's frontmatter ``status`` to ``archived``; touches no anchor.
 
@@ -225,6 +231,8 @@ def archive(
         vcs: Vault git access, read here for the current ``HEAD`` sha.
         topic: The note's owning topic.
         note_id: The note's id (its filename stem).
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope ``{note_id, path, status, written, duplicate,
@@ -249,7 +257,14 @@ def archive(
     updated = datetime.now(UTC).strftime(_TIMESTAMP_FORMAT)
     content = serialize_note(replace(document, status=_ARCHIVED_STATUS, updated=updated))
     try:
-        with VaultTransaction(store, vault_root, _ARCHIVE_OP, topic, _title(note_id)) as txn:
+        with VaultTransaction(
+            store,
+            vault_root,
+            TransactionOperation.NOTE_ARCHIVE,
+            topic,
+            _title(note_id),
+            principal=principal,
+        ) as txn:
             txn.write(path, content)
     except KnoticaError as error:
         return error.envelope()
@@ -275,11 +290,12 @@ def _append_and_commit(
     vault_root: str | PurePath,
     document: NoteDocument,
     new_anchor: AnchorRecord,
+    operation: TransactionOperation,
     *,
-    op: str,
     topic: str,
     note_id: str,
     path: str,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Splice ``new_anchor`` onto the file's existing bytes and commit it once.
 
@@ -296,7 +312,9 @@ def _append_and_commit(
     correction added.
     """
     content = append_anchor_text(store.read_text(path), new_anchor)
-    with VaultTransaction(store, vault_root, op, topic, _title(note_id)) as txn:
+    with VaultTransaction(
+        store, vault_root, operation, topic, _title(note_id), principal=principal
+    ) as txn:
         txn.write(path, content)
     return ok(
         {
