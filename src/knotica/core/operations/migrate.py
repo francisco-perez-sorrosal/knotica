@@ -35,7 +35,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import parse_page, serialize_frontmatter
+from knotica.core.principal import Principal
 from knotica.core.schema import ROOT_SCHEMA_PATH, overlay_path
 from knotica.core.template import TemplateNotFoundError, packaged_template_path
 from knotica.core.transaction import LOG_PATH, VaultTransaction
@@ -74,6 +76,7 @@ def migrate(
     *,
     topic: str = "",
     apply: bool = False,
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Compare vault vs. packaged-template schema version and (optionally) migrate.
 
@@ -84,6 +87,8 @@ def migrate(
             of the root constitution.
         apply: When ``True`` and a migration is available, write the changes
             through a single transaction; otherwise compute the plan only.
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope whose pointer carries the plan (``available``,
@@ -114,7 +119,7 @@ def migrate(
     if not apply or not plan.available:
         head = VaultVcs(vault_root).head_sha()
         return ok(_plan_pointer(plan, commit_sha=head, applied=False))
-    return _apply(store, vault_root, plan, template_root, version_rel)
+    return _apply(store, vault_root, plan, template_root, version_rel, principal)
 
 
 def _template_schema_version(template_root: Path, version_rel: str) -> int | None:
@@ -193,6 +198,7 @@ def _apply(
     plan: MigrationPlan,
     template_root: Path,
     version_rel: str,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Write additions and the version bump through one transaction; envelope it.
 
@@ -202,7 +208,14 @@ def _apply(
     """
     title = f"schema migration to v{plan.target_version} ({plan.scope})"
     try:
-        with VaultTransaction(store, vault_root, "migrate", plan.scope, title) as txn:
+        with VaultTransaction(
+            store,
+            vault_root,
+            TransactionOperation.MIGRATE,
+            plan.scope,
+            title,
+            principal=principal,
+        ) as txn:
             for rel in plan.additions:
                 if rel == version_rel:
                     continue

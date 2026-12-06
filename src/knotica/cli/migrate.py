@@ -32,11 +32,13 @@ from knotica.cli.common import (
     Console,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.config import resolve
 from knotica.core.errors import KnoticaError
 from knotica.core.operations import migrate as migrate_op
+from knotica.core.principal import Principal
 from knotica.store import LocalFSStore
 
 __all__ = ["configure", "run"]
@@ -67,6 +69,7 @@ def configure(
 def run(args: argparse.Namespace) -> int:
     """Resolve config fresh, then check / preview / apply per the flags."""
     console = console_from_args(args)
+    principal = principal_from_args(args)
     try:
         vault = resolve()
     except KnoticaError:
@@ -85,7 +88,7 @@ def run(args: argparse.Namespace) -> int:
         return _report_current(console, args, plan)
     if args.dry_run:
         return _report_preview(console, args, plan)
-    return _confirm_and_apply(console, args, store, vault.path, topic, plan)
+    return _confirm_and_apply(console, args, store, vault.path, topic, plan, principal)
 
 
 def _confirm_and_apply(
@@ -95,6 +98,7 @@ def _confirm_and_apply(
     vault_path: str | PurePath,
     topic: str,
     plan: dict[str, object],
+    principal: Principal,
 ) -> int:
     """Confirm (unless ``--yes``), then apply the migration through the operation."""
     if not args.yes and not _confirm(console, args, plan):
@@ -108,7 +112,7 @@ def _confirm_and_apply(
         console.info("Migration cancelled; the vault is unchanged.")
         return EXIT_SUCCESS
 
-    applied = migrate_op(store, vault_path, topic=topic, apply=True)
+    applied = migrate_op(store, vault_path, topic=topic, apply=True, principal=principal)
     if _is_error(applied):
         return _report_error(console, applied)
     _emit(console, args, applied)

@@ -9,6 +9,8 @@ from pathlib import Path, PurePath
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
 from knotica.core.gapfill import file_retracted_gap
 from knotica.core.index_catalog import INDEX_PATH, REPORTS_SECTION, upsert_index_bullet
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
 from knotica.guillotine.models import GuillotineResult, Verdict
 from knotica.guillotine.report import (
@@ -83,6 +85,7 @@ def _write_guillotine_transaction(
     diff_text: str,
     json_text: str,
     dry_run: bool,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Commit guillotine verdict artifacts and the catalog index line.
 
@@ -93,7 +96,12 @@ def _write_guillotine_transaction(
     index_entry = guillotine_index_entry(result, dry_run=dry_run)
     try:
         with VaultTransaction(
-            store, vault_root, op="guillotine", topic=result.topic, title=summary
+            store,
+            vault_root,
+            TransactionOperation.GUILLOTINE_VERDICT,
+            result.topic,
+            summary,
+            principal=principal,
         ) as tx:
             tx.write(report_path, report_md)
             tx.write(diff_path, diff_text)
@@ -134,6 +142,7 @@ def persist_guillotine_artifacts(
     diff_text: str,
     *,
     summary: str,
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Write guillotine report artifacts in one vault transaction (dry-run mode)."""
     report_path, diff_path, json_path, report_md, json_text = _artifact_bundle(
@@ -151,6 +160,7 @@ def persist_guillotine_artifacts(
         diff_text=diff_text,
         json_text=json_text,
         dry_run=True,
+        principal=principal,
     )
 
 
@@ -161,6 +171,7 @@ def apply_guillotine(
     diff_text: str,
     *,
     summary: str,
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Commit the verdict artifacts as applied and file the retracted-knowledge gap.
 
@@ -191,8 +202,9 @@ def apply_guillotine(
         diff_text=diff_text,
         json_text=json_text,
         dry_run=False,
+        principal=principal,
     )
-    _maybe_file_retracted_gap(store, vault_root, result, report_path, envelope)
+    _maybe_file_retracted_gap(store, vault_root, result, report_path, envelope, principal)
     return envelope
 
 
@@ -202,6 +214,7 @@ def _maybe_file_retracted_gap(
     result: GuillotineResult,
     report_path: str,
     envelope: dict[str, object],
+    principal: Principal | None,
 ) -> None:
     """File a ``retracted`` gap when an applied weakening verdict left a hole.
 
@@ -221,6 +234,7 @@ def _maybe_file_retracted_gap(
             result.claim,
             verdict=result.recommendation.value,
             report_path=report_path,
+            principal=principal,
         )
     except Exception as error:  # noqa: BLE001 — gap filing must never fail an applied retraction
         warning = {

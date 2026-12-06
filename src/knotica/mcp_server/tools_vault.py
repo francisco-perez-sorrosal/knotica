@@ -37,6 +37,7 @@ from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.operations.doctor_repair import doctor_repair
 from knotica.core.page import TopicNotFoundError
+from knotica.core.principal import Principal
 from knotica.mcp_server import confirm_nonce, dispatch_telemetry, envelope
 from knotica.okf.check import check_vault
 from knotica.okf.repair import RepairOptions, repair_vault
@@ -136,7 +137,9 @@ def _okf_check_payload(store: VaultStore, *, strict: bool) -> dict[str, Any]:
     )
 
 
-def _okf_repair_payload(store: VaultStore, *, mode: str, force: bool) -> dict[str, Any]:
+def _okf_repair_payload(
+    store: VaultStore, *, mode: str, force: bool, principal: Principal
+) -> dict[str, Any]:
     cleaned = mode.strip().lower().replace("_", "-")
     if cleaned not in {"dry-run", "apply"}:
         raise KnoticaError(
@@ -146,7 +149,7 @@ def _okf_repair_payload(store: VaultStore, *, mode: str, force: bool) -> dict[st
         )
     apply = cleaned == "apply"
     try:
-        result = repair_vault(store, RepairOptions(apply=apply, force=force))
+        result = repair_vault(store, RepairOptions(apply=apply, force=force), principal)
     except ValueError as exc:
         raise KnoticaError(
             code=ErrorCode.GIT_ERROR,

@@ -495,6 +495,7 @@ selectors:
       - tests/test_mcp_principal_params.py
       - tests/test_principal_pages.py
       - tests/test_principal_notes.py
+      - tests/test_principal_vault_health.py
       - tests/test_mcp_prompt_diff.py
       - tests/test_mcp_prompts.py
       - tests/test_mcp_query.py

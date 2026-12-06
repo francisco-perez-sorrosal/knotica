@@ -13,6 +13,7 @@ from knotica.cli.common import (
     Status,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.config import ConfigState, diagnose
@@ -160,10 +161,12 @@ def _run_export(store: LocalFSStore, args: argparse.Namespace, console: Console)
 
 
 def _run_repair(store: LocalFSStore, args: argparse.Namespace, console: Console) -> int:
+    principal = principal_from_args(args)
     try:
         result = repair_vault(
             store,
             RepairOptions(apply=args.apply, force=args.force),
+            principal,
         )
     except ValueError as error:
         console.error(str(error))

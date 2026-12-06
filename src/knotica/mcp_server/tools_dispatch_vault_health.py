@@ -18,6 +18,7 @@ from mcp.types import CallToolResult
 
 from knotica.core.config import ResolvedVault
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.core.vault_metadata_tree import gather_vault_metadata_tree
 from knotica.mcp_server import envelope
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
@@ -28,7 +29,7 @@ from knotica.mcp_server.tools_vault import (
     _okf_repair_payload,
 )
 from knotica.mcp_server import tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_dispatch_vault_health_tools"]
@@ -152,6 +153,9 @@ def register_dispatch_vault_health_tools(mcp: FastMCP) -> None:
         force: _Force = False,
         topic: tool_params.Topic = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -168,6 +172,7 @@ def register_dispatch_vault_health_tools(mcp: FastMCP) -> None:
                 strict=strict,
                 force=force,
                 topic=topic,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -186,6 +191,7 @@ def _dispatch_payload(
     strict: bool,
     force: bool,
     topic: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "doctor":
@@ -202,7 +208,7 @@ def _dispatch_payload(
     if cleaned_action == "okf_check":
         return _okf_check_payload(store, strict=strict)
     if cleaned_action == "okf_repair":
-        return _okf_repair_payload(store, mode=mode, force=force)
+        return _okf_repair_payload(store, mode=mode, force=force, principal=principal)
     if cleaned_action == "lint":
         return _lint_payload(store, topic)
     return envelope.read_ok(gather_vault_metadata_tree(store, resolved.path, topic=topic))
