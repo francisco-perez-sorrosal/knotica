@@ -510,6 +510,15 @@ here rather than restating this paragraph.
 | **Note anchors are append-only.** `reanchor` appends a `reanchored` record, `detach` appends a terminal one; nothing already written is edited or removed, and index 0 stays byte-stable so capture's idempotency fingerprint holds. Transaction titles derive from the note id alone, never the quote — an anchor's quote is verbatim KB prose and `log.md` is a scored family. The loop never writes into `notes/` | `core/operations/reanchor_note.py`; `dec-061` |
 | **Machine-record schemas are frozen** with a per-record `schema_version`; new fields are additive | `dec-006`, documented in the vault's root `SCHEMA.md` |
 
+### Every commit names its principal; human touches are read from history
+
+*(Design target; `Status: Planned` until the principals work lands. Decisions `dec-draft-a608c9d7`, `dec-draft-e7eec6f8`, `dec-draft-3104dfba`.)*
+
+- **Every commit knotica makes names its principal.** This covers a transaction's commit, a merge knotica makes and the vault-initialization commit. Each ends with four git trailers, in this order: `Knotica-Principal-Kind` (`human`, `agent`, `gate`, `policy`), `Knotica-Principal-Id`, `Knotica-Surface` (`cli`, `mcp`, `dashboard`, `loop`), and `Knotica-Operation`, the exact operation from a closed, additive-only set. The block is written directly into the message as its last paragraph; a merge appends it to git's own merge message. The commit subject, the `log.md` entry, and the git author and committer are unchanged. Git history is the audit trail; `log.md` keeps only the latest entry per page, so it cannot be one.
+- **The principal is a value parsed once at the adapter edge.** The MCP handler, the CLI command and the loop factory each produce it, and it is passed as a required argument down to the commit writer. It is never read ambiently and never stored between calls, which keeps the stateless-server invariant: a declaration lives exactly as long as its call.
+- **Undeclared calls default to the owner.** On `cli`, `mcp` and `dashboard`, an undeclared call records `human`/`owner`. A scheduled loop pass records `policy`/`loop`, and a gate's verdict records `gate`. Locally the principal is self-declared, the dashboard's surface included. It becomes authenticated only when authentication lands; until then nothing grants or refuses an action by principal.
+- **Human touches per merged change come from the default branch's own history.** Each first-parent commit is one change, and a merge holds the commits it brought in. A touch is a `human` commit whose recorded operation is declared a human decision. Each writer names its exact operation with a member of a closed type, from which the subject's op name is derived. The classifier reads that recorded value, never a title or a branch name, and the class of each value is one declaration. Commits without valid trailers read as `unknown` and are never rewritten. An unreadable history makes the metric unavailable, never the status or inbox around it.
+
 ## 8. Decisions
 
 <!-- aac:authored owner=systems-architect last-reviewed=2026-08-05 -->
