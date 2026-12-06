@@ -1057,6 +1057,8 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_topology_runner.py` | 10 | `scripts/test_group.py` | Dev tooling outside `src/knotica/` — the very runner documented above. |
 | `test_adr_health.py` | 9 | `scripts/check_adr_health.py` | Dev tooling outside `src/knotica/`, same constraint. |
 | `test_architecture_coverage.py` | 11 | `scripts/check_architecture_coverage.py` | Dev tooling outside `src/knotica/`, same constraint. Its subject is the architecture record itself (td-038), which §3 does not model as a component. |
+| `test_principal_trailers.py` | 34 | `tests/acceptance/` — principal trailers on vault commits | Outer-loop acceptance tests: black-box across the MCP server, the CLI, the dashboard and the loop, so no single subsystem group owns them. |
+| `test_human_touch_metric.py` | 21 | `tests/acceptance/` — the human-touch metric on status and the inbox | Outer-loop acceptance tests, same reason: they span `core`, the CLI and the MCP status surfaces. |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing
