@@ -10,6 +10,7 @@ the governing two-tier tool-surface ADRs live in ``.ai-state/decisions/``.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -20,10 +21,11 @@ from knotica.core.branch_scoreboard import gather_branch_scoreboard
 from knotica.core.compile_promote import compile_promote
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_promote import loop_promote
+from knotica.core.principal import Principal
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.tools_scoreboard import _delete_payload, _promote_payload
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_dispatch_branches_tools"]
@@ -100,6 +102,9 @@ def register_dispatch_branches_tools(mcp: FastMCP) -> None:
         kind: _PromoteKind = "",
         mode: _BranchesMode = _DEFAULT_BRANCHES_MODE,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -111,6 +116,7 @@ def register_dispatch_branches_tools(mcp: FastMCP) -> None:
                 branch=branch,
                 kind=kind,
                 mode=mode,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -124,6 +130,7 @@ def _dispatch_payload(
     branch: str,
     kind: str,
     mode: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "scoreboard":
@@ -134,7 +141,11 @@ def _dispatch_payload(
         )
     if cleaned_action == "delete":
         return _delete_payload(store, vault_path, topic, _require_branch(branch), mode)
-    promote_fn = compile_promote if _validate_kind(kind) == "compile" else loop_promote
+    promote_fn = (
+        partial(compile_promote, principal=principal)
+        if _validate_kind(kind) == "compile"
+        else loop_promote
+    )
     return _promote_payload(promote_fn, store, vault_path, topic, _require_branch(branch), mode)
 
 

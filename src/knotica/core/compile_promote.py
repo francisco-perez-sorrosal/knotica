@@ -26,6 +26,8 @@ from knotica.core.metrics import (
     build_compile_metrics_record,
     next_metrics_generation,
 )
+from knotica.core.operation_classes import MergeOperation, TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -40,6 +42,7 @@ def compile_promote(
     *,
     apply: bool,
     lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     """Plan or apply merging ``branch`` into the vault default branch.
 
@@ -50,6 +53,7 @@ def compile_promote(
         branch: Local compile result branch (e.g. ``compile/agentic-systems/3aedba7d34b3``).
         apply: ``False`` = dry-run plan; ``True`` = checkout default and ``--no-ff`` merge.
         lock_timeout: Seconds to wait for the vault flock when applying.
+        principal: Who promotes; the merge and the records that follow it carry it.
     """
     root = Path(vault_root)
     try:
@@ -129,7 +133,10 @@ def compile_promote(
             if current != default:
                 vcs.checkout_branch(default)
             commit_sha = _merge_compile_branch(
-                vcs, cleaned_branch, cleaned_topic=topic.strip().strip("/")
+                vcs,
+                cleaned_branch,
+                cleaned_topic=topic.strip().strip("/"),
+                principal=principal,
             )
         except GitError as error:
             return err(
@@ -158,6 +165,7 @@ def compile_promote(
         merge_sha=commit_sha,
         base_sha=base_sha,
         head_sha=head_sha,
+        principal=principal,
     )
     _append_compile_metrics_on_promote(
         store,
@@ -165,6 +173,7 @@ def compile_promote(
         cleaned_topic,
         cleaned_branch,
         merge_sha=commit_sha,
+        principal=principal,
     )
 
     return ok(
@@ -187,6 +196,7 @@ def _append_compile_metrics_on_promote(
     branch: str,
     *,
     merge_sha: str,
+    principal: Principal | None,
 ) -> None:
     """Record the promoted compile scalar in metrics.jsonl for Loop charting."""
     state = read_compile_state(store, topic)
@@ -215,16 +225,22 @@ def _append_compile_metrics_on_promote(
         vault_root,
         topic,
         record,
-        operation="compile",
+        operation=TransactionOperation.METRICS_RECORD,
         title=f"compile generation {generation}",
+        principal=principal,
     )
 
 
-def _merge_compile_branch(vcs: VaultVcs, branch: str, *, cleaned_topic: str) -> str:
+def _merge_compile_branch(
+    vcs: VaultVcs, branch: str, *, cleaned_topic: str, principal: Principal | None
+) -> str:
     """Merge a compile branch, resolving known audit-path conflicts on the default branch."""
     allowed_ours = {"log.md", compile_state_path(cleaned_topic)}
+    # A merge names its operation only together with who made it, so a caller that
+    # has not yet passed a principal commits no block.
+    operation = MergeOperation.COMPILE_PROMOTE if principal is not None else None
     try:
-        return vcs.merge_branch(branch, no_ff=True)
+        return vcs.merge_branch(branch, principal=principal, operation=operation, no_ff=True)
     except GitError:
         if not vcs.is_merge_in_progress():
             raise
@@ -234,4 +250,4 @@ def _merge_compile_branch(vcs: VaultVcs, branch: str, *, cleaned_topic: str) -> 
             raise
         for path in unmerged:
             vcs.checkout_merge_side(path, "ours")
-        return vcs.continue_merge()
+        return vcs.continue_merge(principal=principal, operation=operation)
