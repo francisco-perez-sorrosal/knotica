@@ -22,7 +22,54 @@ def _isolated_git_env() -> dict[str, str]:
     return {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 
 
-PRINCIPAL_TRAILER_KEYS = ("Knotica-Principal-Kind", "Knotica-Principal-Id", "Knotica-Surface")
+PRINCIPAL_TRAILER_KEYS = (
+    "Knotica-Principal-Kind",
+    "Knotica-Principal-Id",
+    "Knotica-Surface",
+    "Knotica-Operation",
+)
+
+HUMAN_DECISION_OPERATIONS = frozenset(
+    {
+        "store-source",
+        "write-page",
+        "create-topic",
+        "curate-example",
+        "golden-freeze",
+        "golden-review",
+        "rebaseline",
+        "baseline-policy",
+        "arena-promote",
+        "compile-promote",
+        "loop-promote",
+        "guillotine-verdict",
+        "note-capture",
+        "note-reanchor",
+        "note-detach",
+        "note-archive",
+        "gap-review",
+        "suggestion-review",
+    }
+)
+NOT_HUMAN_DECISION_OPERATIONS = frozenset(
+    {
+        "loop-state",
+        "quarantine-record",
+        "merge-attribute",
+        "arena-state",
+        "compile-state",
+        "eval-record",
+        "metrics-record",
+        "gap-record",
+        "suggestion-propose",
+        "seed-train",
+        "gate-merge",
+        "observe-merge",
+        "migrate",
+        "repair",
+        "vault-init",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -32,7 +79,7 @@ class Identity:
 
 
 def principal_trailers(vault: Path, sha: str) -> list[tuple[str, str]]:
-    """The commit's principal trailers, in the order git parses them back."""
+    """The commit's Knotica trailers, in the order git parses them back."""
     message = run_git(vault, "log", "-1", "--format=%B", sha)
     parsed = subprocess.run(
         ["git", "-C", str(vault), "interpret-trailers", "--parse"],
@@ -46,9 +93,10 @@ def principal_trailers(vault: Path, sha: str) -> list[tuple[str, str]]:
     return [(key, value) for key, value in pairs if key in PRINCIPAL_TRAILER_KEYS]
 
 
-def principal(kind: str, principal_id: str, surface: str) -> list[tuple[str, str]]:
+def principal(kind: str, principal_id: str, surface: str, operation: str) -> list[tuple[str, str]]:
     """The trailer block a commit is expected to carry, in the fixed order."""
-    return list(zip(PRINCIPAL_TRAILER_KEYS, (kind, principal_id, surface), strict=True))
+    values = (kind, principal_id, surface, operation)
+    return list(zip(PRINCIPAL_TRAILER_KEYS, values, strict=True))
 
 
 def every_commit(vault: Path) -> set[str]:

@@ -41,9 +41,9 @@ from drivers.vault_history import (
     principal,
 )
 
-OWNER_OVER_MCP = principal("human", "owner", "mcp")
-WORKER_OVER_MCP = principal("agent", "ingest-worker", "mcp")
-GATE_IN_THE_LOOP = principal("gate", "loop-gate", "loop")
+OWNER_WRITES_A_PAGE = principal("human", "owner", "mcp", "write-page")
+WORKER_STORES_A_SOURCE = principal("agent", "ingest-worker", "mcp", "store-source")
+GATE_KEEPS_A_CANDIDATE = principal("gate", "loop-gate", "loop", "gate-merge")
 
 JSON_SURFACES = [STATUS_JSON, WIKI_STATUS_SUMMARY, WIKI_STATUS_ATTENTION]
 TEXT_SURFACES = [STATUS_TABLE, HOME, STATUS_NUDGE]
@@ -67,9 +67,9 @@ def summary_reading() -> MetricReading:
 
 def _forge_two_owner_pages_and_one_worker_source(vault: Path) -> None:
     """Template commit (unattributed), then three attributed changes, two of them touches."""
-    forge_commit(vault, f"knotica(write_page): {TOPIC} — first owner page", OWNER_OVER_MCP)
-    forge_commit(vault, f"knotica(write_page): {TOPIC} — second owner page", OWNER_OVER_MCP)
-    forge_commit(vault, f"knotica(store_source): {TOPIC} — worker source", WORKER_OVER_MCP)
+    forge_commit(vault, f"knotica(write_page): {TOPIC} — first owner page", OWNER_WRITES_A_PAGE)
+    forge_commit(vault, f"knotica(write_page): {TOPIC} — second owner page", OWNER_WRITES_A_PAGE)
+    forge_commit(vault, f"knotica(store_source): {TOPIC} — worker source", WORKER_STORES_A_SOURCE)
 
 
 TWO_TOUCHES_OVER_THREE_CHANGES = expected_reading(
@@ -89,12 +89,12 @@ def test_a_branch_merged_into_the_default_branch_counts_as_one_change_holding_it
         template_vault,
         "loop/c/agentic-systems/candidate",
         [
-            (f"knotica(write_page): {TOPIC} — owner page one", OWNER_OVER_MCP),
-            (f"knotica(write_page): {TOPIC} — owner page two", OWNER_OVER_MCP),
-            (f"knotica(store_source): {TOPIC} — worker source", WORKER_OVER_MCP),
+            (f"knotica(write_page): {TOPIC} — owner page one", OWNER_WRITES_A_PAGE),
+            (f"knotica(write_page): {TOPIC} — owner page two", OWNER_WRITES_A_PAGE),
+            (f"knotica(store_source): {TOPIC} — worker source", WORKER_STORES_A_SOURCE),
         ],
         "Merge candidate loop/c/agentic-systems/candidate",
-        GATE_IN_THE_LOOP,
+        GATE_KEEPS_A_CANDIDATE,
     )
 
     reading = read_metric(WIKI_STATUS_SUMMARY, read_surface(WIKI_STATUS_SUMMARY))
@@ -132,6 +132,25 @@ def test_re_baselining_a_topic_from_the_command_line_counts_as_one_human_touch(
     assert reading == expected_reading(touches=1, attributed=1, unattributed=1, per_change=1.0)
 
 
+def test_a_touch_is_decided_by_the_recorded_operation_never_by_the_subject_line(
+    vault_config: Path, template_vault: Path
+) -> None:
+    forge_commit(
+        template_vault,
+        f"knotica(loop): {TOPIC} — freeze baseline 0.5000",
+        principal("human", "owner", "cli", "rebaseline"),
+    )
+    forge_commit(
+        template_vault,
+        f"knotica(write_page): {TOPIC} — a page title over loop bookkeeping",
+        principal("human", "owner", "mcp", "loop-state"),
+    )
+
+    reading = read_metric(WIKI_STATUS_SUMMARY, read_surface(WIKI_STATUS_SUMMARY))
+
+    assert reading == expected_reading(touches=1, attributed=2, unattributed=1, per_change=0.5)
+
+
 # ---------------------------------------------------------------------------
 # Older and foreign commits read as unknown
 # ---------------------------------------------------------------------------
@@ -143,18 +162,23 @@ def test_commits_without_valid_principal_trailers_count_as_unattributed_and_are_
     forge_commit(template_vault, f"knotica(write_page): {TOPIC} — made before trailers", [])
     forge_commit(
         template_vault,
-        f"knotica(write_page): {TOPIC} — only two of three trailers",
-        principal("human", "owner", "mcp")[:2],
+        f"knotica(write_page): {TOPIC} — three trailers, as before the operation was recorded",
+        principal("human", "owner", "mcp", "write-page")[:3],
     )
     forge_commit(
         template_vault,
         f"knotica(write_page): {TOPIC} — a kind outside the allowed set",
-        principal("robot", "owner", "mcp"),
+        principal("robot", "owner", "mcp", "write-page"),
     )
     forge_commit(
         template_vault,
         f"knotica(write_page): {TOPIC} — a surface outside the allowed set",
-        principal("human", "owner", "web"),
+        principal("human", "owner", "web", "write-page"),
+    )
+    forge_commit(
+        template_vault,
+        f"knotica(write_page): {TOPIC} — an operation outside the closed set",
+        principal("human", "owner", "mcp", "write_page"),
     )
     history_before = messages_by_sha(template_vault)
 
@@ -165,7 +189,7 @@ def test_commits_without_valid_principal_trailers_count_as_unattributed_and_are_
     assert {sha: history_after.get(sha) for sha in history_before} == history_before, (
         "no existing commit may be rewritten or annotated"
     )
-    assert reading == expected_reading(touches=1, attributed=1, unattributed=5, per_change=1.0)
+    assert reading == expected_reading(touches=1, attributed=1, unattributed=6, per_change=1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +240,7 @@ def test_the_inbox_says_plainly_when_no_change_is_attributed_yet(
 def test_an_unreadable_history_reports_the_metric_unavailable_and_keeps_the_rest_of_the_payload(
     surface: str, vault_config: Path, template_vault: Path
 ) -> None:
-    forge_commit(template_vault, f"knotica(write_page): {TOPIC} — owner page", OWNER_OVER_MCP)
+    forge_commit(template_vault, f"knotica(write_page): {TOPIC} — owner page", OWNER_WRITES_A_PAGE)
     make_history_unreadable(template_vault)
 
     output = read_surface(surface)
@@ -230,7 +254,7 @@ def test_an_unreadable_history_reports_the_metric_unavailable_and_keeps_the_rest
 def test_an_unreadable_history_reports_the_metric_unavailable_and_still_exits_zero_with_the_rest(
     surface: str, vault_config: Path, template_vault: Path
 ) -> None:
-    forge_commit(template_vault, f"knotica(write_page): {TOPIC} — owner page", OWNER_OVER_MCP)
+    forge_commit(template_vault, f"knotica(write_page): {TOPIC} — owner page", OWNER_WRITES_A_PAGE)
     make_history_unreadable(template_vault)
 
     output = read_surface(surface)

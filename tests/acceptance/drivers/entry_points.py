@@ -94,6 +94,17 @@ class McpClient:
     def create_topic(self, topic: str, declaration: Declaration | None = None) -> McpResult:
         return self.call("learn", {"action": "create_topic", "topic": topic}, declaration)
 
+    def curate_example(self, topic: str, query: str) -> McpResult:
+        arguments = {"topic": topic, "query": query, "answer": "An answer.", "verdict": "good"}
+        return self.call("curate_example", arguments)
+
+    def declaration_descriptions(self) -> dict[str, list[str]]:
+        """Each published tool that takes a declaration, mapped to the descriptions of it."""
+        raise UnboundDriverError(
+            "unbound: which parameters of each mutating MCP tool carry the principal "
+            "declaration, so their published descriptions can be read, is not designed yet"
+        )
+
 
 def _mcp_declaration_arguments(declaration: Declaration) -> dict[str, Any]:
     raise UnboundDriverError(
@@ -156,6 +167,21 @@ def _cli_declaration_arguments(declaration: Declaration) -> list[str]:
         "unbound: how a mutating command-line request declares its principal kind and id "
         f"(wanted kind={declaration.kind!r}, id={declaration.principal_id!r}) is not "
         "designed yet; a binding step maps a declaration onto the command's flags"
+    )
+
+
+def set_baseline_policy_from_cli(vault: Path, policy: str) -> subprocess.CompletedProcess[str]:
+    """Change the topic's baseline policy from the command line: a human decision."""
+    return run_cli(
+        "improve", "loop", "--topic", TOPIC, "--vault", str(vault), "--baseline-policy", policy
+    )
+
+
+def cli_declaration_help(command: tuple[str, ...]) -> list[str]:
+    """The help text of each declaration flag of a mutating command."""
+    raise UnboundDriverError(
+        "unbound: which command-line flags carry the principal declaration on "
+        f"{' '.join(command)!r}, so their help text can be read, is not designed yet"
     )
 
 
