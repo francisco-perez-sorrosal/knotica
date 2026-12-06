@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Stage 0 in progress: step 0.1 landed |
+| **Status** | Plan of record. Stage 0 in progress: step 0.1 landed, step 0.2 under way |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -73,7 +73,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | Id | Step | Proposal | Bills | Status | Commits | ADRs |
 |---|---|---|---|---|---|---|
 | 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
-| 0.2 | Knotica project vault, version 0 | — | first scalar only | planned | | |
+| 0.2 | Knotica project vault, version 0 | — | first scalar only | in progress | | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | planned | | |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
@@ -156,6 +156,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
+| O-16 | Do the four source posts and the LLM-wiki gist go into `knotica-memory`, or into the owner's subject vault `agentic-systems`, which already covers agent memory and self-improving agents? | The subject vault. `knotica-memory` keeps what is specific to the project, and the proposal already carries each post's claims as it used them | 0.2, before the golden set |
 
 ## 5. Where knotica stands
 
@@ -327,12 +328,17 @@ No behavior changes.
   the LLM-wiki gist, this roadmap, the owner's two Wasmer deployment ledgers, Wasmer's Edge skill,
   and the research of 2026-12-05 on Wasmer, on hosted reading surfaces and on Auto Ontology. Pages;
   a golden set that the owner reviews and freezes; the first eval. Capture starts in its two tiers,
-  with session notes kept as unscored notes in the vault.
+  with session records stored as sources in `build-journal`: note capture is reserved for the
+  owner's own words, so an agent has no unscored channel to write to.
 - **See.** A browsable vault, a baseline scalar, and a hand count of every human touch it took.
 - **Needs.** The LLM credential for the golden bootstrap and the first eval; the owner's review of
   the golden candidates.
 - **Sharing, until step 3.7.** One machine writes the vault at a time: the other pulls before it
   starts, and the writer pushes when it stops. Obsidian only reads.
+- **So far, 2026-12-05.** The vault and its private repository exist. Eleven project sources are
+  stored as 164 records, a spine and section chunks each, every body identical to its original.
+  `memory-core` has 48 pages and `build-journal` has 4. Still to do: settle O-16, then the golden
+  set and the first eval.
 
 #### 0.3 Second-machine baseline
 
@@ -852,7 +858,7 @@ credential, short calls. Rules D5 and D7 exist because of this table.
   <https://docs.wasmer.io/edge/learn/volumes>
 - Personal agents: <https://docs.x.ai/grok-bot/computer-and-apps> · <https://omp.sh/docs/mcp>
 - First-hand Wasmer evidence: the deployment ledgers (`FEEDBACK.md`) in the owner's `cv-forge` and
-  `wasmer-sdk-mcp` repositories, and Wasmer's Edge skill:
+  `wasmer-sandbox-mcp` repositories, and Wasmer's Edge skill:
   <https://github.com/wasmerio/docs.wasmer.io/blob/main/.agents/skills/wasmer-edge/SKILL.md>
 - Auto Ontology, studied on 2026-12-05 and not adopted: <https://github.com/NVIDIA/auto-ontology>
 
