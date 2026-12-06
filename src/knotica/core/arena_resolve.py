@@ -29,6 +29,7 @@ from knotica.core.arena import (
     race_variants,
 )
 from knotica.core.best_effort import best_effort
+from knotica.core.principal import Principal
 from knotica.store import VaultStore
 
 if TYPE_CHECKING:
@@ -50,11 +51,14 @@ def run_arena_and_resolve(
     baseline: float,
     on_win: Callable[[ArenaState], "LoopCycleResult"],
     on_lose: Callable[[ArenaState], "LoopCycleResult"],
+    principal: Principal | None = None,
 ) -> "LoopCycleResult":
     """Generate prompt variants, race them, and dispatch on the winner outcome.
 
     The caller writes the ``racing`` state before calling this helper (the
     pre-set state args that genuinely diverge between the two call sites).
+    ``principal`` is recorded on every commit the race makes; this helper makes
+    none of its own.
     """
     assert arena_score is not None
     # The base body is what the per-variant change summary/diff is derived
@@ -82,6 +86,7 @@ def run_arena_and_resolve(
         scorer=arena_scorer_info,
         baseline_golden_manifest_sha=_baseline_manifest_sha(store, topic),
         base_body=base_body,
+        principal=principal,
     )
     won = arena.stage == ArenaStage.completed and arena.winner_id is not None
     return on_win(arena) if won else on_lose(arena)

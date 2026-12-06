@@ -61,6 +61,7 @@ from typing import Any
 
 from knotica.core.loop_retry_backoff import is_retryable_failure, retry_floor_seconds
 from knotica.core.loop_state import LoopStage, LoopState, write_loop_state
+from knotica.core.principal import Principal
 from knotica.store import VaultStore
 
 __all__ = [
@@ -124,8 +125,9 @@ def record_failed_attempt(
     head: str,
     exc: BaseException,
     same_content: bool,
+    principal: Principal | None = None,
 ) -> LoopState:
-    """Persist the failed-attempt state, unless it would record nothing new.
+    """Persist the failed-attempt state as ``principal``, unless it would record nothing new.
 
     ``candidate_sha`` is kept at the failing head rather than nulled so a later
     tick can tell a same-content retry from a genuinely new content change, and
@@ -145,7 +147,13 @@ def record_failed_attempt(
     )
     if records_nothing_new(stored, failed, same_content=same_content):
         return stored
-    return write_loop_state(store, vault_root, failed, title=f"observation eval error on {branch}")
+    return write_loop_state(
+        store,
+        vault_root,
+        failed,
+        title=f"observation eval error on {branch}",
+        principal=principal,
+    )
 
 
 def retry_hold(

@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from datetime import time as _time_of_day
+from functools import partial
 from pathlib import Path
 
 from knotica.core.arena import (
@@ -24,6 +25,7 @@ from knotica.core.gapfill_config import GapfillHookConfig
 from knotica.core.loop import EvaluateFn, LoopRunner, _local_now, harness_evaluate
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX
 from knotica.core.loop_cadence_config import resolve_loop_cadence_config
+from knotica.core.principal import Principal
 from knotica.store import LocalFSStore, VaultStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ def build_loop_runner(
     eval_window: tuple[_time_of_day, _time_of_day] | None = None,
     now_fn: Callable[[], datetime] = _local_now,
     runner_cls: type[LoopRunner] = LoopRunner,
+    principal: Principal | None = None,
 ) -> LoopRunner:
     """Construct a :class:`LoopRunner`, the single factory both construction sites share.
 
@@ -73,6 +76,10 @@ def build_loop_runner(
     omitted. ``runner_cls`` is a construction seam: a caller passes the (possibly
     test-substituted) class bound in its own module so an existing monkeypatch on
     that binding continues to intercept construction through the factory.
+
+    ``principal`` is who started the pass. The runner holds it, and the two
+    commit-making callables resolved here carry it too: the default evaluate and the
+    configured arena scorer. An ``evaluate`` the caller passes is its own to bind.
     """
     gapfill = gapfill_config if gapfill_config is not None else GapfillHookConfig()
     # Resolve the [loop] cadence here rather than at each call site. Both real
@@ -112,12 +119,14 @@ def build_loop_runner(
     arena_scorer_info: ScorerInfo | None = None
     if arena_enabled and arena_score is None:
         arena_score, arena_scorer_info = _resolve_arena_scorer(
-            vault, topic, store=store, num_threads=arena_num_threads
+            vault, topic, store=store, num_threads=arena_num_threads, principal=principal
         )
     return runner_cls(
         vault,
         topic,
-        evaluate=evaluate if evaluate is not None else harness_evaluate,
+        evaluate=evaluate
+        if evaluate is not None
+        else partial(harness_evaluate, principal=principal),
         store=store,
         branch_prefix=branch_prefix,
         push_remote=push_remote,
@@ -134,6 +143,7 @@ def build_loop_runner(
         eval_min_interval_hours=eval_min_interval_hours,
         eval_window=eval_window,
         now_fn=now_fn,
+        principal=principal,
     )
 
 
@@ -143,6 +153,7 @@ def _resolve_arena_scorer(
     *,
     store: VaultStore | None,
     num_threads: int | None,
+    principal: Principal | None,
 ) -> tuple[ScoreFn, ScorerInfo]:
     """The configured arena scorer and the descriptor that says what it is.
 
@@ -166,7 +177,12 @@ def _resolve_arena_scorer(
     try:
         from knotica.core.arena_eval import build_eval_scorer
 
-        return build_eval_scorer(resolved_store, topic, num_threads=threads)
+        # An absent principal is left off rather than passed as ``None``: the two
+        # are the same to the scorer, and a builder that predates the keyword (a
+        # substituted one) keeps resolving instead of falling back to the heuristic.
+        if principal is None:
+            return build_eval_scorer(resolved_store, topic, num_threads=threads)
+        return build_eval_scorer(resolved_store, topic, num_threads=threads, principal=principal)
     except Exception:  # noqa: BLE001 -- an unavailable scorer must not break construction
         _LOGGER.warning(
             "arena_scorer='eval' requested for topic %r but the eval scorer could not be "

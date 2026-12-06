@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
 
@@ -156,12 +158,22 @@ def write_loop_state(
     state: LoopState,
     *,
     title: str = "update loop state",
+    operation: TransactionOperation = TransactionOperation.LOOP_STATE,
+    principal: Principal | None = None,
 ) -> LoopState:
-    """Persist ``state`` via one ``VaultTransaction`` and return the touched copy."""
+    """Persist ``state`` via one ``VaultTransaction`` and return the touched copy.
+
+    Every member ``operation`` may name commits under the ``loop`` subject, so the
+    subject stays what it was; the member says what the write meant (a person's
+    rebaseline or policy change, or the runner's own record) and ``principal`` who
+    made it.
+    """
     fresh = state.touch()
     path = loop_state_path(fresh.topic)
     payload = fresh.model_dump_json(indent=2) + "\n"
-    with VaultTransaction(store, vault_root, "loop", fresh.topic, title) as txn:
+    with VaultTransaction(
+        store, vault_root, operation, fresh.topic, title, principal=principal
+    ) as txn:
         txn.write(path, payload)
     return fresh
 
