@@ -556,6 +556,7 @@ selectors:
       - tests/test_cli_loop.py
       - tests/test_cli_mcp.py
       - tests/test_cli_migrate.py
+      - tests/test_cli_principal_flags.py
       - tests/test_cli_prompt.py
       - tests/test_cli_status.py
       - tests/test_file_size_ratchet.py
