@@ -140,7 +140,13 @@ def test_the_default_owner_id_is_owner():
     assert DEFAULT_OWNER_ID == "owner"
 
 
-def test_the_shared_test_principal_is_the_owner_human_on_the_cli():
+def test_the_shared_test_principal_is_not_the_default_of_its_entry_point():
     from support.principal import TEST_PRINCIPAL
 
-    assert TEST_PRINCIPAL == Principal("human", "owner", "cli")
+    assert TEST_PRINCIPAL != parse_declaration("", "", surface=TEST_PRINCIPAL.surface)
+
+
+def test_the_shared_test_operation_is_a_record_so_a_seeded_commit_is_never_a_touch():
+    from support.principal import TEST_OPERATION
+
+    assert TEST_OPERATION.cls == "record"

@@ -87,7 +87,10 @@ def test_the_block_reads_back_as_the_four_keys_once_each_in_order(
     vcs: VaultVcs, template_vault: Path
 ) -> None:
     vcs.commit_paths(
-        [_stage_page(template_vault)], A_SUBJECT, principal=AN_AGENT, operation=TEST_OPERATION
+        [_stage_page(template_vault)],
+        A_SUBJECT,
+        principal=AN_AGENT,
+        operation=TransactionOperation.WRITE_PAGE,
     )
 
     assert _parsed_trailers(template_vault) == [
@@ -180,13 +183,13 @@ def test_half_a_pair_is_refused_before_any_git_command_runs(
 def test_a_transaction_with_a_member_writes_the_block_under_the_subject_name(
     template_vault: Path,
 ) -> None:
-    _write_with_transaction(template_vault, TEST_OPERATION, principal=AN_AGENT)
+    _write_with_transaction(template_vault, TransactionOperation.WRITE_PAGE, principal=AN_AGENT)
 
     assert run_git(template_vault, "log", "-1", "--format=%s").strip() == (
         "knotica(write_page): agentic-systems — Trailer page"
     )
     assert read_trailer_block(_commit_message(template_vault)) == RecordedCommit(
-        AN_AGENT, TEST_OPERATION
+        AN_AGENT, TransactionOperation.WRITE_PAGE
     )
     assert _parsed_trailers(template_vault)[-1] == ("Knotica-Operation", "write-page")
 
