@@ -339,6 +339,7 @@ selectors:
       - tests/test_op_store_source.py
       - tests/test_op_write_page.py
       - tests/test_page.py
+      - tests/test_principal.py
       - tests/test_process_model.py
       - tests/test_process_model_predicates.py
       - tests/test_prompts.py
@@ -370,6 +371,7 @@ file_dependencies:
   - "src/knotica/core/lock.py"
   - "src/knotica/core/metrics.py"
   - "src/knotica/core/page.py"
+  - "src/knotica/core/principal.py"
   - "src/knotica/core/process_model.py"
   - "src/knotica/core/prompts.py"
   - "src/knotica/core/records/"
