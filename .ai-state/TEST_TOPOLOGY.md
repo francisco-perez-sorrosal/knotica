@@ -324,6 +324,7 @@ selectors:
       - tests/test_config_write.py
       - tests/test_core_jsonl.py
       - tests/test_core_metrics.py
+      - tests/test_commit_argv_boundary.py
       - tests/test_core_topics.py
       - tests/test_datasets_inventory.py
       - tests/test_errors.py
@@ -355,6 +356,7 @@ selectors:
       - tests/test_vault_metadata_tree.py
       - tests/test_vault_scaffold.py
       - tests/test_vcs.py
+      - tests/test_vcs_merge_trailers.py
       - tests/test_vcs_trailers.py
 file_dependencies:
   - "src/knotica/core/__init__.py"

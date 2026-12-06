@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operation_classes import InitOperation, render_trailer_block
+from knotica.core.principal import Principal
 from knotica.core.template import TemplateNotFoundError
 from knotica.core.template import packaged_template_path as _locate_template
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES as RESERVED_TOPIC_NAMES
@@ -38,6 +40,8 @@ __all__ = ["RESERVED_TOPIC_NAMES", "ScaffoldResult", "scaffold_vault"]
 
 #: Timeout for every bootstrap subprocess call.
 _SUBPROCESS_TIMEOUT_SECONDS = 120.0
+
+_INITIAL_COMMIT_SUBJECT = "Initialize knotica vault"
 
 _EMPTY_OVERLAY = """\
 ---
@@ -63,7 +67,14 @@ class ScaffoldResult:
     committed: bool
 
 
-def scaffold_vault(vault_path: Path, *, topic: str | None = None) -> ScaffoldResult:
+def scaffold_vault(
+    vault_path: Path,
+    *,
+    topic: str | None = None,
+    # ``None`` only while callers are migrated to name who acted; the default is
+    # transitional and is removed once every caller passes a principal.
+    principal: Principal | None = None,
+) -> ScaffoldResult:
     """Scaffold a **bare** knotica vault at ``vault_path`` from the packaged template.
 
     Idempotent and NO-CLOBBER: an already-scaffolded vault (root ``SCHEMA.md``
@@ -72,7 +83,8 @@ def scaffold_vault(vault_path: Path, *, topic: str | None = None) -> ScaffoldRes
     unrelated content. When ``topic`` is given, seeds ``<topic>/SCHEMA.md``
     from the empty-overlay template (idempotent) after rejecting reserved
     names. Always runs the git bootstrap (``git init`` + an initial commit) --
-    itself idempotent, see the module docstring's exemption note.
+    itself idempotent, see the module docstring's exemption note. With a
+    ``principal`` the initial commit carries the trailer block naming it.
 
     A scaffolded vault is always **bare** -- the constitution plus any requested
     topic, nothing else. The packaged template ships an ``agentic-systems`` demo
@@ -99,7 +111,7 @@ def scaffold_vault(vault_path: Path, *, topic: str | None = None) -> ScaffoldRes
         _strip_demo(vault_path)
     if topic is not None:
         _seed_topic(vault_path, topic)
-    committed = _git_bootstrap(vault_path)
+    committed = _git_bootstrap(vault_path, principal)
     return ScaffoldResult(path=vault_path, created=created, committed=committed)
 
 
@@ -175,7 +187,7 @@ def _seed_topic(vault_path: Path, topic: str) -> None:
     schema.write_text(_EMPTY_OVERLAY.format(topic=topic), encoding="utf-8")
 
 
-def _git_bootstrap(vault_path: Path) -> bool:
+def _git_bootstrap(vault_path: Path, principal: Principal | None) -> bool:
     """Initialize the vault repo and make the initial commit (idempotent).
 
     Returns whether a commit was made. Re-running is safe: ``init`` is skipped
@@ -187,7 +199,9 @@ def _git_bootstrap(vault_path: Path) -> bool:
     _git(vault_path, "add", "-A")
     if not _git(vault_path, "status", "--porcelain").stdout.strip():
         return False
-    commit = ["commit", "-q", "-m", "Initialize knotica vault"]
+    commit = ["commit", "-q", "-m", _INITIAL_COMMIT_SUBJECT]
+    if principal is not None:
+        commit += ["-m", render_trailer_block(principal, InitOperation.VAULT_INIT)]
     if not _has_git_identity(vault_path):
         commit = ["-c", "user.name=knotica", "-c", "user.email=knotica@localhost", *commit]
     _git(vault_path, *commit)

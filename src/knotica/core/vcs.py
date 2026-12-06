@@ -31,7 +31,12 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePath
 
-from knotica.core.operation_classes import TransactionOperation, render_trailer_block
+from knotica.core.operation_classes import (
+    CommitOperation,
+    MergeOperation,
+    TransactionOperation,
+    render_trailer_block,
+)
 from knotica.core.principal import Principal
 from knotica.core.vcs_history import VaultHistoryQueries
 
@@ -413,21 +418,43 @@ class VaultVcs(VaultHistoryQueries):
             retry_index_lock=True,
         )
 
-    def merge_branch(self, branch: str, *, ff_only: bool = False, no_ff: bool = False) -> str:
+    def merge_branch(
+        self,
+        branch: str,
+        *,
+        # Both default to ``None`` only while writers are migrated to name who acted;
+        # the defaults are transitional and are removed once every writer passes a principal.
+        principal: Principal | None = None,
+        operation: MergeOperation | None = None,
+        ff_only: bool = False,
+        no_ff: bool = False,
+    ) -> str:
         """Merge ``branch`` into ``HEAD``; return the new tip SHA.
 
         ``ff_only=True`` refuses non-fast-forward merges. ``no_ff=True`` forces a
         merge commit (used by compile promote for a clear audit trail). The loop
         runner uses a regular merge by default because mid-cycle ``loop-state.json``
         commits on the default branch can diverge from a candidate that branched earlier.
+
+        When ``principal`` and ``operation`` are given, a merge commit carries git's
+        own message followed by the trailer block; a fast-forward or an up-to-date
+        merge makes no commit and needs none. A conflict raises :class:`GitError`
+        and leaves the merge in progress for :meth:`continue_merge`.
+
+        Raises:
+            ValueError: If only one of ``principal`` and ``operation`` is given.
+            GitError: If the merge fails or conflicts.
         """
-        args = ["merge", "--no-edit"]
+        block = _trailer_block(principal, operation)
+        args = ["merge", "--no-edit" if block is None else "--no-commit"]
         if ff_only:
             args.append("--ff-only")
         elif no_ff:
             args.append("--no-ff")
         args.append(branch)
         self._run(args, retry_index_lock=True)
+        if block is not None and self.is_merge_in_progress():
+            self._commit_prepared_merge(block)
         return self.head_sha()
 
     def is_merge_in_progress(self) -> bool:
@@ -455,10 +482,37 @@ class VaultVcs(VaultHistoryQueries):
         self._run(["checkout", f"--{side}", "--", path], retry_index_lock=True)
         self._run(["add", "--", path], retry_index_lock=True)
 
-    def continue_merge(self) -> str:
-        """Complete an in-progress merge with the default merge message."""
-        self._run(["commit", "--no-edit"], retry_index_lock=True)
+    def continue_merge(
+        self,
+        *,
+        # Transitional defaults, as for :meth:`merge_branch`.
+        principal: Principal | None = None,
+        operation: MergeOperation | None = None,
+    ) -> str:
+        """Complete an in-progress merge with git's prepared merge message.
+
+        With ``principal`` and ``operation`` the trailer block follows that message.
+
+        Raises:
+            ValueError: If only one of ``principal`` and ``operation`` is given.
+        """
+        block = _trailer_block(principal, operation)
+        if block is None:
+            self._run(["commit", "--no-edit"], retry_index_lock=True)
+        else:
+            self._commit_prepared_merge(block)
         return self.head_sha()
+
+    def _commit_prepared_merge(self, block: str) -> None:
+        """Commit the merge in progress: git's prepared message, then the block.
+
+        ``-F -`` applies the same ``whitespace`` cleanup ``--no-edit`` does, so git's
+        message stays byte for byte above the block.
+        """
+        path = self._run(["rev-parse", "--git-path", "MERGE_MSG"], optional_locks=False)
+        prepared = (self._root / path.stdout.strip()).read_text(encoding="utf-8")
+        message = f"{prepared.rstrip()}\n\n{block}\n"
+        self._run(["commit", "-F", "-"], retry_index_lock=True, input_text=message)
 
     def abort_merge(self) -> None:
         """Abort an in-progress merge and restore ``HEAD``."""
@@ -600,6 +654,7 @@ class VaultVcs(VaultHistoryQueries):
         check: bool = True,
         retry_index_lock: bool = False,
         optional_locks: bool = True,
+        input_text: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run git in the vault root; retry on transient concurrent-git contention.
 
@@ -616,6 +671,7 @@ class VaultVcs(VaultHistoryQueries):
                 command,
                 cwd=self._root,
                 env=env,
+                input=input_text,
                 capture_output=True,
                 text=True,
                 timeout=_GIT_COMMAND_TIMEOUT_SECONDS,
@@ -662,15 +718,21 @@ def discarded_clone(clone_root: Path) -> Iterator[None]:
         shutil.rmtree(clone_root, ignore_errors=True)
 
 
+def _trailer_block(principal: Principal | None, operation: CommitOperation | None) -> str | None:
+    """The trailer block a commit is due, or ``None`` when it names neither half."""
+    if principal is None and operation is None:
+        return None
+    if principal is None or operation is None:
+        raise ValueError("a commit names its principal and its operation together, or neither")
+    return render_trailer_block(principal, operation)
+
+
 def _message_arguments(
     message: str, principal: Principal | None, operation: TransactionOperation | None
 ) -> list[str]:
     """The ``-m`` arguments of a commit: the subject, then the trailer block when one is due."""
-    if principal is None and operation is None:
-        return ["-m", message]
-    if principal is None or operation is None:
-        raise ValueError("a commit names its principal and its operation together, or neither")
-    return ["-m", message, "-m", render_trailer_block(principal, operation)]
+    block = _trailer_block(principal, operation)
+    return ["-m", message] if block is None else ["-m", message, "-m", block]
 
 
 def _normalize_paths(paths: Sequence[str | PurePath]) -> list[str]:
