@@ -2,9 +2,9 @@
 dashboard, and a loop pass.
 
 Bound today: mutating calls over MCP and commands on the command line, each with
-or without a declared principal, and every status and inbox surface. Unbound until
-a binding step: how the dashboard performs an action, and how a loop pass or a
-gate verdict is run without a billed model call.
+or without a declared principal, the dashboard's page write, and every status and
+inbox surface. Unbound until a binding step: how a loop pass or a gate verdict is
+run without a billed model call.
 
 Every call runs against the isolated home and config the scenario's fixtures set
 up (``vault_config``/``isolated_home``), so neither the owner's real vaults nor
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from drivers import UnboundDriverError
-from support.dispatch import build_full_server, call_tool, payload_of
+from support.dispatch import build_full_server, call_tool, list_tools, payload_of
 
 TOPIC = "agentic-systems"
 
@@ -33,6 +34,7 @@ class Declaration:
 
     kind: str | None
     principal_id: str | None = None
+    surface: str | None = None
 
 
 @dataclass(frozen=True)
@@ -100,10 +102,20 @@ class McpClient:
 
     def declaration_descriptions(self) -> dict[str, list[str]]:
         """Each published tool that takes a declaration, mapped to the descriptions of it."""
-        raise UnboundDriverError(
-            "unbound: which parameters of each mutating MCP tool carry the principal "
-            "declaration, so their published descriptions can be read, is not designed yet"
-        )
+        descriptions: dict[str, list[str]] = {}
+        for tool in list_tools(self._server):
+            properties = tool.inputSchema.get("properties", {})
+            texts = [
+                properties[name].get("description", "")
+                for name in DECLARATION_PARAMETERS
+                if name in properties
+            ]
+            if texts:
+                descriptions[tool.name] = texts
+        return descriptions
+
+
+DECLARATION_PARAMETERS = ("principal_kind", "principal_id", "principal_surface")
 
 
 def _mcp_declaration_arguments(declaration: Declaration) -> dict[str, Any]:
@@ -113,6 +125,8 @@ def _mcp_declaration_arguments(declaration: Declaration) -> dict[str, Any]:
         arguments["principal_kind"] = declaration.kind
     if declaration.principal_id is not None:
         arguments["principal_id"] = declaration.principal_id
+    if declaration.surface is not None:
+        arguments["principal_surface"] = declaration.surface
     return arguments
 
 
@@ -181,12 +195,26 @@ def set_baseline_policy_from_cli(vault: Path, policy: str) -> subprocess.Complet
     )
 
 
+DECLARATION_FLAGS = ("--principal-kind", "--principal-id")
+
+
 def cli_declaration_help(command: tuple[str, ...]) -> list[str]:
-    """The help text of each declaration flag of a mutating command."""
-    raise UnboundDriverError(
-        "unbound: which command-line flags carry the principal declaration on "
-        f"{' '.join(command)!r}, so their help text can be read, is not designed yet"
-    )
+    """The help text of each declaration flag of a mutating command, wrapped lines joined."""
+    help_output = run_cli(*command, "--help").stdout
+    entries: list[list[str]] = []
+    for line in help_output.splitlines():
+        if re.match(r"^  -", line):
+            invocation, _, inline_help = line.strip().partition("  ")
+            entries.append([invocation, inline_help.strip()])
+        elif entries and entries[-1] and line.startswith("   "):
+            entries[-1].append(line.strip())
+        else:
+            entries.append([])
+    return [
+        " ".join(part for part in entry[1:] if part)
+        for entry in entries
+        if entry and entry[0].startswith(DECLARATION_FLAGS)
+    ]
 
 
 def init_vault_from_cli(vault: Path, hermetic_path: Path) -> subprocess.CompletedProcess[str]:
@@ -200,11 +228,12 @@ def init_vault_from_cli(vault: Path, hermetic_path: Path) -> subprocess.Complete
 
 
 def write_page_from_dashboard(vault: Path, topic: str, page: str, summary: str) -> None:
-    raise UnboundDriverError(
-        "unbound: how the dashboard performs a mutating action, so that the request "
-        "enters through the dashboard rather than as a plain MCP call, is not designed "
-        f"yet (wanted a page write of {topic}/{page} in {vault})"
-    )
+    """Write a page as the dashboard's tool client does: an MCP call declaring only its surface.
+
+    The write lands in the configured default vault, which the scenario's fixtures
+    make ``vault``.
+    """
+    McpClient().write_page(topic, page, summary, Declaration(None, surface="dashboard"))
 
 
 def run_scheduled_loop_pass(vault: Path) -> None:
