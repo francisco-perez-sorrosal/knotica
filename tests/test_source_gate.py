@@ -51,9 +51,9 @@ from knotica.core import gapfill, source_ingest
 from knotica.core.arena import ArenaStage, ArenaState
 from knotica.core.loop import LoopRunner, wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
-from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import GitError, RealVaultVcs, VaultVcs
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -118,7 +118,7 @@ def _candidate_source():
 
 
 def _seed_suggestions(store, root: Path, records) -> None:
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     path = gapfill.suggestions_path(TOPIC)
     body = "\n".join(record.to_json_line() for record in records) + "\n"
@@ -631,7 +631,7 @@ def test_a_failed_checkout_restore_after_quarantine_never_lets_the_suggestion_co
             raise GitError(f"simulated failure switching the live checkout back to {name!r}")
         real_checkout_branch(self, name)
 
-    monkeypatch.setattr(VaultVcs, "checkout_branch", _fail_only_the_restore_to_default)
+    monkeypatch.setattr(RealVaultVcs, "checkout_branch", _fail_only_the_restore_to_default)
 
     with pytest.raises(GitError):
         runner.poll_once()

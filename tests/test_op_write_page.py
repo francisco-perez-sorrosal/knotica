@@ -417,8 +417,8 @@ def _approved_suggestion(vault: Path, store) -> str:
     real decision state machine (never hand-forged), returning its id."""
     from knotica.core import gapfill
     from knotica.core.records import GapEvidence, GapRecord
-    from knotica.core.transaction import VaultTransaction
     from knotica.discovery.records import SourceCandidate
+    from support.bound import VaultTransaction
 
     evidence = GapEvidence(
         quality_delta=-0.5,

@@ -46,9 +46,9 @@ from knotica.core.gap_classifier import gaps_path
 from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
 from knotica.core.loop_state import read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
-from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import RealVaultVcs, VaultVcs
 from support.vault import git_commit_subjects, run_git
 
 TOPIC = "agentic-systems"
@@ -287,7 +287,7 @@ def test_result_branch_pruning_failure_never_blocks_a_successful_keep(
     def _raising_commit_timestamp(self: VaultVcs, sha: str) -> float:
         raise RuntimeError("git log exploded")
 
-    monkeypatch.setattr(VaultVcs, "commit_timestamp", _raising_commit_timestamp)
+    monkeypatch.setattr(RealVaultVcs, "commit_timestamp", _raising_commit_timestamp)
     runner = LoopRunner(
         template_vault, TOPIC, evaluate=_fake_evaluate(0.60), branch_prefix="loop/c/"
     )
@@ -340,8 +340,8 @@ def _gap_record(*, gap_id: str, qa_id: str):
 
 
 def _approved_suggestion(template_vault: Path, store, *, qa_id: str, gap_id: str) -> str:
-    from knotica.core.transaction import VaultTransaction
     from knotica.discovery.records import SourceCandidate
+    from support.bound import VaultTransaction
 
     gap = _gap_record(gap_id=gap_id, qa_id=qa_id)
     candidate = SourceCandidate(
@@ -522,7 +522,7 @@ def test_quarantine_branch_pruning_failure_never_blocks_a_completed_refusal(
     def _raising_commit_timestamp(self: VaultVcs, sha: str) -> float:
         raise RuntimeError("git log exploded")
 
-    monkeypatch.setattr(VaultVcs, "commit_timestamp", _raising_commit_timestamp)
+    monkeypatch.setattr(RealVaultVcs, "commit_timestamp", _raising_commit_timestamp)
     runner = LoopRunner(
         template_vault,
         TOPIC,

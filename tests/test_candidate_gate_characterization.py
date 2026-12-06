@@ -33,9 +33,9 @@ import pytest
 
 from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import VaultVcs
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -165,8 +165,8 @@ def test_source_gate_reaches_runner_keep_through_poll_once(
     also being reachable) would silently break this call path."""
     from knotica.core import gapfill, source_ingest
     from knotica.core.records import GapEvidence, GapRecord, parse_suggestions_jsonl
-    from knotica.core.transaction import VaultTransaction
     from knotica.discovery.records import SourceCandidate
+    from support.bound import VaultTransaction
 
     store = LocalFSStore(template_vault)
 

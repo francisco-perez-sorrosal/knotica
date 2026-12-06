@@ -23,8 +23,8 @@ from knotica.core.compiled import (
     compiled_artifact_path,
 )
 from knotica.core.prompt_diff import compiled_prompt_diff, prompt_diff, resolve_query_path_at
-from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import VaultVcs
 from support.vault import run_git
 
 TOPIC = "agentic-systems"

@@ -386,7 +386,7 @@ def _stamp_every_open_gap(store: LocalFSStore, vault: Path, stamp: str) -> None:
 
     from knotica.core.gap_classifier import gaps_path
     from knotica.core.records import parse_gaps_jsonl
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     path = gaps_path(TOPIC)
     stamped = [

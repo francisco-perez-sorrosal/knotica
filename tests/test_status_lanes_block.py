@@ -83,8 +83,8 @@ from knotica.core.metrics import append_metrics_record, build_compile_metrics_re
 from knotica.core.process_model import derive_stages
 from knotica.core.records import SuggestionRecord
 from knotica.core.status import gather_wiki_status
-from knotica.core.transaction import VaultTransaction
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
 from support.trainset import populate_query_trainset
 
 TOPIC = "agentic-systems"

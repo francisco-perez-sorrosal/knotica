@@ -27,7 +27,7 @@ from typing import Any
 import anyio
 import pytest
 
-from knotica.core.transaction import VaultTransaction
+from support.bound import VaultTransaction
 from support.vault import run_git
 
 TOPIC = "agentic-systems"

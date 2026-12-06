@@ -320,6 +320,7 @@ selectors:
     arg:
       - tests/test_architecture_boundaries.py
       - tests/test_baseline_probe.py
+      - tests/test_bound_helpers.py
       - tests/test_config.py
       - tests/test_config_write.py
       - tests/test_core_jsonl.py

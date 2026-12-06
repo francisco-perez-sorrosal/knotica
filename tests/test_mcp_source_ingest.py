@@ -43,9 +43,8 @@ from knotica.core import source_ingest
 from knotica.core.errors import ErrorCode
 from knotica.core.loop import wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.transaction import VaultTransaction
-from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
+from support.bound import VaultTransaction, VaultVcs
 from support.vault import run_git
 
 TOPIC = "agentic-systems"

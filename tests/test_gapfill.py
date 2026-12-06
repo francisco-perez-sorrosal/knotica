@@ -26,9 +26,9 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
 from support.vault import git_commit_count, git_head_sha
 
 TOPIC = "agentic-systems"

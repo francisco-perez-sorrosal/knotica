@@ -34,8 +34,8 @@ import pytest
 
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.gapfill import apply_gap_decision, suggestions_path
-from knotica.core.transaction import VaultTransaction
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
 from support.vault import git_commit_count, git_status_porcelain, run_git
 
 TOPIC = "agentic-systems"

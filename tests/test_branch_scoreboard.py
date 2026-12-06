@@ -18,8 +18,8 @@ from knotica.core.compile_state import (
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
 from knotica.core.loop_promote import loop_promote, loop_result_branch_name
 from knotica.core.loop_state import empty_loop_state, write_loop_state
-from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import VaultVcs
 from support.vault import run_git
 
 TOPIC = "agentic-systems"

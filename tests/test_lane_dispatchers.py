@@ -175,8 +175,8 @@ def _seed_suggestion(vault: Path, *, suggestion_id: str, status: str) -> None:
     `test_mcp_suggestions.py::_seed_suggestions`."""
     from knotica.core.gapfill import suggestions_path
     from knotica.core.records import SuggestionRecord
-    from knotica.core.transaction import VaultTransaction
     from knotica.store import LocalFSStore
+    from support.bound import VaultTransaction
 
     record = SuggestionRecord(
         suggestion_id=suggestion_id,
@@ -214,8 +214,8 @@ def _seed_gap(vault: Path, *, gap_id: str, status: str) -> None:
     """Commit one gap record directly -- house pattern, see `_seed_suggestion`."""
     from knotica.core.gap_classifier import gaps_path
     from knotica.core.records import GapEvidence, GapRecord
-    from knotica.core.transaction import VaultTransaction
     from knotica.store import LocalFSStore
+    from support.bound import VaultTransaction
 
     record = GapRecord(
         gap_id=gap_id,

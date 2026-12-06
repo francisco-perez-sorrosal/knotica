@@ -15,13 +15,13 @@ from pathlib import Path
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.records import QARecord, body_sha256, parse_qa_jsonl
 from knotica.core.scrub import scrub
-from knotica.core.transaction import VaultTransaction
 from knotica.evals.golden import (
     GOLDEN_SPLIT,
     golden_dataset_path,
     golden_manifest_path,
 )
 from knotica.store import VaultStore
+from support.bound import VaultTransaction
 
 __all__ = ["populate_query_trainset"]
 

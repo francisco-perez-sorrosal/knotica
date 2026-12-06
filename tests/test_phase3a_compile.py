@@ -65,7 +65,7 @@ def test_golden_overlap_with_trainset_is_detected(template_vault: Path) -> None:
     # Force contamination: append a golden question into qa.jsonl via raw rewrite.
     from knotica.core.operations.create_topic import qa_dataset_path
     from knotica.core.records import QARecord, parse_qa_jsonl
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     golden = load_golden(store, TOPIC)[0]
     path = qa_dataset_path(TOPIC)

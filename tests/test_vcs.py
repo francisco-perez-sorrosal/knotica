@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.vcs import GitError, VaultVcs
+from support.bound import GitError, RealVaultVcs, VaultVcs
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -336,7 +336,7 @@ def test_a_fresh_clone_is_pinned_to_the_source_head(vcs: VaultVcs, tmp_path: Pat
 
     clone_vcs = vcs.clone_to(clone_root)
 
-    assert isinstance(clone_vcs, VaultVcs), "clone_to returns a VaultVcs bound to the clone"
+    assert isinstance(clone_vcs, RealVaultVcs), "clone_to returns a VaultVcs bound to the clone"
     assert clone_vcs.root == clone_root.resolve(), "the returned wrapper is rooted at the clone"
     assert clone_vcs.head_sha() == vcs.head_sha(), (
         "a fresh clone snapshots the source HEAD -- the corpus_ref the eval pins"

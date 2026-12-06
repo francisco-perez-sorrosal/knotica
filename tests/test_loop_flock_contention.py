@@ -39,10 +39,10 @@ import pytest
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import EvalOutcome, build_loop_runner, wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction, vault_mutation_span
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
