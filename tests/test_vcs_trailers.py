@@ -191,16 +191,23 @@ def test_a_transaction_with_a_member_writes_the_block_under_the_subject_name(
     assert _parsed_trailers(template_vault)[-1] == ("Knotica-Operation", "write-page")
 
 
+# `REBASELINE` is a member whose subject name ("loop") is not derivable from its
+# own name, so a wiring that derives the subject from the member name fails here.
+@pytest.mark.parametrize(
+    "member",
+    [TEST_OPERATION, TransactionOperation.REBASELINE],
+    ids=lambda member: member.trailer,
+)
 def test_a_member_leaves_the_subject_the_log_entry_and_the_commit_count_as_its_name_does(
-    template_vault: Path,
+    template_vault: Path, member: TransactionOperation
 ) -> None:
     before = git_commit_count(template_vault)
-    _write_with_transaction(template_vault, "write_page")
+    _write_with_transaction(template_vault, member.subject_op)
     plain_subject = run_git(template_vault, "log", "-1", "--format=%s").strip()
     plain_entry = parse_log_entries((template_vault / "log.md").read_text(encoding="utf-8"))[0]
     run_git(template_vault, "reset", "--hard", "HEAD~1")
 
-    _write_with_transaction(template_vault, TEST_OPERATION, principal=TEST_PRINCIPAL)
+    _write_with_transaction(template_vault, member, principal=TEST_PRINCIPAL)
 
     assert git_commit_count(template_vault) == before + 1
     assert run_git(template_vault, "log", "-1", "--format=%s").strip() == plain_subject
