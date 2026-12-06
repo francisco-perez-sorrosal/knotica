@@ -81,6 +81,7 @@ class TransactionOperation(Enum):
     COMPILE_STATE = ("compile-state", "compile", "record")
     EVAL_RECORD = ("eval-record", "eval", "record")
     METRICS_RECORD = ("metrics-record", "compile", "record")
+    BASELINE_PROBE_RECORD = ("baseline-probe", "baseline_probe", "record")
     GAP_RECORD = ("gap-record", "gap_record", "record")
     SUGGESTION_PROPOSE = ("suggestion-propose", "suggestion_propose", "record")
     SEED_TRAIN = ("seed-train", "seed_train", "record")

@@ -22,6 +22,7 @@ from knotica.core.golden_review import (
 )
 from knotica.core.jsonl import read_jsonl_dicts
 from knotica.core.operations.create_topic import qa_dataset_path
+from knotica.core.principal import Principal
 from knotica.core.records import RecordParseError, parse_qa_jsonl
 from knotica.core.status import COMPILE_READY_MIN_EXAMPLES
 from knotica.core.topics import require_topic
@@ -271,6 +272,7 @@ def freeze_reviewed_dataset(
     store: VaultStore,
     vault_root: str | Path | PurePath,
     topic: str,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     """Freeze ``golden.staging.reviewed.jsonl`` into held-out golden + MANIFEST."""
     cleaned = require_topic(store, topic)
@@ -288,7 +290,7 @@ def freeze_reviewed_dataset(
             "reviewed set is empty — nothing to freeze",
             fix="Keep at least some candidates, save reviewed, then retry Freeze.",
         )
-    result = freeze(store, vault_root, cleaned, accepted)
+    result = freeze(store, vault_root, cleaned, accepted, principal)
     return {
         "topic": cleaned,
         "dataset_path": result.dataset_path,

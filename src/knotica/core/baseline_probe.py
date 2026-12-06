@@ -28,6 +28,8 @@ from knotica.core.metrics import (
     read_last_metrics,
     render_metrics_record,
 )
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -130,6 +132,7 @@ def maybe_auto_baseline_probe(
     store: VaultStore,
     vault_root: str | Path,
     topic: str,
+    principal: Principal | None = None,
 ) -> BaselineProbeResult | None:
     """Run ``run_baseline_probe`` once when the topic exists and no score yet."""
     cleaned = topic.strip().strip("/")
@@ -144,7 +147,7 @@ def maybe_auto_baseline_probe(
     try:
         if not baseline_probe_eligible(store, cleaned):
             return None
-        return run_baseline_probe(store, vault_root, cleaned)
+        return run_baseline_probe(store, vault_root, cleaned, principal=principal)
     finally:
         with _PROBE_LOCK:
             _PROBING.discard(key)
@@ -156,6 +159,7 @@ def run_baseline_probe(
     topic: str,
     *,
     persist: bool = True,
+    principal: Principal | None = None,
 ) -> BaselineProbeResult:
     """Persist the naive zero cold-start scalar on the live vault."""
     cleaned = topic.strip().strip("/")
@@ -183,8 +187,9 @@ def run_baseline_probe(
             vault_root,
             cleaned,
             record,
-            operation="baseline_probe",
+            operation=TransactionOperation.BASELINE_PROBE_RECORD,
             title=f"naive cold-start {scalar:.4f}",
+            principal=principal,
         )
     return BaselineProbeResult(
         topic=cleaned,

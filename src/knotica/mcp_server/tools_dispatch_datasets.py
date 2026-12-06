@@ -24,6 +24,7 @@ from knotica.core.datasets_inventory import (
     load_dataset_records,
 )
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.mcp_server import envelope
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.tools_datasets import (
@@ -33,7 +34,7 @@ from knotica.mcp_server.tools_datasets import (
     _map_exception,
 )
 from knotica.mcp_server import tool_params
-from knotica.mcp_server.vault_ctx import vault_arg
+from knotica.mcp_server.vault_ctx import resolve_principal, vault_arg
 from knotica.store import LocalFSStore, VaultStore
 
 __all__ = ["register_dispatch_datasets_tools"]
@@ -108,6 +109,9 @@ def register_dispatch_datasets_tools(mcp: FastMCP) -> None:
         limit: tool_params.Limit = 200,
         target: _Target = 30,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         try:
             resolved = resolve(vault=vault_arg(vault))
@@ -116,7 +120,14 @@ def register_dispatch_datasets_tools(mcp: FastMCP) -> None:
         store = LocalFSStore(resolved.path)
         try:
             payload = _dispatch_payload(
-                store, resolved.path, action, topic, role=role, limit=limit, target=target
+                store,
+                resolved.path,
+                action,
+                topic,
+                role=role,
+                limit=limit,
+                target=target,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             )
         except _EXCEPTIONS as exc:
             return _map_exception(exc)
@@ -132,6 +143,7 @@ def _dispatch_payload(
     role: str,
     limit: int,
     target: int,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "inventory":
@@ -141,8 +153,8 @@ def _dispatch_payload(
     if cleaned_action == "bootstrap":
         return _bootstrap_payload(store, topic)
     if cleaned_action == "bootstrap_train":
-        return _bootstrap_train_payload(store, vault_path, topic, target)
-    return freeze_reviewed_dataset(store, vault_path, topic)
+        return _bootstrap_train_payload(store, vault_path, topic, target, principal)
+    return freeze_reviewed_dataset(store, vault_path, topic, principal)
 
 
 def _require_role(role: str) -> str:

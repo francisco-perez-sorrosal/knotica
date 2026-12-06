@@ -58,11 +58,13 @@ from knotica.cli.common import (
     Console,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.models_config import resolve_models_config
+from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, RecordParseError
 from knotica.evals.config import HarnessConfig
 from knotica.evals.golden import (
@@ -197,12 +199,13 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace) -> int:
     """Resolve the source vault, then evaluate the topic (or bootstrap its set)."""
     console = console_from_args(args)
+    principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
     if args.bootstrap:
         return _run_bootstrap(console, diagnosis.vault, args)
-    return _run_eval(console, diagnosis.vault, args)
+    return _run_eval(console, diagnosis.vault, args, principal)
 
 
 def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
@@ -215,7 +218,9 @@ def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
     return EXIT_NOT_CONFIGURED
 
 
-def _run_eval(console: Console, vault: ResolvedVault, args: argparse.Namespace) -> int:
+def _run_eval(
+    console: Console, vault: ResolvedVault, args: argparse.Namespace, principal: Principal
+) -> int:
     """Build the config, run the harness, and render the record (or a clean error)."""
     try:
         run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
@@ -226,7 +231,13 @@ def _run_eval(console: Console, vault: ResolvedVault, args: argparse.Namespace) 
     previous_version = _previous_harness_version(vault.path, args.topic)
     try:
         with _surfacing_metered_fallback(console):
-            result = run_eval(args.topic, source_root=vault.path, ref=args.ref, config=run_config)
+            result = run_eval(
+                args.topic,
+                source_root=vault.path,
+                ref=args.ref,
+                config=run_config,
+                principal=principal,
+            )
     except GoldenSetMissingError as missing:
         _emit_error(console, missing)
         return EXIT_NO_GOLDEN_SET

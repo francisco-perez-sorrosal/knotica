@@ -23,6 +23,8 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath
 
 from knotica.core.errors import KnoticaWarning
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import QARecord, body_sha256
 from knotica.core.scrub import scrub
 from knotica.core.transaction import VaultTransaction
@@ -65,10 +67,9 @@ _RECORD_VERDICT = "good"
 #: synthetic-generation provenance lives in the manifest, not the record.
 _RECORD_MODEL = "unknown"
 
-#: The :class:`~knotica.core.transaction.VaultTransaction` op name + title for a
-#: freeze commit. Reuses ``curate_example``'s op grammar (``QARecord.source``
-#: already carries the provenance distinction, so no new op grammar is needed).
-_FREEZE_OP = "curate_example"
+#: The title of a freeze commit. Its subject keeps ``curate_example``'s op name
+#: (``QARecord.source`` already carries the provenance distinction), while the
+#: trailer names the exact operation, ``golden-freeze``.
 _FREEZE_TITLE = "freeze golden set"
 
 
@@ -97,6 +98,7 @@ def freeze(
     vault_root: str | PurePath,
     topic: str,
     accepted: Sequence[Mapping[str, object]],
+    principal: Principal | None = None,
 ) -> FreezeResult:
     """Freeze human-accepted candidates into the topic's held-out golden set.
 
@@ -118,6 +120,8 @@ def freeze(
         accepted: The human-reviewed candidate dicts to freeze (each carrying at
             least a ``question`` and ``reference_answer``; ``citations`` and
             ``pages_used`` default to empty when absent).
+        principal: Who acted, recorded in the commit's trailer block (and in the
+            cold-start probe's commit this may trigger); ``None`` writes no block.
 
     Returns:
         A :class:`FreezeResult` with the written manifest, the commit sha, and any
@@ -140,7 +144,14 @@ def freeze(
     golden_body, manifest = _frozen_bytes_and_manifest(records)
     dataset_path = golden_dataset_path(topic)
     manifest_path = golden_manifest_path(topic)
-    with VaultTransaction(store, vault_root, _FREEZE_OP, topic, _FREEZE_TITLE) as txn:
+    with VaultTransaction(
+        store,
+        vault_root,
+        TransactionOperation.GOLDEN_FREEZE,
+        topic,
+        _FREEZE_TITLE,
+        principal=principal,
+    ) as txn:
         txn.write(dataset_path, golden_body)
         txn.write(manifest_path, _render_manifest(manifest))
     result = txn.result
@@ -161,7 +172,7 @@ def freeze(
         # the narrower ``str | Path``, so adapt at the boundary rather than widening
         # it. ``Path`` is idempotent over ``str``/``Path``, which is all this ever
         # receives -- it is the same conversion the probe performs on its first line.
-        maybe_auto_baseline_probe(store, Path(vault_root), topic)
+        maybe_auto_baseline_probe(store, Path(vault_root), topic, principal)
     return freeze_result
 
 

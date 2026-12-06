@@ -52,6 +52,7 @@ RECORDS = frozenset(
         "compile-state",
         "eval-record",
         "metrics-record",
+        "baseline-probe",
         "gap-record",
         "suggestion-propose",
         "seed-train",
@@ -89,9 +90,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_thirty_three_values():
+def test_the_closed_set_equals_the_frozen_set_of_thirty_four_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 33
+    assert len(OPERATION_BY_TRAILER) == 34
 
 
 def test_every_member_is_registered_under_its_own_trailer():

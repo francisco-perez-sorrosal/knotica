@@ -27,6 +27,7 @@ from pathlib import Path, PurePath
 from typing import Unpack
 
 from knotica.core.config import resolve
+from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, body_sha256
 from knotica.core.vcs import VaultVcs
 from knotica.evals import golden
@@ -92,6 +93,7 @@ def run_eval(
     on_substage: Callable[[str, int, int], None] | None = None,
     on_outcome: OnOutcome | None = None,
     instructions_override: str | None = None,
+    principal: Principal | None = None,
     **overrides: Unpack[HarnessOverrides],
 ) -> EvalRunResult:
     """Evaluate ``topic`` against its frozen golden set and append one metrics record.
@@ -141,6 +143,9 @@ def run_eval(
             candidate prompt on the same instrument as the gate baseline
             (:mod:`knotica.core.arena_eval`); ``None`` evaluates the vault's own
             prompt, which is every other caller.
+        principal: Who acted, recorded in the trailer block of the eval commit made
+            in the clone (the commit is fetched home, so the block travels with it);
+            ``None`` writes no block.
         **overrides: CLI-flag-style config overrides (e.g. ``max_total_tokens=1``)
             re-validated onto ``config``.
 
@@ -247,7 +252,17 @@ def run_eval(
         run_cache,
         run_config,
     )
-    _persist(clone_store, clone_vcs.root, topic, generation, record, manifest, budget, run_config)
+    _persist(
+        clone_store,
+        clone_vcs.root,
+        topic,
+        generation,
+        record,
+        manifest,
+        budget,
+        run_config,
+        principal,
+    )
     # The verdict, on the operator's channel. The clone line above announced the
     # run; without this its *result* reached only the vault and the UI, so a
     # terminal watching a minutes-long eval never learned what it scored.

@@ -32,6 +32,7 @@ from pathlib import Path
 from knotica.core.arena import EVAL_SCORER_ID, ScoreFn, ScorerInfo
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import current_harness_version, read_golden_manifest_sha
+from knotica.core.principal import Principal
 from knotica.store import VaultStore
 
 __all__ = ["build_eval_scorer", "estimated_race_calls"]
@@ -42,6 +43,7 @@ def build_eval_scorer(
     topic: str,
     *,
     num_threads: int = 4,
+    principal: Principal | None = None,
 ) -> tuple[ScoreFn, ScorerInfo]:
     """A scorer that evaluates a variant prompt on the gate's own instrument.
 
@@ -50,7 +52,8 @@ def build_eval_scorer(
     provenance. The descriptor claims ``comparable_to_eval=True``, which is the
     claim that unlocks ranking against the gate baseline; it is true here
     precisely because only the prompt body differs between this measurement and
-    the baseline's.
+    the baseline's. ``principal`` is who acted, recorded on the eval commit each
+    scored variant makes in its clone; ``None`` writes no block.
 
     Raises:
         KnoticaError: ``NOT_CONFIGURED`` when the topic has no frozen golden
@@ -75,6 +78,7 @@ def build_eval_scorer(
             source_root=vault_root,
             num_threads=num_threads,
             instructions_override=body,
+            principal=principal,
         )
         return float(result.record.scalar)
 

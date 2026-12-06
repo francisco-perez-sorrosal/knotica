@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.topics import require_topic
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -102,8 +104,13 @@ def save_golden_review(
     vault_path: Path,
     topic: str,
     accepted: list[dict[str, Any]],
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
-    """Normalize kept candidates and commit them as ``golden.staging.reviewed.jsonl``."""
+    """Normalize kept candidates and commit them as ``golden.staging.reviewed.jsonl``.
+
+    ``principal`` is who acted, recorded in the commit's trailer block (and in the
+    cold-start probe's commit this may trigger); ``None`` writes no block.
+    """
     cleaned = require_topic(store, topic)
     rows = [_normalized_candidate(row) for row in accepted]
     serialized = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
@@ -111,9 +118,10 @@ def save_golden_review(
     with VaultTransaction(
         store,
         vault_path,
-        "golden_review",
+        TransactionOperation.GOLDEN_REVIEW,
         cleaned,
         f"save {len(rows)} reviewed golden candidates",
+        principal=principal,
     ) as txn:
         txn.write(relative, serialized)
     result = txn.result
@@ -126,7 +134,7 @@ def save_golden_review(
     if len(rows) >= FLOOR:
         from knotica.core.baseline_probe import maybe_auto_baseline_probe
 
-        probe = maybe_auto_baseline_probe(store, vault_path, cleaned)
+        probe = maybe_auto_baseline_probe(store, vault_path, cleaned, principal)
         if probe is not None:
             payload["baseline_probe"] = probe.render()
     return payload
