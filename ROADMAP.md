@@ -144,6 +144,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | The proposal's four source posts and the LLM-wiki gist are ingested into the subject vault `agentic-systems`, which already covers agent memory and self-improving agents. `knotica-memory` keeps what is specific to the project; its pages report the posts' claims as the proposal used them. Closes O-16 |
 | 2026-12-05 | The baseline is taken with the system as it is, false lint findings included. A later fix to the linter is an instrument change and is recorded as one, not as an improvement of the knowledge |
 | 2026-12-05 | The actor of each vault operation is recorded as git commit trailers on the vault commit, naming the principal's kind, id and surface. Git history is the audit trail, and the `log.md` grammar is unchanged: the log keeps only the latest entry per page (td-078), so it cannot be one. Closes O-2 |
+| 2026-12-06 | The timing-dependent watch-mode test is fixed now and leaves step 0.3: it failed CI on a documents-only push, so it was never a second-machine problem. Step 0.3 keeps the `uvx` test. Amends the 2026-12-05 decision that moved both tests to step 0.3 |
 
 ### Open
 
@@ -350,15 +351,18 @@ No behavior changes.
 
 #### 0.3 Second-machine baseline
 
-- **Why.** Two tests are tied to the machine they were written on, so `make verify` cannot be
-  relied on there. `test_uvx_missing_skips_the_nudge_entirely` strips every `PATH` directory
-  holding `uvx`, which removes `sh` when uv is system-installed; it fails every time on such a
-  machine. `test_watch_mode_observes_once_the_quiet_window_elapses` replaces `time.sleep` on the
-  shared module, so the standard library's own subprocess polling is counted as loop ticks; it is
-  timing-dependent, and on Fedora it failed five runs and passed one on 2026-11-22.
-- **Lands.** Both tests made independent of machine layout and timing.
+- **Why.** One test is tied to the machine it was written on, so `make verify` cannot be relied on
+  there. `test_uvx_missing_skips_the_nudge_entirely` strips every `PATH` directory holding `uvx`,
+  which removes `sh` when uv is system-installed; it fails every time on such a machine.
+- **Lands.** That test made independent of machine layout.
 - **See.** `make verify` green on Fedora.
 - **When.** The first job on the second machine, before any other step is worked on there.
+- **Moved out, 2026-12-06.** `test_watch_mode_observes_once_the_quiet_window_elapses` was planned
+  here as a second-machine failure. It failed CI on a push that changed only documents, so it was
+  fixed at once. It replaced `time.sleep` on the shared module, which counted the standard
+  library's own subprocess polling as loop ticks. The five watch-mode tests now replace only the
+  loop module's reference, and a test that forces a library sleep during a tick failed before the
+  fix.
 
 ### Stage 1 — Measure and identify
 
