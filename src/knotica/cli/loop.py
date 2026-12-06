@@ -30,6 +30,7 @@ from knotica.cli.common import (
     EXIT_SUCCESS,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.arena import VariantSpec
@@ -48,6 +49,7 @@ from knotica.core.loop_cadence_config import LoopCadenceConfig, resolve_loop_cad
 from knotica.core.loop_heartbeat import clear_heartbeat, write_heartbeat
 from knotica.core.loop_progress import read_progress
 from knotica.core.loop_state import LoopDecision
+from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 
 __all__ = ["configure", "run"]
 
@@ -340,7 +342,26 @@ def _tick(runner: LoopRunner, *, observe: bool) -> bool:
     return failed
 
 
+#: The truthy-when-given mode flags that make a run one call rather than the
+#: poll-forever watcher; ``--set-baseline`` is tested apart because ``0.0`` is falsy.
+_ONE_CALL_FLAGS = ("once", "baseline_policy", "rebaseline", "mark_observed")
+
+
+def _runner_principal(args: argparse.Namespace) -> Principal:
+    """Who the runner acts as: the caller for a single call, the loop itself for the watcher.
+
+    The declaration is parsed even for the watcher, so a malformed one is refused
+    (exit 2) before a runner is built rather than ignored.
+    """
+    declared = principal_from_args(args)
+    one_call = getattr(args, "set_baseline", None) is not None or any(
+        getattr(args, flag, None) for flag in _ONE_CALL_FLAGS
+    )
+    return declared if one_call else SCHEDULED_LOOP_PRINCIPAL
+
+
 def _build_runner(args: argparse.Namespace, vault: Path) -> LoopRunner:
+    principal = _runner_principal(args)
     evaluate: EvaluateFn = harness_evaluate
     if args.eval_threads is not None:
         evaluate = partial(harness_evaluate, num_threads=max(1, args.eval_threads))
@@ -365,6 +386,7 @@ def _build_runner(args: argparse.Namespace, vault: Path) -> LoopRunner:
         gapfill_config=resolve_gapfill_config(),
         # One-shot invocations observe immediately; only watch mode debounces.
         observe_quiet_seconds=0.0 if args.once else max(0.0, args.observe_quiet),
+        principal=principal,
     )
 
 

@@ -178,7 +178,12 @@ def _okf_repair_payload(
 
 
 def _loop_once_payload(
-    store: VaultStore, vault_path: Path, topic: str, *, confirm: str = ""
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    *,
+    confirm: str = "",
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for a billed, human-triggered loop tick.
 
@@ -200,7 +205,7 @@ def _loop_once_payload(
             dispatch_telemetry.record_two_phase(
                 "loop", "run_once", cleaned, outcome=dispatch_telemetry.OUTCOME_CONFIRMED
             )
-            return _execute_run_once(store, vault_path, cleaned)
+            return _execute_run_once(store, vault_path, cleaned, principal=principal)
         dispatch_telemetry.record_two_phase(
             "loop", "run_once", cleaned, outcome=dispatch_telemetry.OUTCOME_STALE_CONFIRM
         )
@@ -243,7 +248,9 @@ def _hold_preview(
     return preview
 
 
-def _execute_run_once(store: VaultStore, vault_path: Path, topic: str) -> dict[str, Any]:
+def _execute_run_once(
+    store: VaultStore, vault_path: Path, topic: str, *, principal: Principal | None = None
+) -> dict[str, Any]:
     """Run one actual loop tick -- the billing boundary for ``run_once``."""
     runner = build_loop_runner(
         vault_path,
@@ -255,6 +262,7 @@ def _execute_run_once(store: VaultStore, vault_path: Path, topic: str) -> dict[s
         # Pass this module's own ``LoopRunner`` binding so a test that substitutes it
         # still intercepts construction routed through the shared factory.
         runner_cls=LoopRunner,
+        principal=principal,
     )
     # Mirror one `knotica loop` watch tick: observe the default branch first
     # (new content → eval, first observation auto-freezes the baseline), then
@@ -288,15 +296,32 @@ def _execute_run_once(store: VaultStore, vault_path: Path, topic: str) -> dict[s
     )
 
 
+def _runner_for_call(
+    store: VaultStore, vault_path: Path, topic: str, principal: Principal | None
+) -> LoopRunner:
+    """A runner for one baseline write, acting as the call's principal."""
+    return build_loop_runner(
+        vault_path,
+        topic,
+        evaluate=harness_evaluate,
+        store=store,
+        runner_cls=LoopRunner,
+        principal=principal,
+    )
+
+
 def _loop_set_baseline_payload(
-    store: VaultStore, vault_path: Path, topic: str, scalar: float
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    scalar: float,
+    *,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
-    runner = build_loop_runner(
-        vault_path, cleaned, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
-    )
+    runner = _runner_for_call(store, vault_path, cleaned, principal)
     state = runner.set_baseline(float(scalar))
     baseline = state.baseline_scalar
     assert baseline is not None
@@ -312,14 +337,17 @@ def _loop_set_baseline_payload(
 
 
 def _loop_policy_payload(
-    store: VaultStore, vault_path: Path, topic: str, policy: str
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    policy: str,
+    *,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
-    runner = build_loop_runner(
-        vault_path, cleaned, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
-    )
+    runner = _runner_for_call(store, vault_path, cleaned, principal)
     try:
         state = runner.set_baseline_policy(policy)
     except ValueError as error:
@@ -337,14 +365,17 @@ def _loop_policy_payload(
 
 
 def _loop_rebaseline_payload(
-    store: VaultStore, vault_path: Path, topic: str, mode: str
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    mode: str,
+    *,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
-    runner = build_loop_runner(
-        vault_path, cleaned, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
-    )
+    runner = _runner_for_call(store, vault_path, cleaned, principal)
     # Captured before the write so the caller can see whether the bar actually
     # moved. ``mode="best"`` re-picks the high-water mark *among reachable
     # bars*: when that mark sits above the newest measurement the runner now
@@ -544,6 +575,7 @@ def _loop_run_eval_payload(
     *,
     confirm: str,
     num_threads: int | None,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for a billed, human-triggered eval.
 
@@ -572,6 +604,7 @@ def _loop_run_eval_payload(
                 worker=str(consumed["worker"]),
                 judge=str(consumed["judge"]),
                 num_threads=int(consumed["num_threads"]),
+                principal=principal,
             )
         dispatch_telemetry.record_two_phase(
             "loop", "run_eval", cleaned, outcome=dispatch_telemetry.OUTCOME_STALE_CONFIRM
@@ -617,6 +650,7 @@ def _execute_run_eval(
     worker: str,
     judge: str,
     num_threads: int,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     evaluate = partial(
         harness_evaluate,
@@ -625,7 +659,12 @@ def _execute_run_eval(
         judge_snapshot=judge,
     )
     runner = build_loop_runner(
-        vault_path, topic, evaluate=evaluate, store=store, runner_cls=LoopRunner
+        vault_path,
+        topic,
+        evaluate=evaluate,
+        store=store,
+        runner_cls=LoopRunner,
+        principal=principal,
     )
     result = runner.observe_default(force=True)
     return envelope.read_ok(

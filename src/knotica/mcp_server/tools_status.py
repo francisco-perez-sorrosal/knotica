@@ -46,7 +46,7 @@ from knotica.core.metrics import (
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import VALID_STATUS_VIEWS, gather_wiki_status
 from knotica.mcp_server import envelope, tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 _WIKI_STATUS_DESCRIPTION = (
@@ -151,10 +151,21 @@ def register_status_lane_tools(mcp: FastMCP) -> None:
         )
 
     @mcp.tool(name="baseline_probe", description=_BASELINE_PROBE_DESCRIPTION)
-    def baseline_probe(topic: tool_params.Topic, vault: tool_params.Vault = "") -> ToolResult:
+    def baseline_probe(
+        topic: tool_params.Topic,
+        vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
+    ) -> ToolResult:
         return with_resolved_vault(
             vault,
-            lambda store, resolved: run_baseline_probe(store, resolved.path, topic).render(),
+            lambda store, resolved: run_baseline_probe(
+                store,
+                resolved.path,
+                topic,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
+            ).render(),
         )
 
 

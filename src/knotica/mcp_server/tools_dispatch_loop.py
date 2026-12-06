@@ -17,6 +17,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.tools_vault import (
     _loop_cadence_payload,
@@ -28,7 +29,7 @@ from knotica.mcp_server.tools_vault import (
 )
 from knotica.core.loop_cadence_config import ARENA_SCORERS
 from knotica.mcp_server import tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_dispatch_loop_tools"]
@@ -177,6 +178,9 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
         confirm: tool_params.Confirm = "",
         num_threads: _NumThreads = None,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -194,6 +198,7 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
                 arena_scorer=arena_scorer,
                 confirm=confirm,
                 num_threads=num_threads,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -213,16 +218,21 @@ def _dispatch_payload(
     arena_scorer: str | None,
     confirm: str,
     num_threads: int | None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "run_once":
-        return _loop_once_payload(store, vault_path, topic, confirm=confirm)
+        return _loop_once_payload(store, vault_path, topic, confirm=confirm, principal=principal)
     if cleaned_action == "set_baseline":
-        return _loop_set_baseline_payload(store, vault_path, topic, _require_scalar(scalar))
+        return _loop_set_baseline_payload(
+            store, vault_path, topic, _require_scalar(scalar), principal=principal
+        )
     if cleaned_action == "baseline_policy":
-        return _loop_policy_payload(store, vault_path, topic, _require_policy(policy))
+        return _loop_policy_payload(
+            store, vault_path, topic, _require_policy(policy), principal=principal
+        )
     if cleaned_action == "rebaseline":
-        return _loop_rebaseline_payload(store, vault_path, topic, mode)
+        return _loop_rebaseline_payload(store, vault_path, topic, mode, principal=principal)
     if cleaned_action == "cadence":
         return _loop_cadence_payload(
             vault_path,
@@ -234,7 +244,7 @@ def _dispatch_payload(
             confirm=confirm,
         )
     return _loop_run_eval_payload(
-        store, vault_path, topic, confirm=confirm, num_threads=num_threads
+        store, vault_path, topic, confirm=confirm, num_threads=num_threads, principal=principal
     )
 
 

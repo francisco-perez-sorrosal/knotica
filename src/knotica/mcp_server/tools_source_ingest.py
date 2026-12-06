@@ -42,10 +42,11 @@ from knotica.core.lint import lint_vault
 from knotica.core.loop import LoopRunner, build_loop_runner, harness_evaluate
 from knotica.core.loop_state import read_loop_state
 from knotica.core.page import TopicNotFoundError
+from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.core.vcs import VaultVcs
 from knotica.mcp_server import tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import LocalFSStore, VaultStore
 
 __all__ = ["register_source_ingest_tools"]
@@ -138,11 +139,19 @@ def register_source_ingest_tools(mcp: FastMCP) -> None:
         suggestion_id: tool_params.SuggestionId,
         mode: _SubmitMode = "dry-run",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
             lambda store, resolved: _submit_payload(
-                store, resolved.path, topic, suggestion_id, mode=mode
+                store,
+                resolved.path,
+                topic,
+                suggestion_id,
+                mode=mode,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -206,6 +215,7 @@ def _submit_payload(
     suggestion_id: str,
     *,
     mode: str,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     cleaned_topic = _validate_topic(topic)
     cleaned_mode = _validate_mode(mode)
@@ -221,7 +231,7 @@ def _submit_payload(
         # only visible symptom of the cache bug at the time it was reported.
         preflight = _dry_run_payload(store, vault_path, cleaned_topic, suggestion_id, record)
         return preflight if replay is None else {**replay, **preflight, "cached": True}
-    return _apply_payload(store, vault_path, cleaned_topic, suggestion_id)
+    return _apply_payload(store, vault_path, cleaned_topic, suggestion_id, principal=principal)
 
 
 def _replayable_verdict(
@@ -347,7 +357,12 @@ def _dry_run_payload(
 
 
 def _apply_payload(
-    store: VaultStore, vault_path: Path, topic: str, suggestion_id: str
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    suggestion_id: str,
+    *,
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     handle = source_ingest.open_ingest(store, vault_path, topic, suggestion_id)
     if not (handle.resume.source_present and handle.resume.pages_present):
@@ -369,7 +384,7 @@ def _apply_payload(
             "reason": gate_eligible_reason,
         }
     published = source_ingest.publish_ingest(handle)
-    _run_gate(store, vault_path, topic, published)
+    _run_gate(store, vault_path, topic, published, principal=principal)
     record = _require_suggestion(store, topic, suggestion_id)
     if record.gate_outcome is None:
         raise KnoticaError(
@@ -382,8 +397,19 @@ def _apply_payload(
     return _verdict_envelope("apply", topic, suggestion_id, record)
 
 
-def _run_gate(store: VaultStore, vault_path: Path, topic: str, target_branch: str) -> None:
-    """Drive the loop's gate synchronously until ``target_branch`` is processed."""
+def _run_gate(
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    target_branch: str,
+    *,
+    principal: Principal | None = None,
+) -> None:
+    """Drive the loop's gate synchronously until ``target_branch`` is processed.
+
+    ``principal`` is who submitted the ingest: the runner holds it, and the eval
+    commit the pass fetches home carries it.
+    """
     runner = build_loop_runner(
         vault_path,
         topic,
@@ -394,6 +420,7 @@ def _run_gate(store: VaultStore, vault_path: Path, topic: str, target_branch: st
         # Pass this module's own ``LoopRunner`` binding so a test that substitutes it
         # still intercepts construction routed through the shared factory.
         runner_cls=LoopRunner,
+        principal=principal,
     )
     for _ in range(_MAX_GATE_CYCLES):
         result = runner.poll_once()

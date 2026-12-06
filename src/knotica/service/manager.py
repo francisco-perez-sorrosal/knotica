@@ -433,6 +433,7 @@ def _default_run_topic(vault_root: Path, topic: str) -> None:
     from knotica.core.loop import build_loop_runner, harness_evaluate
     from knotica.core.loop_state import LoopDecision
     from knotica.core.loop_heartbeat import write_heartbeat
+    from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL
 
     write_heartbeat(vault_root, topic, interval_seconds=DEFAULT_SUPERVISION_INTERVAL_SECONDS)
     runner = build_loop_runner(
@@ -440,6 +441,7 @@ def _default_run_topic(vault_root: Path, topic: str) -> None:
         topic,
         evaluate=harness_evaluate,
         gapfill_config=resolve_gapfill_config(),
+        principal=SCHEDULED_LOOP_PRINCIPAL,
     )
     observed = runner.observe_default()
     if observed.acted:

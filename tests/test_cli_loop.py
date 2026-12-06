@@ -146,7 +146,7 @@ def test_watcher_resolves_the_arena_scorer_from_config_not_a_hardcode(
 
     sentinel_info = object()
 
-    def fake_eval_scorer(store, topic, *, num_threads):  # noqa: ANN001, ANN202
+    def fake_eval_scorer(store, topic, *, num_threads, principal=None):  # noqa: ANN001, ANN202
         return (lambda _topic, _root, _body: 0.9), sentinel_info
 
     monkeypatch.setattr(arena_eval, "build_eval_scorer", fake_eval_scorer)
