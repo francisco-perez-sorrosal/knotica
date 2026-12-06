@@ -140,7 +140,9 @@ def _dispatch_payload(
             loop_promote, store, vault_path, topic, _require_branch(branch), mode
         )
     if cleaned_action == "delete":
-        return _delete_payload(store, vault_path, topic, _require_branch(branch), mode)
+        return _delete_payload(
+            store, vault_path, topic, _require_branch(branch), mode, principal=principal
+        )
     promote_fn = (
         partial(compile_promote, principal=principal)
         if _validate_kind(kind) == "compile"

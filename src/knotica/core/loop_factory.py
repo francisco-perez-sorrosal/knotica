@@ -6,6 +6,7 @@ Split out of ``loop.py`` (td-008 cohesion pass) as a verbatim move — see
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from knotica.core.arena import (
     heuristic_arena_score,
 )
 from knotica.core.gapfill_config import GapfillHookConfig
-from knotica.core.loop import EvaluateFn, LoopRunner, _local_now, harness_evaluate
+from knotica.core.loop import EvalOutcome, EvaluateFn, LoopRunner, _local_now, harness_evaluate
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX
 from knotica.core.loop_cadence_config import resolve_loop_cadence_config
 from knotica.core.principal import Principal
@@ -78,8 +79,8 @@ def build_loop_runner(
     that binding continues to intercept construction through the factory.
 
     ``principal`` is who started the pass. The runner holds it, and the two
-    commit-making callables resolved here carry it too: the default evaluate and the
-    configured arena scorer. An ``evaluate`` the caller passes is its own to bind.
+    commit-making callables resolved here carry it too: the evaluate (the default or
+    the caller's, see :func:`_carrying`) and the configured arena scorer.
     """
     gapfill = gapfill_config if gapfill_config is not None else GapfillHookConfig()
     # Resolve the [loop] cadence here rather than at each call site. Both real
@@ -124,9 +125,7 @@ def build_loop_runner(
     return runner_cls(
         vault,
         topic,
-        evaluate=evaluate
-        if evaluate is not None
-        else partial(harness_evaluate, principal=principal),
+        evaluate=_carrying(harness_evaluate if evaluate is None else evaluate, principal),
         store=store,
         branch_prefix=branch_prefix,
         push_remote=push_remote,
@@ -145,6 +144,18 @@ def build_loop_runner(
         now_fn=now_fn,
         principal=principal,
     )
+
+
+def _carrying(evaluate: Callable[..., EvalOutcome], principal: Principal | None) -> EvaluateFn:
+    """``evaluate`` bound to ``principal`` when it can record one.
+
+    The eval commit a pass fetches home is made inside the evaluate callable, so the
+    principal must reach it. A stand-in that takes no ``principal`` keyword (a test
+    double, ``--fake-scalar``) makes no such commit and is used as it is.
+    """
+    if principal is None or "principal" not in inspect.signature(evaluate).parameters:
+        return evaluate
+    return partial(evaluate, principal=principal)
 
 
 def _resolve_arena_scorer(
