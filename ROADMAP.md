@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Stage 0 in progress: step 0.1 landed, step 0.2 under way |
+| **Status** | Plan of record. Stage 0: steps 0.1 and 0.2 landed; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -73,7 +73,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | Id | Step | Proposal | Bills | Status | Commits | ADRs |
 |---|---|---|---|---|---|---|
 | 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
-| 0.2 | Knotica project vault, version 0 | — | first scalar only | in progress | | |
+| 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | planned | | |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
@@ -141,13 +141,15 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | A visual control center covers the whole memory system: every vault, whether connected to the catalog or managed on its own. It is the existing dashboard generalized by one level, not a second application. It is built in parallel with the system — each step adds its view in the same commit range — so the memory can be watched from it as it grows |
 | 2026-12-05 | The evidence base is named `knotica-memory`, vault and repository alike: it is the knotica project's own vault. "Meta-memory" now names the general layer, the catalog and the control center. Supersedes the names in the 2026-11-22 decision |
 | 2026-12-05 | Vaults come in three kinds, which the catalog records. A subject vault holds knowledge about a subject, like the owner's `agentic-systems` and `decision-making` vaults. A project vault holds what one project draws on and the journal of building it; `knotica-memory` is the first. A personal vault holds what follows the owner across projects; it is wanted and not yet scheduled |
+| 2026-12-05 | The proposal's four source posts and the LLM-wiki gist are ingested into the subject vault `agentic-systems`, which already covers agent memory and self-improving agents. `knotica-memory` keeps what is specific to the project; its pages report the posts' claims as the proposal used them. Closes O-16 |
+| 2026-12-05 | The baseline is taken with the system as it is, false lint findings included. A later fix to the linter is an instrument change and is recorded as one, not as an improvement of the knowledge |
 
 ### Open
 
 | Id | Question | Recommendation | Needed by |
 |---|---|---|---|
 | O-1 | Install Praxion on this machine, and by which route? | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | 1.1 (first ADR) |
-| O-2 | Where does the actor live: a slot in the `log.md` line, or git commit trailers? | Trailers — the log grammar is round-trip validated and OKF-governed | 1.1 |
+| O-2 | Where does the actor live: a slot in the `log.md` line, or git commit trailers? | Trailers — the log grammar is round-trip validated and OKF-governed, and the log keeps only the latest entry per page (td-078), so it is not a complete record | 1.1 |
 | O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
 | O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach | 4.3 |
 | O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
@@ -156,7 +158,6 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
-| O-16 | Do the four source posts and the LLM-wiki gist go into `knotica-memory`, or into the owner's subject vault `agentic-systems`, which already covers agent memory and self-improving agents? | The subject vault. `knotica-memory` keeps what is specific to the project, and the proposal already carries each post's claims as it used them | 0.2, before the golden set |
 
 ## 5. Where knotica stands
 
@@ -278,23 +279,24 @@ to all new code from step 1.2 on. Step 1.2 turns D2, D3 and D6 into tests.
 
 ## 9. Metrics
 
-The baseline column is filled in at step 0.2 and never rewritten; later values go in the knowledge
-base.
+The baseline column was filled in at step 0.2, on the topic `memory-core` of `knotica-memory`, and
+is never rewritten; later values go in the knowledge base. A dash marks a metric that cannot be
+measured until its step lands.
 
-| Metric | Measures | Direction | First available |
-|---|---|---|---|
-| Human touches per merged change | The headline goal | down | 1.1 (hand count at 0.2) |
-| Main scalar, with its noise band | Answer quality on the golden set | up | 0.2, band at 1.3 |
-| Canary scalar | Improvement that is not overfitting | flat or up | 1.4 |
-| Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 |
-| Goal pass rate | Coverage of the charter | up | 2.1 |
-| Catalog routing accuracy | Whether an agent is sent to the vault that holds the answer | up | 2.3 |
-| Tokens per answered question | Memory efficiency | down | 0.2 |
-| Spend per merged change | Cost of autonomy | bounded | 3.3 |
-| Audit agreement | Whether autonomy is trustworthy | at least 90% | 4.2 |
-| Rollback rate after merge | Bad merges that got through | down | 4.2 |
-| Verified-claim share, staleness | Knowledge health | up, down | 5.3 |
-| Wiki-to-source size ratio | No map as large as the territory | under the profile cap | 3.1 |
+| Metric | Measures | Direction | First available | Baseline, 2026-12-05 |
+|---|---|---|---|---|
+| Human touches per merged change | The headline goal | down | 1.1 (hand count at 0.2) | 9 owner messages to land step 0.2, counted by hand |
+| Main scalar, with its noise band | Answer quality on the golden set | up | 0.2, band at 1.3 | 0.9644 on 42 questions: answers 0.985, citations 0.944, 4 lint findings on 48 pages |
+| Canary scalar | Improvement that is not overfitting | flat or up | 1.4 | — |
+| Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 | — |
+| Goal pass rate | Coverage of the charter | up | 2.1 | — |
+| Catalog routing accuracy | Whether an agent is sent to the vault that holds the answer | up | 2.3 | — |
+| Tokens per answered question | Memory efficiency | down | 0.2 | 15,927 median, 16,850 mean |
+| Spend per merged change | Cost of autonomy | bounded | 3.3 | — |
+| Audit agreement | Whether autonomy is trustworthy | at least 90% | 4.2 | — |
+| Rollback rate after merge | Bad merges that got through | down | 4.2 | — |
+| Verified-claim share, staleness | Knowledge health | up, down | 5.3 | — |
+| Wiki-to-source size ratio | No map as large as the territory | under the profile cap | 3.1 | — |
 
 ## 10. Steps
 
@@ -324,9 +326,10 @@ No behavior changes.
 - **Why.** The starting state has to be on record before anything changes, and every later step
   needs somewhere real to be demonstrated.
 - **Lands.** The private repo and vault, built with knotica 0.4.0 as it is, with two topics,
-  `memory-core` and `build-journal`. Sources ingested by a normal client-driven session: the proposal, its four source posts,
-  the LLM-wiki gist, this roadmap, the owner's two Wasmer deployment ledgers, Wasmer's Edge skill,
-  and the research of 2026-12-05 on Wasmer, on hosted reading surfaces and on Auto Ontology. Pages;
+  `memory-core` and `build-journal`. Sources ingested by a normal client-driven session: the
+  proposal, this roadmap, the owner's two Wasmer deployment ledgers, Wasmer's Edge skill, and the
+  research of 2026-12-05 on Wasmer, on hosted reading surfaces and on Auto Ontology. The proposal's
+  four source posts and the LLM-wiki gist go to the subject vault `agentic-systems`. Pages;
   a golden set that the owner reviews and freezes; the first eval. Capture starts in its two tiers,
   with session records stored as sources in `build-journal`: note capture is reserved for the
   owner's own words, so an agent has no unscored channel to write to.
@@ -335,10 +338,15 @@ No behavior changes.
   the golden candidates.
 - **Sharing, until step 3.7.** One machine writes the vault at a time: the other pulls before it
   starts, and the writer pushes when it stops. Obsidian only reads.
-- **So far, 2026-12-05.** The vault and its private repository exist. Eleven project sources are
-  stored as 164 records, a spine and section chunks each, every body identical to its original.
-  `memory-core` has 48 pages and `build-journal` has 4. Still to do: settle O-16, then the golden
-  set and the first eval.
+- **Landed.** 2026-12-05. The vault and its private repository hold eleven project sources as 164
+  records, every body identical to its original, 48 pages in `memory-core`, and the journal in
+  `build-journal`. The owner approved a golden set of 42 questions, screened from 48 candidates,
+  and the first eval set the baseline: scalar 0.9644 for 2.97 US dollars ([§ 9](#9-metrics)). The
+  five general sources went to `agentic-systems` as 46 records, with 8 new pages and 10 extended.
+  The step took nine owner messages and exposed six defects in knotica, filed as td-073 to td-078
+  and left unfixed so the record shows the system as it is. `build-journal` gets its golden set
+  when it has the 20 pages the floor asks for. All three of the owner's vaults are now private
+  repositories on a git forge. The retrospective is in the vault.
 
 #### 0.3 Second-machine baseline
 
@@ -863,5 +871,6 @@ credential, short calls. Rules D5 and D7 exist because of this table.
 - Auto Ontology, studied on 2026-12-05 and not adopted: <https://github.com/NVIDIA/auto-ontology>
 
 The review and the three research reports of 2026-11-22 no longer exist. The research of
-2026-12-05 — on Wasmer Edge, the Wasmer SDK, hosted reading surfaces and Auto Ontology — is
-ingested into the evidence base at step 0.2, with the sources above.
+2026-12-05 — on Wasmer Edge, the Wasmer SDK, hosted reading surfaces and Auto Ontology — was
+ingested into the evidence base at step 0.2 with the project's own sources above. The proposal's
+four source posts and the LLM-wiki gist are in the subject vault `agentic-systems`.
