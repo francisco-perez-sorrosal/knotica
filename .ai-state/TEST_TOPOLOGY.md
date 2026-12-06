@@ -338,6 +338,7 @@ selectors:
       - tests/test_op_curate_example.py
       - tests/test_op_store_source.py
       - tests/test_op_write_page.py
+      - tests/test_operation_classes.py
       - tests/test_page.py
       - tests/test_principal.py
       - tests/test_process_model.py
@@ -370,6 +371,7 @@ file_dependencies:
   - "src/knotica/core/lint.py"
   - "src/knotica/core/lock.py"
   - "src/knotica/core/metrics.py"
+  - "src/knotica/core/operation_classes.py"
   - "src/knotica/core/page.py"
   - "src/knotica/core/principal.py"
   - "src/knotica/core/process_model.py"
