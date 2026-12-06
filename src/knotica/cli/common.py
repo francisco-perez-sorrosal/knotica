@@ -78,13 +78,13 @@ class Status:
 #: Help for the declaration flags. Written for the agent that reads ``--help``:
 #: it must leave them empty unless it was told to declare, and an empty
 #: declaration is the owner at the keyboard.
-_PRINCIPAL_KIND_HELP = (
-    "who is acting: human, agent, gate or policy. Leave empty unless you were "
-    "told to declare a principal; an empty declaration records the owner"
+_PRINCIPAL_EMPTY_CLAUSE = (
+    "Leave empty unless you were told to declare a principal; "
+    "an empty declaration records the owner"
 )
+_PRINCIPAL_KIND_HELP = f"who is acting: human, agent, gate or policy. {_PRINCIPAL_EMPTY_CLAUSE}"
 _PRINCIPAL_ID_HELP = (
-    "the acting principal's id (needed with agent, gate or policy). Leave empty "
-    "unless you were told to declare a principal; an empty declaration records the owner"
+    f"the acting principal's id (needed with agent, gate or policy). {_PRINCIPAL_EMPTY_CLAUSE}"
 )
 
 
@@ -297,11 +297,10 @@ class CommandModule(Protocol):
     def run(self, args: argparse.Namespace) -> int: ...
 
 
-#: The six namespace destinations :func:`common_parent` owns. Named once so
-#: :func:`_suppress_common_defaults` and ``common_parent`` cannot drift apart.
-_COMMON_DESTS = frozenset(
-    {"quiet", "verbose", "no_color", "no_input", "principal_kind", "principal_id"}
-)
+#: The namespace destinations :func:`common_parent` owns, read off its own
+#: actions so :func:`_suppress_common_defaults` cannot drift from the flags it
+#: declares (a dest missing here would let a lane's default clobber the flag).
+_COMMON_DESTS = frozenset(action.dest for action in common_parent()._actions)  # noqa: SLF001
 
 #: How a lane's rail reads in help text. A ``sequence`` lane advances through
 #: its stages in order; the ``checklist`` lane's stages are independent peers,

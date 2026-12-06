@@ -124,3 +124,16 @@ def test_the_help_says_to_leave_the_flags_empty_and_that_empty_records_the_owner
         assert flag in help_text
     assert "empty" in help_text
     assert "owner" in help_text
+
+
+def test_a_declaration_typed_before_a_lane_member_name_survives_the_lane_re_parenting() -> None:
+    from knotica.cli import _register_commands
+
+    root = argparse.ArgumentParser(prog="knotica")
+    _register_commands(root.add_subparsers(dest="command"))
+
+    args = root.parse_args(
+        ["improve", "--principal-kind", "agent", "--principal-id", "w", "loop", "--topic", "t"]
+    )
+
+    assert (args.principal_kind, args.principal_id) == ("agent", "w")
