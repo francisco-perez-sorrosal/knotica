@@ -185,15 +185,34 @@ def test_a_declared_agent_is_recorded_on_its_own_call_and_never_on_the_next_unde
     )
 
 
-def test_a_human_declared_without_an_id_is_recorded_as_the_owner(
+HUMAN_WITHOUT_AN_ID = [
+    pytest.param(Declaration("human"), id="no-id"),
+    pytest.param(Declaration("human", ""), id="empty-id"),
+]
+
+
+@pytest.mark.parametrize("declaration", HUMAN_WITHOUT_AN_ID)
+def test_a_human_declared_over_mcp_without_an_id_or_with_an_empty_one_is_recorded_as_the_owner(
+    declaration: Declaration, vault_config: Path, template_vault: Path
+) -> None:
+    before = every_commit(template_vault)
+
+    McpClient().write_page(TOPIC, "planning-loops", "add planning loops", declaration)
+
+    (commit,) = commits_made_since(template_vault, before)
+    assert principal_trailers(template_vault, commit) == principal("human", "owner", "mcp")
+
+
+def test_a_human_declared_on_the_command_line_with_an_empty_id_is_recorded_as_the_owner(
     vault_config: Path, template_vault: Path
 ) -> None:
     before = every_commit(template_vault)
 
-    McpClient().write_page(TOPIC, "planning-loops", "add planning loops", Declaration("human"))
+    completed = freeze_baseline_from_cli(template_vault, "0.50", Declaration("human", ""))
 
+    assert completed.returncode == 0, completed.stderr
     (commit,) = commits_made_since(template_vault, before)
-    assert principal_trailers(template_vault, commit) == principal("human", "owner", "mcp")
+    assert principal_trailers(template_vault, commit) == principal("human", "owner", "cli")
 
 
 def test_a_principal_declared_on_the_command_line_is_recorded_on_its_commit(
