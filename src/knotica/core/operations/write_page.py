@@ -15,6 +15,7 @@ from pathlib import PurePath
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
 from knotica.core.index_catalog import INDEX_PATH, upsert_index_bullet
 from knotica.core.lint import RESERVED_TOP_LEVEL_NAMES
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.candidate_scope import resolve_candidate_scope
 from knotica.core.page import (
     FieldProblem,
@@ -24,6 +25,7 @@ from knotica.core.page import (
     parse_page,
     validate_frontmatter,
 )
+from knotica.core.principal import Principal
 from knotica.core.schema import resolve_schema, validated_topic
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -39,6 +41,7 @@ def write_page(
     *,
     index_entry: str | None = None,
     candidate: str = "",
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Create or replace one wiki page atomically (scrub + write + commit + log).
 
@@ -55,6 +58,8 @@ def write_page(
             omitting it), or the WIP branch handle of an open ingest session --
             the page (and its index upsert) then land on that candidate's
             private worktree, never the default branch.
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope with pointer ``{path, commit_sha, changed}`` (plus any
@@ -77,6 +82,7 @@ def write_page(
             summary,
             index_entry,
             work_dir,
+            principal,
         )
     except _WritePageRejected as rejected:
         return rejected.envelope
@@ -157,6 +163,7 @@ def _commit_page(
     summary: str,
     index_entry: str | None,
     work_dir: PurePath | None,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Open the transaction, declare the page (and optional index) write, envelope the result.
 
@@ -167,7 +174,13 @@ def _commit_page(
     candidate context, never the canonical index.
     """
     with VaultTransaction(
-        store, vault_root, "write_page", topic, summary, work_dir=work_dir
+        store,
+        vault_root,
+        TransactionOperation.WRITE_PAGE,
+        topic,
+        summary,
+        principal=principal,
+        work_dir=work_dir,
     ) as txn:
         txn.write(path, content)
         if index_entry:

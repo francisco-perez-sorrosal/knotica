@@ -17,7 +17,9 @@ from pathlib import PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
 from knotica.core.lint import INDEX_PATH, RESERVED_TOP_LEVEL_NAMES
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import serialize_frontmatter
+from knotica.core.principal import Principal
 from knotica.core.schema import overlay_path, validated_topic
 from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
@@ -45,6 +47,7 @@ def create_topic(
     vault_root: str | PurePath,
     topic: str,
     description: str | None = None,
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Scaffold a new topic (or report it already existed) as one atomic commit.
 
@@ -53,6 +56,8 @@ def create_topic(
         vault_root: The already-resolved vault root (operations are config-agnostic).
         topic: New topic name; must not collide with a reserved top-level name.
         description: Optional one-line description for the topic's catalog section.
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope with pointer ``{topic, path, commit_sha, existed}``
@@ -79,7 +84,7 @@ def create_topic(
                 "existed": True,
             }
         )
-    return _scaffold_topic(store, vault_root, cleaned, description)
+    return _scaffold_topic(store, vault_root, cleaned, description, principal)
 
 
 def _scaffold_topic(
@@ -87,10 +92,18 @@ def _scaffold_topic(
     vault_root: str | PurePath,
     topic: str,
     description: str | None,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Buffer every scaffolding write into one transaction and envelope the result."""
     try:
-        with VaultTransaction(store, vault_root, "create_topic", topic, _title(topic)) as txn:
+        with VaultTransaction(
+            store,
+            vault_root,
+            TransactionOperation.CREATE_TOPIC,
+            topic,
+            _title(topic),
+            principal=principal,
+        ) as txn:
             txn.write(overlay_path(topic), _overlay_content(topic))
             txn.write(qa_dataset_path(topic), "")
             txn.write(f"{topic}/{_KNOTICA_DIR}/prompts/.gitkeep", "")

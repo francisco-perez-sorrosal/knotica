@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import (
     SourceProvenance,
     body_sha256,
@@ -47,6 +49,7 @@ def store_source(
     source_url: str,
     source_type: str = _DEFAULT_SOURCE_TYPE,
     candidate: str = "",
+    principal: Principal | None = None,
 ) -> dict[str, object]:
     """Persist a raw source immutably under ``sources/<topic>/<citation_key>.md``.
 
@@ -63,6 +66,8 @@ def store_source(
             omitting it), or the WIP branch handle of an open ingest session --
             the store then lands on that candidate's private worktree, never the
             default branch.
+        principal: Who acted, recorded in the commit's trailer block; ``None``
+            writes no block.
 
     Returns:
         A success envelope with pointer ``{path, commit_sha, changed}`` (plus any
@@ -79,7 +84,9 @@ def store_source(
             return conflict
         provenance = _build_provenance(topic, citation_key, source_url, source_type, scrubbed_body)
         document = render_source_document(provenance, scrubbed_body)
-        return _commit_source(write_store, vault_root, topic, title, path, document, work_dir)
+        return _commit_source(
+            write_store, vault_root, topic, title, path, document, work_dir, principal
+        )
     except KnoticaError as error:
         return error.envelope()
 
@@ -149,6 +156,7 @@ def _commit_source(
     path: str,
     document: str,
     work_dir: PurePath | None,
+    principal: Principal | None,
 ) -> dict[str, object]:
     """Open the transaction, declare the source write, and envelope the result.
 
@@ -157,7 +165,13 @@ def _commit_source(
     default-branch path.
     """
     with VaultTransaction(
-        store, vault_root, "store_source", topic, title, work_dir=work_dir
+        store,
+        vault_root,
+        TransactionOperation.STORE_SOURCE,
+        topic,
+        title,
+        principal=principal,
+        work_dir=work_dir,
     ) as txn:
         txn.write(path, document)
     result = txn.result
