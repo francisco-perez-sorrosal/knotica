@@ -76,6 +76,7 @@ class TransactionOperation(Enum):
     # Records of what a run produced or where it stands, and vault upkeep.
     LOOP_STATE = ("loop-state", "loop", "record")
     QUARANTINE_RECORD = ("quarantine-record", "loop", "record")
+    GATE_OUTCOME = ("gate-outcome", "suggestion_review", "record")
     MERGE_ATTRIBUTE = ("merge-attribute", "loop", "record")
     ARENA_STATE = ("arena-state", "arena", "record")
     COMPILE_STATE = ("compile-state", "compile", "record")

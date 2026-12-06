@@ -355,7 +355,8 @@ def _refuse_stale_baseline(
             }
         ).mark_processed(branch, sha),
         title=f"gate refused {branch}: stale baseline instrument",
-        principal=runner._principal,
+        # The only record of a gate refusal is the gate's verdict, as in ``discard``.
+        principal=gate_principal(runner._principal),
     )
     return LoopCycleResult(
         acted=True,

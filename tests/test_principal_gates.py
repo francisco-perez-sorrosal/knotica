@@ -1,11 +1,12 @@
 """A gate's verdict is recorded as the gate; every other merge names its own operation.
 
-Four merges and records, four members, each named where it is made: the gate keeping
-a candidate (``gate-merge``) and recording a rejected one (``quarantine-record``)
-carry kind ``gate`` whoever started the run, on that run's surface; the loop bringing
-an observation home (``observe-merge``) and the bookkeeping around a verdict carry the
-run's own principal; a person promoting a loop result (``loop-promote``) carries that
-person. Commit subjects are git's or the transaction's, unchanged.
+Each record has its member, named where it is made: the gate keeping a candidate
+(``gate-merge``), stamping its outcome on the suggestion it judged (``gate-outcome``) and
+recording a rejected one on its quarantine branch (``quarantine-record``) carry kind
+``gate`` whoever started the run, on that run's surface; the loop bringing an observation
+home (``observe-merge``) and the bookkeeping around a verdict carry the run's own
+principal; a person promoting a loop result (``loop-promote``) carries that person. Commit
+subjects are git's or the transaction's: the outcome stamp keeps the review's subject.
 """
 
 from __future__ import annotations
@@ -272,10 +273,28 @@ def test_a_discarded_candidates_record_is_the_gates_and_its_stage_change_the_run
     assert _trailers(template_vault, "HEAD~1") == _block(DECLARED_AGENT, "loop-state")
 
 
+def test_a_stale_baseline_refusal_is_recorded_by_the_gate_like_a_discard(
+    template_vault: Path,
+) -> None:
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_fake_evaluate(0.60),
+        branch_prefix="loop/c/",
+        principal=DECLARED_AGENT,
+    )
+    runner.set_baseline(BASELINE, harness_version="an-older-instrument")
+    _open_candidate(template_vault)
+
+    runner.poll_once()
+
+    assert _trailers(template_vault, "HEAD") == _gate_block("mcp", "loop-state")
+
+
 # --- the source gate ----------------------------------------------------------------
 
 
-def test_a_refused_source_candidate_is_recorded_as_a_quarantine_record_by_the_gate(
+def test_a_refused_source_candidates_quarantine_is_recorded_by_the_gate(
     template_vault: Path,
 ) -> None:
     suggestion_id = _approved_suggestion(template_vault)
@@ -284,9 +303,7 @@ def test_a_refused_source_candidate_is_recorded_as_a_quarantine_record_by_the_ga
 
     runner.poll_once()
 
-    refusal = _last_commit_touching(template_vault, gapfill.suggestions_path(TOPIC))
     quarantine = f"loop/x/{TOPIC}/source-{suggestion_id[:8]}"
-    assert _trailers(template_vault, refusal) == _gate_block("mcp", "quarantine-record")
     assert _trailers(template_vault, quarantine) == _gate_block("mcp", "quarantine-record")
     assert run_git(template_vault, "log", "-1", "--format=%s", quarantine).startswith(
         "knotica(loop): "
@@ -294,7 +311,23 @@ def test_a_refused_source_candidate_is_recorded_as_a_quarantine_record_by_the_ga
     assert _trailers(template_vault, "HEAD") == _block(DECLARED_AGENT, "loop-state")
 
 
-def test_a_kept_source_candidate_is_merged_and_stamped_by_the_gate(
+def test_a_refused_source_candidates_stamp_is_the_gates_outcome_under_the_review_subject(
+    template_vault: Path,
+) -> None:
+    suggestion_id = _approved_suggestion(template_vault)
+    _publish_source_candidate(template_vault, suggestion_id)
+    runner = _runner(template_vault, _fake_evaluate(0.30))
+
+    runner.poll_once()
+
+    stamp = _last_commit_touching(template_vault, gapfill.suggestions_path(TOPIC))
+    assert run_git(template_vault, "log", "-1", "--format=%s", stamp).startswith(
+        "knotica(suggestion_review): "
+    )
+    assert _trailers(template_vault, stamp) == _gate_block("mcp", "gate-outcome")
+
+
+def test_a_kept_source_candidate_is_merged_by_the_gate_and_stamped_as_its_outcome(
     template_vault: Path, headless_trainset_grower: None
 ) -> None:
     suggestion_id = _approved_suggestion(template_vault)
@@ -307,7 +340,10 @@ def test_a_kept_source_candidate_is_merged_and_stamped_by_the_gate(
     assert _trailers(template_vault, _last_merge(template_vault)) == _gate_block(
         "mcp", "gate-merge"
     )
-    assert _trailers(template_vault, stamp) == _gate_block("mcp", "suggestion-review")
+    assert run_git(template_vault, "log", "-1", "--format=%s", stamp).startswith(
+        "knotica(suggestion_review): "
+    )
+    assert _trailers(template_vault, stamp) == _gate_block("mcp", "gate-outcome")
 
 
 # --- the observe leg ----------------------------------------------------------------

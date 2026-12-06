@@ -219,7 +219,7 @@ DIRECT_WRITERS: dict[str, tuple[Callable[..., str], str]] = {
     "file_retracted_gap": (_file_retracted_gap, "gap-record"),
     "refresh_suggestions_for_gaps": (_refresh_suggestions, "suggestion-propose"),
     "apply_decision": (_decide_suggestion, "suggestion-review"),
-    "apply_gate_outcome": (_stamp_gate_outcome, "suggestion-review"),
+    "apply_gate_outcome": (_stamp_gate_outcome, "gate-outcome"),
     "apply_gap_decision": (_decide_gap, "gap-review"),
 }
 

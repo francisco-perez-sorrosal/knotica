@@ -231,7 +231,6 @@ def handle_source_refuse(
                 INPUTS_KEY: _gate_inputs(runner, topic, quarantine, state).to_dict(),
             },
             principal=gate_principal(runner._principal),
-            operation=TransactionOperation.QUARANTINE_RECORD,
         )
         _prune_quarantine_branches(runner, topic)
         _record_refusal_state(runner, state, branch, sha, outcome)
