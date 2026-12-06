@@ -60,6 +60,7 @@ NOT_HUMAN_DECISION_OPERATIONS = frozenset(
         "compile-state",
         "eval-record",
         "metrics-record",
+        "baseline-probe",
         "gap-record",
         "suggestion-propose",
         "seed-train",
