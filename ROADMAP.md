@@ -145,6 +145,9 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | The baseline is taken with the system as it is, false lint findings included. A later fix to the linter is an instrument change and is recorded as one, not as an improvement of the knowledge |
 | 2026-12-05 | The actor of each vault operation is recorded as git commit trailers on the vault commit, naming the principal's kind, id and surface. Git history is the audit trail, and the `log.md` grammar is unchanged: the log keeps only the latest entry per page (td-078), so it cannot be one. Closes O-2 |
 | 2026-12-06 | The timing-dependent watch-mode test is fixed now and leaves step 0.3: it failed CI on a documents-only push, so it was never a second-machine problem. Step 0.3 keeps the `uvx` test. Amends the 2026-12-05 decision that moved both tests to step 0.3 |
+| 2026-12-06 | A call that declares no principal is the owner's: it records `human` / `owner` on the command line, over MCP and from the dashboard. A worker or a script declares itself an `agent`, the loop on its schedule records `policy` / `loop`, and a gate's verdict records `gate`. A forgotten declaration can then only over-count the owner. Tool and flag descriptions tell a caller to leave the declaration empty unless told to declare |
+| 2026-12-06 | A merged change is each commit on a vault's default branch, following first parents; a merge counts once and holds the commits it brought in. A human touch is a commit a person made whose operation is a decision; run records and vault upkeep never count. The metric counts commits, not messages, so it does not continue the hand count of step 0.2 |
+| 2026-12-06 | A fourth trailer, `Knotica-Operation`, names the exact operation from a closed set that can only grow, and the classifier reads it. Commit subjects reuse one name for several things (`loop` covers a re-baseline and loop bookkeeping), so reading the subject would have meant matching title wording. Amends the 2026-12-05 decision, which named three trailers |
 
 ### Open
 
@@ -372,8 +375,8 @@ No behavior changes.
   who acted.
 - **Lands.** A `Principal` — kind (`human`, `agent`, `gate`, `policy`), id, and surface — resolved at
   the adapter edge and carried into `VaultTransaction`; recorded on every vault commit as git
-  commit trailers; a classification of which operations are human decisions; the metric in
-  `src/knotica/core/metrics.py` and the status payload.
+  commit trailers, with a fourth trailer naming the exact operation; a classification of which
+  operations are human decisions; the metric, in a module of its own, and the status payload.
 - **See.** Touches per merged change in `knotica status` and the `home` inbox, computed over the
   evidence base's own history. Commits older than this step read as `unknown`.
 - **Limit, stated honestly.** Locally the principal is self-declared; it becomes authenticated only
