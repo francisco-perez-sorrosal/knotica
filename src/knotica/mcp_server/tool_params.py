@@ -68,6 +68,9 @@ __all__ = [
     "Limit",
     "NoteId",
     "Page",
+    "PrincipalId",
+    "PrincipalKind",
+    "PrincipalSurface",
     "Query",
     "Question",
     "Quote",
@@ -268,3 +271,20 @@ Verdict = Annotated[
         VERDICT_VALUES,
     ),
 ]
+
+# One description for the three declaration parameters, so they cannot drift apart.
+# It is an instruction as much as a description: a model that fills the declaration
+# in unprompted would record an owner-steered session as an agent's.
+_PRINCIPAL_DECLARATION = (
+    "Leave empty unless you were explicitly told to declare who is acting. "
+    "Empty records the owner, a person, as the actor. "
+    "Workers and scripts acting on their own set `agent` with an id."
+)
+
+PrincipalKind = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
+
+PrincipalId = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
+
+# Advisory only: the resolver enforces ``""``/``mcp`` and ``dashboard`` and answers
+# anything else with the house INVALID_ARGUMENT envelope.
+PrincipalSurface = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
