@@ -83,6 +83,8 @@ from knotica.core.lock import (
     vault_lock,
     vault_span_lock,
 )
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import format_commit_subject
 from knotica.okf.log_fmt import prepend_operation_log
 from knotica.core.scrub import RedactedSpan, scrub
@@ -207,13 +209,20 @@ class VaultTransaction:
         vault_root: The already-resolved vault root directory. The transaction
             has no config knowledge; callers resolve the vault first. Must be
             the same root ``store`` is confined to.
-        op: The operation name for the log entry and commit subject
-            (lowercase letters/underscores, e.g. ``"write_page"``).
+        op: The operation for the log entry and commit subject: a
+            ``TransactionOperation`` member (its ``subject_op`` names the
+            subject and the log entry, so both read as they always have), or
+            a plain name (lowercase letters/underscores, e.g. ``"write_page"``).
+            The plain name is transitional and is removed once every writer
+            names a member.
         topic: The topic slot of the log entry and commit subject.
         title: The human-readable title slot. Free caller prose, so wikilink
             syntax in it is flattened to display text before it reaches either
             the commit subject or the log (:func:`neutralize_wikilinks`);
             callers do not de-link it themselves.
+        principal: Who acted; recorded with the member in the commit's trailer
+            block. ``None`` writes no block; that default is transitional and
+            is removed once every writer passes a principal.
         lock_timeout: Maximum seconds to wait for the vault lock before
             failing with the retryable lock-busy error.
         work_dir: When set, redirects commit and rollback to a git worktree
@@ -226,7 +235,8 @@ class VaultTransaction:
 
     Raises:
         ValueError: At construction, when ``op``/``topic``/``title`` violate
-            the frozen commit-subject grammar (fail fast, before any lock).
+            the frozen commit-subject grammar, or a ``principal`` is given with
+            a plain-name ``op`` (fail fast, before any lock).
         KnoticaError: With code ``LOCK_BUSY`` when the lock is contended past
             the timeout, or ``GIT_ERROR`` when a git step fails at exit.
     """
@@ -235,14 +245,19 @@ class VaultTransaction:
         self,
         store: VaultStore,
         vault_root: str | PurePath,
-        op: str,
+        op: str | TransactionOperation,
         topic: str,
         title: str,
         *,
+        principal: Principal | None = None,
         lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
         work_dir: str | PurePath | None = None,
     ) -> None:
         self._store = store
+        operation = op if isinstance(op, TransactionOperation) else None
+        if principal is not None and operation is None:
+            raise ValueError("a principal is recorded with an operation member, not a plain name")
+        op_name = op.subject_op if isinstance(op, TransactionOperation) else op
         canonical_vcs = VaultVcs(vault_root)
         # The lock always brackets the canonical vault, regardless of which
         # branch the commit itself lands on -- see the module-level
@@ -260,8 +275,10 @@ class VaultTransaction:
         self._title = neutralize_wikilinks(title)
         # Rendering the subject now validates op/topic/title against the
         # frozen grammar before any lock is taken or byte is written.
-        self._commit_subject = format_commit_subject(op, topic, self._title)
-        self._op = op
+        self._commit_subject = format_commit_subject(op_name, topic, self._title)
+        self._op = op_name
+        # A member alone writes no block: the pair is recorded together or not at all.
+        self._recorded = None if principal is None or operation is None else (principal, operation)
         self._topic = topic
         self._lock_timeout = lock_timeout
         self._writes: dict[str, str] = {}
@@ -440,7 +457,7 @@ class VaultTransaction:
                 touched.append(path)
             self._store.write_text_atomic(LOG_PATH, log_content)
             touched.append(LOG_PATH)
-            commit_sha = self._vcs.commit_paths(touched, self._commit_subject)
+            commit_sha = self._commit(touched)
         except BaseException as error:
             self._rollback_and_raise(touched, pre_head, error)
         return TransactionResult(
@@ -448,6 +465,15 @@ class VaultTransaction:
             commit_sha=commit_sha,
             touched_paths=tuple(changed) + tuple(deletes),
             redactions=redactions,
+        )
+
+    def _commit(self, touched: list[str]) -> str:
+        """The one scoped commit; the unattributed branch is transitional, removed with the defaults."""
+        if self._recorded is None:
+            return self._vcs.commit_paths(touched, self._commit_subject)
+        principal, operation = self._recorded
+        return self._vcs.commit_paths(
+            touched, self._commit_subject, principal=principal, operation=operation
         )
 
     def _rollback_and_raise(

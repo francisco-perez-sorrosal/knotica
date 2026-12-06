@@ -355,6 +355,7 @@ selectors:
       - tests/test_vault_metadata_tree.py
       - tests/test_vault_scaffold.py
       - tests/test_vcs.py
+      - tests/test_vcs_trailers.py
 file_dependencies:
   - "src/knotica/core/__init__.py"
   - "src/knotica/core/baseline_probe.py"

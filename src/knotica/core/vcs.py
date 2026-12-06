@@ -31,6 +31,8 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePath
 
+from knotica.core.operation_classes import TransactionOperation, render_trailer_block
+from knotica.core.principal import Principal
 from knotica.core.vcs_history import VaultHistoryQueries
 
 #: Seconds to wait before retrying a git command that lost a transient race
@@ -241,16 +243,30 @@ class VaultVcs(VaultHistoryQueries):
         self._run(["config", "user.email", _CLONE_COMMITTER_EMAIL])
         self._run(["config", "commit.gpgsign", "false"])
 
-    def commit_paths(self, paths: Sequence[str | PurePath], message: str) -> str:
+    def commit_paths(
+        self,
+        paths: Sequence[str | PurePath],
+        message: str,
+        *,
+        # Both default to ``None`` only while writers are migrated to name who acted;
+        # the defaults are transitional and are removed once every writer passes a principal.
+        principal: Principal | None = None,
+        operation: TransactionOperation | None = None,
+    ) -> str:
         """Stage and commit exactly the given paths; return the new commit SHA.
 
         Both the ``add`` and the ``commit`` are scoped to ``paths`` -- content
         staged by anyone else stays staged and uncommitted. Deletions of the
         named paths are recorded too (``git add`` stages a named deletion).
 
+        When ``principal`` and ``operation`` are given, a trailer block naming
+        them follows the subject as the message's last paragraph; given neither,
+        the message is exactly ``message``.
+
         Raises:
             ValueError: If ``paths`` is empty (an unscoped commit is exactly
-                the operation this API exists to forbid).
+                the operation this API exists to forbid), or if only one of
+                ``principal`` and ``operation`` is given.
             GitError: If the commit fails -- including "nothing to commit"
                 for the given paths (callers detect no-ops beforehand).
         """
@@ -259,8 +275,9 @@ class VaultVcs(VaultHistoryQueries):
             raise ValueError(
                 "commit_paths() requires at least one path; refusing an unscoped commit"
             )
+        message_arguments = _message_arguments(message, principal, operation)
         self._run(["add", "--", *normalized], retry_index_lock=True)
-        self._run(["commit", "-m", message, "--", *normalized], retry_index_lock=True)
+        self._run(["commit", *message_arguments, "--", *normalized], retry_index_lock=True)
         return self.head_sha()
 
     def rollback_paths(self, paths: Sequence[str | PurePath], ref: str) -> None:
@@ -643,6 +660,17 @@ def discarded_clone(clone_root: Path) -> Iterator[None]:
         yield
     finally:
         shutil.rmtree(clone_root, ignore_errors=True)
+
+
+def _message_arguments(
+    message: str, principal: Principal | None, operation: TransactionOperation | None
+) -> list[str]:
+    """The ``-m`` arguments of a commit: the subject, then the trailer block when one is due."""
+    if principal is None and operation is None:
+        return ["-m", message]
+    if principal is None or operation is None:
+        raise ValueError("a commit names its principal and its operation together, or neither")
+    return ["-m", message, "-m", render_trailer_block(principal, operation)]
 
 
 def _normalize_paths(paths: Sequence[str | PurePath]) -> list[str]:
