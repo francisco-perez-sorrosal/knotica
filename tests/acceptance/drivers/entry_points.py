@@ -1,10 +1,10 @@
 """Reach knotica through its entry points: the MCP server, the command line, the
 dashboard, and a loop pass.
 
-Bound today: undeclared mutating calls over MCP, undeclared commands on the
-command line, and every status and inbox surface. Unbound until a binding step:
-how a request declares its principal, how the dashboard performs an action, and
-how a loop pass or a gate verdict is run without a billed model call.
+Bound today: mutating calls over MCP and commands on the command line, each with
+or without a declared principal, and every status and inbox surface. Unbound until
+a binding step: how the dashboard performs an action, and how a loop pass or a
+gate verdict is run without a billed model call.
 
 Every call runs against the isolated home and config the scenario's fixtures set
 up (``vault_config``/``isolated_home``), so neither the owner's real vaults nor
@@ -107,11 +107,13 @@ class McpClient:
 
 
 def _mcp_declaration_arguments(declaration: Declaration) -> dict[str, Any]:
-    raise UnboundDriverError(
-        "unbound: how a mutating MCP request declares its principal kind and id "
-        f"(wanted kind={declaration.kind!r}, id={declaration.principal_id!r}) is not "
-        "designed yet; a binding step maps a declaration onto the tool arguments"
-    )
+    """A declaration as tool arguments: an undeclared field stays out, an empty one is sent."""
+    arguments: dict[str, Any] = {}
+    if declaration.kind is not None:
+        arguments["principal_kind"] = declaration.kind
+    if declaration.principal_id is not None:
+        arguments["principal_id"] = declaration.principal_id
+    return arguments
 
 
 def page_content(topic: str, page: str) -> str:
@@ -163,11 +165,13 @@ def freeze_baseline_from_cli(
 
 
 def _cli_declaration_arguments(declaration: Declaration) -> list[str]:
-    raise UnboundDriverError(
-        "unbound: how a mutating command-line request declares its principal kind and id "
-        f"(wanted kind={declaration.kind!r}, id={declaration.principal_id!r}) is not "
-        "designed yet; a binding step maps a declaration onto the command's flags"
-    )
+    """A declaration as flags: an undeclared field adds none, an empty id is a separate empty argument."""
+    flags: list[str] = []
+    if declaration.kind is not None:
+        flags += ["--principal-kind", declaration.kind]
+    if declaration.principal_id is not None:
+        flags += ["--principal-id", declaration.principal_id]
+    return flags
 
 
 def set_baseline_policy_from_cli(vault: Path, policy: str) -> subprocess.CompletedProcess[str]:
