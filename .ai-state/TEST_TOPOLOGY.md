@@ -501,6 +501,7 @@ selectors:
       - tests/test_principal_arena.py
       - tests/test_principal_loop_runner.py
       - tests/test_principal_loop_callers.py
+      - tests/test_principal_gates.py
       - tests/test_mcp_prompt_diff.py
       - tests/test_mcp_prompts.py
       - tests/test_mcp_query.py

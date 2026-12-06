@@ -47,6 +47,7 @@ from knotica.core.loop_state import (
     read_loop_state,
     write_loop_state,
 )
+from knotica.core.operation_classes import MergeOperation
 from knotica.core.vcs import discarded_clone
 
 if TYPE_CHECKING:
@@ -154,7 +155,11 @@ def observe_default(
         attempt
         if retrying
         else write_loop_state(
-            runner._store, runner._root, attempt, title=f"observing {default}@{head[:12]}"
+            runner._store,
+            runner._root,
+            attempt,
+            title=f"observing {default}@{head[:12]}",
+            principal=runner._principal,
         )
     )
     # Pin the eval clone AFTER the state commit above: the live side then has
@@ -178,6 +183,7 @@ def observe_default(
             head=head,
             exc=exc,
             same_content=retrying,
+            principal=runner._principal,
         )
         return LoopCycleResult(
             acted=True,
@@ -198,7 +204,12 @@ def observe_default(
             result_branch = f"{RESULT_BRANCH_PREFIX}{eval_ref[:12]}"
             runner._vcs.fetch_ref_from(outcome.clone_root, "HEAD", result_branch)
             runner._vcs.checkout_branch(default)
-            runner._vcs.merge_branch(result_branch, ff_only=False)
+            runner._vcs.merge_branch(
+                result_branch,
+                principal=runner._principal,
+                operation=(MergeOperation.OBSERVE_MERGE if runner._principal is not None else None),
+                ff_only=False,
+            )
             if runner._push_remote:
                 runner._vcs.push(runner._push_remote, default)
             runner._prune_result_branches()
@@ -276,6 +287,7 @@ def observe_default(
                 runner._root,
                 state.model_copy(update=updates).mark_processed(default, merged_head),
                 title=message,
+                principal=runner._principal,
             )
 
         # A re-frozen (instrument-changed) baseline is by definition not a
@@ -302,6 +314,7 @@ def observe_default(
                     update={"stage": LoopStage.failed, "last_decision": LoopDecision.fail}
                 ),
                 title="observation regression (arena disabled)",
+                principal=runner._principal,
             )
             return LoopCycleResult(
                 acted=True,
@@ -392,6 +405,7 @@ def heal_prompts_after_regression(
         runner._root,
         state.model_copy(update={"stage": LoopStage.racing}),
         title="arena racing after observation regression",
+        principal=runner._principal,
     )
 
     def _resolve(arena: ArenaState, *, won: bool) -> LoopCycleResult:
@@ -412,6 +426,7 @@ def heal_prompts_after_regression(
                 if won
                 else "arena no-winner after regression"
             ),
+            principal=runner._principal,
         )
         return LoopCycleResult(
             acted=True,
@@ -438,4 +453,5 @@ def heal_prompts_after_regression(
         baseline=baseline,
         on_win=lambda arena: _resolve(arena, won=True),
         on_lose=lambda arena: _resolve(arena, won=False),
+        principal=runner._principal,
     )

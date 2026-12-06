@@ -233,6 +233,7 @@ def apply_gate_outcome(
     gate_outcome: Mapping[str, object],
     clock: Callable[[], str] | None = None,
     principal: Principal | None = None,
+    operation: TransactionOperation = TransactionOperation.SUGGESTION_REVIEW,
 ) -> DecisionResult:
     """Stamp a source candidate's gate ``gate_outcome`` in one commit (machine path).
 
@@ -253,7 +254,9 @@ def apply_gate_outcome(
 
     The human-decision tables (:data:`_ALLOWED_FROM` / :data:`_TARGET_STATUS` /
     :func:`apply_decision`) are untouched. Raises ``ValueError`` when no record
-    has ``suggestion_id``. ``principal`` is recorded in the commit's trailer block.
+    has ``suggestion_id``. ``principal`` and ``operation`` are recorded in the
+    commit's trailer block; the gate names ``QUARANTINE_RECORD`` for a refusal,
+    which records a rejected candidate rather than a review.
     """
     if verdict not in _GATE_VERDICTS:
         raise _invalid(
@@ -282,7 +285,7 @@ def apply_gate_outcome(
     with VaultTransaction(
         store,
         Path(root),
-        TransactionOperation.SUGGESTION_REVIEW,
+        operation,
         topic,
         title,
         principal=principal,

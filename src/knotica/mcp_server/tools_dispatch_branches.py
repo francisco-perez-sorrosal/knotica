@@ -133,11 +133,12 @@ def _dispatch_payload(
     principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
+    promote_loop = partial(loop_promote, principal=principal)
     if cleaned_action == "scoreboard":
         return envelope.read_ok(gather_branch_scoreboard(store, vault_path, topic))
     if cleaned_action == "promote_loop":
         return _promote_payload(
-            loop_promote, store, vault_path, topic, _require_branch(branch), mode
+            promote_loop, store, vault_path, topic, _require_branch(branch), mode
         )
     if cleaned_action == "delete":
         return _delete_payload(
@@ -146,7 +147,7 @@ def _dispatch_payload(
     promote_fn = (
         partial(compile_promote, principal=principal)
         if _validate_kind(kind) == "compile"
-        else loop_promote
+        else promote_loop
     )
     return _promote_payload(promote_fn, store, vault_path, topic, _require_branch(branch), mode)
 

@@ -14,6 +14,8 @@ from knotica.core.errors import ErrorCode, err, ok
 from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS, LockBusyError, vault_lock
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
 from knotica.core.loop_state import loop_state_path
+from knotica.core.operation_classes import MergeOperation
+from knotica.core.principal import Principal
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -46,11 +48,14 @@ def loop_promote(
     *,
     apply: bool,
     lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
+    # Transitional default, removed once every caller passes who promotes.
+    principal: Principal | None = None,
 ) -> dict[str, Any]:
     """Plan or apply merging a loop result branch into the default branch.
 
     Accepts ``loop/r/<shortsha>`` directly, or ``loop/c/*`` when the matching
-    ``loop/r/<shortsha>`` exists locally (tip SHA read from git).
+    ``loop/r/<shortsha>`` exists locally (tip SHA read from git). The merge
+    records ``principal`` as a person's loop promote.
     """
     del store
     root = Path(vault_root)
@@ -141,7 +146,7 @@ def loop_promote(
         try:
             if current != default:
                 vcs.checkout_branch(default)
-            commit_sha = _merge_loop_branch(vcs, target_branch, cleaned_topic)
+            commit_sha = _merge_loop_branch(vcs, target_branch, cleaned_topic, principal)
         except GitError as error:
             return err(
                 ErrorCode.GIT_ERROR,
@@ -165,11 +170,14 @@ def loop_promote(
     )
 
 
-def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str) -> str:
+def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str, principal: Principal | None) -> str:
     """Merge a loop result branch, preferring default-branch audit paths on conflict."""
     allowed_ours = {"log.md", loop_state_path(topic)}
+    # A merge names its operation only together with who made it, so a caller that
+    # has not yet passed a principal commits no block.
+    operation = MergeOperation.LOOP_PROMOTE if principal is not None else None
     try:
-        return vcs.merge_branch(branch, ff_only=False)
+        return vcs.merge_branch(branch, principal=principal, operation=operation, ff_only=False)
     except GitError:
         if not vcs.is_merge_in_progress():
             raise
@@ -179,4 +187,4 @@ def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str) -> str:
             raise
         for path in unmerged:
             vcs.checkout_merge_side(path, "ours")
-        return vcs.continue_merge()
+        return vcs.continue_merge(principal=principal, operation=operation)

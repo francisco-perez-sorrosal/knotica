@@ -11,6 +11,12 @@ explicit first parameter, mirroring the precedent set by
 delegator methods on the class itself: ``poll_once`` is the runner's public
 API, and ``_keep`` is called directly by
 :func:`knotica.core.source_gate.handle_source_pass` as ``runner._keep(...)``.
+
+A verdict's own commit -- the merge of a kept candidate, the record of a
+rejected one -- names the gate (:func:`gate_principal`), never whoever started
+the run, so what the gate decided is not counted as that person's decision. The
+bookkeeping around the verdict (stage changes, the merge-conflict record) stays
+the run's.
 """
 
 from __future__ import annotations
@@ -33,18 +39,35 @@ from knotica.core.loop_state import (
     read_loop_state,
     write_loop_state,
 )
+from knotica.core.operation_classes import MergeOperation
+from knotica.core.principal import Principal
 from knotica.core.vcs import discarded_clone
 
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
 __all__ = [
+    "GATE_ID",
     "discard",
+    "gate_principal",
     "keep",
     "next_candidate",
     "poll_once",
     "process_candidate",
 ]
+
+#: The id every gate verdict records. One word for knotica's loop gate, which
+#: judges prompt and source candidates alike; history depends on it, so it never changes.
+GATE_ID = "loop-gate"
+
+
+def gate_principal(run: Principal | None) -> Principal | None:
+    """The principal of a verdict commit: the gate, on the surface ``run`` came through.
+
+    ``None`` while the run has no principal (transitional, like the runner's own
+    default), so the verdict commits with no block rather than half of one.
+    """
+    return None if run is None else Principal("gate", GATE_ID, run.surface)
 
 
 def poll_once(runner: "LoopRunner") -> LoopCycleResult:
@@ -76,7 +99,13 @@ def poll_once(runner: "LoopRunner") -> LoopCycleResult:
 
 
 def _merge_or_leave_clean(
-    runner: "LoopRunner", state: LoopState, branch: str, result_branch: str
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    result_branch: str,
+    *,
+    # Transitional default, removed once every caller passes the run's principal.
+    principal: Principal | None = None,
 ) -> None:
     """Merge the eval tip onto the default branch, or leave no wreckage behind.
 
@@ -99,9 +128,18 @@ def _merge_or_leave_clean(
     failed, and a typed error raised naming the cause and the way out. The
     candidate branch is left intact and unhandled, so nothing is lost -- a
     refreshed candidate can be re-submitted.
+
+    The merge is the gate's verdict and names the gate; the failure record names
+    ``principal``, the run's.
     """
+    gate = gate_principal(principal)
     try:
-        runner._vcs.merge_branch(result_branch, ff_only=False)
+        runner._vcs.merge_branch(
+            result_branch,
+            principal=gate,
+            operation=MergeOperation.GATE_MERGE if gate is not None else None,
+            ff_only=False,
+        )
         return
     except Exception as exc:
         conflicted = _abort_and_report(runner)
@@ -116,6 +154,7 @@ def _merge_or_leave_clean(
                 }
             ),
             title=f"merge conflict on {branch}",
+            principal=principal,
         )
         raise KnoticaError(
             ErrorCode.GIT_ERROR,
@@ -210,6 +249,7 @@ def process_candidate(
             }
         ),
         title=f"evaluating {branch}",
+        principal=runner._principal,
     )
 
     try:
@@ -226,6 +266,7 @@ def process_candidate(
                 }
             ).mark_processed(branch, sha),
             title=f"eval error on {branch}",
+            principal=runner._principal,
         )
         return LoopCycleResult(
             acted=True,
@@ -314,6 +355,7 @@ def _refuse_stale_baseline(
             }
         ).mark_processed(branch, sha),
         title=f"gate refused {branch}: stale baseline instrument",
+        principal=runner._principal,
     )
     return LoopCycleResult(
         acted=True,
@@ -343,13 +385,14 @@ def keep(
             runner._root,
             state.model_copy(update={"stage": LoopStage.merging}),
             title=f"merging {branch}",
+            principal=runner._principal,
         )
         default = runner._vcs.default_branch()
         result_branch = f"{RESULT_BRANCH_PREFIX}{sha[:12]}"
         # Pull the clone tip (includes the eval metrics commit) onto the source.
         runner._vcs.fetch_ref_from(outcome.clone_root, "HEAD", result_branch)
         runner._vcs.checkout_branch(default)
-        _merge_or_leave_clean(runner, state, branch, result_branch)
+        _merge_or_leave_clean(runner, state, branch, result_branch, principal=runner._principal)
         # Candidate is consumed; drop it so the watch does not re-fire.
         runner._safe_delete_branch(branch)
         if runner._push_remote:
@@ -373,6 +416,7 @@ def keep(
                 }
             ).mark_processed(branch, sha),
             title=f"kept {branch} scalar={outcome.scalar:.4f}",
+            principal=runner._principal,
         )
     return LoopCycleResult(
         acted=True,
@@ -396,6 +440,7 @@ def discard(
             runner._root,
             state.model_copy(update={"stage": LoopStage.reverting}),
             title=f"reverting {branch}",
+            principal=runner._principal,
         )
         default = runner._vcs.default_branch()
         if runner._vcs.current_branch() == branch:
@@ -418,6 +463,8 @@ def discard(
                 }
             ).mark_processed(branch, sha),
             title=f"reverted {branch} scalar={outcome.scalar:.4f}",
+            # The record of a rejected candidate is the gate's verdict, not the run's.
+            principal=gate_principal(runner._principal),
         )
     return LoopCycleResult(
         acted=True,

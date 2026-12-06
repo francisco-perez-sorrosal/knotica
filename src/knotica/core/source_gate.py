@@ -52,10 +52,12 @@ from knotica.core.branch_namespaces import (
     suggestion_id_from_branch,
 )
 from knotica.core.best_effort import best_effort
+from knotica.core.candidate_gate import gate_principal
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import INPUTS_KEY, capture as capture_gate_inputs
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import LoopDecision, LoopStage, write_loop_state
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.transaction import VaultTransaction
 
 if TYPE_CHECKING:
@@ -78,9 +80,6 @@ __all__ = [
 #: its quarantine branch (mirrors the per-topic ``.knotica/`` placement of gaps
 #: and suggestions).
 _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
-
-#: Op slot for the best-effort quarantine-diff commit (the loop's own op name).
-_QUARANTINE_OP = "loop"
 
 #: Newest quarantine branches kept per topic (mirrors ``_prune_result_branches``).
 _QUARANTINE_KEEP = 5
@@ -174,6 +173,7 @@ def handle_source_pass(
             suggestion_id,
             verdict=GATE_VERDICT_MERGED,
             gate_outcome=gate_outcome,
+            principal=gate_principal(runner._principal),
         )
     _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result
@@ -230,6 +230,8 @@ def handle_source_refuse(
                 # landed there, and that ref is what a rework resumes from.
                 INPUTS_KEY: _gate_inputs(runner, topic, quarantine, state).to_dict(),
             },
+            principal=gate_principal(runner._principal),
+            operation=TransactionOperation.QUARANTINE_RECORD,
         )
         _prune_quarantine_branches(runner, topic)
         _record_refusal_state(runner, state, branch, sha, outcome)
@@ -301,6 +303,7 @@ def _grow_trainset_from_merge(
             AnthropicClient(),
             WORKER_SNAPSHOT,
             pages=changed_pages,
+            principal=runner._principal,
         )
 
 
@@ -517,7 +520,12 @@ def _commit_quarantine_diff(
                 + "\n"
             )
             with VaultTransaction(
-                runner._store, runner._root, _QUARANTINE_OP, topic, f"quarantine diff {id8}"
+                runner._store,
+                runner._root,
+                TransactionOperation.QUARANTINE_RECORD,
+                topic,
+                f"quarantine diff {id8}",
+                principal=gate_principal(runner._principal),
             ) as txn:
                 txn.write(_quarantine_diff_path(topic, id8), body)
     finally:
@@ -589,4 +597,5 @@ def _record_refusal_state(
             }
         ).mark_processed(branch, sha),
         title=f"source refused {branch} scalar={outcome.scalar:.4f}",
+        principal=runner._principal,
     )
