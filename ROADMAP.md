@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Stage 0: steps 0.1 and 0.2 landed; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1 and 0.2 landed; step 0.3 waits for the second machine; step 1.1 in design |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -75,7 +75,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
-| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | planned | | |
+| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | in progress | | |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
@@ -143,13 +143,13 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-05 | Vaults come in three kinds, which the catalog records. A subject vault holds knowledge about a subject, like the owner's `agentic-systems` and `decision-making` vaults. A project vault holds what one project draws on and the journal of building it; `knotica-memory` is the first. A personal vault holds what follows the owner across projects; it is wanted and not yet scheduled |
 | 2026-12-05 | The proposal's four source posts and the LLM-wiki gist are ingested into the subject vault `agentic-systems`, which already covers agent memory and self-improving agents. `knotica-memory` keeps what is specific to the project; its pages report the posts' claims as the proposal used them. Closes O-16 |
 | 2026-12-05 | The baseline is taken with the system as it is, false lint findings included. A later fix to the linter is an instrument change and is recorded as one, not as an improvement of the knowledge |
+| 2026-12-05 | The actor of each vault operation is recorded as git commit trailers on the vault commit, naming the principal's kind, id and surface. Git history is the audit trail, and the `log.md` grammar is unchanged: the log keeps only the latest entry per page (td-078), so it cannot be one. Closes O-2 |
 
 ### Open
 
 | Id | Question | Recommendation | Needed by |
 |---|---|---|---|
-| O-1 | Install Praxion on this machine, and by which route? | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | 1.1 (first ADR) |
-| O-2 | Where does the actor live: a slot in the `log.md` line, or git commit trailers? | Trailers — the log grammar is round-trip validated and OKF-governed, and the log keeps only the latest entry per page (td-078), so it is not a complete record | 1.1 |
+| O-1 | Install Praxion on the second machine, and by which route? The laptop already has it | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | the first ADR written on that machine |
 | O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
 | O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach | 4.3 |
 | O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
@@ -367,8 +367,8 @@ No behavior changes.
 - **Why.** Less human work cannot be shown until it is counted, and the remote target needs to know
   who acted.
 - **Lands.** A `Principal` — kind (`human`, `agent`, `gate`, `policy`), id, and surface — resolved at
-  the adapter edge and carried into `VaultTransaction`; recorded on every vault commit (open
-  decision O-2); a classification of which operations are human decisions; the metric in
+  the adapter edge and carried into `VaultTransaction`; recorded on every vault commit as git
+  commit trailers; a classification of which operations are human decisions; the metric in
   `src/knotica/core/metrics.py` and the status payload.
 - **See.** Touches per merged change in `knotica status` and the `home` inbox, computed over the
   evidence base's own history. Commits older than this step read as `unknown`.
