@@ -65,6 +65,7 @@ NOT_HUMAN_DECISION_OPERATIONS = frozenset(
         "suggestion-propose",
         "seed-train",
         "gate-merge",
+        "gate-outcome",
         "observe-merge",
         "migrate",
         "repair",
