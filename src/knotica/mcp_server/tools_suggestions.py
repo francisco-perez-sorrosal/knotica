@@ -36,10 +36,11 @@ from knotica.core.gapfill import (
     suggestions_path,
 )
 from knotica.core.page import TopicNotFoundError
+from knotica.core.principal import Principal
 from knotica.core.records import RecordParseError, SuggestionRecord
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.search.cursor import Cursor, InvalidCursorError, decode_cursor, encode_cursor
 from knotica.store import VaultStore
 
@@ -151,6 +152,9 @@ def register_suggestions_tools(mcp: FastMCP) -> None:
         mode: _ReviewMode = "dry-run",
         reason: tool_params.Reason = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -162,6 +166,7 @@ def register_suggestions_tools(mcp: FastMCP) -> None:
                 action=action,
                 mode=mode,
                 reason=reason,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -262,6 +267,7 @@ def _review_payload(
     action: str,
     mode: str,
     reason: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Validate the request, then preview (dry-run) or commit (apply) one decision."""
     cleaned_topic = _validate_topic(topic)
@@ -269,7 +275,15 @@ def _review_payload(
     cleaned_action = _validate_action(action)
     if cleaned_mode == "dry-run":
         return _dry_run(store, cleaned_topic, suggestion_id, action=cleaned_action, reason=reason)
-    return _apply(store, root, cleaned_topic, suggestion_id, action=cleaned_action, reason=reason)
+    return _apply(
+        store,
+        root,
+        cleaned_topic,
+        suggestion_id,
+        action=cleaned_action,
+        reason=reason,
+        principal=principal,
+    )
 
 
 def _dry_run(
@@ -309,11 +323,18 @@ def _apply(
     *,
     action: str,
     reason: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Commit one decision in a single transaction; map a missing id to a typed error."""
     _require_record(store, topic, suggestion_id)  # SUGGESTION_NOT_FOUND before the write attempt
     result = apply_decision(
-        store, root, topic, suggestion_id, decision=action, reason=reason or None
+        store,
+        root,
+        topic,
+        suggestion_id,
+        decision=action,
+        reason=reason or None,
+        principal=principal,
     )
     return {
         "mode": "apply",

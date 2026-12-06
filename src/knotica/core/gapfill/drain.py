@@ -33,7 +33,6 @@ from typing import TYPE_CHECKING
 from knotica.core.gapfill.gap_review import _is_cascade_rejection
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.gapfill.queue_io import (
-    _PROPOSE_OP,
     _candidate_url_key,
     _is_protected,
     _open_genuine_gaps,
@@ -47,6 +46,8 @@ from knotica.core.gapfill.queue_io import (
     suggestions_path,
 )
 from knotica.core.lock import vault_span_lock
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import GapRecord, SuggestionRecord
 from knotica.core.source_inventory import stored_source_url_keys
 from knotica.core.transaction import VaultTransaction
@@ -171,6 +172,7 @@ def refresh_suggestions_for_gaps(
     service: DiscoveryService | None,
     max_gaps: int | None = None,
     clock: Callable[[], str] | None = None,
+    principal: Principal | None = None,
 ) -> RefreshResult:
     """Drain open ``genuine_gap`` records into staged ``pending`` suggestions.
 
@@ -196,6 +198,8 @@ def refresh_suggestions_for_gaps(
     reuses reentrantly. Reading the queue *before* a discovery run that takes
     seconds-to-minutes and then rewriting the whole file from that snapshot
     silently reverted every decision an operator took meanwhile.
+
+    ``principal`` is recorded in the commit's trailer block (``None`` writes none).
     """
     open_gaps = _open_genuine_gaps(store, topic)
     selected = _select_gaps(open_gaps, max_gaps) if service is not None else []
@@ -207,7 +211,9 @@ def refresh_suggestions_for_gaps(
         if service is not None
     ]
     with vault_span_lock(Path(root)):
-        staged = _stage_discovered(store, root, topic, discovered, stamp=clock or _utc_now_iso)
+        staged = _stage_discovered(
+            store, root, topic, discovered, stamp=clock or _utc_now_iso, principal=principal
+        )
     return replace(
         staged,
         service_available=service is not None,
@@ -223,6 +229,7 @@ def _stage_discovered(
     discovered: Sequence[tuple[GapRecord, Sequence[SuggestionRecord]]],
     *,
     stamp: Callable[[], str],
+    principal: Principal | None,
 ) -> RefreshResult:
     """Heal the queue, stage the new candidates, restamp the gaps, write once (lock held).
 
@@ -283,6 +290,7 @@ def _stage_discovered(
             staged=written,
             closed=healed_count,
             gaps_body=gaps_body,
+            principal=principal,
         )
     return RefreshResult(
         service_available=True,
@@ -471,6 +479,7 @@ def _write_queues(
     staged: int,
     closed: int,
     gaps_body: str | None,
+    principal: Principal | None,
 ) -> None:
     """Rewrite ``suggestions.jsonl`` (and, when restamped, ``gaps.jsonl``) in one commit.
 
@@ -482,7 +491,14 @@ def _write_queues(
     title = f"refresh suggestions for {topic} ({staged} staged, {closed} closed)"
     if gaps_body is not None:
         title += ", gap stamps updated"
-    with VaultTransaction(store, Path(root), _PROPOSE_OP, topic, title) as txn:
+    with VaultTransaction(
+        store,
+        Path(root),
+        TransactionOperation.SUGGESTION_PROPOSE,
+        topic,
+        title,
+        principal=principal,
+    ) as txn:
         txn.write(suggestions_path(topic), _serialize(records))
         if gaps_body is not None:
             txn.write(gaps_path(topic), gaps_body)

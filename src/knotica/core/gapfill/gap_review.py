@@ -28,7 +28,6 @@ from pathlib import Path
 
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.gapfill.queue_io import (
-    _GAP_REVIEW_OP,
     _gap_index_of,
     _gaps_body_with,
     _invalid,
@@ -42,6 +41,8 @@ from knotica.core.gapfill.queue_io import (
     suggestions_path,
 )
 from knotica.core.lock import vault_span_lock
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import GapRecord, SuggestionRecord
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -111,6 +112,7 @@ def apply_gap_decision(
     decision: str,
     reason: str | None = None,
     clock: Callable[[], str] | None = None,
+    principal: Principal | None = None,
 ) -> GapDecisionResult:
     """Apply one human ``dismiss`` / ``reopen`` gap transition, one commit.
 
@@ -135,12 +137,20 @@ def apply_gap_decision(
     Both queue reads happen inside the same
     :func:`~knotica.core.lock.vault_span_lock` the write's transaction reuses,
     so a concurrent ``suggestions_review`` commit landing mid-plan cannot be
-    overwritten by the full-file body this rewrites.
+    overwritten by the full-file body this rewrites. ``principal`` is recorded in
+    the commit's trailer block.
     """
     stamp = clock or _utc_now_iso
     with vault_span_lock(Path(root)):
         return _apply_gap_decision_locked(
-            store, root, topic, gap_id, decision=decision, reason=reason, stamp=stamp
+            store,
+            root,
+            topic,
+            gap_id,
+            decision=decision,
+            reason=reason,
+            stamp=stamp,
+            principal=principal,
         )
 
 
@@ -153,6 +163,7 @@ def _apply_gap_decision_locked(
     decision: str,
     reason: str | None,
     stamp: Callable[[], str],
+    principal: Principal | None,
 ) -> GapDecisionResult:
     """Plan and commit one gap transition; the vault lock is already held."""
     gaps = _read_gaps(store, topic)
@@ -174,7 +185,14 @@ def _apply_gap_decision_locked(
         protected=_published_source_id8s(root, topic),
     )
     title = f"{decision} gap {gap_id[:8]}"
-    with VaultTransaction(store, Path(root), _GAP_REVIEW_OP, topic, title) as txn:
+    with VaultTransaction(
+        store,
+        Path(root),
+        TransactionOperation.GAP_REVIEW,
+        topic,
+        title,
+        principal=principal,
+    ) as txn:
         txn.write(gaps_path(topic), body)
         if suggestions_body is not None:
             txn.write(suggestions_path(topic), suggestions_body)

@@ -23,6 +23,7 @@ from pathlib import Path
 from knotica.core.gap_classifier import FaultClass, write_gap_records
 from knotica.core.gapfill.queue_io import _invalid, _open_genuine_gaps, _utc_now_iso
 from knotica.core.page import page_path
+from knotica.core.principal import Principal
 from knotica.core.records import (
     GAP_ORIGIN_REPORTED,
     GAP_ORIGIN_RETRACTED,
@@ -78,6 +79,7 @@ def report_gap(
     reason: str | None = None,
     reference_pages: Sequence[str] = (),
     clock: Callable[[], str] | None = None,
+    principal: Principal | None = None,
 ) -> ReportedGapResult:
     """File one conversationally reported ``genuine_gap`` into the P1 queue.
 
@@ -92,7 +94,8 @@ def report_gap(
     in the result and persisted verbatim (after stripping) as the record's
     ``reported_reason`` field. ``clock`` injects the
     ``detected_at`` stamp for deterministic tests. Raises a typed ``KnoticaError``
-    on an empty/blank question (never fabricates content).
+    on an empty/blank question (never fabricates content). ``principal`` is
+    recorded in the commit's trailer block (``None`` writes none).
     """
     cleaned_question = question.strip()
     if not cleaned_question:
@@ -109,6 +112,7 @@ def report_gap(
         reason=reason,
         reference_pages=reference_pages,
         clock=clock,
+        principal=principal,
     )
 
 
@@ -122,6 +126,7 @@ def file_retracted_gap(
     report_path: str,
     reference_pages: Sequence[str] = (),
     clock: Callable[[], str] | None = None,
+    principal: Principal | None = None,
 ) -> ReportedGapResult:
     """File one ``origin="retracted"`` gap for a claim a guillotine verdict weakened.
 
@@ -134,6 +139,7 @@ def file_retracted_gap(
     verdict dedups but a same-text *reported* gap stays separate. Writes via the
     existing ``write_gap_records`` path in its own ``VaultTransaction``. Raises a
     typed ``KnoticaError`` on an empty/blank claim (the caller isolates failures).
+    ``principal`` is recorded in the commit's trailer block.
     """
     cleaned_claim = claim.strip()
     if not cleaned_claim:
@@ -150,6 +156,7 @@ def file_retracted_gap(
         reason=f"{verdict} · {report_path}",
         reference_pages=reference_pages,
         clock=clock,
+        principal=principal,
     )
 
 
@@ -163,6 +170,7 @@ def _file_synthetic_gap(
     reason: str | None,
     reference_pages: Sequence[str],
     clock: Callable[[], str] | None,
+    principal: Principal | None,
 ) -> ReportedGapResult:
     """Shared body for filing an origin-tagged synthetic ``genuine_gap`` (no eval evidence).
 
@@ -193,7 +201,7 @@ def _file_synthetic_gap(
         # Checked against the store, exactly as the eval path checks it -- never asserted.
         reference_pages_exist=any(store.exists(page_path(topic, page)) for page in pages),
     )
-    write_gap_records(store, root, topic, [record])
+    write_gap_records(store, root, topic, [record], principal=principal)
     return ReportedGapResult(
         topic=topic,
         gap_id=record.gap_id,

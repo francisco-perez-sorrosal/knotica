@@ -30,6 +30,7 @@ from knotica.cli.common import (
     Console,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core import gapfill
@@ -74,6 +75,7 @@ def run(args: argparse.Namespace) -> int:
 
 def _run_discover(console: Console, args: argparse.Namespace) -> int:
     """Build the real discovery service and run the drain, or no-op cleanly."""
+    principal = principal_from_args(args)
     vault = _resolve_vault(args.vault)
     if vault is None:
         return unconfigured(console)
@@ -82,7 +84,7 @@ def _run_discover(console: Console, args: argparse.Namespace) -> int:
     try:
         service = gapfill.build_default_discovery_service()
         result = gapfill.refresh_suggestions_for_gaps(
-            store, vault, args.topic, service=service, max_gaps=args.max_gaps
+            store, vault, args.topic, service=service, max_gaps=args.max_gaps, principal=principal
         )
     except KnoticaError as error:
         console.error(str(error))

@@ -781,6 +781,7 @@ selectors:
       - tests/test_mcp_gaps_read.py
       - tests/test_mcp_source_ingest.py
       - tests/test_mcp_suggestions.py
+      - tests/test_principal_gapfill.py
       - tests/test_records_gap.py
       - tests/test_records_suggestion.py
       - tests/test_source_gate.py

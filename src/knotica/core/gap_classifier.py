@@ -28,7 +28,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import page_path
+from knotica.core.principal import Principal
 from knotica.core.records import GapEvidence, GapRecord, parse_gaps_jsonl
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -61,8 +63,6 @@ _KNOTICA_DIR = ".knotica"
 #: Basename + subdir of the per-topic knowledge-gap queue.
 _GAPS_DIRNAME = "gaps"
 _GAPS_FILENAME = "gaps.jsonl"
-#: Op slot of the gap-record commit (own transaction, one commit per detection).
-_GAP_RECORD_OP = "gap_record"
 
 #: Below this floor on either current ``qa_accuracy`` or ``quality``, a newly
 #: frozen golden id (``held_out_delta.ids_added`` -- no prior generation, hence
@@ -335,6 +335,8 @@ def write_gap_records(
     root: str | Path,
     topic: str,
     records: Sequence[GapRecord],
+    *,
+    principal: Principal | None = None,
 ) -> None:
     """Append gap records to ``<topic>/.knotica/gaps/gaps.jsonl`` in one own commit.
 
@@ -342,7 +344,8 @@ def write_gap_records(
     already has an ``open`` entry (dedup so a persistent regression does not spam
     the queue every cycle), and writes the whole file once inside a single
     :class:`VaultTransaction`. Writing zero survivors opens no transaction -- no
-    empty commit.
+    empty commit. ``principal`` is recorded in the commit's trailer block (``None``
+    writes no block).
     """
     if not records:
         return
@@ -359,7 +362,9 @@ def write_gap_records(
         return
     body = _append_jsonl_lines(existing_text, [record.to_json_line() for record in survivors])
     title = f"{len(survivors)} knowledge gaps at gen-{survivors[0].detected_generation}"
-    with VaultTransaction(store, Path(root), _GAP_RECORD_OP, topic, title) as txn:
+    with VaultTransaction(
+        store, Path(root), TransactionOperation.GAP_RECORD, topic, title, principal=principal
+    ) as txn:
         txn.write(path, body)
 
 
