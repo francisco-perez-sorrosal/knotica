@@ -9,7 +9,11 @@ and a policy that withholds the unit's class refuses it with ``ACCESS_DENIED``.
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -17,16 +21,21 @@ from unittest.mock import patch
 import anyio
 import pytest
 
-from knotica.core.capabilities import ACTION_VERBS, McpUnit
+from knotica.core.capabilities import ACTION_VERBS, CLASSIFICATION, McpUnit
 from knotica.core.process_model import LANES
+from knotica.core.lock import vault_lock
 from knotica.core.query_engine import QueryResult
+from knotica.discovery.service import DiscoveryService
+from knotica.evals.llm import AnthropicClient
 from knotica.mcp_server import server as server_mod
+from knotica.mcp_server import tools_dispatch_datasets, vault_ctx
 from knotica.mcp_server.recording_server import unit_of
 from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
 from knotica.core.access import Policy
 from knotica.core.capabilities import CLASSES
 from support.capability_surface import mcp_offerings, published_tools
 from support.dispatch import build_full_server, call_tool, payload_of
+from support.vault import run_git
 
 TOPIC = "agentic-systems"
 KNOWN_PAGE = "agent-workflow-memory"
@@ -326,3 +335,186 @@ def test_a_declared_agent_calling_a_name_the_server_does_not_publish_is_answered
     assert declared.isError and undeclared.isError
     assert declared.content[0].text == undeclared.content[0].text
     assert "ACCESS_DENIED" not in declared.content[0].text
+
+
+# --- a refused call does nothing -----------------------------------------------------
+
+# A worker is granted everything but the acts that spend: it may read and write, never bill.
+_NO_OPERATING_FOR_AN_AGENT = Policy(
+    {"human": frozenset(CLASSES), "agent": frozenset(CLASSES) - {"operate"}}
+)
+_NO_OPERATING = server_mod.build_server(policy=_NO_OPERATING_FOR_AN_AGENT)
+
+# Every unit of class ``operate`` a client can reach, by the tool that reaches it. The first
+# six bill in the one call that names them; the last three preview first and mint a nonce.
+_QUESTION = "What is AWM?"
+OPERATE_CALLS: dict[str, tuple[str, dict[str, Any]]] = {
+    "query": ("query", {"question": _QUESTION}),
+    "query-through-answer": ("answer", {"action": "query", "question": _QUESTION}),
+    "source_ingest_submit": (
+        "fill",
+        {"action": "source_ingest_submit", "suggestion_id": "sg-1", "mode": "apply"},
+    ),
+    "compile-run": ("improve", {"action": "compile", "compile_action": "run"}),
+    "datasets-bootstrap": ("improve", {"action": "datasets", "datasets_action": "bootstrap"}),
+    "datasets-bootstrap_train": (
+        "improve",
+        {"action": "datasets", "datasets_action": "bootstrap_train"},
+    ),
+    "loop-run_eval": ("improve", {"action": "loop", "loop_action": "run_eval"}),
+    "loop-run_once": ("improve", {"action": "loop", "loop_action": "run_once"}),
+    "gapfill_discover": ("fill", {"action": "gapfill_discover"}),
+}
+MISSING_TOPIC = "no-such-topic"
+VAULT_RESOLUTION = "vault resolution"
+SITUATIONS = ["configured", "no-vault-configured", "missing-topic", "vault-locked"]
+
+
+@dataclass(frozen=True)
+class Situation:
+    """Where a refused call lands: the topic it names, the vault if one is configured, the home."""
+
+    topic: str
+    vault: Path | None
+    home: Path
+
+
+@pytest.fixture(params=SITUATIONS)
+def situation(request: pytest.FixtureRequest) -> Iterator[Situation]:
+    if request.param == "no-vault-configured":
+        yield Situation(TOPIC, None, request.getfixturevalue("unconfigured_env"))
+        return
+    request.getfixturevalue("vault_config")
+    vault: Path = request.getfixturevalue("template_vault")
+    home = request.getfixturevalue("isolated_home")
+    topic = MISSING_TOPIC if request.param == "missing-topic" else TOPIC
+    with ExitStack() as held:
+        if request.param == "vault-locked":
+            held.enter_context(vault_lock(vault))
+        yield Situation(topic, vault, home)
+
+
+@pytest.fixture
+def delegate_boundary(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What a call that got past the edge would touch first, each made to leave a name here.
+
+    The model client and the search service fail when built; the two places a handler
+    resolves the vault only note that they were reached.
+    """
+    reached: list[str] = []
+
+    def _fail(self: object, *args: object, **kwargs: object) -> None:
+        reached.append(type(self).__name__)
+        raise AssertionError(f"{type(self).__name__} was built: a refused call reached billing")
+
+    def _noting(original: Callable[..., Any]) -> Callable[..., Any]:
+        def resolve(*args: Any, **kwargs: Any) -> Any:
+            reached.append(VAULT_RESOLUTION)
+            return original(*args, **kwargs)
+
+        return resolve
+
+    monkeypatch.setattr(AnthropicClient, "__init__", _fail)
+    monkeypatch.setattr(DiscoveryService, "__init__", _fail)
+    for module in (vault_ctx, tools_dispatch_datasets):
+        monkeypatch.setattr(module, "resolve", _noting(module.resolve))
+    return reached
+
+
+def _files_under(root: Path) -> dict[str, str]:
+    """Every file by relative path (ignored and runtime ones too, git's own store aside)."""
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and path.relative_to(root).parts[0] != ".git"
+    }
+
+
+def _left_behind(situation: Situation) -> tuple[Any, ...]:
+    """Everything a call could change: the vault's files, commits, branches and worktrees, the home."""
+    vault = situation.vault
+    history = (
+        ()
+        if vault is None
+        else (
+            _files_under(vault),
+            run_git(vault, "log", "--all", "--format=%H"),
+            run_git(vault, "for-each-ref", "--format=%(refname) %(objectname)"),
+            run_git(vault, "worktree", "list", "--porcelain"),
+        )
+    )
+    return (*history, _files_under(situation.home))
+
+
+def _nonces(situation: Situation) -> list[Path]:
+    """The confirmation nonces minted in the vault, if there is one."""
+    if situation.vault is None:
+        return []
+    return sorted(situation.vault.glob(".knotica/locks/*-nonce-*"))
+
+
+def _refused(tool: str, arguments: dict[str, Any], topic: str) -> Any:
+    return call_tool(_NO_OPERATING, tool, {**arguments, "topic": topic, **AGENT})
+
+
+@pytest.mark.parametrize(("tool", "arguments"), OPERATE_CALLS.values(), ids=OPERATE_CALLS)
+def test_a_call_whose_class_the_policy_withholds_is_refused_in_every_situation(
+    tool: str,
+    arguments: dict[str, Any],
+    situation: Situation,
+    delegate_boundary: list[str],
+) -> None:
+    before = _left_behind(situation)
+
+    error = _error_of(_refused(tool, arguments, situation.topic))
+
+    assert error["code"] == "ACCESS_DENIED"
+    assert "operate" in error["message"]
+    assert delegate_boundary == []
+    assert _nonces(situation) == []
+    assert _left_behind(situation) == before
+
+
+def test_the_calls_listed_are_every_unit_of_class_operate_the_server_offers() -> None:
+    reached = {unit_of(tool, arguments) for tool, arguments in OPERATE_CALLS.values()}
+
+    operate_units = {
+        unit
+        for unit, cls in CLASSIFICATION.items()
+        if cls == "operate" and isinstance(unit, McpUnit)
+    }
+    assert reached == operate_units
+
+
+# The same calls, permitted: what the refusals above kept from happening does happen.
+BILLS_IN_ONE_CALL = [
+    "query",
+    "query-through-answer",
+    "datasets-bootstrap",
+    "datasets-bootstrap_train",
+]
+PREVIEWS_FIRST = ["loop-run_eval", "loop-run_once", "gapfill_discover"]
+
+
+def _permitted(name: str) -> Any:
+    tool, arguments = OPERATE_CALLS[name]
+    return call_tool(build_full_server(), tool, {**arguments, "topic": TOPIC, **AGENT})
+
+
+@pytest.mark.parametrize("name", BILLS_IN_ONE_CALL)
+def test_a_permitted_call_that_bills_in_one_call_builds_the_model_client(
+    name: str, vault_config: Path, delegate_boundary: list[str]
+) -> None:
+    _permitted(name)
+
+    assert "AnthropicClient" in delegate_boundary
+
+
+@pytest.mark.parametrize("name", PREVIEWS_FIRST)
+def test_a_permitted_call_that_previews_first_mints_a_confirm_nonce(
+    name: str, vault_config: Path, template_vault: Path
+) -> None:
+    result = _permitted(name)
+
+    assert not result.isError, payload_of(result)
+    assert len(list(template_vault.glob(".knotica/locks/*-nonce-*"))) == 1
