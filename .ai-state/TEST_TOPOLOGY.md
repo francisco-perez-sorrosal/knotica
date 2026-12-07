@@ -353,11 +353,13 @@ selectors:
       - tests/test_status_attention_view.py
       - tests/test_status_lanes_block.py
       - tests/test_text_reflow.py
+      - tests/test_touch_metric.py
       - tests/test_transaction.py
       - tests/test_vault_metadata_tree.py
       - tests/test_vault_scaffold.py
       - tests/test_vcs.py
       - tests/test_vcs_merge_trailers.py
+      - tests/test_vcs_history.py
       - tests/test_vcs_trailers.py
 file_dependencies:
   - "src/knotica/core/__init__.py"
@@ -388,10 +390,12 @@ file_dependencies:
   - "src/knotica/core/template.py"
   - "src/knotica/core/text_reflow.py"
   - "src/knotica/core/topics.py"
+  - "src/knotica/core/touch_metric.py"
   - "src/knotica/core/transaction.py"
   - "src/knotica/core/vault_metadata_tree.py"
   - "src/knotica/core/vault_scaffold.py"
   - "src/knotica/core/vcs.py"
+  - "src/knotica/core/vcs_history.py"
   - "src/knotica/core/operations/__init__.py"
   - "src/knotica/core/operations/create_topic.py"
   - "src/knotica/core/operations/curate_example.py"

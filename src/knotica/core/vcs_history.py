@@ -5,11 +5,33 @@ repository -- a different reason to change from the write surface in
 ``core.vcs``. ``VaultVcs`` inherits the mixin, so callers see one class.
 """
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import subprocess
     from collections.abc import Sequence
+
+# ``%x1f`` and ``%x1e`` (unit and record separators) delimit the fields and the
+# records: neither occurs in a hash, and git's trailer paragraph is the only
+# free text the format carries.
+_FIELD_SEPARATOR = "\x1f"
+_RECORD_SEPARATOR = "\x1e"
+_ROW_FORMAT = "%H%x1f%P%x1f%(trailers:only,unfold)%x1e"
+_ROW_FIELD_COUNT = 3
+
+
+@dataclass(frozen=True)
+class CommitRow:
+    """One commit of a history read: its hash, its parents and its trailer paragraph.
+
+    No subject is carried because nothing that reads history classifies a commit
+    by its title; the trailer paragraph is the record of who acted.
+    """
+
+    sha: str
+    parents: tuple[str, ...]
+    trailers: str
 
 
 class VaultHistoryQueries:
@@ -26,6 +48,19 @@ class VaultHistoryQueries:
             retry_index_lock: bool = False,
             optional_locks: bool = True,
         ) -> "subprocess.CompletedProcess[str]": ...
+
+    def commit_rows(self, ref: str) -> list[CommitRow]:
+        """Return every commit reachable from ``ref``, newest first, in one git call.
+
+        ``trailer.separators`` is pinned to ``:`` so parsing never depends on the
+        user's git configuration. Raises ``GitError`` when ``ref`` cannot be read
+        and ``ValueError`` when git's output does not split into rows.
+        """
+        result = self._run(
+            ["-c", "trailer.separators=:", "log", f"--format={_ROW_FORMAT}", ref, "--"],
+            optional_locks=False,
+        )
+        return [_parse_row(record) for record in _records(result.stdout)]
 
     def file_exists_at(self, ref: str, path: str) -> bool:
         """Return whether ``path`` exists as a blob at ``ref`` (read-only)."""
@@ -137,3 +172,17 @@ class VaultHistoryQueries:
         """Return whether ``path`` exists as a blob at ``ref``."""
         result = self._run(["cat-file", "-e", f"{ref}:{path}"], check=False)
         return result.returncode == 0
+
+
+def _records(output: str) -> list[str]:
+    """Split ``git log`` output into records; git's newline after each one is dropped."""
+    records = [record.lstrip("\n") for record in output.split(_RECORD_SEPARATOR)]
+    return [record for record in records if record]
+
+
+def _parse_row(record: str) -> CommitRow:
+    fields = record.split(_FIELD_SEPARATOR)
+    if len(fields) != _ROW_FIELD_COUNT:
+        raise ValueError(f"malformed history record: {record[:80]!r}")
+    sha, parents, trailers = fields
+    return CommitRow(sha, tuple(parents.split()), trailers)
