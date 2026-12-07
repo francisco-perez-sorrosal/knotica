@@ -56,17 +56,16 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
+from support.bound import capture_note, create_topic, curate_example
+from support.vault import git_head_sha, run_git
+
 from knotica.core.lint import LintCheck, Violation, lint_vault
 from knotica.core.loop import LoopRunner
-from knotica.core.operations.capture_note import capture_note
-from knotica.core.operations.create_topic import create_topic
-from knotica.core.operations.curate_example import curate_example
 from knotica.core.records import parse_log_entries
 from knotica.core.vcs import VaultVcs
 from knotica.evals.golden import entity_pages
 from knotica.evals.harness import _count_content_pages
 from knotica.store import LocalFSStore
-from support.vault import git_head_sha, run_git
 
 TOPIC = "agentic-systems"
 SECOND_TOPIC = "isolation-second-topic"

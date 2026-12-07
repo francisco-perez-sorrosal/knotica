@@ -37,11 +37,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-
-from knotica.core.loop import LoopRunner
-from knotica.core.notes.anchor import parse_note
-from knotica.core.vcs import VaultVcs
-from knotica.store import LocalFSStore
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -50,6 +45,11 @@ from support.vault import (
     parse_knotica_commit,
     run_git,
 )
+
+from knotica.core.loop import LoopRunner
+from knotica.core.notes.anchor import parse_note
+from knotica.core.vcs import VaultVcs
+from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
 _CAPTURE_OP = "note_capture"
@@ -71,7 +71,7 @@ def _capture(vault: Path, topic: str, note: str, **fields: object) -> Mapping[st
     constructs them directly on the throwaway vault. ``pages`` defaults to an
     empty sequence -- a note may claim no page at all.
     """
-    from knotica.core.operations.capture_note import capture_note
+    from support.bound import capture_note
 
     fields.setdefault("pages", ())
     result = capture_note(LocalFSStore(vault), vault, VaultVcs(vault), topic, note, **fields)

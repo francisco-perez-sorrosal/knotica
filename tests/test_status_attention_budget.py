@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.bound import create_topic
 
-from knotica.core.operations.create_topic import create_topic
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore

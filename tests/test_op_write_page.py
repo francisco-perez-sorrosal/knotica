@@ -89,7 +89,7 @@ def _write_page(vault: Path, **kwargs):
 
     Deferred import keeps collection green until the paired implementation lands.
     """
-    from knotica.core.operations.write_page import write_page
+    from support.bound import write_page
     from knotica.store.local import LocalFSStore
 
     return write_page(store=LocalFSStore(vault), vault_root=vault, **kwargs)

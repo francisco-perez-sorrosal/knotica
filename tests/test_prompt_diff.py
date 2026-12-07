@@ -3,29 +3,29 @@
 from pathlib import Path
 
 import pytest
-
-from knotica.core.branch_delete import branch_delete
-from knotica.core.compile_promote import compile_promote
-from knotica.core.compile_state import (
+from support.bound import (
     CompileHistoryEntry,
     CompileStage,
     CompileState,
+    VaultVcs,
     compile_history_id,
+    compile_promote,
     read_compile_state,
     write_compile_state,
 )
-from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.metrics import read_last_metrics
+from support.vault import run_git
+
+from knotica.core.branch_delete import branch_delete
 from knotica.core.compiled import (
     CompiledArtifact,
     CompiledDemo,
     artifact_write_bodies,
     compiled_artifact_path,
 )
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.metrics import read_last_metrics
 from knotica.core.prompt_diff import compiled_prompt_diff, prompt_diff, resolve_query_path_at
 from knotica.store import LocalFSStore
-from support.bound import VaultVcs
-from support.vault import run_git
 
 TOPIC = "agentic-systems"
 ROOT_QUERY = ".knotica/prompts/query.md"

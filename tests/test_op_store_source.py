@@ -60,7 +60,7 @@ def _store_source(vault: Path, **kwargs):
 
     Deferred import keeps collection green until the paired implementation lands.
     """
-    from knotica.core.operations.store_source import store_source
+    from support.bound import store_source
     from knotica.store.local import LocalFSStore
 
     return store_source(store=LocalFSStore(vault), vault_root=vault, **kwargs)

@@ -75,7 +75,6 @@ from pathlib import Path
 from typing import Any
 
 from knotica.core import process_model
-from knotica.core.compile_state import CompileHistoryEntry, empty_compile_state, write_compile_state
 from knotica.core.gapfill import suggestions_path
 from knotica.core.ingest_activity import append_ingest_event
 from knotica.core.loop_state import LoopStage, LoopState, write_loop_state
@@ -84,6 +83,7 @@ from knotica.core.process_model import derive_stages
 from knotica.core.records import SuggestionRecord
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
+from support.bound import CompileHistoryEntry, empty_compile_state, write_compile_state
 from support.bound import VaultTransaction
 from support.trainset import populate_query_trainset
 

@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.compile_state import CompileStage, CompileState, write_compile_state
 from knotica.core.loop_state import (
     LoopDecision,
     LoopStage,
@@ -16,6 +15,7 @@ from knotica.core.loop_state import (
 )
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
+from support.bound import CompileStage, CompileState, write_compile_state
 
 TOPIC = "agentic-systems"
 

@@ -10,9 +10,10 @@ the line count of the file, untouched while every commit carries a principal:
   ``isinstance`` check and a monkeypatch target keep working. The transaction also
   maps a legacy string operation to the member that records it.
 - A name this module does not define is the real operations package's, or that of the
-  module a seam lives in, so ``from support import bound as operations`` still reaches
-  every other operation and ``from support.bound import GitError, VaultVcs`` keeps the
-  line count of the import it replaces.
+  module a seam or a writer lives in (transaction, vcs, scaffold, arena, compile, repair),
+  so ``from support import bound as operations`` still reaches every other operation and
+  ``from support.bound import GitError, VaultVcs`` keeps the line count of the import it
+  replaces.
 
 Nothing here is ambient: the principal is a plain default of each call, and a test
 that must assert on a different one passes it.
@@ -26,6 +27,10 @@ from collections.abc import Callable, Sequence
 from pathlib import PurePath
 from typing import Any
 
+from knotica.core import arena as _arena
+from knotica.core import compile_promote as _compile_promote
+from knotica.core import compile_run as _compile_run
+from knotica.core import compile_state as _compile_state
 from knotica.core import operations as _operations
 from knotica.core import transaction as _transaction
 from knotica.core import vault_scaffold as _vault_scaffold
@@ -33,9 +38,16 @@ from knotica.core import vcs as _vcs
 from knotica.core.loop import LoopRunner as _LoopRunner
 from knotica.core.loop_factory import build_loop_runner as _build_loop_runner
 from knotica.core.operation_classes import MergeOperation, TransactionOperation
+from knotica.core.operations.capture_note import capture_note as _capture_note
+from knotica.core.operations.promote_note import promote_note as _promote_note
+from knotica.core.operations.reanchor_note import archive as _archive
+from knotica.core.operations.reanchor_note import detach as _detach
+from knotica.core.operations.reanchor_note import reanchor as _reanchor
+from knotica.core.operations.reflow_sources import repair_pdf_sources as _repair_pdf_sources
 from knotica.core.transaction import VaultTransaction as _VaultTransaction
 from knotica.core.vault_scaffold import scaffold_vault as _scaffold_vault
 from knotica.core.vcs import VaultVcs as _VaultVcs
+from knotica.okf import repair as _okf_repair
 from knotica.store import VaultStore
 from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 
@@ -127,11 +139,45 @@ class LoopRunner(_LoopRunner):
 scaffold_vault = bound(_scaffold_vault)
 build_loop_runner = bound(_build_loop_runner)
 
+# The writers of the page, note, vault-health, compile and arena areas. ``doctor_repair`` is
+# absent on purpose: it restores the working tree and makes no commit, so it takes no principal.
+write_page = bound(_operations.write_page)
+store_source = bound(_operations.store_source)
+create_topic = bound(_operations.create_topic)
+curate_example = bound(_operations.curate_example)
+capture_note = bound(_capture_note)
+reanchor = bound(_reanchor)
+detach = bound(_detach)
+archive = bound(_archive)
+promote_note = bound(_promote_note)
+apply_guillotine = bound(_operations.apply_guillotine)
+persist_guillotine_artifacts = bound(_operations.persist_guillotine_artifacts)
+repair_pdf_sources = bound(_repair_pdf_sources)
+migrate = bound(_operations.migrate)
+repair_vault = bound(_okf_repair.repair_vault)
+run_compile = bound(_compile_run.run_compile)
+write_compile_state = bound(_compile_state.write_compile_state)
+record_compile_finished = bound(_compile_state.record_compile_finished)
+record_compile_promoted = bound(_compile_state.record_compile_promoted)
+compile_promote = bound(_compile_promote.compile_promote)
+write_arena_state = bound(_arena.write_arena_state)
+append_arena_history = bound(_arena.append_arena_history)
+
 
 #: The class the code under test constructs: a patch target must be this one, not the subclass.
 RealVaultVcs = _VaultVcs
 
-_FALLBACK_MODULES = (_operations, _transaction, _vcs, _vault_scaffold)
+_FALLBACK_MODULES = (
+    _operations,
+    _transaction,
+    _vcs,
+    _vault_scaffold,
+    _arena,
+    _compile_state,
+    _compile_run,
+    _compile_promote,
+    _okf_repair,
+)
 
 
 def __getattr__(name: str) -> Any:

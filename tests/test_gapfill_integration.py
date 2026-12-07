@@ -34,20 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from knotica.core.gap_classifier import build_gap_records, classify_regression, write_gap_records
-from knotica.core.gapfill import report_gap, suggestions_path
-from knotica.core.loop import LoopRunner
-from knotica.core.operations.guillotine import apply_guillotine
-from knotica.guillotine.runner import run_guillotine
-from knotica.core.records import (
-    GAP_ORIGIN_MEASURED,
-    GAP_ORIGIN_REPORTED,
-    GAP_ORIGIN_RETRACTED,
-    parse_gaps_jsonl,
-    parse_suggestions_jsonl,
-)
-from knotica.store import LocalFSStore
+from support.bound import apply_guillotine
 from support.vault import git_commit_count, git_head_sha, parse_knotica_commit, run_git
 
 # Reused fixture builders and doubles -- import, never copy-paste (per
@@ -57,8 +44,8 @@ from test_gap_classifier import (
     _per_id,
 )
 from test_gapfill import (
-    _FakeDiscoveryService,
     _candidate,
+    _FakeDiscoveryService,
 )
 from test_guillotine import (
     ASSERT_PAGE,
@@ -72,6 +59,19 @@ from test_mcp_suggestions import (
 )
 from test_wiki_status_gaps import _gaps_block
 from test_wiki_status_suggestions import _suggestions_block, _topic_row
+
+from knotica.core.gap_classifier import build_gap_records, classify_regression, write_gap_records
+from knotica.core.gapfill import report_gap, suggestions_path
+from knotica.core.loop import LoopRunner
+from knotica.core.records import (
+    GAP_ORIGIN_MEASURED,
+    GAP_ORIGIN_REPORTED,
+    GAP_ORIGIN_RETRACTED,
+    parse_gaps_jsonl,
+    parse_suggestions_jsonl,
+)
+from knotica.guillotine.runner import run_guillotine
+from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
 

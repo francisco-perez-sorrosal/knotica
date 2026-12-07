@@ -311,7 +311,7 @@ def test_create_topic_tool_matches_direct_core_commit_and_log(
 
     assert_success(call_tool("create_topic", {"topic": "robotics"}))
 
-    from knotica.core.operations.create_topic import create_topic
+    from support.bound import create_topic
     from knotica.store.local import LocalFSStore
 
     create_topic(store=LocalFSStore(twin), vault_root=twin, topic="robotics")
@@ -347,7 +347,7 @@ def test_write_page_tool_matches_direct_core_commit_and_log(
     }
     assert_success(call_tool("write_page", args))
 
-    from knotica.core.operations.write_page import write_page
+    from support.bound import write_page
     from knotica.store.local import LocalFSStore
 
     write_page(store=LocalFSStore(twin), vault_root=twin, **args)

@@ -4,10 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.arena import ArenaState, ArenaStage, ArenaVariant, write_arena_state
 from knotica.core.branch_delete import branch_delete
 from knotica.core.branch_scoreboard import gather_branch_scoreboard
-from knotica.core.compile_state import (
+from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
+from knotica.core.loop_promote import loop_promote, loop_result_branch_name
+from knotica.core.loop_state import empty_loop_state, write_loop_state
+from knotica.store import LocalFSStore
+from support.bound import (
     CompileHistoryEntry,
     CompileStage,
     CompileState,
@@ -15,10 +18,7 @@ from knotica.core.compile_state import (
     read_compile_state,
     write_compile_state,
 )
-from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
-from knotica.core.loop_promote import loop_promote, loop_result_branch_name
-from knotica.core.loop_state import empty_loop_state, write_loop_state
-from knotica.store import LocalFSStore
+from support.bound import ArenaState, ArenaStage, ArenaVariant, write_arena_state
 from support.bound import VaultVcs
 from support.vault import run_git
 

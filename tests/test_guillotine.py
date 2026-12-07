@@ -9,11 +9,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from support.bound import apply_guillotine, persist_guillotine_artifacts
+from support.vault import git_commit_count, git_head_sha, parse_knotica_commit, run_git
 
-from knotica.core.page import validate_frontmatter, parse_page
-from knotica.core.operations.guillotine import apply_guillotine, persist_guillotine_artifacts
-from knotica.guillotine.paths import reports_dir
+from knotica.core.page import parse_page, validate_frontmatter
 from knotica.guillotine.models import PassageRole, Verdict
+from knotica.guillotine.paths import reports_dir
 from knotica.guillotine.report import artifact_paths_for, render_cli_summary
 from knotica.guillotine.runner import ClaimNotFoundError, run_guillotine
 from knotica.guillotine.search import (
@@ -24,7 +25,6 @@ from knotica.guillotine.search import (
     resolve_search_scope,
 )
 from knotica.store import LocalFSStore
-from support.vault import git_commit_count, git_head_sha, parse_knotica_commit, run_git
 
 DEMO_CLAIM = "Open-source agents are inherently unsafe for serious users."
 GUILLOTINE_REPORTS = reports_dir("agentic-systems")

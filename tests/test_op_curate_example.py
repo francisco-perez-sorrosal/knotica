@@ -20,10 +20,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-
-from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.records import QA_SCHEMA_VERSION, parse_qa_jsonl
-from knotica.store import LocalFSStore
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -31,6 +27,10 @@ from support.vault import (
     parse_knotica_commit,
     parse_log_entries,
 )
+
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.records import QA_SCHEMA_VERSION, parse_qa_jsonl
+from knotica.store import LocalFSStore
 
 # agentic-systems ships in the template with an empty qa.jsonl -- the natural
 # target for append behavior.
@@ -57,7 +57,7 @@ def _curate(vault: Path, topic: str, **fields: object) -> object:
     ``vault_root``, so the test constructs the store directly on the throwaway
     vault. ``pages_used`` defaults to an empty tuple when a caller omits it.
     """
-    from knotica.core.operations.curate_example import curate_example
+    from support.bound import curate_example
 
     fields.setdefault("pages_used", ())
     return curate_example(LocalFSStore(vault), vault, topic, **fields)

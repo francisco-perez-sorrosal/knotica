@@ -26,11 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-
-from knotica.core import vault_layout
-from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.schema import resolve_schema
-from knotica.store import LocalFSStore
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -38,6 +33,11 @@ from support.vault import (
     parse_knotica_commit,
     parse_log_entries,
 )
+
+from knotica.core import vault_layout
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.schema import resolve_schema
+from knotica.store import LocalFSStore
 
 # The reserved top-level namespace create_topic must protect -- sourced directly
 # from the single production declaration so this parametrize list can never drift
@@ -59,7 +59,7 @@ def _create_topic(vault: Path, topic: str, **kwargs: object) -> object:
     ``vault_root`` (config resolution belongs to the adapter), so the test
     constructs the store directly on the throwaway vault.
     """
-    from knotica.core.operations.create_topic import create_topic
+    from support.bound import create_topic
 
     return create_topic(LocalFSStore(vault), vault, topic, **kwargs)
 
