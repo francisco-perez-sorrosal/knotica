@@ -35,8 +35,15 @@ from importlib import import_module
 from importlib.metadata import version
 from typing import cast
 
-from knotica.cli.common import EXIT_ERROR, EXIT_MISUSE, CommandModule
+from knotica.cli.common import (
+    EXIT_ACCESS_DENIED,
+    EXIT_ERROR,
+    EXIT_MISUSE,
+    CommandModule,
+    principal_from_args,
+)
 from knotica.core import process_model
+from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.capabilities import WATCH_MODE, CommandUnit
 
 #: Registered top-level command names, in help-listing order. Each maps to a
@@ -95,12 +102,15 @@ LOOP_MODE_FLAGS: tuple[str, ...] = (
 )
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Parse arguments and dispatch to the selected command's ``run``.
+def main(argv: list[str] | None = None, *, policy: Policy = SHIPPED_POLICY) -> int:
+    """Parse arguments, decide access, and dispatch to the selected command's ``run``.
 
     Returns the command's exit code. With no subcommand, prints help to stderr
     and returns ``EXIT_MISUSE``; a stub command raising ``NotImplementedError``
-    is reported cleanly on stderr as ``EXIT_ERROR``.
+    is reported cleanly on stderr as ``EXIT_ERROR``. A command the declared
+    principal may not run is refused here, before its module is entered, with
+    one line on stderr and ``EXIT_ACCESS_DENIED``. ``policy`` exists so a test
+    can put another in force; the console script never passes one.
     """
     parser, modules = build_parser()
     args = parser.parse_args(_resolve_deprecated(sys.argv[1:] if argv is None else list(argv)))
@@ -108,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help(sys.stderr)
         return EXIT_MISUSE
+
+    refusal = decide(_access_request(args), policy)
+    if refusal is not None:
+        print(refusal.command_line(), file=sys.stderr)
+        return EXIT_ACCESS_DENIED
 
     try:
         return modules[args.command].run(args)
@@ -158,6 +173,16 @@ def command_unit(args: argparse.Namespace) -> CommandUnit:
         return CommandUnit(command)
     given = [flag for flag in LOOP_MODE_FLAGS if _mode_flag_given(args, flag)]
     return CommandUnit(command, given[0] if given else WATCH_MODE)
+
+
+def _access_request(args: argparse.Namespace) -> AccessRequest:
+    """The call to decide: the unit, the declared principal (exit 2 if malformed), and where."""
+    return AccessRequest(
+        command_unit(args),
+        principal_from_args(args),
+        str(getattr(args, "vault", None) or ""),
+        getattr(args, "topic", None) or "",
+    )
 
 
 def _mode_flag_given(args: argparse.Namespace, flag: str) -> bool:
