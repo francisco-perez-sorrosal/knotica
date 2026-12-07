@@ -186,6 +186,23 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
 }
 
 
+def census_name(unit: Unit) -> str:
+    """The one spelling of a unit, shared by the census document and its readers."""
+    match unit:
+        case McpUnit():
+            name = unit.verb if unit.action is None else f"{unit.verb}.{unit.action}"
+            return name if unit.form is None else f"{name} ({unit.form})"
+        case CommandUnit():
+            name = f"cli: {unit.command}"
+            if unit.mode is None:
+                return name
+            return f"{name} ({unit.mode})" if unit.mode == WATCH_MODE else f"{name} {unit.mode}"
+        case ScheduledPass():
+            return "loop pass on its schedule"
+        case _:
+            assert_never(unit)
+
+
 def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
     for cls, verbs in _FLAT.items():
         yield from ((McpUnit(verb), cls) for verb in verbs)
@@ -217,20 +234,3 @@ CLASSIFICATION: Mapping[Unit, CapabilityClass] = _index(_declared())
 ACTION_VERBS: frozenset[str] = frozenset(
     unit.verb for unit in CLASSIFICATION if isinstance(unit, McpUnit) and unit.action is not None
 )
-
-
-def census_name(unit: Unit) -> str:
-    """The one spelling of a unit, shared by the census document and its readers."""
-    match unit:
-        case McpUnit():
-            name = unit.verb if unit.action is None else f"{unit.verb}.{unit.action}"
-            return name if unit.form is None else f"{name} ({unit.form})"
-        case CommandUnit():
-            name = f"cli: {unit.command}"
-            if unit.mode is None:
-                return name
-            return f"{name} ({unit.mode})" if unit.mode == WATCH_MODE else f"{name} {unit.mode}"
-        case ScheduledPass():
-            return "loop pass on its schedule"
-        case _:
-            assert_never(unit)

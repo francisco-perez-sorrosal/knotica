@@ -213,7 +213,7 @@ def test_the_classification_cannot_be_edited():
 
 
 def test_a_unit_listed_under_two_classes_is_refused_when_the_classification_is_built():
-    with pytest.raises(ValueError, match="search"):
+    with pytest.raises(ValueError, match="unit declared twice: search"):
         capabilities._index([(McpUnit("search"), "read"), (McpUnit("search"), "write")])
 
 
