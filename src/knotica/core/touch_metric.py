@@ -19,7 +19,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import assert_never
+from typing import Any, assert_never
 
 from knotica.core.operation_classes import read_trailer_block
 from knotica.core.vcs import GitError, VaultVcs
@@ -97,6 +97,32 @@ def render_touch_metric(metric: TouchMetric) -> str:
             return f"{_LABEL}: unavailable (history could not be read)"
         case _ as unreachable:
             assert_never(unreachable)
+
+
+def touch_metric_payload(metric: TouchMetric) -> dict[str, Any]:
+    """The ``human_touch`` block a status payload carries, measured or unavailable."""
+    match metric:
+        case Measured(touches=touches, attributed=attributed, unattributed=unattributed):
+            return {
+                "state": "measured",
+                "touches": touches,
+                "attributed_changes": attributed,
+                "unattributed_changes": unattributed,
+                "touches_per_change": metric.touches_per_change,
+            }
+        case Unavailable(reason=reason):
+            return {"state": "unavailable", "reason": reason}
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def touch_metric_from_payload(block: dict[str, Any]) -> TouchMetric:
+    """Read a ``human_touch`` block back, so a text surface renders what a payload carries."""
+    if block["state"] == "measured":
+        return Measured(
+            block["touches"], block["attributed_changes"], block["unattributed_changes"]
+        )
+    return Unavailable(block["reason"])
 
 
 def _first_parent_chain(by_sha: dict[str, CommitRow], tip: str) -> list[CommitRow]:

@@ -138,7 +138,7 @@ def test_default_call_omits_view_and_matches_todays_summary_shape(vault_config: 
     """Calling wiki_status with no `view` arg keeps today's full key set."""
     del vault_config
     body = assert_success(call_tool("wiki_status", {}))
-    assert set(body) == DEFAULT_PAYLOAD_KEYS
+    assert set(body) == DEFAULT_PAYLOAD_KEYS | {"human_touch"}  # the one additive block
 
 
 def test_omitted_view_and_explicit_summary_view_are_identical(vault_config: Path) -> None:

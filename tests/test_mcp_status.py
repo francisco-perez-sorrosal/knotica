@@ -260,7 +260,7 @@ def test_wiki_status_default_call_keeps_todays_summary_shape(vault_config: Path)
     """Adding `view="process_model"` must not touch the default payload's keys."""
     del vault_config
     body = assert_success(call_tool("wiki_status", {}))
-    assert set(body) == DEFAULT_PAYLOAD_KEYS
+    assert set(body) == DEFAULT_PAYLOAD_KEYS | {"human_touch"}  # the one additive block
 
 
 def test_wiki_status_explicit_summary_view_matches_omitted_view(vault_config: Path) -> None:

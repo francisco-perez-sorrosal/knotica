@@ -3,9 +3,9 @@
 The design outline's own cost estimate for Home's cross-topic poll was "4-6 whole-vault
 git calls + O(1) file reads per topic" -- and it is **wrong**.
 Reading `core/status.py::_attention_status` (and its per-topic siblings) shows it makes
-**zero** git subprocesses: every field it reports (pending suggestions,
-refused-awaiting-rework, compile-readiness, runner liveness) is a small local file read
-or an existence check. What actually scales with topic count is the *file-read fan-out*
+**one** git read (the `human_touch` history): every other field it reports (pending
+suggestions, refused-awaiting-rework, compile-readiness, runner liveness) is a small local
+file read or an existence check. What scales with topic count is the *file-read fan-out*
 -- one small batch of filesystem touches per topic, growing linearly. RISK-10 was
 "unmeasured above 20 topics"; this file turns it into a checked, budget-gated property.
 
@@ -152,22 +152,22 @@ def attention_budget_measurements(
 
 
 # ---------------------------------------------------------------------------
-# Zero git subprocesses, at every measured scale
+# A constant git cost, whatever the topic count
 # ---------------------------------------------------------------------------
 
 
-def test_attention_view_makes_zero_git_subprocess_calls_at_every_scale(
+def test_attention_view_git_subprocess_calls_do_not_grow_at_any_scale(
     attention_budget_measurements: dict[int, AttentionBudgetMeasurement],
 ) -> None:
     """Falsifies the outline's stale RISK-10 estimate ("4-6 whole-vault git calls").
 
-    `_attention_status` makes no git subprocess at all, at any scale measured --
-    every field is a small file read or existence check (dec-092)."""
+    `_attention_status` spawns only the history read behind `human_touch`, the same
+    calls at 20 topics as at 100 -- every other field is a file read (dec-092)."""
+    baseline = attention_budget_measurements[TOPIC_COUNTS[0]].git_subprocess_calls
     for count in TOPIC_COUNTS:
         calls = attention_budget_measurements[count].git_subprocess_calls
-        assert calls == [], (
-            f"view='attention' must spawn zero git subprocesses at {count} topics, "
-            f"recorded: {calls!r}"
+        assert calls == baseline and baseline.count("-c") == 1, (
+            f"view='attention' must make one constant history read: {count} topics {calls!r}"
         )
 
 
