@@ -15,6 +15,7 @@ from support.portability import (
     CHILD_PROCESS,
     COUPLINGS,
     FILE_LOCK,
+    FROZEN_SETS,
     HOME_DIRECTORY,
     RUNTIME_LOCK_DIRECTORY,
     TEMP_DIRECTORY,
@@ -22,6 +23,7 @@ from support.portability import (
     ratchet_failures,
 )
 
+KNOTICA_PACKAGE = Path(__file__).resolve().parents[1] / "src" / "knotica"
 OS = "import os\n\n"
 ASYNC = "import asyncio\n\n\nasync def go() -> None:\n    await asyncio."
 
@@ -386,3 +388,14 @@ def test_a_scan_that_matches_its_sets_exactly_has_no_failures(tmp_path: Path) ->
     frozen = {FILE_LOCK: frozenset({"pkg.mod"}), HOME_DIRECTORY: frozenset({"pkg.other"})}
 
     assert ratchet_failures(package, frozen) == []
+
+
+# ---------------------------------------------------------------------------
+# The package under the ratchet
+# ---------------------------------------------------------------------------
+
+
+def test_knotica_uses_each_coupling_in_exactly_the_modules_its_frozen_set_names() -> None:
+    failures = ratchet_failures(KNOTICA_PACKAGE, FROZEN_SETS)
+
+    assert [failure.message for failure in failures] == []

@@ -94,6 +94,52 @@ _RUNTIME_LOCK_DIRECTORY_TEXT = re.compile(r"\.knotica/locks(?:/|$)")
 _ENVIRONMENT_READS = frozenset({"os.environ.get", "os.getenv"})
 _ENVIRONMENT = "os.environ"
 
+# The modules that used each coupling when the ratchet was set. A set only shrinks: a module
+# that stops using its coupling must leave it in the same change (a stale entry fails), and
+# a module outside it that starts using one fails. Growing a set is a reviewed edit of this
+# literal, never a side effect of anything else.
+FROZEN_SETS: Mapping[str, frozenset[str]] = {
+    CHILD_PROCESS: frozenset(
+        {
+            "knotica.cli.init",
+            "knotica.core.vault_scaffold",
+            "knotica.core.vcs",
+            "knotica.search.ripgrep",
+            "knotica.service.manager",
+        }
+    ),
+    FILE_LOCK: frozenset({"knotica.core.lock"}),
+    HOME_DIRECTORY: frozenset(
+        {
+            "knotica.cli.gapfill",
+            "knotica.cli.init",
+            "knotica.cli.loop",
+            "knotica.core.config",
+            "knotica.discovery.config",
+            "knotica.mcp_server.dispatch_telemetry",
+            "knotica.mcp_server.tools_dispatch_vault",
+            "knotica.service.__main__",
+            "knotica.service.manager",
+        }
+    ),
+    TEMP_DIRECTORY: frozenset(
+        {
+            "knotica.cli.loop",
+            "knotica.core.compile_run",
+            "knotica.evals.harness.run",
+        }
+    ),
+    RUNTIME_LOCK_DIRECTORY: frozenset(
+        {
+            "knotica.core.lock",
+            "knotica.core.loop_attempt",
+            "knotica.core.loop_heartbeat",
+            "knotica.core.loop_progress",
+            "knotica.mcp_server.confirm_nonce",
+        }
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Use:
