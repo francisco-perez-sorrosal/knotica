@@ -161,7 +161,7 @@ def test_a_bound_merge_records_the_observe_merge(template_vault: Path) -> None:
 
 
 def test_a_name_the_module_does_not_bind_is_the_real_modules() -> None:
-    assert bound.curate_example is real_operations.curate_example
+    assert bound.doctor_repair is real_operations.doctor_repair
     assert bound.LOG_PATH == RealLogPath
     assert bound.GitError is RealGitError
     with pytest.raises(AttributeError):
