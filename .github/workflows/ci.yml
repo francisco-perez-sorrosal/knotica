@@ -92,3 +92,43 @@ jobs:
 
       - name: Format
         run: uv run --frozen --extra evals ruff format --check .
+
+  # The lean installation: what `uvx --from … knotica mcp` gives a user who asks
+  # for no extra. `verify` runs with `--extra evals`, so it cannot see the server
+  # start without the packages that extra brings, nor see an unguarded top-level
+  # import of one of them. This job syncs with no extra and no dev group, then
+  # checks the server still imports, lists its tools, answers NOT_CONFIGURED
+  # unconfigured, and loads only what `mcp` and `pydantic` declare. Independent
+  # of `verify`: neither waits for the other.
+  #
+  # Both interpreters the package publishes (`requires-python >= 3.12`), since a
+  # dependency that resolves differently on 3.13 changes what is loaded.
+  lean:
+    name: lean import (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up uv (manages Python ${{ matrix.python-version }})
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # No `--extra`: the point of the job. `--no-dev` drops pytest and the rest
+      # of the dev group, so nothing but the declared dependencies is installed.
+      - name: Install the lean dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Lean import check
+        run: uv run --frozen --no-dev python scripts/check_lean_import.py

@@ -1,0 +1,154 @@
+"""Check that the lean installation (no extra) still serves, and loads only what it declares.
+
+Run it in the interpreter of an environment synced without any extra
+(``uv sync --locked --no-dev``). It checks four properties, naming each failure:
+
+* importing ``knotica.mcp_server.server`` works;
+* the built server lists every tool of the published surface;
+* a tool called on an unconfigured installation answers ``NOT_CONFIGURED``;
+* every third-party distribution that importing loaded belongs to the transitive,
+  extras-free closure of the base dependencies, so a heavy package cannot arrive
+  through an unguarded top-level import.
+
+The call runs under a throwaway home and config directory: nothing of the
+developer's, or of the CI runner's, is read or written.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import sys
+import tempfile
+from collections.abc import Iterable
+from importlib import metadata
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mcp.server.fastmcp import FastMCP
+
+#: The distributions the package declares; their closure is the allowed set.
+BASE_DISTRIBUTIONS = ("mcp", "pydantic")
+#: The project itself is not a third-party package.
+PROJECT_DISTRIBUTION = "knotica"
+EXPECTED_TOOL_COUNT = 21
+PROBE_TOOL = "wiki_status"
+EXPECTED_CODE = "NOT_CONFIGURED"
+
+_REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_EXTRA_CONDITION = re.compile(r"""\bextra\s*==""")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="knotica-lean-") as scratch:
+        _isolate_from_the_machine(scratch)
+        failures = [*_server_failures(), *_closure_failures()]
+    for failure in failures:
+        print(f"lean-import: {failure}", file=sys.stderr)
+    if not failures:
+        print("lean-import: ok")
+    return 1 if failures else 0
+
+
+def _isolate_from_the_machine(scratch: str) -> None:
+    os.environ["HOME"] = scratch
+    os.environ["XDG_CONFIG_HOME"] = os.path.join(scratch, ".config")
+    os.environ.pop("KNOTICA_CONFIG", None)
+
+
+# --- the server serves -------------------------------------------------------
+
+
+def _server_failures() -> list[str]:
+    try:
+        from knotica.mcp_server import server
+    except ImportError as exc:
+        return [f"importing knotica.mcp_server.server failed: {exc}"]
+    return asyncio.run(_probe(server.build_server()))
+
+
+async def _probe(built: FastMCP) -> list[str]:
+    failures = []
+    tools = await built.list_tools()
+    if len(tools) != EXPECTED_TOOL_COUNT:
+        failures.append(f"the server lists {len(tools)} tools, expected {EXPECTED_TOOL_COUNT}")
+    result = await built.call_tool(PROBE_TOOL, {})
+    code = _error_code(result)
+    if code != EXPECTED_CODE:
+        failures.append(f"{PROBE_TOOL} on an unconfigured installation answered {code!r}")
+    return failures
+
+
+def _error_code(result: object) -> object:
+    structured = getattr(result, "structuredContent", None)
+    if structured is None and isinstance(result, tuple):
+        structured = result[1] if len(result) > 1 else None
+    if structured is None and isinstance(result, dict):
+        structured = result
+    error = structured.get("error") if isinstance(structured, dict) else None
+    return error.get("code") if isinstance(error, dict) else None
+
+
+# --- nothing outside the declared closure is loaded --------------------------
+
+
+def _closure_failures() -> list[str]:
+    allowed = _declared_closure(BASE_DISTRIBUTIONS)
+    offenders = sorted(_loaded_distributions() - allowed - {PROJECT_DISTRIBUTION})
+    return [
+        f"importing the server loaded {name!r}, outside the closure of "
+        f"{', '.join(BASE_DISTRIBUTIONS)}"
+        for name in offenders
+    ]
+
+
+def _loaded_distributions() -> set[str]:
+    """Distributions that own a top-level module currently loaded."""
+    owners = metadata.packages_distributions()
+    top_level = {name.split(".")[0] for name in sys.modules}
+    third_party = top_level - set(sys.stdlib_module_names) - {"__main__"}
+    loaded: set[str] = set()
+    for name in third_party:
+        loaded.update(_canonical(owner) for owner in owners.get(name, ()))
+    return loaded
+
+
+def _declared_closure(roots: Iterable[str]) -> set[str]:
+    """Roots plus everything they require, extras ignored.
+
+    An environment marker is not evaluated: a requirement is followed unless its
+    marker names an extra, so the closure is a superset of what any one platform
+    installs. The check stays strict where it matters, on what no marker can excuse.
+    """
+    seen: set[str] = set()
+    pending = [_canonical(root) for root in roots]
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            requirements = metadata.requires(name) or []
+        except metadata.PackageNotFoundError:
+            continue
+        pending.extend(_unconditional_names(requirements))
+    return seen
+
+
+def _unconditional_names(requirements: Iterable[str]) -> list[str]:
+    names = []
+    for requirement in requirements:
+        _, _, marker = requirement.partition(";")
+        match = _REQUIREMENT_NAME.match(requirement)
+        if match and not _EXTRA_CONDITION.search(marker):
+            names.append(_canonical(match.group(1)))
+    return names
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
