@@ -38,6 +38,7 @@ from pathlib import Path
 import pytest
 
 from support.bound import GitError, RealVaultVcs, VaultVcs
+from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -381,7 +382,9 @@ def test_a_commit_on_the_clone_succeeds_with_no_ambient_git_identity(
     clone_vcs = vcs.clone_to(tmp_path / "clone")
 
     (clone_vcs.root / "eval-output.md").write_text("written on the clone\n", encoding="utf-8")
-    returned = clone_vcs.commit_paths(["eval-output.md"], A_GRAMMAR_MESSAGE)
+    returned = clone_vcs.commit_paths(
+        ["eval-output.md"], A_GRAMMAR_MESSAGE, principal=TEST_PRINCIPAL, operation=TEST_OPERATION
+    )
 
     assert returned == clone_vcs.head_sha(), (
         "the commit landed on clone-local identity alone -- no ambient git identity was available"
@@ -396,7 +399,9 @@ def test_a_commit_on_the_clone_never_reaches_the_source_history(
     source_subjects_before = git_commit_subjects(template_vault)
 
     (clone_vcs.root / "clone-only.md").write_text("only on the clone\n", encoding="utf-8")
-    clone_vcs.commit_paths(["clone-only.md"], A_GRAMMAR_MESSAGE)
+    clone_vcs.commit_paths(
+        ["clone-only.md"], A_GRAMMAR_MESSAGE, principal=TEST_PRINCIPAL, operation=TEST_OPERATION
+    )
 
     assert git_commit_subjects(template_vault) == source_subjects_before, (
         "the clone is an independent repository -- its commits never enter the source's log"

@@ -29,7 +29,7 @@ from knotica.discovery.records import SourceCandidate
 from knotica.evals.harness import EvalRunResult
 from knotica.mcp_server.tools_dispatch_branches import _dispatch_payload
 from knotica.store import LocalFSStore
-from support.principal import TEST_PRINCIPAL
+from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 from support.vault import git_head_sha, run_git
 
 TOPIC = "agentic-systems"
@@ -188,7 +188,9 @@ def _approved_suggestion(vault: Path) -> str:
         gap, [source], proposer_version=1, clock=lambda: "2026-07-19T00:00:00Z"
     )
     body = "\n".join(record.to_json_line() for record in records) + "\n"
-    with VaultTransaction(store, vault, "test_seed", TOPIC, "seed suggestions") as txn:
+    with VaultTransaction(
+        store, vault, TEST_OPERATION, TOPIC, "seed suggestions", principal=TEST_PRINCIPAL
+    ) as txn:
         txn.write(gapfill.suggestions_path(TOPIC), body)
     suggestion_id = records[0].suggestion_id
     gapfill.apply_decision(
@@ -208,7 +210,12 @@ def _publish_source_candidate(vault: Path, suggestion_id: str) -> None:
     page = f"{TOPIC}/agent-workflow-memory.md"
     (worktree / page).parent.mkdir(parents=True, exist_ok=True)
     (worktree / page).write_text("# Agent Workflow Memory\n\ningested body\n", encoding="utf-8")
-    VaultVcs(worktree).commit_paths([page], f"knotica(write_page): {TOPIC} — ingest page")
+    VaultVcs(worktree).commit_paths(
+        [page],
+        f"knotica(write_page): {TOPIC} — ingest page",
+        principal=TEST_PRINCIPAL,
+        operation=TEST_OPERATION,
+    )
     source_ingest.publish_ingest(handle)
 
 

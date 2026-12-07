@@ -112,17 +112,6 @@ def test_the_merge_block_reads_back_as_the_recorded_commit(tmp_path: Path) -> No
     )
 
 
-def test_a_merge_without_a_principal_is_exactly_gits_default(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    twin = _twin(repo)
-    run_git(twin, "merge", "--no-edit", SIDE)
-
-    VaultVcs(repo).merge_branch(SIDE)
-
-    assert _message(repo) == _message(twin)
-    assert read_trailer_block(_message(repo)) is None
-
-
 def test_a_merge_leaves_no_merge_in_progress(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     vcs = VaultVcs(repo)
@@ -198,38 +187,38 @@ def test_a_resolved_conflict_keeps_gits_message_above_the_block(tmp_path: Path) 
     assert not vcs.is_merge_in_progress()
 
 
-def test_continuing_without_a_principal_is_exactly_gits_default(tmp_path: Path) -> None:
-    repo = _repo(tmp_path, conflicting=True)
-    twin = _twin(repo)
-    for path, via_knotica in ((twin, False), (repo, True)):
-        with pytest.raises((GitError, RuntimeError)):
-            if via_knotica:
-                VaultVcs(path).merge_branch(SIDE)
-            else:
-                run_git(path, "merge", "--no-edit", SIDE)
-        run_git(path, "checkout", "--ours", "--", "shared.md")
-        run_git(path, "add", "--", "shared.md")
-    run_git(twin, "commit", "--no-edit")
-
-    VaultVcs(repo).continue_merge()
-
-    assert _message(repo) == _message(twin)
-
-
 @pytest.mark.parametrize(
-    ("principal", "operation"), [(AN_AGENT, None), (None, MergeOperation.LOOP_PROMOTE)]
+    "named",
+    [{}, {"principal": AN_AGENT}, {"operation": MergeOperation.LOOP_PROMOTE}],
+    ids=["neither", "principal-only", "operation-only"],
 )
-def test_a_merge_names_its_principal_and_operation_together_or_neither(
-    tmp_path: Path, principal: Principal | None, operation: MergeOperation | None
+def test_a_merge_that_names_neither_half_or_only_one_is_refused_before_git_runs(
+    tmp_path: Path, named: dict[str, object]
 ) -> None:
     repo = _repo(tmp_path)
     vcs = VaultVcs(repo)
     head = git_head_sha(repo)
 
-    with pytest.raises(ValueError, match="together"):
-        vcs.merge_branch(SIDE, principal=principal, operation=operation)
+    with pytest.raises(TypeError, match="principal|operation"):
+        vcs.merge_branch(SIDE, **named)  # type: ignore[arg-type]
 
     assert git_head_sha(repo) == head
+    assert not vcs.is_merge_in_progress()
+
+
+def test_continuing_a_merge_without_a_principal_and_an_operation_is_refused(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path, conflicting=True)
+    vcs = VaultVcs(repo)
+    with pytest.raises(GitError):
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+    vcs.checkout_merge_side("shared.md", "ours")
+
+    with pytest.raises(TypeError, match="principal|operation"):
+        vcs.continue_merge()  # type: ignore[call-arg]
+
+    assert vcs.is_merge_in_progress()
 
 
 # ---------------------------------------------------------------------------
@@ -250,12 +239,15 @@ def test_the_initial_commit_carries_the_block(tmp_path: Path) -> None:
     assert read_trailer_block(_message(vault)) == RecordedCommit(AN_AGENT, InitOperation.VAULT_INIT)
 
 
-def test_the_initial_commit_without_a_principal_is_the_subject_alone(tmp_path: Path) -> None:
+def test_scaffolding_without_a_principal_is_refused_before_anything_is_created(
+    tmp_path: Path,
+) -> None:
     vault = tmp_path / "vault"
 
-    scaffold_vault(vault)
+    with pytest.raises(TypeError, match="principal"):
+        scaffold_vault(vault)  # type: ignore[call-arg]
 
-    assert _message(vault) == INIT_SUBJECT
+    assert not vault.exists()
 
 
 def test_the_initial_block_names_the_principal_it_was_given(tmp_path: Path) -> None:

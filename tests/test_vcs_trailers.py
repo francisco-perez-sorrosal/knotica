@@ -70,10 +70,15 @@ def _stage_page(vault: Path, name: str = "trailer-page.md") -> str:
 
 
 def _write_with_transaction(
-    vault: Path, op: str | TransactionOperation, *, principal: Principal | None = None
+    vault: Path, operation: TransactionOperation, *, principal: Principal
 ) -> None:
     with VaultTransaction(
-        LocalFSStore(vault), vault, op, "agentic-systems", "Trailer page", principal=principal
+        LocalFSStore(vault),
+        vault,
+        operation,
+        "agentic-systems",
+        "Trailer page",
+        principal=principal,
     ) as txn:
         txn.write(PAGE, PAGE_CONTENT)
 
@@ -126,7 +131,9 @@ def test_the_total_reader_recovers_the_recorded_commit(vcs: VaultVcs, template_v
 def test_a_commit_with_a_principal_keeps_the_subject_and_the_identity(
     vcs: VaultVcs, template_vault: Path
 ) -> None:
-    vcs.commit_paths([_stage_page(template_vault, "plain.md")], A_SUBJECT)
+    _stage_page(template_vault, "plain.md")
+    run_git(template_vault, "add", "--", "agentic-systems/plain.md")
+    run_git(template_vault, "commit", "-q", "-m", A_SUBJECT)
     plain_subject = run_git(template_vault, "log", "-1", "--format=%s").strip()
     plain_identity = _identity(template_vault)
 
@@ -141,37 +148,20 @@ def test_a_commit_with_a_principal_keeps_the_subject_and_the_identity(
     assert _identity(template_vault) == plain_identity
 
 
-def test_a_call_with_neither_principal_nor_operation_writes_no_block(
-    vcs: VaultVcs, template_vault: Path
-) -> None:
-    vcs.commit_paths([_stage_page(template_vault)], A_SUBJECT)
-
-    assert _commit_message(template_vault).strip() == A_SUBJECT
-    assert read_trailer_block(_commit_message(template_vault)) is None
-
-
 @pytest.mark.parametrize(
-    ("principal", "operation"), [(TEST_PRINCIPAL, None), (None, TEST_OPERATION)]
+    "named",
+    [{}, {"principal": TEST_PRINCIPAL}, {"operation": TEST_OPERATION}],
+    ids=["neither", "principal-only", "operation-only"],
 )
-def test_half_a_pair_is_refused_before_any_git_command_runs(
-    vcs: VaultVcs,
-    template_vault: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    principal: Principal | None,
-    operation: TransactionOperation | None,
+def test_a_commit_that_names_neither_half_or_only_one_is_refused_before_git_runs(
+    vcs: VaultVcs, template_vault: Path, named: dict[str, object]
 ) -> None:
     paths = [_stage_page(template_vault)]
     before = git_commit_count(template_vault)
 
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("git ran before the pair was checked")
+    with pytest.raises(TypeError, match="principal|operation"):
+        vcs.commit_paths(paths, A_SUBJECT, **named)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(VaultVcs, "_run", refuse)
-
-    with pytest.raises(ValueError, match="principal"):
-        vcs.commit_paths(paths, A_SUBJECT, principal=principal, operation=operation)
-
-    monkeypatch.undo()
     assert git_commit_count(template_vault) == before
 
 
@@ -201,40 +191,53 @@ def test_a_transaction_with_a_member_writes_the_block_under_the_subject_name(
     [TEST_OPERATION, TransactionOperation.REBASELINE],
     ids=lambda member: member.trailer,
 )
-def test_a_member_leaves_the_subject_the_log_entry_and_the_commit_count_as_its_name_does(
+def test_a_member_names_the_subject_the_log_entry_and_the_commit_count_by_its_subject_name(
     template_vault: Path, member: TransactionOperation
 ) -> None:
     before = git_commit_count(template_vault)
-    _write_with_transaction(template_vault, member.subject_op)
-    plain_subject = run_git(template_vault, "log", "-1", "--format=%s").strip()
-    plain_entry = parse_log_entries((template_vault / "log.md").read_text(encoding="utf-8"))[0]
-    run_git(template_vault, "reset", "--hard", "HEAD~1")
 
     _write_with_transaction(template_vault, member, principal=TEST_PRINCIPAL)
 
     assert git_commit_count(template_vault) == before + 1
-    assert run_git(template_vault, "log", "-1", "--format=%s").strip() == plain_subject
-    entry = parse_log_entries((template_vault / "log.md").read_text(encoding="utf-8"))[0]
+    assert run_git(template_vault, "log", "-1", "--format=%s").strip() == (
+        f"knotica({member.subject_op}): agentic-systems — Trailer page"
+    )
+    entry = parse_log_entries((template_vault / "log.md").read_text(encoding="utf-8"))[-1]
     assert (entry.op, entry.topic, entry.title) == (
-        plain_entry.op,
-        plain_entry.topic,
-        plain_entry.title,
+        member.subject_op,
+        "agentic-systems",
+        "Trailer page",
     )
 
 
-def test_a_member_without_a_principal_writes_no_block(template_vault: Path) -> None:
-    _write_with_transaction(template_vault, TEST_OPERATION)
-
-    assert read_trailer_block(_commit_message(template_vault)) is None
-
-
-def test_a_principal_with_a_plain_name_is_refused_at_construction(template_vault: Path) -> None:
+def test_a_transaction_without_a_principal_is_refused_before_any_lock_or_write(
+    template_vault: Path,
+) -> None:
     before = git_head_sha(template_vault)
 
-    with pytest.raises(ValueError, match="operation"):
-        _write_with_transaction(template_vault, "write_page", principal=TEST_PRINCIPAL)
+    with pytest.raises(TypeError, match="principal"):
+        VaultTransaction(  # type: ignore[call-arg]
+            LocalFSStore(template_vault),
+            template_vault,
+            TEST_OPERATION,
+            "agentic-systems",
+            "Trailer page",
+        )
 
     assert git_head_sha(template_vault) == before
+
+
+def test_a_transaction_without_an_operation_is_refused_at_construction(
+    template_vault: Path,
+) -> None:
+    with pytest.raises(TypeError, match="operation"):
+        VaultTransaction(  # type: ignore[call-arg]
+            LocalFSStore(template_vault),
+            template_vault,
+            topic="agentic-systems",
+            title="Trailer page",
+            principal=TEST_PRINCIPAL,
+        )
 
 
 def test_a_no_op_transaction_still_makes_no_commit(template_vault: Path) -> None:

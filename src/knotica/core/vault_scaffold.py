@@ -71,9 +71,7 @@ def scaffold_vault(
     vault_path: Path,
     *,
     topic: str | None = None,
-    # ``None`` only while callers are migrated to name who acted; the default is
-    # transitional and is removed once every caller passes a principal.
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> ScaffoldResult:
     """Scaffold a **bare** knotica vault at ``vault_path`` from the packaged template.
 
@@ -83,8 +81,8 @@ def scaffold_vault(
     unrelated content. When ``topic`` is given, seeds ``<topic>/SCHEMA.md``
     from the empty-overlay template (idempotent) after rejecting reserved
     names. Always runs the git bootstrap (``git init`` + an initial commit) --
-    itself idempotent, see the module docstring's exemption note. With a
-    ``principal`` the initial commit carries the trailer block naming it.
+    itself idempotent, see the module docstring's exemption note. The
+    initial commit carries the trailer block naming ``principal``.
 
     A scaffolded vault is always **bare** -- the constitution plus any requested
     topic, nothing else. The packaged template ships an ``agentic-systems`` demo
@@ -187,7 +185,7 @@ def _seed_topic(vault_path: Path, topic: str) -> None:
     schema.write_text(_EMPTY_OVERLAY.format(topic=topic), encoding="utf-8")
 
 
-def _git_bootstrap(vault_path: Path, principal: Principal | None) -> bool:
+def _git_bootstrap(vault_path: Path, principal: Principal) -> bool:
     """Initialize the vault repo and make the initial commit (idempotent).
 
     Returns whether a commit was made. Re-running is safe: ``init`` is skipped
@@ -199,9 +197,14 @@ def _git_bootstrap(vault_path: Path, principal: Principal | None) -> bool:
     _git(vault_path, "add", "-A")
     if not _git(vault_path, "status", "--porcelain").stdout.strip():
         return False
-    commit = ["commit", "-q", "-m", _INITIAL_COMMIT_SUBJECT]
-    if principal is not None:
-        commit += ["-m", render_trailer_block(principal, InitOperation.VAULT_INIT)]
+    commit = [
+        "commit",
+        "-q",
+        "-m",
+        _INITIAL_COMMIT_SUBJECT,
+        "-m",
+        render_trailer_block(principal, InitOperation.VAULT_INIT),
+    ]
     if not _has_git_identity(vault_path):
         commit = ["-c", "user.name=knotica", "-c", "user.email=knotica@localhost", *commit]
     _git(vault_path, *commit)

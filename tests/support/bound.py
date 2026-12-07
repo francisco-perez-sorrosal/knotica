@@ -118,12 +118,12 @@ class VaultTransaction(_VaultTransaction):
         self,
         store: VaultStore,
         vault_root: str | PurePath,
-        op: str | TransactionOperation,
+        operation: str | TransactionOperation,
         topic: str,
         title: str,
         **kwargs: Any,
     ) -> None:
-        member = operation_for(op) if isinstance(op, str) else op
+        member = operation_for(operation) if isinstance(operation, str) else operation
         kwargs.setdefault("principal", TEST_PRINCIPAL)
         super().__init__(store, vault_root, member, topic, title, **kwargs)
 

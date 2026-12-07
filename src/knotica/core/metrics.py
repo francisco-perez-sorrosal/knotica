@@ -172,14 +172,13 @@ def append_metrics_record(
     topic: str,
     record: MetricsRecord,
     *,
-    operation: str | TransactionOperation,
+    operation: TransactionOperation,
     title: str,
     principal: Principal,
 ) -> MetricsRecord:
     """Append one metrics line under the vault lock (one commit).
 
-    ``operation`` is the member naming the exact operation (a plain name is the
-    transitional form: it records no block); ``principal`` is who acted.
+    ``operation`` is the member naming the exact operation; ``principal`` is who acted.
     """
     path = metrics_path(topic)
     existing = store.read_text(path) if store.exists(path) else ""
