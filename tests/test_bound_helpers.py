@@ -247,6 +247,24 @@ def test_write_loop_state_defaults_the_principal_and_keeps_its_operation(
     assert _recorded(template_vault) == (TEST_PRINCIPAL, TransactionOperation.BASELINE_POLICY)
 
 
+def test_seed_baseline_policy_gives_the_policy_by_a_hand_set_write_and_keeps_the_rest(
+    template_vault: Path,
+) -> None:
+    store = LocalFSStore(template_vault)
+    bound.seed_baseline(
+        store,
+        template_vault,
+        empty_loop_state(TOPIC).model_copy(
+            update={"baseline_scalar": 0.5, "baseline_harness_version": "h"}
+        ),
+    )
+
+    seeded = bound.seed_baseline_policy(store, template_vault, TOPIC, "best")
+
+    assert (seeded.baseline_policy, seeded.baseline_scalar) == ("best", 0.5)
+    assert _recorded(template_vault) == (TEST_PRINCIPAL, TransactionOperation.BASELINE_POLICY)
+
+
 def test_the_bound_loop_runner_records_the_test_principal_for_a_baseline_change(
     template_vault: Path,
 ) -> None:

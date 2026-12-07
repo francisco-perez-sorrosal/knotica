@@ -28,8 +28,8 @@ import functools
 import inspect
 import sys
 from collections.abc import Callable, Sequence
-from pathlib import PurePath
-from typing import Any
+from pathlib import Path, PurePath
+from typing import Any, Literal
 
 from knotica.core import arena as _arena
 from knotica.core import arena_eval as _arena_eval
@@ -52,6 +52,7 @@ from knotica.core import transaction as _transaction
 from knotica.core import vault_scaffold as _vault_scaffold
 from knotica.core import vcs as _vcs
 from knotica.core.loop import LoopRunner as _LoopRunner
+from knotica.core.loop_state import LoopState
 from knotica.core.loop_factory import build_loop_runner as _build_loop_runner
 from knotica.core.operation_classes import MergeOperation, TransactionOperation
 from knotica.core.operations.capture_note import capture_note as _capture_note
@@ -165,6 +166,21 @@ loop_promote = bound(_loop_promote.loop_promote)
 # A baseline a test arranges is a person's act, as ``set_baseline`` makes it: the writer takes
 # a baseline change only from a hand-set operation or together with the reading it came from.
 seed_baseline = functools.partial(write_loop_state, operation=TransactionOperation.REBASELINE)
+
+
+def seed_baseline_policy(
+    store: VaultStore, vault_root: Path, topic: str, policy: Literal["latest", "best"]
+) -> LoopState:
+    """Give a topic's baseline its policy as a person does: by the hand-set write, the rest kept."""
+    state = _loop_state.read_loop_state(store, topic) or _loop_state.empty_loop_state(topic)
+    return _loop_state.write_loop_state(
+        store,
+        vault_root,
+        state.model_copy(update={"baseline_policy": policy}),
+        operation=TransactionOperation.BASELINE_POLICY,
+        principal=TEST_PRINCIPAL,
+    )
+
 
 # The writers of the page, note, vault-health, compile and arena areas. ``doctor_repair`` is
 # absent on purpose: it restores the working tree and makes no commit, so it takes no principal.

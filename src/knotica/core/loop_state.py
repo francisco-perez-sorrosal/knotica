@@ -146,7 +146,8 @@ class Reading:
 
 
 #: The loop-state fields that make up a baseline. ``baseline_policy`` says how the
-#: baseline evolves, not what it is, so it is not among them.
+#: baseline evolves, not what it is, so it is not among them; it is a hand-set field of its
+#: own, carried forward whether or not a write has a reading.
 _BASELINE_FIELDS = (
     "baseline_scalar",
     "baseline_harness_version",
@@ -193,9 +194,10 @@ def write_loop_state(
 
     The four baseline fields change only by a person's hand (a hand-set ``operation``,
     which the transaction holds to a person) or together with the ``measured`` reading
-    they were taken from. Any other write keeps the baseline as stored and writes the
-    rest, so a state the loop read minutes ago cannot put a stale baseline over one a
-    person set meanwhile. The state returned is the one written.
+    they were taken from, and the baseline's policy only by a person's hand. Any other
+    write keeps the policy as stored and the baseline too unless it carries its reading,
+    and writes the rest, so a state the loop read minutes ago cannot put a stale baseline
+    or policy over one a person set meanwhile. The state returned is the one written.
     """
     state = _with_the_baseline_this_write_may_set(
         read_loop_state(store, state.topic), state, operation, measured
@@ -216,14 +218,20 @@ def _with_the_baseline_this_write_may_set(
     operation: TransactionOperation,
     measured: Reading | None,
 ) -> LoopState:
-    """``state`` with the baseline it is entitled to carry; a reading that disagrees is refused.
+    """``state`` with the baseline and policy it is entitled to carry; a reading that disagrees is refused.
 
     Every principal is held to it, because the label a caller passes is its own word:
     a record of the runner's own bookkeeping must not be able to choose the bar the
-    gate holds the topic to.
+    gate holds the topic to, nor whether that bar may fall. A reading justifies a
+    baseline value, never a policy.
     """
     if operation in INSTRUMENT_OPERATIONS:
         return state
+    state = state.model_copy(
+        update={
+            "baseline_policy": (stored or empty_loop_state(state.topic)).baseline_policy,
+        }
+    )
     if measured is None:
         return state.model_copy(
             update={name: getattr(stored, name, None) for name in _BASELINE_FIELDS}

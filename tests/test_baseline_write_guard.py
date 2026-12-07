@@ -13,7 +13,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from support.bound import LoopRunner, VaultVcs, seed_baseline, write_loop_state
+from support.bound import (
+    LoopRunner,
+    VaultVcs,
+    seed_baseline,
+    seed_baseline_policy,
+    write_loop_state,
+)
 from support.vault import git_head_sha, run_git
 
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -155,15 +161,48 @@ def test_a_state_with_no_baseline_is_written_without_a_reading(
     assert read_loop_state(LocalFSStore(template_vault), TOPIC) is not None
 
 
+def _stored_policy(vault: Path) -> str:
+    stored = read_loop_state(LocalFSStore(vault), TOPIC)
+    assert stored is not None
+    return stored.baseline_policy
+
+
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_baseline_policy_is_not_a_baseline_value(
+def test_a_write_keeps_the_stored_policy_and_writes_the_rest(
     template_vault: Path, kind: PrincipalKind
 ) -> None:
-    _write(
-        template_vault, empty_loop_state(TOPIC).model_copy(update={"baseline_policy": "best"}), kind
+    seed_baseline_policy(LocalFSStore(template_vault), template_vault, TOPIC, "best")
+    handed = empty_loop_state(TOPIC).model_copy(
+        update={"baseline_policy": "latest", "last_error": "seen"}
     )
+    written = _write(template_vault, handed, kind)
     stored = read_loop_state(LocalFSStore(template_vault), TOPIC)
-    assert stored is not None and stored.baseline_policy == "best"
+    assert stored is not None
+    assert (stored.baseline_policy, stored.last_error) == ("best", "seen")
+    assert (written.baseline_policy, written.last_error) == ("best", "seen")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_write_naming_a_policy_where_none_is_stored_keeps_the_policy_of_an_empty_state(
+    template_vault: Path, kind: PrincipalKind
+) -> None:
+    handed = empty_loop_state(TOPIC).model_copy(update={"baseline_policy": "best"})
+    written = _write(template_vault, handed, kind)
+    assert written.baseline_policy == empty_loop_state(TOPIC).baseline_policy
+    assert _stored_policy(template_vault) == "latest"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_write_with_a_matching_reading_changes_the_baseline_and_keeps_the_stored_policy(
+    template_vault: Path, kind: PrincipalKind
+) -> None:
+    seed_baseline_policy(LocalFSStore(template_vault), template_vault, TOPIC, "best")
+    handed = _with_baseline().model_copy(update={"baseline_policy": "latest"})
+    written = _write(template_vault, handed, kind, measured=Reading(SCALAR, HARNESS))
+    stored = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert stored is not None
+    assert (stored.baseline_scalar, stored.baseline_policy) == (SCALAR, "best")
+    assert written.baseline_policy == "best"
 
 
 def test_a_hand_set_operation_by_a_person_proceeds_with_no_reading(template_vault: Path) -> None:
@@ -206,6 +245,21 @@ def test_the_runners_own_hand_set_methods_behave_as_before(template_vault: Path)
         agent.set_baseline(0.4, harness_version=HARNESS)
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert git_head_sha(template_vault) == head
+
+
+def test_the_runners_hand_set_policy_method_changes_the_policy_for_a_person_only(
+    template_vault: Path,
+) -> None:
+    assert _runner(template_vault, "human").set_baseline_policy("best").baseline_policy == "best"
+    assert _stored_policy(template_vault) == "best"
+
+    for kind in ("agent", "gate", "policy"):
+        head = git_head_sha(template_vault)
+        with pytest.raises(KnoticaError) as refused:
+            _runner(template_vault, kind).set_baseline_policy("latest")
+        assert refused.value.code is ErrorCode.ACCESS_DENIED
+        assert git_head_sha(template_vault) == head
+    assert _stored_policy(template_vault) == "best"
 
 
 # --- the pass: a first freeze, a re-freeze and a high-water raise carry their reading ---
@@ -328,4 +382,31 @@ def test_a_pass_that_finishes_after_a_person_set_a_baseline_leaves_it_in_place(
     state = read_loop_state(LocalFSStore(template_vault), TOPIC)
     assert state is not None
     assert state.baseline_scalar == 0.55
+    assert state.last_scalar == 0.6
+
+
+@pytest.mark.parametrize("kind", ["agent", "policy"])
+def test_a_pass_that_finishes_after_a_person_changed_the_policy_leaves_it_in_place(
+    template_vault: Path, kind: PrincipalKind
+) -> None:
+    person = _runner(template_vault, "human")
+    person.set_baseline(0.5, harness_version=HARNESS)
+    measuring = _evaluating(0.6)
+
+    def _evaluate_while_a_person_changes_the_policy(topic: str, source_root: Path, ref: str | None):
+        person.set_baseline_policy("best")
+        return measuring(topic, source_root, ref)
+
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluate_while_a_person_changes_the_policy,
+        arena_enabled=False,
+        principal=_principal(kind),
+    )
+    _content_change(template_vault, "content read while a person changes the policy")
+    runner.observe_default()
+    state = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert state is not None
+    assert state.baseline_policy == "best"
     assert state.last_scalar == 0.6
