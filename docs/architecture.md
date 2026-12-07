@@ -13,7 +13,7 @@
 | **Type** | Stateless MCP server + CLI over a versioned Obsidian vault; Claude plugin |
 | **Language / Framework** | Python 3.12+ (uv) / official `mcp` SDK (`FastMCP`) |
 | **Architecture pattern** | Hexagonal, single-mutation-core |
-| **Last verified against code** | 2026-08-05 |
+| **Last verified against code** | 2026-12-06 |
 
 Verification is not a promise about a manual pass. `scripts/check_architecture_coverage.py` runs on
 every `make verify` and fails when a package's module count drifts from `.ai-state/DESIGN.md` § 3a's

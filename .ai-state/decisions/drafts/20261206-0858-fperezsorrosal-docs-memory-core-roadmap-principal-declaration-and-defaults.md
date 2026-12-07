@@ -37,7 +37,7 @@ Locally, nothing authenticates a caller; that is the authentication step's job. 
   - `agent`, `gate` or `policy` with no id → refused;
   - an id with no kind → refused.
 - **The loop:** a scheduled pass (the service daemon or a watch run) records `policy`/`loop`/`loop`; a single pass records its caller's principal.
-- **The dashboard:** adds `principal_surface="dashboard"` on its mutating calls. Its surface is self-declared, like the kind and the id.
+- **The dashboard:** adds `principal_surface="dashboard"` on every call it sends, read calls included, so no list of mutating tools has to be kept in step with the server; a tool that takes no declaration ignores the argument. Its surface is self-declared, like the kind and the id.
 - **Leave it empty unless told to (owner addition, 2026-12-06):**
   - The shared MCP parameter description and the CLI flag help tell a caller to leave the declaration empty unless it was explicitly told to declare who is acting, and say that empty records the owner.
   - The falsifier measurement checks that an owner-steered session left every declaration empty. This guards against a model filling in `agent` unprompted, which would record an owner-steered session as an agent's and undercount touches.
