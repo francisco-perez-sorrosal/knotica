@@ -272,7 +272,7 @@ Verdict = Annotated[
     ),
 ]
 
-# One description for the three declaration parameters, so they cannot drift apart.
+# One description for the kind and id parameters, so they cannot drift apart.
 # It is an instruction as much as a description: a model that fills the declaration
 # in unprompted would record an owner-steered session as an agent's.
 _PRINCIPAL_DECLARATION = (
@@ -285,6 +285,13 @@ PrincipalKind = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
 
 PrincipalId = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
 
-# Advisory only: the resolver enforces ``""``/``mcp`` and ``dashboard`` and answers
-# anything else with the house INVALID_ARGUMENT envelope.
-PrincipalSurface = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
+# Its own text: the surface takes only ``""``/``mcp`` or ``dashboard``, so the kind
+# description's pointer to ``agent`` would send a caller to a refusal. Advisory only:
+# the resolver enforces the set and answers anything else with the house
+# INVALID_ARGUMENT envelope.
+_PRINCIPAL_SURFACE = (
+    "Leave empty unless you are the dashboard, which sets `dashboard`. "
+    "Empty means the call came over MCP; an undeclared call still records the owner."
+)
+
+PrincipalSurface = Annotated[str, grounded(_PRINCIPAL_SURFACE)]

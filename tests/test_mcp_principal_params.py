@@ -113,8 +113,16 @@ def test_every_declaration_alias_tells_a_caller_to_leave_it_empty_to_record_the_
     assert "owner" in description.lower()
 
 
-def test_the_three_aliases_share_one_description_so_no_parameter_drifts_from_the_others() -> None:
-    assert len({_description_of(alias) for alias in ALIASES}) == 1
+def test_the_kind_and_id_aliases_share_one_description_so_neither_drifts_from_the_other() -> None:
+    assert _description_of(tool_params.PrincipalKind) == _description_of(tool_params.PrincipalId)
+
+
+def test_the_surface_description_names_the_dashboard_and_never_sends_a_caller_to_agent() -> None:
+    description = _description_of(tool_params.PrincipalSurface)
+
+    assert "`dashboard`" in description
+    assert "agent" not in description.lower()
+    assert description != _description_of(tool_params.PrincipalKind)
 
 
 def test_the_description_tells_workers_and_scripts_to_set_agent_with_an_id() -> None:

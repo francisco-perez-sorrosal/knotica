@@ -596,5 +596,6 @@ def _record_refusal_state(
             }
         ).mark_processed(branch, sha),
         title=f"source refused {branch} scalar={outcome.scalar:.4f}",
-        principal=runner.principal,
+        # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
+        principal=gate_principal(runner.principal),
     )

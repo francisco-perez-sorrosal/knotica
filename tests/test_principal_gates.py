@@ -313,7 +313,22 @@ def test_a_refused_source_candidates_quarantine_is_recorded_by_the_gate(
     assert run_git(template_vault, "log", "-1", "--format=%s", quarantine).startswith(
         "knotica(loop): "
     )
-    assert _trailers(template_vault, "HEAD") == _block(DECLARED_AGENT, "loop-state")
+
+
+def test_a_refused_source_candidates_loop_state_record_is_the_gates_not_the_runs(
+    template_vault: Path,
+) -> None:
+    suggestion_id = _approved_suggestion(template_vault)
+    _publish_source_candidate(template_vault, suggestion_id)
+    runner = _runner(template_vault, _fake_evaluate(0.30))
+
+    runner.poll_once()
+
+    kinds = run_git(
+        template_vault, "log", "-1", "--format=%(trailers:key=Knotica-Principal-Kind,valueonly)"
+    )
+    assert kinds.strip() == "gate"
+    assert _trailers(template_vault, "HEAD") == _gate_block("mcp", "loop-state")
 
 
 def test_a_refused_source_candidates_stamp_is_the_gates_outcome_under_the_review_subject(

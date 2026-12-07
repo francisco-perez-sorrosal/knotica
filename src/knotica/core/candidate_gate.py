@@ -132,7 +132,7 @@ def _merge_or_leave_clean(
         runner._vcs.merge_branch(
             result_branch,
             principal=gate,
-            operation=MergeOperation.GATE_MERGE if gate is not None else None,
+            operation=MergeOperation.GATE_MERGE,
             ff_only=False,
         )
         return
