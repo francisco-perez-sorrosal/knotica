@@ -60,9 +60,11 @@ SHIPPED_POLICY = Policy(
 #: The one kind of principal that may act on the instrument.
 _INSTRUMENT_KIND: PrincipalKind = "human"
 
+# Says whose act it is, never how to claim to be that person: an agent reads this text as an
+# instruction, and the instrument is meant to stay out of the improver's reach.
 _INSTRUMENT_FIX = (
-    "The instrument is what knowledge is measured against and is set by a person;"
-    " declare a principal of kind human and call again."
+    "The instrument is what knowledge is measured against, and setting it is a person's to do;"
+    " ask the person to make this call."
 )
 _UNCLASSIFIED_FIX = (
     "A unit with no capability class is refused to every principal;"
@@ -84,21 +86,19 @@ class Refusal:
         name = census_name(self.unit)
         if self.cls is None:
             return f"{called}{name} has no capability class, so it is refused to a principal of kind {self.kind}."
-        return f"{called}{name} is a {self.cls} unit and a principal of kind {self.kind} is not granted {self.cls}."
+        return f"{called}{name} is of class {self.cls}, which a principal of kind {self.kind} is not granted."
 
     @property
     def fix(self) -> str:
         """What the caller can do about it."""
-        match self.cls:
-            case None:
-                return _UNCLASSIFIED_FIX
-            case "instrument":
-                return _INSTRUMENT_FIX
-            case _:
-                return (
-                    f"The call needs a principal that has been granted the {self.cls} class;"
-                    " declare one that holds it and call again."
-                )
+        if self.cls is None:
+            return _UNCLASSIFIED_FIX
+        if self.cls == "instrument" and self.kind != _INSTRUMENT_KIND:
+            return _INSTRUMENT_FIX
+        return (
+            f"The call needs a principal that has been granted the {self.cls} class;"
+            " declare one that holds it and call again."
+        )
 
     def command_line(self) -> str:
         """The refusal as the one line the command line prints to its error stream."""

@@ -178,11 +178,46 @@ def test_the_message_and_the_fix_are_each_one_line(refusal: Refusal) -> None:
     assert refusal.fix and "\n" not in refusal.fix
 
 
-def test_the_fix_for_an_instrument_refusal_says_the_instrument_is_a_person_s_to_set() -> None:
+@pytest.mark.parametrize(
+    ("cls", "unit"),
+    [
+        ("instrument", McpUnit("datasets", "freeze")),
+        ("admin", unit_of("admin")),
+        ("operate", McpUnit("compile", "run")),
+    ],
+)
+def test_the_message_reads_as_a_whole_sentence_for_a_class_whose_name_starts_with_a_vowel(
+    cls: CapabilityClass, unit: Unit
+) -> None:
+    message = Refusal(unit, cls, "agent").message("improve")
+
+    assert message == (
+        f"improve: {census_name(unit)} is of class {cls},"
+        " which a principal of kind agent is not granted."
+    )
+
+
+def test_the_fix_for_an_instrument_refusal_says_it_is_a_person_s_act_and_to_ask_one() -> None:
     fix = Refusal(McpUnit("golden", "save"), "instrument", "agent").fix
 
     assert "instrument" in fix
-    assert "human" in fix
+    assert "ask the person" in fix
+
+
+@pytest.mark.parametrize("kind", ["agent", "gate", "policy", "human"])
+def test_the_fix_for_an_instrument_refusal_never_tells_a_caller_to_declare_a_person(
+    kind: PrincipalKind,
+) -> None:
+    fix = Refusal(McpUnit("golden", "save"), "instrument", kind).fix
+
+    assert "human" not in fix
+    assert "declare a principal of kind" not in fix
+
+
+def test_a_person_refused_the_instrument_by_a_narrowed_policy_is_told_the_class_to_hold() -> None:
+    fix = Refusal(McpUnit("golden", "save"), "instrument", "human").fix
+
+    assert "granted the instrument class" in fix
 
 
 def test_the_fix_for_a_class_the_policy_withholds_names_that_class() -> None:
