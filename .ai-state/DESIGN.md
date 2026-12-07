@@ -512,7 +512,7 @@ here rather than restating this paragraph.
 
 ### Every commit names its principal; human touches are read from history
 
-*(Design target; `Status: Planned` until the principals work lands. Decisions `dec-draft-a608c9d7`, `dec-draft-e7eec6f8`, `dec-draft-3104dfba`.)*
+*(`Status: Built`. Decisions `dec-draft-a608c9d7`, `dec-draft-e7eec6f8`, `dec-draft-3104dfba`. User-facing reference: [`docs/reference.md`](../docs/reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric).)*
 
 - **Every commit knotica makes names its principal.** This covers a transaction's commit, a merge knotica makes and the vault-initialization commit. Each ends with four git trailers, in this order: `Knotica-Principal-Kind` (`human`, `agent`, `gate`, `policy`), `Knotica-Principal-Id`, `Knotica-Surface` (`cli`, `mcp`, `dashboard`, `loop`), and `Knotica-Operation`, the exact operation from a closed, additive-only set. The block is written directly into the message as its last paragraph; a merge appends it to git's own merge message. The commit subject, the `log.md` entry, and the git author and committer are unchanged. Git history is the audit trail; `log.md` keeps only the latest entry per page, so it cannot be one.
 - **The principal is a value parsed once at the adapter edge.** The MCP handler, the CLI command and the loop factory each produce it, and it is passed as a required argument down to the commit writer. It is never read ambiently and never stored between calls, which keeps the stateless-server invariant: a declaration lives exactly as long as its call.

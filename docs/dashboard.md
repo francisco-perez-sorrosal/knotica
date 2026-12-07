@@ -16,6 +16,7 @@ and shared tools.
 - [Legacy `?pane=` routing](#legacy-pane-routing)
 - [Shared components](#shared-components)
   - [What every action tells you](#what-every-action-tells-you)
+  - [Who the dashboard acts as](#who-the-dashboard-acts-as)
 - [Design language](#design-language)
 - [Obsidian links](#obsidian-links)
 - [Develop / rebuild](#develop--rebuild)
@@ -445,6 +446,15 @@ it will never claim the work is progressing or done, because the dashboard canno
 on a single click, both wear a `costs tokens` chip, and they are the only two rows in the registry
 that do.
 
+### Who the dashboard acts as
+
+Every tool call the dashboard makes declares `principal_surface="dashboard"`, attached where the
+call leaves the client so no lane can omit it. It leaves `principal_kind` and `principal_id` empty
+(the default for both), so a commit made from a dashboard click is recorded as the owner, a person,
+acting through the `dashboard` surface. Read-only calls carry it too and the server ignores it. The
+declaration is self-declared and not authenticated: see
+[Who acted](reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric). The
+dashboard does not display the human-touch metric; read it with `knotica status`.
 
 ## Design language
 

@@ -11,6 +11,7 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [MCP tools](#mcp-tools)
 - [MCP resources and prompts](#mcp-resources-and-prompts)
 - [Plugin aliases](#plugin-aliases)
+- [Who acted: trailers, the declaration and the human-touch metric](#who-acted-trailers-the-declaration-and-the-human-touch-metric)
 - [Vault layout](#vault-layout)
 - [Error envelope](#error-envelope)
 
@@ -69,8 +70,10 @@ knotica is not configured — run `/knotica:setup` (Claude Code) or `knotica ini
 | `--verbose` / `-v` | off | Emit debug context to stderr. |
 | `--no-color` | off | Disable color (also auto-off when not a TTY, `NO_COLOR` set, or `TERM=dumb`). |
 | `--no-input` | off | Never prompt; fail fast if required input is missing. |
+| `--principal-kind KIND` | empty | Who is acting: `human`, `agent`, `gate` or `policy`. Leave empty unless you were told to declare a principal. See [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
+| `--principal-id ID` | empty | The acting principal's id (required with `agent`, `gate` or `policy`). Leave empty unless you were told to declare a principal. |
 
-All 12 top-level parsers take these four, and so does every nested subcommand, at every depth and in
+All 12 top-level parsers take these six, and so does every nested subcommand, at every depth and in
 either position — `knotica tend --quiet okf check`, `knotica tend okf --quiet check` and
 `knotica tend okf check --quiet` all mean the same thing. A lane suppresses its members' own
 defaults on registration, which is what keeps a flag typed *before* a subcommand name from being
@@ -88,7 +91,7 @@ silently discarded.
 | `desktop install` | Yes | (common only) | Patches (or creates) the Desktop config's `mcpServers.knotica` entry — additive, `.bak` backup, every other server preserved, `env` carried over untouched. |
 | `desktop status` | No | (common only) | Read-only. Prints `command`, `args`, `env` (names only, never values). |
 | `mcp` | Serves | `--vault NAME` none<br>`--http` off<br>`--host HOST` `127.0.0.1`<br>`--port PORT` `8765` | Serves the MCP tool surface. Stdio mode blocks until disconnect; stdout is the JSON-RPC channel — no diagnostic byte reaches it. `--http` needs the server's HTTP extra (`uvicorn`). |
-| `status` | No | `--json` off<br>`--topic NAME` none<br>`--wide` off<br>`--nudge` off | Pure read: pages/curated/unpushed counts per topic, last lint. With `--nudge`: renders the cross-topic attention view using `view="attention"` (cheaper than default: no full-vault lint walk, no note-anchor git subprocess — renders the same signal set the dashboard Home derives: unreachable gate baselines, refused-awaiting-rework, aborted arena races, pending suggestions, open gaps with no discovery run, open gaps the vault already answers, compile-ready topics, live runners — eight signals, the same eight). `--nudge` is used by `knotica home` and kept permanently in the API because the shipped SessionStart hook calls it. |
+| `status` | No | `--json` off<br>`--topic NAME` none<br>`--wide` off<br>`--nudge` off | Pure read: pages/curated/unpushed counts per topic, last lint. With `--nudge`: renders the cross-topic attention view using `view="attention"` (cheaper than default: no full-vault lint walk, no note-anchor git subprocess — renders the same signal set the dashboard Home derives: unreachable gate baselines, refused-awaiting-rework, aborted arena races, pending suggestions, open gaps with no discovery run, open gaps the vault already answers, compile-ready topics, live runners — eight signals, the same eight). `--nudge` is used by `knotica home` and kept permanently in the API because the shipped SessionStart hook calls it. Every form also reports the vault's `human_touch` block (table: one `Human touches per merged change` line; `--json`: the `human_touch` key) — see [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
 | `prompt <operation>` | No | `operation` positional, required (`ingest`\|`query`\|`lint`\|`curate`)<br>`--topic NAME` `""`<br>`--source`, `--question`, `--verdict` parity-only, not consumed by this adapter | Renders the vault-resolved operation prompt body verbatim to stdout — byte-identical with the MCP `prompts/get` handler. |
 | `home` | No | (common only) | The cross-topic inbox: what needs attention right now, as plain text. Exits `0` **unconditionally** — an unconfigured install is an empty inbox, not an error — and signals emptiness with empty stdout. Polls the MCP `wiki_status` tool with `view="attention"` (no full-vault lint, no note-anchor resolution — only per-topic gap queue and runner liveness). Implemented via `status --nudge` to keep the two surfaces aligned. |
 | `learn` | No | (common only) | Guidance only, exits `0`: Learn is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:ingest` and `knotica prompt ingest`. |
@@ -164,6 +167,9 @@ per-topic answer instead of the multi-topic `summary` payload's unconditional `a
 `totals` sums `pending`, `refused_awaiting_rework`, `compile_ready` and `runners_alive` across the
 vault. It covers **every** topic and ignores `topic`, which has no single-topic reading here.
 
+Both `summary` and `attention` also carry a vault-wide **`human_touch`** block (read from the default
+branch's git history; see the cost note below): see [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric).
+
 Both `summary` and `attention` carry **`gate.baseline_unreachable`**: `null` in the healthy case, or
 an object naming both scalars when the frozen bar outranks the newest measurement on the same
 instrument — a condition that refuses every future candidate, so it must not have to be inferred by
@@ -173,8 +179,9 @@ mirrors it and is **deprecated for one release**; read `gate`.
 The view is deliberately cheaper than `summary` and stays that way by contract (`dec-092`): it runs
 **no** mechanical lint pass — `last_lint` is `{date, age_days, stale}` read from the log, stale after
 7 days, and never-linted counts as stale — and it resolves **no** note anchors, so `drift` is the
-marker `{default_collapsed: true, count: null}` whose count is paid only on expansion. It spawns no
-git subprocess at all, so whole-vault cost never grows in process spawns as topics are added.
+marker `{default_collapsed: true, count: null}` whose count is paid only on expansion. Its one git
+read is a single `git log` of the default branch's history, for the vault-wide `human_touch` block, so
+whole-vault cost never grows in process spawns as topics are added.
 | `gap_report` | `topic`, `question` (req); `reason=""`, `reference_pages=None`, `vault=""` | Files a conversationally-reported gap (`origin=reported`). Dedups on repeat identical question. |
 | `note_capture` | `topic`, `note` (req); `quote=""`, `pages=[]`, `intent="reflection"`, `tags=[]`, `vault=""` | Writes under `notes/<topic>/`, never a wiki page. A weak/unprovable anchor degrades to `ANCHOR_DEGRADED`, never fails. |
 | `ingest_progress` | `topic`, `stage`, `title` (req); `status="info"`, `detail=""`, `run_id=""`, `citation_key=""`, `vault=""` | Best-effort journal append (**not** a git commit) for the dashboard's `learn` lane rail. |
@@ -335,6 +342,113 @@ README omitted despite it being a full, shipped alias.
 | `/knotica:migrate` | `[topic]` | Preview a schema migration, then apply on confirmation. |
 | `/knotica:loop` | `<topic>` | Run one self-improvement loop tick (observe → gate → heal). |
 | `/knotica:guillotine` | `<claim>` | Put a wiki claim on trial: find mentions, audit evidence, generate a dry-run retraction patch. |
+
+## Who acted: trailers, the declaration and the human-touch metric
+
+Every git commit knotica makes in a vault — a transaction's commit, a merge it makes, the vault's
+first commit, on the live vault, on a clone of it and on a branch of it — ends with a block of
+four git trailers naming who acted and the exact operation. The commit subject, the `log.md`
+entry and the git author and committer are unchanged. History is the audit trail: `log.md` keeps
+only the latest entry per page.
+
+### The four trailers
+
+The block is the last paragraph of the message, in this order, each key once:
+
+| Key | Allowed values |
+|---|---|
+| `Knotica-Principal-Kind` | `human`, `agent`, `gate`, `policy` |
+| `Knotica-Principal-Id` | 1-64 characters from letters, digits, `.`, `_`, `@`, `-`. `owner` for the default owner; `loop` for a scheduled loop pass |
+| `Knotica-Surface` | `cli`, `mcp`, `dashboard`, `loop` |
+| `Knotica-Operation` | one value from the closed, additive-only set below |
+
+`Knotica-Operation` is each commit's exact operation. A value, once written into history, is never
+renamed or removed. Each is either a person's **decision** or a **record** of what a run produced
+or of vault upkeep:
+
+- **Decisions**: `store-source`, `write-page`, `create-topic`, `curate-example`, `golden-freeze`,
+  `golden-review`, `rebaseline`, `baseline-policy`, `arena-promote`, `guillotine-verdict`,
+  `note-capture`, `note-reanchor`, `note-detach`, `note-archive`, `gap-review`,
+  `suggestion-review`, and the merges `compile-promote` and `loop-promote`.
+- **Records**: `loop-state`, `quarantine-record`, `gate-outcome`, `merge-attribute`,
+  `arena-state`, `compile-state`, `eval-record`, `metrics-record`, `baseline-probe`,
+  `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, the merges `gate-merge`
+  and `observe-merge`, and the vault's first commit, `vault-init`.
+
+A commit without a complete, valid block (every pre-existing commit, or one made by hand) reads as
+`unknown`: it counts as unattributed and is never rewritten. An existing vault needs no migration.
+
+### The declaration
+
+Who acted is declared per call and lives only as long as that call; the server keeps nothing between
+calls.
+
+| Entry point | Parameters / flags | Default |
+|---|---|---|
+| Every MCP tool that can commit | `principal_kind`, `principal_id`, `principal_surface` | `""` for each |
+| Every CLI command | `--principal-kind KIND`, `--principal-id ID` | empty for each |
+
+**Leave the declaration empty unless you were explicitly told to declare who is acting.** An empty
+declaration records the owner, a person: `human`, id `owner`, and the surface the call came
+through (`cli` for the CLI, `mcp` for an MCP call, `dashboard` for the dashboard). A client that
+fills it in unprompted would record an owner-steered session as an agent's. A worker or script
+acting on its own sets the kind to `agent` with an id.
+
+Rules, checked once at the edge before any lock or git command:
+
+- A kind needs an id, except `human`, whose id defaults to `owner`. An id without a kind is refused.
+- `principal_surface` is `""` or `mcp` (both mean `mcp`), or `dashboard`; the dashboard sets it
+  itself on every call. `cli` and `loop` are not declarable over MCP. The CLI's surface is always
+  `cli`.
+- A scheduled loop pass records `policy` / `loop` on surface `loop`, and a gate's verdict records
+  kind `gate`; neither is declared by a caller.
+- A refused declaration makes no commit. Over MCP it is an `INVALID_ARGUMENT` envelope naming the
+  offending value; on the CLI it prints `knotica: <message>` to stderr and exits `2`.
+
+> [!WARNING]
+> **A local principal is self-declared, not authenticated.** Anyone who can run the CLI or call the
+> MCP server can declare any principal, the dashboard's surface included. The trailers record what
+> was declared, not who it was proven to be, and nothing grants or refuses an action by principal.
+> They become trustworthy as identity only when authentication lands.
+
+### The `human_touch` metric
+
+`knotica status` (table and `--json`), `knotica status --nudge`, `knotica home`, and
+`wiki_status` in its `summary` and `attention` views report **human touches per merged change** for
+the whole vault. It is computed from the default branch's own git history in one read.
+
+- A **change** is one commit on the default branch's first-parent line; a merge holds the commits it
+  brought in, and each commit counts once.
+- A change is **attributed** when its first-parent commit carries a complete, valid block, and
+  **unattributed** otherwise.
+- A **touch** is a commit in an attributed change whose recorded kind is `human` and whose recorded
+  operation is a decision. The reader uses the recorded operation, never a commit title or a branch
+  name.
+
+The block, in `--json` and in both `wiki_status` views:
+
+```json
+"human_touch": {"state": "measured", "touches": 12, "attributed_changes": 9,
+                "unattributed_changes": 40, "touches_per_change": 1.33}
+```
+
+`touches_per_change` is `touches / attributed_changes`, and `null` when no change is attributed
+yet. When the history cannot be read, the block is `{"state": "unavailable", "reason": "..."}`: the
+rest of the status and the inbox are still returned and `knotica home` still exits `0`.
+
+The table, `--nudge` and `home` print one line from it:
+
+```
+Human touches per merged change: 1.33 (12 touches over 9 attributed changes; 40 unattributed)
+Human touches per merged change: no change is attributed yet (40 unattributed)
+Human touches per merged change: unavailable (history could not be read)
+```
+
+> [!NOTE]
+> **The metric counts committed decisions, not conversation messages.** A long chat that ends in
+> one stored source is one touch, and a chat that commits nothing is none. It also measures
+> declarations, not people: an agent that declares itself `human` is counted as one (see the
+> warning above).
 
 ## Vault layout
 

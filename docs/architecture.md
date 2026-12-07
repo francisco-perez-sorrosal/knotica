@@ -152,7 +152,8 @@ Each dispatcher validates `action` against its own `_ACTIONS` tuple and returns 
 anything else; `INVALID_CURSOR` remains distinct. Two `wiki_status` views serve routing and monitoring:
 `view="scope"` is the cheapest routing check — `{schema_version, vault_name, topics[], totals}`,
 deterministic and read-only; `view="attention"` is the cross-topic inbox projection, proven
-structurally cheaper than summary (no lint walk, no git subprocess, no note-anchor resolution) and
+structurally cheaper than summary (no lint walk, no note-anchor resolution, and one constant
+history read for `human_touch` however many topics there are) and
 safe to poll on every Human-facing screen refresh.
 `dispatch_telemetry.py` logs one line per invocation and one per rejected action. Set
 `KNOTICA_TELEMETRY_DIR` to also append each as a timestamped JSONL record carrying a routing
