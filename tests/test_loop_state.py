@@ -14,7 +14,7 @@ from knotica.core.loop_state import (
 )
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
-from support.bound import CompileStage, CompileState, write_compile_state, write_loop_state
+from support.bound import CompileStage, CompileState, seed_baseline, write_compile_state
 
 TOPIC = "agentic-systems"
 
@@ -28,7 +28,7 @@ def test_loop_state_round_trip(template_vault: Path) -> None:
             "stage": LoopStage.idle,
         }
     )
-    written = write_loop_state(store, template_vault, state, title="seed baseline")
+    written = seed_baseline(store, template_vault, state, title="seed baseline")
     loaded = read_loop_state(store, TOPIC)
     assert loaded is not None
     assert loaded.baseline_scalar == 0.5707
@@ -54,7 +54,7 @@ def test_compute_gate_pass_fail_and_harness_mismatch() -> None:
 
 def test_wiki_status_surfaces_gate_from_loop_state(template_vault: Path) -> None:
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(
@@ -82,7 +82,7 @@ def test_wiki_status_lists_pending_loop_candidates(template_vault: Path) -> None
     from support.vault import run_git
 
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.57}),

@@ -45,6 +45,7 @@ from knotica.core.loop_state import (
     LoopState,
     empty_loop_state,
     read_loop_state,
+    Reading,
     write_loop_state,
 )
 from knotica.core.operation_classes import MergeOperation
@@ -282,12 +283,19 @@ def observe_default(
             # Mark the POST-merge head processed so the metrics commit itself never
             # re-triggers an observation (the merge moved HEAD past ``head``).
             merged_head = runner._vcs.head_sha()
+            # Only a write that sets the baseline carries the reading it is taken from.
+            measured = (
+                Reading(scalar=scalar, harness_version=outcome.harness_version)
+                if "baseline_scalar" in updates
+                else None
+            )
             state = write_loop_state(
                 runner._store,
                 runner._root,
                 state.model_copy(update=updates).mark_processed(default, merged_head),
                 title=message,
                 principal=runner.principal,
+                measured=measured,
             )
 
         # A re-frozen (instrument-changed) baseline is by definition not a

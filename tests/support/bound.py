@@ -162,6 +162,9 @@ build_loop_runner = bound(_build_loop_runner)
 # the ``LoopRunner`` above carries the principal into both, so they need no wrapper here.
 write_loop_state = bound(_loop_state.write_loop_state)
 loop_promote = bound(_loop_promote.loop_promote)
+# A baseline a test arranges is a person's act, as ``set_baseline`` makes it: the writer takes
+# a baseline change only from a hand-set operation or together with the reading it came from.
+seed_baseline = functools.partial(write_loop_state, operation=TransactionOperation.REBASELINE)
 
 # The writers of the page, note, vault-health, compile and arena areas. ``doctor_repair`` is
 # absent on purpose: it restores the working tree and makes no commit, so it takes no principal.

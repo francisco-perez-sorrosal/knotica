@@ -19,7 +19,7 @@ from support.bound import (
     write_compile_state,
 )
 from support.bound import ArenaState, ArenaStage, ArenaVariant, write_arena_state
-from support.bound import VaultVcs, loop_promote, write_loop_state
+from support.bound import VaultVcs, loop_promote, seed_baseline
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -42,7 +42,7 @@ def _seed_compile_branch(vcs: VaultVcs, branch: str, *, marker_name: str) -> Non
 
 def test_branch_scoreboard_includes_default_compile_and_loop(template_vault: Path) -> None:
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.57}),
@@ -95,7 +95,7 @@ def test_branch_scoreboard_includes_default_compile_and_loop(template_vault: Pat
 
 def test_branch_scoreboard_open_vs_history_compile_branches(template_vault: Path) -> None:
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.57}),
@@ -140,7 +140,7 @@ def test_branch_scoreboard_merged_compile_branch_deletable_not_promotable(
     template_vault: Path,
 ) -> None:
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.57}),
@@ -227,7 +227,7 @@ def test_branch_delete_allows_merged_winner(template_vault: Path) -> None:
 
 def test_branch_scoreboard_surfaces_arena_variants(template_vault: Path) -> None:
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.57}),
@@ -405,7 +405,7 @@ def test_branch_delete_rejects_a_branch_with_the_wrong_prefix_as_invalid_argumen
 
 def test_branch_scoreboard_archived_deleted_compile_history(template_vault: Path) -> None:
     store = LocalFSStore(template_vault)
-    write_loop_state(
+    seed_baseline(
         store,
         template_vault,
         empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.57}),

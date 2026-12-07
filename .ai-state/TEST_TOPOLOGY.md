@@ -713,6 +713,7 @@ selectors:
       - tests/test_loop_rebaseline.py
       - tests/test_loop_runner.py
       - tests/test_loop_runner_factory_characterization.py
+      - tests/test_baseline_write_guard.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_state.py
       - tests/test_loop_state_additive_fields.py

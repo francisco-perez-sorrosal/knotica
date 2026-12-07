@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from support.bound import append_metrics_record, write_loop_state
+from support.bound import append_metrics_record, seed_baseline
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.loop_state import empty_loop_state
 from knotica.core.status import gather_wiki_status
@@ -70,7 +70,7 @@ def _seed(
             "baseline_harness_version": baseline_harness,
         }
     )
-    write_loop_state(store, vault, state, title="seed baseline")
+    seed_baseline(store, vault, state, title="seed baseline")
     return store
 
 
@@ -163,7 +163,7 @@ def test_reads_the_corpus_scalar_not_a_refused_candidates_score(
             "last_harness_version": HARNESS,
         }
     )
-    write_loop_state(store, template_vault, state, title="refused candidate")
+    seed_baseline(store, template_vault, state, title="refused candidate")
 
     assert _unreachable(template_vault, store) is None
 

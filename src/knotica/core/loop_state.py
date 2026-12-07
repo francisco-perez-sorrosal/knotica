@@ -13,6 +13,7 @@ arena) share one validation style.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -20,6 +21,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from knotica.core.capabilities import INSTRUMENT_OPERATIONS
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
@@ -33,6 +36,7 @@ __all__ = [
     "LoopDecision",
     "LoopStage",
     "LoopState",
+    "Reading",
     "compute_gate",
     "eval_records",
     "loop_state_path",
@@ -133,6 +137,24 @@ class LoopState(BaseModel):
         return self.model_copy(update={"cursors": cursors}).touch()
 
 
+@dataclass(frozen=True)
+class Reading:
+    """What one evaluation measured: the pair a baseline is taken from."""
+
+    scalar: float
+    harness_version: str
+
+
+#: The loop-state fields that make up a baseline. ``baseline_policy`` says how the
+#: baseline evolves, not what it is, so it is not among them.
+_BASELINE_FIELDS = (
+    "baseline_scalar",
+    "baseline_harness_version",
+    "baseline_corpus_ref",
+    "baseline_golden_manifest_sha",
+)
+
+
 def loop_state_path(topic: str) -> str:
     """Vault-relative path of a topic's ``loop-state.json``."""
     cleaned = topic.strip().strip("/")
@@ -160,6 +182,7 @@ def write_loop_state(
     title: str = "update loop state",
     operation: TransactionOperation = TransactionOperation.LOOP_STATE,
     principal: Principal,
+    measured: Reading | None = None,
 ) -> LoopState:
     """Persist ``state`` via one ``VaultTransaction`` and return the touched copy.
 
@@ -167,7 +190,16 @@ def write_loop_state(
     subject stays what it was; the member says what the write meant (a person's
     rebaseline or policy change, or the runner's own record) and ``principal`` who
     made it.
+
+    The four baseline fields change only by a person's hand (a hand-set ``operation``,
+    which the transaction holds to a person) or together with the ``measured`` reading
+    they were taken from. Any other write keeps the baseline as stored and writes the
+    rest, so a state the loop read minutes ago cannot put a stale baseline over one a
+    person set meanwhile. The state returned is the one written.
     """
+    state = _with_the_baseline_this_write_may_set(
+        read_loop_state(store, state.topic), state, operation, measured
+    )
     fresh = state.touch()
     path = loop_state_path(fresh.topic)
     payload = fresh.model_dump_json(indent=2) + "\n"
@@ -176,6 +208,38 @@ def write_loop_state(
     ) as txn:
         txn.write(path, payload)
     return fresh
+
+
+def _with_the_baseline_this_write_may_set(
+    stored: LoopState | None,
+    state: LoopState,
+    operation: TransactionOperation,
+    measured: Reading | None,
+) -> LoopState:
+    """``state`` with the baseline it is entitled to carry; a reading that disagrees is refused.
+
+    Every principal is held to it, because the label a caller passes is its own word:
+    a record of the runner's own bookkeeping must not be able to choose the bar the
+    gate holds the topic to.
+    """
+    if operation in INSTRUMENT_OPERATIONS:
+        return state
+    if measured is None:
+        return state.model_copy(
+            update={name: getattr(stored, name, None) for name in _BASELINE_FIELDS}
+        )
+    if (state.baseline_scalar, state.baseline_harness_version) != (
+        measured.scalar,
+        measured.harness_version,
+    ):
+        raise KnoticaError(
+            ErrorCode.ACCESS_DENIED,
+            f"refusing to write loop state for {state.topic!r}: the baseline "
+            f"({state.baseline_scalar!r} under {state.baseline_harness_version!r}) is not "
+            f"the reading it claims ({measured.scalar!r} under {measured.harness_version!r}).",
+            fix="A baseline written with a reading must equal it; pass the reading it came from.",
+        )
+    return state
 
 
 def compute_gate(
@@ -258,8 +322,6 @@ def refuse_unreachable(scalar: float, newest: float | None) -> None:
     jamming the queue with no surface saying why. ``newest is None`` means there
     is no comparable history, so nothing can be refused honestly.
     """
-    from knotica.core.errors import ErrorCode, KnoticaError
-
     if newest is None or scalar <= newest:
         return
     raise KnoticaError(
