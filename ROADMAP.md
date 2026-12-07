@@ -76,7 +76,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
-| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`dbef439` | 3 drafts, numbered on merge |
+| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`1747be2` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
@@ -156,6 +156,8 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-06 | Answers to the intent questions of step 1.2. Every published MCP tool but `home` takes the principal declaration. The shipped policy grants `agent`, `gate` and `policy` every class but `instrument`. "Never `instrument`" binds every policy and covers `gate`. A pass started by a call is one `operate` act and keeps its own baseline bookkeeping. The trainset is not part of the instrument. CI checks only the lean import on Python 3.13; the whole suite stays on 3.12. Only the shipped policy exists, and nothing selects another. For the portability ratchet a use is the act, not the import |
 | 2026-12-07 | Where the access check runs was decided by a criterion the owner set: more quality and flexibility, even at more refactoring. One decision is called at each entry point's edge, over a request that carries the unit, the whole principal, the vault and the topic, so that a richer policy later changes no call site. Behind the edges the vault writer refuses an instrument change recorded for a principal that is not a person, on any path. The classification lives in a module of its own, so rule D3 names no file |
 | 2026-12-07 | A refusal never tells a caller to name itself as a different principal. Its fix says whose act it is and to ask them. On a self-declared principal, any other wording coaches an honest agent to claim to be a person |
+| 2026-12-07 | A loop pass whose reading its caller supplies (`improve loop` with the hidden `--fake-scalar` flag) is an `instrument` act: the caller chooses the value, so it is a baseline set by hand. Verification found an agent able to re-freeze a person's baseline through it; the owner's decisions of 2026-12-06 on hand-set baselines and on a pass's own bookkeeping already covered the case |
+| 2026-12-07 | A record of the loop's own state changes a baseline only when it carries the reading the baseline was taken from. Without one the stored baseline is kept and the rest of the record is written; a reading that does not match is refused. A first version refused every unmeasured change, and was dropped before it was committed: it turned a baseline set by hand during a pass into a failed pass |
 
 ### Open
 
@@ -422,30 +424,38 @@ No behavior changes.
   policy; the ratchet in `make verify`.
 - **Falsifier.** A verb that needs two classes depending on its arguments and cannot be expressed
   through the process model's existing discriminator.
-- **Landed.** 2026-12-07. Each of 112 units of work (74 over MCP, 37 commands and modes, and the
+- **Landed.** 2026-12-07. Each of 113 units of work (74 over MCP, 38 commands and modes, and the
   scheduled pass) has one of five classes, stated as data in `core` and held complete against
-  the live server and the live command-line parser by the suite; nine units are `instrument`.
+  the live server and the live command-line parser by the suite; ten units are `instrument`.
   One pure decision is called once at each entry point's edge, before anything else happens: in
   the MCP server's `call_tool`, in the command line's `main`, and at each scheduled tick of the
   service and the watch. A refusal is `ACCESS_DENIED` with telemetry outcome `denied` over MCP
   and exit status 6 on the command line, and its fix never tells a caller to name itself as a
-  different principal. Behind the edges the vault writer refuses the four hand-set instrument
-  operations to a principal that is not a person, so that rule holds for a script or a future
-  entry point too. Every published tool but `home` takes the principal declaration. Process and
+  different principal. A unit nobody classified is refused at each edge, to a person too.
+  Behind the edges two rules hold in `core` for a path that skips the check: the vault writer
+  refuses the four hand-set instrument operations to a principal that is not a person, and a
+  record of the loop's own state changes a baseline only with the reading it was taken from.
+  Neither stops code inside the process that fabricates an evaluation; nothing in-process can.
+  Every published tool but `home` takes the principal declaration. Process and
   OS coupling is frozen at 5, 1, 9, 3 and 5 modules for the five couplings, and a CI job checks
-  the lean installation on Python 3.12 and 3.13. Built by a plan of 25 driven steps from a spec
-  of 25 requirements, with 45 acceptance scenarios written before the design; 5,078 tests
-  passed at the last whole-suite checkpoint. **The falsifier fired**
-  ([measurement](.ai-state/measurements/CAPABILITIES_FALSIFIER.md)): seven units need more than
-  the action says. Two vary by arguments (`loop cadence`, `improve loop`), and the plan answered
-  by giving the unit's key a part beyond the action; five vary by vault state (a loop pass may
-  write a baseline inside an `operate` act), which the classification does not express, by the
-  owner's decision that a pass is one act whoever starts it. Limit, stated in the reference: a
+  the lean installation on Python 3.12 and 3.13. Built by a plan of 30 driven steps from a spec
+  of 25 requirements, with 45 acceptance scenarios written before the design; the suite holds
+  5,200 tests on the final commit. **Verification failed the first time.** An independent
+  verifier changed a person's baseline as an agent, through a hidden flag of `improve loop`
+  that supplies a pass's reading, and found the writer's rule trusted the label its caller
+  passed. Five of the 30 steps are that rework. **The falsifier fired**
+  ([measurement](.ai-state/measurements/CAPABILITIES_FALSIFIER.md)): eight units need more than
+  the action says. Three vary by arguments (`loop cadence`, the modes of `improve loop`, and
+  its supplied reading), and the plan answered by giving the unit's key a part beyond the
+  action; five vary by vault state (a loop pass may write a baseline inside an `operate` act),
+  which the classification does not express, by the owner's decision that a pass is one act
+  whoever starts it. Limit, stated in the reference: a
   local principal is self-declared, so the check stops an honest agent's mistakes and is not a
   security boundary until step 6.5. Still open: the loop daemon's first tick under the new
   check, to be watched after the stage merge; the arena promotion's attribution, decided and due
-  at step 3.2; and the documentation still describes as two-phase five billed actions that bill
-  in a single call (td-084). The step took five owner messages.
+  at step 3.2; five billed actions that the guides call two-phase and that bill in a single call
+  (td-084); and a measured baseline write that can still replace one set by hand during the
+  same pass (td-086). The step took five owner messages.
 
 #### 1.3 Noise floor of the scalar
 
