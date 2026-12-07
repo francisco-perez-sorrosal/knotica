@@ -4,8 +4,6 @@ Bound to surfaces that already exist: the MCP server (through the ``improve`` la
 the flat tools), the command line, a vault's files and git refs, the isolated home's
 configuration, and the dispatch-telemetry files ``KNOTICA_TELEMETRY_DIR`` points at.
 
-Holding the vault's mutation lock from outside is the one unbound surface here.
-
 Every call runs against the isolated home and config the scenario's fixtures set up, so
 neither the owner's real vaults nor the real ``config.toml`` is ever read or written.
 No call made here bills: the instrument units are local writes, and the loop pass runs
@@ -25,7 +23,8 @@ from unittest.mock import patch
 
 import pytest
 
-from drivers import UnboundDriverError
+from knotica.core.lock import vault_lock
+
 from drivers.entry_points import (
     PASSING_SCALAR,
     TOPIC,
@@ -189,10 +188,7 @@ def dispatch_outcomes(sink_dir: Path) -> list[str]:
 
 def vault_lock_held(vault: Path) -> AbstractContextManager[None]:
     """Hold the vault's mutation lock from outside, as a concurrent operation would."""
-    raise UnboundDriverError(
-        "a scenario can hold a vault's mutation lock, as another running operation does, "
-        "so that a call on that vault finds it locked"
-    )
+    return vault_lock(vault)
 
 
 # ---------------------------------------------------------------------------

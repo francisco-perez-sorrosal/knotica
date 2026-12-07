@@ -1,9 +1,11 @@
 """Reach the portability ratchet and the server's import path from outside.
 
-The ratchet's readers are unbound: the check that finds a module's own uses of process
-and operating-system coupling, and holds them to frozen sets, has no interface yet. The
-server's import path is bound: a fresh interpreter imports the server module and reports
-which top-level packages it loaded.
+The ratchet's readers delegate to ``support.portability``, the check that finds a
+module's own uses of process and operating-system coupling and holds them to frozen
+sets. They import it inside each function, so collecting the acceptance suite stays
+clean while that module does not exist yet. The server's import path is a fresh
+interpreter that imports the server module and reports which top-level packages it
+loaded.
 
 Couplings are named in one fixed spelling, the five constants below. A module is named
 by its dotted path inside the scanned package, the package's own name first: a scan of
@@ -19,7 +21,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from drivers import UnboundDriverError
 
 CHILD_PROCESS = "child process"
 FILE_LOCK = "file lock"
@@ -29,6 +30,8 @@ RUNTIME_LOCK_DIRECTORY = "runtime lock directory"
 COUPLINGS = (CHILD_PROCESS, FILE_LOCK, HOME_DIRECTORY, TEMP_DIRECTORY, RUNTIME_LOCK_DIRECTORY)
 
 FrozenSets = dict[str, frozenset[str]]
+
+KNOTICA_PACKAGE = Path(__file__).resolve().parents[3] / "src" / "knotica"
 
 
 @dataclass(frozen=True)
@@ -50,36 +53,31 @@ class RatchetFailure:
 
 def find_uses(package: Path) -> list[Use]:
     """Every use of a coupling in the package's own source, docstrings excluded."""
-    raise UnboundDriverError(
-        "the portability check can be run over any package directory and reports each use "
-        "of a child process, a file lock, the home directory, the temp directory or the "
-        "runtime lock directory, naming the module, the coupling and the line"
-    )
+    from support import portability
+
+    return [Use(use.module, use.coupling, use.line) for use in portability.find_uses(package)]
 
 
 def ratchet_failures(package: Path, frozen: FrozenSets) -> list[RatchetFailure]:
     """Hold the package's uses to ``frozen`` (a coupling missing from it has an empty set)."""
-    raise UnboundDriverError(
-        "the portability check can hold any package directory to given frozen sets, "
-        "reporting each use outside its coupling's set and each set entry that no longer "
-        "uses the coupling or no longer exists"
-    )
+    from support import portability
+
+    return [
+        RatchetFailure(failure.module, failure.coupling, failure.line, failure.message)
+        for failure in portability.ratchet_failures(package, frozen)
+    ]
 
 
 def committed_frozen_sets() -> FrozenSets:
     """The frozen sets the repository holds knotica's own package to."""
-    raise UnboundDriverError(
-        "the frozen sets of modules allowed each coupling are committed where the "
-        "portability check reads them, one set per coupling"
-    )
+    from support import portability
+
+    return dict(portability.FROZEN_SETS)
 
 
 def knotica_ratchet_failures() -> list[RatchetFailure]:
     """The ratchet's verdict on knotica's own package, as the verification chain runs it."""
-    raise UnboundDriverError(
-        "the portability check runs over knotica's own package against the committed "
-        "frozen sets, as the verification chain runs it"
-    )
+    return ratchet_failures(KNOTICA_PACKAGE, committed_frozen_sets())
 
 
 def write_package(root: Path, name: str, modules: dict[str, str]) -> Path:
