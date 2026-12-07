@@ -129,11 +129,11 @@ def _commit_file(root: Path, relative: str, body: str, message: str) -> None:
 
 
 def _runner(vault: Path, evaluate, principal: Principal = DECLARED_AGENT) -> LoopRunner:
-    runner = LoopRunner(
-        vault, TOPIC, evaluate=evaluate, branch_prefix="loop/c/", principal=principal
+    """A runner acting as ``principal`` over a vault whose baseline a person froze."""
+    LoopRunner(vault, TOPIC, evaluate=evaluate, principal=TEST_PRINCIPAL).set_baseline(
+        BASELINE, harness_version=HARNESS
     )
-    runner.set_baseline(BASELINE, harness_version=HARNESS)
-    return runner
+    return LoopRunner(vault, TOPIC, evaluate=evaluate, branch_prefix="loop/c/", principal=principal)
 
 
 def _open_candidate(vault: Path) -> None:
@@ -281,6 +281,9 @@ def test_a_discarded_candidates_record_is_the_gates_and_its_stage_change_the_run
 def test_a_stale_baseline_refusal_is_recorded_by_the_gate_like_a_discard(
     template_vault: Path,
 ) -> None:
+    LoopRunner(
+        template_vault, TOPIC, evaluate=_fake_evaluate(0.60), principal=TEST_PRINCIPAL
+    ).set_baseline(BASELINE, harness_version="an-older-instrument")
     runner = LoopRunner(
         template_vault,
         TOPIC,
@@ -288,7 +291,6 @@ def test_a_stale_baseline_refusal_is_recorded_by_the_gate_like_a_discard(
         branch_prefix="loop/c/",
         principal=DECLARED_AGENT,
     )
-    runner.set_baseline(BASELINE, harness_version="an-older-instrument")
     _open_candidate(template_vault)
 
     runner.poll_once()

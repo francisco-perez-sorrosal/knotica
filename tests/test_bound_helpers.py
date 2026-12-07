@@ -40,6 +40,8 @@ from knotica.core.vcs import VaultVcs as RealVaultVcs
 from knotica.store import LocalFSStore
 
 OWN_PRINCIPAL = Principal("agent", "own-agent", "mcp")
+# The baseline policy is an instrument commit, which only a person makes.
+OWN_PERSON = Principal("human", "own-person", "mcp")
 PAGE = "agentic-systems/bound-helpers.md"
 TOPIC = "agentic-systems"
 
@@ -263,12 +265,12 @@ def test_a_bound_loop_runner_naming_its_own_principal_records_that_one(
         template_vault,
         TOPIC,
         evaluate=lambda: None,
-        principal=OWN_PRINCIPAL,
+        principal=OWN_PERSON,
     )
 
     runner.set_baseline_policy("latest")
 
-    assert _recorded(template_vault)[0] == OWN_PRINCIPAL
+    assert _recorded(template_vault)[0] == OWN_PERSON
 
 
 def test_loop_promote_is_bound_and_the_loop_modules_other_names_are_the_real_ones() -> None:

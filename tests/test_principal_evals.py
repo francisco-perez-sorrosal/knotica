@@ -30,6 +30,7 @@ from knotica.core.metrics import (
     build_baseline_probe_record,
     build_compile_metrics_record,
 )
+from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.evals.cache import ResponseCache
@@ -46,7 +47,7 @@ TOPIC = "agentic-systems"
 CITATION = "wang2024awm"
 PAGE = "agent-workflow-memory"
 SNAPSHOT = "test-worker-snapshot"
-AGENT = {"principal_kind": "agent", "principal_id": "worker-1"}
+DECLARED_ID = "worker-1"
 FLOOR = 20  # the golden floor, past which a freeze or a review also writes a cold-start probe
 JUDGE_MARKER = "impartial grader"
 
@@ -62,6 +63,12 @@ def _trailers(vault: Path, revision: str = "HEAD") -> list[str]:
 
 def _subject(vault: Path, revision: str = "HEAD") -> str:
     return run_git(vault, "log", "-1", "--format=%s", revision).strip()
+
+
+def _declared_kind(operation: str) -> str:
+    """The kind a caller declares: an instrument operation is only ever a person's."""
+    instrument_trailers = {member.trailer for member in INSTRUMENT_OPERATIONS}
+    return "human" if operation in instrument_trailers else "agent"
 
 
 def _block(kind: str, principal_id: str, surface: str, operation: str) -> list[str]:
@@ -349,11 +356,12 @@ def test_a_declared_agent_is_recorded_on_its_own_command(
     command: str, vault_config: Path, template_vault: Path, fake_anthropic: None
 ) -> None:
     arguments, operation = CLI_COMMANDS[command]
-    declaration = ["--principal-kind", "agent", "--principal-id", "worker-1"]
+    kind = _declared_kind(operation)
+    declaration = ["--principal-kind", kind, "--principal-id", DECLARED_ID]
 
     assert main([*arguments(template_vault), *declaration]) == 0
 
-    assert _trailers(template_vault) == _block("agent", "worker-1", "cli", operation)
+    assert _trailers(template_vault) == _block(kind, DECLARED_ID, "cli", operation)
 
 
 @pytest.mark.parametrize("command", sorted(CLI_COMMANDS))
@@ -478,10 +486,13 @@ def test_a_declared_agent_is_recorded_on_its_own_call(
     build, operation = MCP_CALLS[call]
     tool, arguments = build(template_vault)
 
-    errored, body = _call(tool, {**arguments, **AGENT})
+    kind = _declared_kind(operation)
+    declaration = {"principal_kind": kind, "principal_id": DECLARED_ID}
+
+    errored, body = _call(tool, {**arguments, **declaration})
 
     assert not errored, body
-    assert _trailers(template_vault) == _block("agent", "worker-1", "mcp", operation)
+    assert _trailers(template_vault) == _block(kind, DECLARED_ID, "mcp", operation)
 
 
 @pytest.mark.parametrize("call", sorted(MCP_CALLS))

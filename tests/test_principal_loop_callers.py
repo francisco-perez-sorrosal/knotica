@@ -40,6 +40,9 @@ OWNER_ON_MCP = Principal("human", "owner", "mcp")
 AGENT_ON_CLI = Principal("agent", "worker-1", "cli")
 AGENT_ON_MCP = Principal("agent", "worker-1", "mcp")
 AGENT_DECLARATION = {"principal_kind": "agent", "principal_id": "worker-1"}
+# An instrument commit is a person's, so a test that declares a caller there declares one.
+PERSON_ON_MCP = Principal("human", "reviewer-1", "mcp")
+PERSON_DECLARATION = {"principal_kind": "human", "principal_id": "reviewer-1"}
 CLI_AGENT_FLAGS = ["--principal-kind", "agent", "--principal-id", "worker-1"]
 
 
@@ -163,10 +166,10 @@ def _loop(loop_action: str, **extra: Any) -> tuple[bool, dict[str, Any]]:
     ("declaration", "expected"),
     [
         ({}, OWNER_ON_MCP),
-        (AGENT_DECLARATION, AGENT_ON_MCP),
+        (PERSON_DECLARATION, PERSON_ON_MCP),
         ({"principal_surface": "dashboard"}, Principal("human", "owner", "dashboard")),
     ],
-    ids=["undeclared", "declared agent", "dashboard"],
+    ids=["undeclared", "declared person", "dashboard"],
 )
 def test_a_baseline_frozen_over_mcp_is_recorded_as_the_caller_on_a_rebaseline(
     declaration: dict[str, str], expected: Principal, vault_config: Path, template_vault: Path
@@ -177,15 +180,15 @@ def test_a_baseline_frozen_over_mcp_is_recorded_as_the_caller_on_a_rebaseline(
     assert _trailers(template_vault) == _block(expected, "rebaseline")
 
 
-def test_a_baseline_policy_changed_over_mcp_by_a_declared_agent_records_that_agent(
+def test_a_baseline_policy_changed_over_mcp_by_a_declared_person_records_that_person(
     vault_config: Path, template_vault: Path
 ) -> None:
     assert not _loop("set_baseline", scalar=0.5)[0]
 
-    errored, body = _loop("baseline_policy", policy="latest", **AGENT_DECLARATION)
+    errored, body = _loop("baseline_policy", policy="latest", **PERSON_DECLARATION)
 
     assert not errored, body
-    assert _trailers(template_vault) == _block(AGENT_ON_MCP, "baseline-policy")
+    assert _trailers(template_vault) == _block(PERSON_ON_MCP, "baseline-policy")
 
 
 @pytest.mark.parametrize("loop_action", ["set_baseline", "baseline_policy", "run_once", "run_eval"])
