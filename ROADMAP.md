@@ -76,7 +76,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
-| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`287bba8` | 3 drafts, numbered on merge |
+| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
@@ -439,12 +439,13 @@ No behavior changes.
   Neither stops code inside the process that fabricates an evaluation; nothing in-process can.
   Every published tool but `home` takes the principal declaration. Process and
   OS coupling is frozen at 5, 1, 9, 3 and 5 modules for the five couplings, and a CI job checks
-  the lean installation on Python 3.12 and 3.13. Built by a plan of 31 driven steps from a spec
-  of 25 requirements, with 45 acceptance scenarios written before the design; the suite holds
-  5,212 tests on the final commit. **Verification failed the first time.** An independent
+  the lean installation on Python 3.12 and 3.13. Built by a plan of 36 steps, 30 of them driven
+  by a step loop, from a spec of 25 requirements, with 45 acceptance scenarios written before
+  the design; the suite holds 5,212 tests on the final commit. **Verification failed the first
+  time.** An independent
   verifier changed a person's baseline as an agent, through a hidden flag of `improve loop`
   that supplies a pass's reading, and found the writer's rule trusted the label its caller
-  passed. Six of the 31 steps are that rework, and the second verification found no failure:
+  passed. Six of the 30 driven steps are that rework, and the second verification found no failure:
   four warnings, each closed or recorded. **The falsifier fired**
   ([measurement](.ai-state/measurements/CAPABILITIES_FALSIFIER.md)): eight units need more than
   the action says. Three vary by arguments (`loop cadence`, the modes of `improve loop`, and
