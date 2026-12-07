@@ -5,11 +5,13 @@ from __future__ import annotations
 import ast
 import sys
 from dataclasses import FrozenInstanceError
+from itertools import takewhile
 from pathlib import Path
 
 import pytest
 
 from knotica.core import capabilities, process_model
+from knotica.core.access import SHIPPED_POLICY
 from knotica.core.capabilities import (
     ACTION_VERBS,
     CLASSES,
@@ -25,6 +27,8 @@ from knotica.core.capabilities import (
 from knotica.core.operation_classes import TransactionOperation
 
 CENSUS = {census_name(unit): cls for unit, cls in CLASSIFICATION.items()}
+
+REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "reference.md"
 
 INSTRUMENT_UNITS = {
     "datasets.freeze",
@@ -235,3 +239,89 @@ def test_the_module_imports_only_the_standard_library_and_the_operation_classes(
         and name != "knotica.core.operation_classes"
     }
     assert outside == set()
+
+
+# --- the census document --------------------------------------------------------
+
+
+def _census_table() -> str:
+    """The census as the reference states it: weakest class first, units by spelling."""
+    rows = sorted(CENSUS.items(), key=lambda row: (CLASSES.index(row[1]), row[0]))
+    lines = ["| Unit | Class |", "|---|---|"]
+    return "\n".join(lines + [f"| `{name}` | {cls} |" for name, cls in rows])
+
+
+def _policy_table() -> str:
+    """The shipped policy as the reference states it: each kind and the classes it holds."""
+    lines = ["| Kind | Classes |", "|---|---|"]
+    for kind, held in SHIPPED_POLICY.grants.items():
+        lines.append(f"| `{kind}` | {', '.join(c for c in CLASSES if c in held)} |")
+    return "\n".join(lines)
+
+
+def _body_rows(table_lines: list[str]) -> dict[str, str]:
+    """The (first cell, second cell) of each body row of a table, its header skipped."""
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in table_lines
+        if line.startswith("|")
+    ]
+    return {cells[0]: cells[1] for cells in rows[2:]}
+
+
+def _documented_rows(heading: str) -> dict[str, str]:
+    """The body rows of the table under ``heading`` in the reference."""
+    lines = REFERENCE.read_text(encoding="utf-8").splitlines()
+    assert heading in lines, f"docs/reference.md has no {heading!r} section"
+    section = list(
+        takewhile(lambda line: not line.startswith("#"), lines[lines.index(heading) + 1 :])
+    )
+    return _body_rows(section)
+
+
+def _disagreements(expected: str, documented: dict[str, str]) -> list[str]:
+    wanted = _body_rows(expected.splitlines())
+    return (
+        [f"{unit}: missing from the document" for unit in wanted.keys() - documented.keys()]
+        + [
+            f"{unit}: not a unit of the classification"
+            for unit in documented.keys() - wanted.keys()
+        ]
+        + [
+            f"{unit}: documented as {documented[unit]!r}, classified as {wanted[unit]!r}"
+            for unit in wanted.keys() & documented.keys()
+            if wanted[unit] != documented[unit]
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [("### Census", _census_table()), ("### Shipped policy", _policy_table())],
+)
+def test_the_reference_lists_the_classification_and_the_shipped_policy_as_they_are(
+    heading: str, expected: str
+):
+    problems = _disagreements(expected, _documented_rows(heading))
+
+    assert problems == [], "\n".join(
+        [*sorted(problems), "", f"Replace the table under {heading!r} with:", "", expected]
+    )
+
+
+def test_a_hand_edited_class_in_the_census_is_reported_naming_its_unit():
+    documented = _documented_rows("### Census") | {"`search`": "admin"}
+
+    assert _disagreements(_census_table(), documented) == [
+        "`search`: documented as 'admin', classified as 'read'"
+    ]
+
+
+def test_a_missing_and_an_extra_census_row_are_each_reported_naming_their_unit():
+    documented = {k: v for k, v in _documented_rows("### Census").items() if k != "`search`"}
+    documented["`gone_tool`"] = "read"
+
+    assert sorted(_disagreements(_census_table(), documented)) == [
+        "`gone_tool`: not a unit of the classification",
+        "`search`: missing from the document",
+    ]

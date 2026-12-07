@@ -12,6 +12,7 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [MCP resources and prompts](#mcp-resources-and-prompts)
 - [Plugin aliases](#plugin-aliases)
 - [Who acted: trailers, the declaration and the human-touch metric](#who-acted-trailers-the-declaration-and-the-human-touch-metric)
+- [Capability classes](#capability-classes)
 - [Vault layout](#vault-layout)
 - [Error envelope](#error-envelope)
 
@@ -450,6 +451,138 @@ Human touches per merged change: unavailable (history could not be read)
 > one stored source is one touch, and a chat that commits nothing is none. It also measures
 > declarations, not people: an agent that declares itself `human` is counted as one (see the
 > warning above).
+
+## Capability classes
+
+Every unit of work knotica offers has exactly one capability class, that of its strongest effect, and a call is allowed only when its principal's kind is granted that class. A lane tool is not a unit: a call through it is the unit it routes to.
+
+- `read` changes nothing and spends nothing.
+- `write` is any other change to a vault.
+- `operate` spends money or runs a loop pass.
+- `admin` decides which vaults knotica knows and how it is set up on the machine.
+- `instrument` sets what knowledge is measured against: a baseline set by hand, or the golden set.
+
+### Census
+
+| Unit | Class |
+|---|---|
+| `arena.history` | read |
+| `arena.status` | read |
+| `branches.scoreboard` | read |
+| `cli: answer` | read |
+| `cli: desktop status` | read |
+| `cli: home` | read |
+| `cli: learn` | read |
+| `cli: mcp` | read |
+| `cli: prompt` | read |
+| `cli: service status` | read |
+| `cli: status` | read |
+| `cli: tend doctor` | read |
+| `cli: tend okf check` | read |
+| `compile.status` | read |
+| `datasets.inventory` | read |
+| `datasets.records` | read |
+| `gaps_read` | read |
+| `golden.load` | read |
+| `home` | read |
+| `ingest_activity_read` | read |
+| `lint_check` | read |
+| `list_links` | read |
+| `list_topics` | read |
+| `loop.cadence (read)` | read |
+| `metrics_read` | read |
+| `notes.drift` | read |
+| `notes.list` | read |
+| `notes.read` | read |
+| `open_dashboard` | read |
+| `prompt_diff` | read |
+| `read_page` | read |
+| `read_protocol` | read |
+| `search` | read |
+| `session_status` | read |
+| `suggestions_read` | read |
+| `vault.list` | read |
+| `vault.status` | read |
+| `vault_health.doctor` | read |
+| `vault_health.lint` | read |
+| `vault_health.metadata_tree` | read |
+| `vault_health.okf_check` | read |
+| `wiki_status` | read |
+| `baseline_probe` | write |
+| `branches.delete` | write |
+| `branches.promote` | write |
+| `branches.promote_loop` | write |
+| `cli: improve loop --mark-observed` | write |
+| `cli: improve promote` | write |
+| `cli: tend doctor repair` | write |
+| `cli: tend guillotine` | write |
+| `cli: tend migrate` | write |
+| `cli: tend okf export` | write |
+| `cli: tend okf repair` | write |
+| `compile.promote` | write |
+| `create_topic` | write |
+| `curate_example` | write |
+| `gap_report` | write |
+| `ingest_progress` | write |
+| `note_capture` | write |
+| `notes.archive` | write |
+| `notes.detach` | write |
+| `notes.promote` | write |
+| `notes.reanchor` | write |
+| `review_gap` | write |
+| `source_ingest_open` | write |
+| `store_source` | write |
+| `suggestions_review.approve` | write |
+| `suggestions_review.defer` | write |
+| `suggestions_review.mark_ingested` | write |
+| `suggestions_review.reject` | write |
+| `suggestions_review.withdraw` | write |
+| `vault_health.okf_repair` | write |
+| `vault_health.repair` | write |
+| `write_page` | write |
+| `cli: fill discover` | operate |
+| `cli: improve bootstrap-train` | operate |
+| `cli: improve compile` | operate |
+| `cli: improve eval` | operate |
+| `cli: improve loop (watch)` | operate |
+| `cli: improve loop --once` | operate |
+| `compile.run` | operate |
+| `datasets.bootstrap` | operate |
+| `datasets.bootstrap_train` | operate |
+| `gapfill_discover` | operate |
+| `loop pass on its schedule` | operate |
+| `loop.run_eval` | operate |
+| `loop.run_once` | operate |
+| `query` | operate |
+| `source_ingest_submit` | operate |
+| `cli: desktop install` | admin |
+| `cli: init` | admin |
+| `cli: service install` | admin |
+| `cli: service uninstall` | admin |
+| `loop.cadence (change)` | admin |
+| `vault.add` | admin |
+| `vault.create` | admin |
+| `vault.use` | admin |
+| `cli: improve freeze` | instrument |
+| `cli: improve loop --baseline-policy` | instrument |
+| `cli: improve loop --rebaseline` | instrument |
+| `cli: improve loop --set-baseline` | instrument |
+| `datasets.freeze` | instrument |
+| `golden.save` | instrument |
+| `loop.baseline_policy` | instrument |
+| `loop.rebaseline` | instrument |
+| `loop.set_baseline` | instrument |
+
+### Shipped policy
+
+A person holds every class; no other kind of principal holds `instrument`.
+
+| Kind | Classes |
+|---|---|
+| `human` | read, write, operate, admin, instrument |
+| `agent` | read, write, operate, admin |
+| `gate` | read, write, operate, admin |
+| `policy` | read, write, operate, admin |
 
 ## Vault layout
 
