@@ -318,6 +318,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_decision.py
       - tests/test_architecture_boundaries.py
       - tests/test_baseline_probe.py
       - tests/test_bound_helpers.py
