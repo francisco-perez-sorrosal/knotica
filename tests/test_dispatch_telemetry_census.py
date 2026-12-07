@@ -206,7 +206,9 @@ def test_a_newly_registered_tool_is_measured_without_being_told_to(sink: Path) -
     The census above proves today's surface is covered. This proves the *next*
     tool is too: a tool registered on the recording server records without any
     telemetry call of its own. That is the difference between a gate that
-    catches an omission and a shape in which the omission cannot occur.
+    catches an omission and a shape in which the omission cannot occur. The probe
+    has no capability class, so the edge refuses it and the record says ``denied``:
+    measured all the same.
     """
     from knotica.mcp_server.recording_server import RecordingServer
 
@@ -220,7 +222,7 @@ def test_a_newly_registered_tool_is_measured_without_being_told_to(sink: Path) -
 
     dispatch = [r for r in _records(sink) if r["event"] == "dispatch"]
     assert [(r["tool"], r["action"], r["topic"], r["outcome"]) for r in dispatch] == [
-        ("a_brand_new_tool", "a_brand_new_tool", "t", "ok")
+        ("a_brand_new_tool", "a_brand_new_tool", "t", "denied")
     ]
 
 

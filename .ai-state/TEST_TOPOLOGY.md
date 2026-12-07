@@ -471,6 +471,7 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_access_edges.py
+      - tests/test_access_unclassed_units.py
       - tests/test_architecture_boundaries.py
       - tests/test_decision_envelope.py
       - tests/test_dispatch_arena.py
@@ -1094,7 +1095,7 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_access_grants.py` | 35 | `tests/acceptance/` — what the access check lets through, and how a caller declares itself | Outer-loop acceptance tests, same reason: they span every published MCP tool, the CLI and a loop pass. |
 | `test_capability_census.py` | 105 | `tests/acceptance/` — the census of capability classes in `docs/reference.md` | Outer-loop acceptance tests: their subject is the reference documentation and the published surface, which no subsystem group owns. |
 | `test_portability_ratchet.py` | 55 | `tests/acceptance/` — the portability ratchet and the server's lean import | Outer-loop acceptance tests: the ratchet reads the whole package tree, so no single group's `file_dependencies` covers it. |
-| `test_portability_scan.py` | 67 | `tests/support/portability.py` — the scan that finds process and OS coupling in a package's own source | Test infrastructure; no group's `file_dependencies` covers `tests/support/` (Note 3). Runs on sample packages in `tmp_path`, so it is cheap (about 1 s). |
+| `test_portability_scan.py` | 124 | `tests/support/portability.py` — the scan that finds process and OS coupling in a package's own source | Test infrastructure; no group's `file_dependencies` covers `tests/support/` (Note 3). Runs on sample packages in `tmp_path`, so it is cheap (about 1 s). |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing
