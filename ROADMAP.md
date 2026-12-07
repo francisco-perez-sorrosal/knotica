@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1 and 0.2 landed; step 0.3 waits for the second machine; step 1.1 in design |
+| **Status** | Plan of record. Steps 0.1, 0.2 and 1.1 landed; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -75,7 +75,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
-| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | in progress | | |
+| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
@@ -148,6 +148,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-06 | A call that declares no principal is the owner's: it records `human` / `owner` on the command line, over MCP and from the dashboard. A worker or a script declares itself an `agent`, the loop on its schedule records `policy` / `loop`, and a gate's verdict records `gate`. A forgotten declaration can then only over-count the owner. Tool and flag descriptions tell a caller to leave the declaration empty unless told to declare |
 | 2026-12-06 | A merged change is each commit on a vault's default branch, following first parents; a merge counts once and holds the commits it brought in. A human touch is a commit a person made whose operation is a decision; run records and vault upkeep never count. The metric counts commits, not messages, so it does not continue the hand count of step 0.2 |
 | 2026-12-06 | A fourth trailer, `Knotica-Operation`, names the exact operation from a closed set that can only grow, and the classifier reads it. Commit subjects reuse one name for several things (`loop` covers a re-baseline and loop bookkeeping), so reading the subject would have meant matching title wording. Amends the 2026-12-05 decision, which named three trailers |
+| 2026-12-06 | In a long pipeline the whole suite is run at three or four strategic checkpoints, not at every commit; each step is gated on its own targeted check. The final state still passes the full verification chain |
 
 ### Open
 
@@ -162,6 +163,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
+| O-17 | When a loop pass promotes an arena winner, whose commit is it: the gate's, or whoever started the pass? Today it records the starter, so a pass the owner starts counts the machine's choice as an owner touch | The gate's, like any other verdict: a touch stays a choice a person made | 3.2 |
 
 ## 5. Where knotica stands
 
@@ -383,6 +385,20 @@ No behavior changes.
   in step 6.5.
 - **Falsifier.** If the metric cannot separate a human-driven ingest from a worker-driven one on
   real history, the classification is wrong.
+- **Landed.** 2026-12-06. Every commit knotica makes in a vault ends with four trailers (kind, id,
+  surface, exact operation), written by the commit writer from a principal that is a required
+  argument at every seam. The operation comes from a closed set of 35 values, 18 of them
+  decisions. `knotica status`, `wiki_status` and `knotica home` report human touches per merged
+  change from one history read (0.154 s on 10,003 commits). Built by a 37-step plan from a spec of
+  18 requirements, with acceptance tests written before the design; verified with no failure and
+  eight warnings, each closed or recorded. The falsifier held on `knotica-memory`: an
+  owner-steered ingest raised the count by its 3 commits, a worker's 25 declared commits did not
+  move it, and all 245 earlier commits read as unknown
+  ([measurement](.ai-state/measurements/PRINCIPALS_FALSIFIER.md)). Still open: whether a model
+  fills in the declaration unprompted, to be checked on the first sessions after the branch
+  merges (td-079), and O-17. The metric counts commits, not messages; the step took five owner
+  messages. The installed server runs the older build until the merge, so commits made through
+  it keep reading as unknown.
 
 #### 1.2 Capabilities, access seam, portability ratchet
 
