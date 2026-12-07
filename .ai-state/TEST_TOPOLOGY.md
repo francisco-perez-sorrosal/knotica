@@ -1084,6 +1084,10 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_architecture_coverage.py` | 11 | `scripts/check_architecture_coverage.py` | Dev tooling outside `src/knotica/`, same constraint. Its subject is the architecture record itself (td-038), which §3 does not model as a component. |
 | `test_principal_trailers.py` | 38 | `tests/acceptance/` — principal trailers on vault commits | Outer-loop acceptance tests: black-box across the MCP server, the CLI, the dashboard and the loop, so no single subsystem group owns them. |
 | `test_human_touch_metric.py` | 22 | `tests/acceptance/` — the human-touch metric on status and the inbox | Outer-loop acceptance tests, same reason: they span `core`, the CLI and the MCP status surfaces. |
+| `test_instrument_refusals.py` | 54 | `tests/acceptance/` — an instrument act refused to a principal that is not a person | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI, and read a vault's history and files from outside. |
+| `test_access_grants.py` | 35 | `tests/acceptance/` — what the access check lets through, and how a caller declares itself | Outer-loop acceptance tests, same reason: they span every published MCP tool, the CLI and a loop pass. |
+| `test_capability_census.py` | 105 | `tests/acceptance/` — the census of capability classes in `docs/reference.md` | Outer-loop acceptance tests: their subject is the reference documentation and the published surface, which no subsystem group owns. |
+| `test_portability_ratchet.py` | 53 | `tests/acceptance/` — the portability ratchet and the server's lean import | Outer-loop acceptance tests: the ratchet reads the whole package tree, so no single group's `file_dependencies` covers it. |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing
