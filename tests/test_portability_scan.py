@@ -85,6 +85,31 @@ CHILD_PROCESS_FORMS = [
     pytest.param(ASYNC + "create_subprocess_shell('ls')\n", 5, id="asyncio-shell"),
     pytest.param("from asyncio import create_subprocess_exec\n", 1, id="asyncio-by-name"),
     pytest.param(
+        "import asyncio\n\n\nasync def go() -> None:\n"
+        "    await asyncio.get_running_loop().subprocess_exec(asyncio.SubprocessProtocol, 'git')\n",
+        5,
+        id="event-loop-exec",
+    ),
+    pytest.param(
+        "def go(loop) -> None:\n    loop.subprocess_shell(None, 'ls')\n", 2, id="event-loop-shell"
+    ),
+    pytest.param(
+        "from concurrent.futures import ProcessPoolExecutor\n", 1, id="process-pool-by-name"
+    ),
+    pytest.param(
+        "import concurrent.futures\n\nPOOL = concurrent.futures.ProcessPoolExecutor()\n",
+        3,
+        id="process-pool-through-the-package",
+    ),
+    pytest.param(
+        "from concurrent import futures\n\nPOOL = futures.ProcessPoolExecutor(2)\n",
+        3,
+        id="process-pool-through-the-subpackage-name",
+    ),
+    pytest.param("import pty\n\npty.spawn(['sh'])\n", 3, id="pty-spawn"),
+    pytest.param("import pty\n\nPID, FD = pty.fork()\n", 3, id="pty-fork"),
+    pytest.param("from pty import spawn\n", 1, id="pty-spawn-by-name"),
+    pytest.param(
         "def start() -> None:\n    import subprocess\n\n    subprocess.run(['git'])\n",
         4,
         id="inside-a-function",
@@ -144,6 +169,14 @@ FORMS_THAT_ARE_NOT_A_USE = [
         "import asyncio\n\nasyncio.run(asyncio.sleep(0))\n", id="asyncio-without-a-process"
     ),
     pytest.param("from . import subprocess\n", id="relative-import-of-the-same-name"),
+    pytest.param(
+        "from concurrent.futures import ThreadPoolExecutor\n\nPOOL = ThreadPoolExecutor()\n",
+        id="thread-pool",
+    ),
+    pytest.param("import pty\n\nSIZE = pty.STDIN_FILENO\n", id="pty-constant-only"),
+    pytest.param("import pwd\n\nERROR = pwd.struct_passwd\n", id="user-database-type-only"),
+    pytest.param("PATTERN = 'cost: $HOMEWORK'\n", id="dollar-home-only-as-a-prefix-of-a-word"),
+    pytest.param("MESSAGE = 'set $HOME first'\n", id="dollar-home-in-a-message"),
     pytest.param("from .helpers import run_git\n\nrun_git()\n", id="reached-through-a-module"),
     pytest.param("def run() -> None:\n    pass\n\n\nrun()\n", id="a-local-name-not-imported"),
     pytest.param("", id="empty-module"),
@@ -194,6 +227,27 @@ HOME_DIRECTORY_FORMS = [
     pytest.param("from os import environ\n\nROOT = environ['HOME']\n", 3, id="environ-by-name"),
     pytest.param("from os import getenv\n\nROOT = getenv('HOME')\n", 3, id="getenv-by-name"),
     pytest.param("import os as operating\n\nROOT = operating.getenv('HOME')\n", 3, id="os-alias"),
+    pytest.param("ROOT = '$HOME/data'\n", 1, id="dollar-home-path-text"),
+    pytest.param("ROOT = '${HOME}/data'\n", 1, id="braced-home-path-text"),
+    pytest.param("ROOT = f'$HOME/{1}'\n", 1, id="dollar-home-path-in-an-f-string"),
+    pytest.param(OS + "ROOT = os.path.expandvars('$HOME/data')\n", 3, id="expandvars-dollar-home"),
+    pytest.param(OS + "ROOT = os.path.expandvars('${HOME}')\n", 3, id="expandvars-braced-home"),
+    pytest.param(
+        OS + "ROOT = os.path.expandvars('/srv/$HOME/data')\n", 3, id="expandvars-home-mid-path"
+    ),
+    pytest.param(
+        "from os.path import expandvars\n\nROOT = expandvars('x/${HOME}')\n",
+        3,
+        id="expandvars-by-name",
+    ),
+    pytest.param(
+        "import os\nimport pwd\n\nROOT = pwd.getpwuid(os.getuid()).pw_dir\n", 4, id="getpwuid"
+    ),
+    pytest.param("import pwd\n\nROOT = pwd.getpwnam('root').pw_dir\n", 3, id="getpwnam"),
+    pytest.param(
+        "import pwd as users\n\nROOT = users.getpwnam('x')\n", 3, id="user-database-alias"
+    ),
+    pytest.param("from pwd import getpwuid\n", 1, id="getpwuid-by-name"),
 ]
 
 TEMP_DIRECTORY_FORMS = [

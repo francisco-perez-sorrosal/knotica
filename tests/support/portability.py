@@ -5,11 +5,17 @@ directory, a temp directory, the runtime lock directory). ``find_uses`` reads ev
 Python file of a package, ``__init__`` included, and reports each module's *own* uses of
 each coupling, so a check can hold them to a frozen set.
 
-Blind spots, stated so nobody mistakes the scan for more than it is: a use reached
-through another module of the package is a use of that module, not of this one; a name
-built at run time (``getattr(os, "sys" + "tem")``, ``Path(".knotica") / "locks"``, an
-environment variable named by a variable) is invisible; ``from x import *`` binds names
-the scan does not follow; a local name that shadows an import is read as the import.
+Blind spots, stated so nobody mistakes the scan for more than it is, each by name:
+
+- a use reached through another knotica module is a use of that module, not of this one;
+- a name built at run time (``getattr(os, "sys" + "tem")``, ``Path(".knotica") / "locks"``,
+  an environment variable named by a variable) is invisible;
+- a program started through a library the scan does not list (``webbrowser.open``, a
+  third-party package that spawns one) is invisible, however plainly it starts a process;
+- ``from x import *`` binds names the scan does not follow, and a local name that shadows
+  an import is read as the import.
+
+A thread pool (``ThreadPoolExecutor``) starts no process and is not a use.
 
 A directory named in text counts wherever the text sits, a message included: the scan
 reads string literals, not what the program does with them.
@@ -56,8 +62,14 @@ _STARTS_A_CHILD = frozenset(
         "os.posix_spawnp",
         "asyncio.create_subprocess_exec",
         "asyncio.create_subprocess_shell",
+        "concurrent.futures.ProcessPoolExecutor",
+        "concurrent.futures.process.ProcessPoolExecutor",
+        "pty.spawn",
+        "pty.fork",
     }
 )
+# The event loop's own methods; the loop is a local value, so no import names them.
+_EVENT_LOOP_STARTS_A_CHILD = frozenset({"subprocess_exec", "subprocess_shell"})
 _OS_EXEC_OR_SPAWN = re.compile(r"os\.(exec|spawn)[lv]p?e?")
 
 # Importing any of these is the use: every later reference needs the import.
@@ -70,7 +82,9 @@ _OS_LOCKF = "os.lockf"
 HOME_TEXT_PREFIX = "~/"
 HOME_VARIABLE = "HOME"
 EXPANDUSER = "expanduser"
-_PATH_HOME = "pathlib.Path.home"
+_HOME_LOOKUPS = frozenset({"pathlib.Path.home", "pwd.getpwuid", "pwd.getpwnam"})
+_EXPANDVARS = "os.path.expandvars"
+_HOME_NAMED_FOR_EXPANSION = re.compile(r"\$(?:HOME\b|\{HOME\})")
 
 TEMP_TEXT_PREFIX = "/tmp/"
 TEMP_VARIABLE = "TMPDIR"
@@ -219,7 +233,7 @@ def _couplings_of(node: ast.AST, aliases: dict[str, str]) -> set[str]:
         for coupling, libraries in _LIBRARIES_THAT_ARE_THE_COUPLING.items()
         if any(_top(name) in libraries for name in imported)
     }
-    if any(_starts_a_child(name) for name in reached):
+    if any(_starts_a_child(name) for name in reached) or _is_event_loop_start(node):
         found.add(CHILD_PROCESS)
     if _OS_LOCKF in reached:
         found.add(FILE_LOCK)
@@ -236,16 +250,39 @@ def _starts_a_child(dotted: str) -> bool:
     return dotted in _STARTS_A_CHILD or _OS_EXEC_OR_SPAWN.fullmatch(dotted) is not None
 
 
+def _is_event_loop_start(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr in _EVENT_LOOP_STARTS_A_CHILD
+
+
 def _uses_home(node: ast.AST, aliases: dict[str, str]) -> bool:
     text = _text_of(node)
     if text is not None:
-        return text.startswith(HOME_TEXT_PREFIX)
+        return text.startswith(HOME_TEXT_PREFIX) or _names_home_for_expansion(text, at_start=True)
     if isinstance(node, ast.Attribute) and node.attr == EXPANDUSER:
         return True
-    if any(name.rsplit(".", 1)[-1] == EXPANDUSER for name in _imported_names(node)):
+    imported = _imported_names(node)
+    if any(name.rsplit(".", 1)[-1] == EXPANDUSER or name in _HOME_LOOKUPS for name in imported):
         return True
-    return _dotted_name(node, aliases) == _PATH_HOME or _reads_variable(
-        node, aliases, HOME_VARIABLE
+    return (
+        _dotted_name(node, aliases) in _HOME_LOOKUPS
+        or _reads_variable(node, aliases, HOME_VARIABLE)
+        or _expands_text_naming_home(node, aliases)
+    )
+
+
+def _names_home_for_expansion(text: str, *, at_start: bool) -> bool:
+    """``$HOME`` or ``${HOME}``: at the start of text standing as a path, or anywhere in it."""
+    match = _HOME_NAMED_FOR_EXPANSION.match if at_start else _HOME_NAMED_FOR_EXPANSION.search
+    return match(text) is not None
+
+
+def _expands_text_naming_home(node: ast.AST, aliases: dict[str, str]) -> bool:
+    """``os.path.expandvars`` handed text that names ``HOME`` wherever it sits in it."""
+    if not isinstance(node, ast.Call) or _dotted_name(node.func, aliases) != _EXPANDVARS:
+        return False
+    texts = (_text_of(part) for argument in node.args[:1] for part in ast.walk(argument))
+    return any(
+        text is not None and _names_home_for_expansion(text, at_start=False) for text in texts
     )
 
 
