@@ -67,6 +67,9 @@ RETRYABLE_BY_CODE = {
     # Notes overlay: a read targeted a note_id the topic does not hold --
     # final, the caller must list the topic's notes to find a real id.
     "NOTE_NOT_FOUND": False,
+    # Capability seam: the call's principal lacks the class the operation needs --
+    # final, retrying the same call as the same principal can never succeed.
+    "ACCESS_DENIED": False,
 }
 
 ERROR_CODE_NAMES = frozenset(RETRYABLE_BY_CODE)
@@ -262,6 +265,17 @@ def test_lock_busy_fix_tells_the_model_to_retry():
     errors = _errors_module()
     err = _make_error(errors, "LOCK_BUSY", "write_page failed because the vault lock is held.")
     assert "retry" in err.fix.lower()
+
+
+def test_access_denied_fix_names_the_principal_and_the_class_and_no_tool():
+    """The fix is a recovery instruction that holds on every surface, so it speaks of
+    the principal and the capability class and names no tool or command."""
+    errors = _errors_module()
+    err = _make_error(errors, "ACCESS_DENIED", "tend failed because the caller is a stranger.")
+    fix = err.fix.lower()
+    assert "principal" in fix and "capability class" in fix
+    assert err.retryable is False
+    assert "`" not in err.fix, f"the fix must name no tool or command: {err.fix!r}"
 
 
 # ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ from knotica.core import process_model
 from knotica.core.principal import Principal, PrincipalError, parse_declaration
 
 __all__ = [
+    "EXIT_ACCESS_DENIED",
     "EXIT_ERROR",
     "EXIT_MIGRATION_AVAILABLE",
     "EXIT_MISUSE",
@@ -50,6 +51,7 @@ EXIT_MISUSE = 2  #: bad arguments / wrong usage (argparse also emits this).
 EXIT_NOT_CONFIGURED = 3  #: no config.toml / vault (mirrors the tool NOT_CONFIGURED).
 EXIT_MIGRATION_AVAILABLE = 4  #: `migrate --check` only; up-to-date is EXIT_SUCCESS.
 EXIT_NO_GOLDEN_SET = 5  #: `eval` only: the topic has no golden set; run `eval --bootstrap`.
+EXIT_ACCESS_DENIED = 6  #: the call's principal lacks the capability class it needs; nothing ran.
 
 #: The unconfigured message, byte-identical in intent across every surface
 #: (interface consistency rule): tools render it in the envelope, the CLI prints

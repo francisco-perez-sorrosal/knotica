@@ -52,6 +52,7 @@ pipe and the SessionStart hook's `2>&1` capture both stay clean. The old names a
 | 3 | `EXIT_NOT_CONFIGURED` | No `config.toml` / vault resolved. |
 | 4 | `EXIT_MIGRATION_AVAILABLE` | `tend migrate --check` only; up-to-date is `EXIT_SUCCESS`. |
 | 5 | `EXIT_NO_GOLDEN_SET` | `improve eval` only: topic has no golden set — run `improve eval --bootstrap` first. |
+| 6 | `EXIT_ACCESS_DENIED` | The call's principal lacks the capability class it needs; nothing ran. |
 
 `tend guillotine` reuses the small integers as **command-local** labels: `EXIT_CLAIM_NOT_FOUND = 1`,
 `EXIT_PATCH_FAILED = 3`, `EXIT_APPLY_FAILED = 4` — same values, guillotine-specific meaning.
@@ -509,7 +510,7 @@ Not shipped in the template — populated by tool usage:
 
 ## Error envelope
 
-`ErrorCode` — 17 codes. 15 can appear as a hard `error` (`isError=True`); the last two ride on a
+`ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a
 success envelope as warnings only.
 
 | Code | Meaning | Fix |
@@ -529,6 +530,7 @@ success envelope as warnings only.
 | `SUGGESTION_NOT_FOUND` | `suggestion_id` not in queue. | Call `fill action=suggestions_read`. |
 | `SUGGESTION_NOT_APPROVED` | Action requires `approved` status. | Approve first: `fill action=suggestions_review suggestions_review_action=approve mode=apply`. |
 | `NOTE_NOT_FOUND` | `note_id` not in topic. | Call `tend action=notes notes_action=list`. |
+| `ACCESS_DENIED` | The call's principal has not been granted the capability class the operation needs; nothing ran. | Declare a principal that holds the class and call again. |
 | `SECRET_SCRUBBED` | **Warning only** — write succeeded, a secret was redacted. | Review the redacted spans. |
 | `ANCHOR_DEGRADED` | **Warning only** — note saved, anchor pin weak/unprovable. | Call `tend action=notes notes_action=read`; re-capture naming a more specific page. |
 
