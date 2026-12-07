@@ -30,6 +30,7 @@ The six process lanes — `home`, `learn`, `answer`, `improve`, `fill`, `tend` �
 
 - Python 3.12+, **uv-managed** (`uv sync --extra evals`, `uv run`); src layout under `src/knotica/`.
 - Dual-role repo: Python package + a Claude plugin (`.claude-plugin/`, `commands/`, `hooks/`, `skills/`, `.mcp.json`). The repo is **not** a marketplace — it ships *through* the external `francisco-perez-sorrosal/bit-agora` marketplace.
+- Every unit of work (tool, action, command, mode, the scheduled pass) has one capability class, declared in `core/capabilities.py`; `core/access.py::decide` is called once at each entry point's edge and refuses what the principal's kind is not granted — a unit added without a class is refused and fails `make verify` ([`DESIGN.md` § 7](.ai-state/DESIGN.md)).
 - MCP server on FastMCP; CLI entry point `knotica`. The subcommand set is declared once, in `src/knotica/cli/__init__.py::COMMAND_NAMES` — read it there rather than trusting a copy.
 - Build/tooling output to `/dev/null` or `tmp/` — never commit artifacts.
 

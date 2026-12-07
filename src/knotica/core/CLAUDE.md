@@ -24,6 +24,10 @@ Adding an operation: put it here, give it exactly one transaction, and let the M
 - **Topic identity vs path classification.** `topics.py` answers "is this a topic? which topics exist?" against the store. `vault_layout.py` is its pure, store-free counterpart for classifying a *path*. Reach for the one that matches what you actually have.
 - **Notes stay off scored surfaces by two independent mechanisms**: omission from `SCORED_FAMILIES`, *and* explicit filters at each point of use. They are not redundant and must not be collapsed into one — removing either silently contaminates eval.
 
+## Capability classes and the access decision
+
+`capabilities.py` declares every unit's class as immutable data; `access.py::decide` is the one pure decision over it. Both are standard library plus `principal` and `operation_classes`: no file, clock or vault. The decision is called **only at an entry point's edge** (`call_tool`, the command line's `main`, each scheduled tick), never inside an operation; the one check inside `core/` is the `VaultTransaction` backstop that refuses an instrument operation to a principal that is not a person.
+
 ## The loop cluster
 
 `loop.py` plus its siblings (`loop_observe`, `loop_gap_redirect`, `loop_state`, `loop_heartbeat`, `loop_progress`, `loop_factory`, `loop_promote`, `loop_retry_backoff`, `loop_attempt`, `loop_cadence_config`, `arena`, `arena_resolve`, `candidate_gate`, `branch_namespaces`, `branch_scoreboard`, `branch_delete`, `best_effort`).

@@ -20,14 +20,16 @@ Exit codes are the deterministic branch — never signal failure by printing:
 | `EXIT_NOT_CONFIGURED` (3) | No `config.toml` / vault — mirrors the tool-level `NOT_CONFIGURED` |
 | `EXIT_MIGRATION_AVAILABLE` (4) | `tend migrate --check` only; up-to-date is `EXIT_SUCCESS` |
 | `EXIT_NO_GOLDEN_SET` (5) | `improve eval` only; the topic has no golden set |
+| `EXIT_ACCESS_DENIED` (6) | The principal's kind is not granted the command's capability class; nothing ran |
 
 ## Adding a subcommand
 
 1. Add the name to `COMMAND_NAMES` and write the module beside its siblings.
-2. Delegate to `core/` — the CLI is an adapter and owns no vault-write logic, exactly like `mcp_server/`.
-3. Attach the shared flags — `parents=[common_parent()]` on a **top-level** parser, `parents=[common_parent(nested=True)]` on a **nested** one (`tend okf check`, `tend doctor repair`, `service status`, …). A lane applies the same suppression mechanically to every parser its members register, so a re-parented module needs no edit; The asymmetry is load-bearing, not cosmetic: `nested=True` sets `default=argparse.SUPPRESS`, and without it argparse parses the subcommand into a fresh namespace with defaults applied and then copies every key onto the parent — silently clobbering a flag the user typed *before* the subcommand name. Plain `common_parent()` on a nested parser is how `knotica service --quiet status` came to parse as `quiet=False`. Do not "simplify" the two forms into one.
-4. Route unconfigured state through the shared `unconfigured(console)` helper rather than inventing a message.
-5. If the command spends money, gate it behind an explicit flag or confirmation — the CLI has no two-phase nonce, so the flag *is* the gate.
+2. Classify it (and each mode of it that differs) in `core/capabilities.py`; `main` calls `core/access.py::decide` once after parsing, so the command itself decides nothing.
+3. Delegate to `core/` — the CLI is an adapter and owns no vault-write logic, exactly like `mcp_server/`.
+4. Attach the shared flags — `parents=[common_parent()]` on a **top-level** parser, `parents=[common_parent(nested=True)]` on a **nested** one (`tend okf check`, `tend doctor repair`, `service status`, …). A lane applies the same suppression mechanically to every parser its members register, so a re-parented module needs no edit; The asymmetry is load-bearing, not cosmetic: `nested=True` sets `default=argparse.SUPPRESS`, and without it argparse parses the subcommand into a fresh namespace with defaults applied and then copies every key onto the parent — silently clobbering a flag the user typed *before* the subcommand name. Plain `common_parent()` on a nested parser is how `knotica service --quiet status` came to parse as `quiet=False`. Do not "simplify" the two forms into one.
+5. Route unconfigured state through the shared `unconfigured(console)` helper rather than inventing a message.
+6. If the command spends money, gate it behind an explicit flag or confirmation — the CLI has no two-phase nonce, so the flag *is* the gate.
 
 Hidden flags exist (`--fake-scalar` on `improve loop` is `argparse.SUPPRESS`-ed for testing). Keep test affordances suppressed rather than documented.
 
