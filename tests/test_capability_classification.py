@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import importlib
 import sys
@@ -11,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from knotica.cli import COMMAND_PATH_DEST, build_parser, command_unit, walk_commands
 from knotica.core import access, capabilities, process_model
+from knotica.cli.common import common_parent
 from knotica.core.access import SHIPPED_POLICY
 from knotica.core.capabilities import (
     ACTION_VERBS,
@@ -28,9 +31,13 @@ from knotica.core.capabilities import (
 from knotica.core.operation_classes import TransactionOperation
 from knotica.mcp_server.tools_dispatch_lane_common import verb_actions
 from support.capability_surface import (
+    classified_commands,
     classified_mcp_units,
+    command_parsers,
+    live_commands,
     live_mcp_units,
     surface_disagreements,
+    undeclared_commands,
     undeclared_entry_points,
 )
 from support.dispatch import build_full_server
@@ -434,3 +441,122 @@ def test_a_unit_made_refusable_on_a_tool_without_the_declaration_is_reported_wit
     assert undeclared_entry_points(server) == [
         "home: refused to agent, gate, policy, but home does not publish the declaration"
     ]
+
+
+# --- the live command line ----------------------------------------------------------
+
+
+def _probe_command(root: argparse.ArgumentParser, name: str, *, declares: bool) -> None:
+    """Register a top-level command ``name`` the way a command module would, or without the flags."""
+    commands = next(
+        action
+        for action in root._actions  # noqa: SLF001
+        if isinstance(action, argparse._SubParsersAction)  # noqa: SLF001
+    )
+    parents = [common_parent()] if declares else []
+    commands.add_parser(name, parents=parents)
+
+
+def test_the_live_command_line_and_the_classification_agree_both_ways():
+    problems = surface_disagreements(live_commands(), classified_commands())
+
+    assert problems == [], "\n".join(problems)
+
+
+def test_a_command_added_with_no_class_is_reported_naming_the_command():
+    root, _ = build_parser()
+    _probe_command(root, "probe-unclassified-command", declares=True)
+
+    assert surface_disagreements(live_commands(root), classified_commands()) == [
+        "cli: probe-unclassified-command: offered on the live surface, with no class in the classification"
+    ]
+
+
+def test_a_class_kept_for_a_command_that_is_gone_is_reported_naming_it():
+    classified = classified_commands() | {CommandUnit("vanished", "--mode")}
+
+    assert surface_disagreements(live_commands(), classified) == [
+        "cli: vanished --mode: classified, but nothing on the live surface offers it"
+    ]
+
+
+def test_improve_loop_is_offered_as_one_unit_per_mode_and_the_watch():
+    modes = {unit.mode for unit in live_commands() if unit.command == "improve loop"}
+
+    assert modes == IMPROVE_LOOP_MODES
+
+
+def test_every_command_a_kind_is_refused_offers_the_two_declaration_flags():
+    assert undeclared_commands() == []
+
+
+def test_a_refusable_command_without_the_declaration_flags_is_reported_naming_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    root, _ = build_parser()
+    _probe_command(root, "probe-flagless", declares=False)
+    probe = {**CLASSIFICATION, CommandUnit("probe-flagless"): "instrument"}
+    monkeypatch.setattr(access, "CLASSIFICATION", probe)
+
+    assert undeclared_commands(root) == [
+        "cli: probe-flagless: refused to agent, gate, policy, "
+        "but it does not offer --principal-id, --principal-kind"
+    ]
+
+
+@pytest.mark.parametrize("command", ["improve", "tend", "desktop", "fill", "service", "tend okf"])
+def test_a_bare_lane_or_group_is_a_command_that_only_reads(command: str):
+    assert CENSUS[f"cli: {command}"] == "read"
+
+
+# --- the unit of a parsed invocation --------------------------------------------------
+
+LOOP = ["improve", "loop", "--topic", "t"]
+
+INVOCATIONS = [
+    (["status"], CommandUnit("status")),
+    (["home"], CommandUnit("home")),
+    (["improve"], CommandUnit("improve")),
+    (["tend"], CommandUnit("tend")),
+    (["tend", "doctor"], CommandUnit("tend doctor")),
+    (["tend", "doctor", "repair", "--dry-run"], CommandUnit("tend doctor repair")),
+    (["tend", "okf"], CommandUnit("tend okf")),
+    (["tend", "okf", "export", "--output", "out"], CommandUnit("tend okf export")),
+    (["desktop", "install"], CommandUnit("desktop install")),
+    (["service", "status"], CommandUnit("service status")),
+    (["improve", "freeze", "--topic", "t"], CommandUnit("improve freeze")),
+    (LOOP, CommandUnit("improve loop", "watch")),
+    ([*LOOP, "--interval", "1"], CommandUnit("improve loop", "watch")),
+    ([*LOOP, "--once"], CommandUnit("improve loop", "--once")),
+    ([*LOOP, "--set-baseline", "0.5"], CommandUnit("improve loop", "--set-baseline")),
+    ([*LOOP, "--set-baseline", "0.0"], CommandUnit("improve loop", "--set-baseline")),
+    ([*LOOP, "--baseline-policy", "best"], CommandUnit("improve loop", "--baseline-policy")),
+    ([*LOOP, "--rebaseline", "latest"], CommandUnit("improve loop", "--rebaseline")),
+    ([*LOOP, "--mark-observed"], CommandUnit("improve loop", "--mark-observed")),
+]
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"), INVOCATIONS, ids=[" ".join(a) for a, _ in INVOCATIONS]
+)
+def test_a_parsed_invocation_names_the_unit_it_asks_for(argv: list[str], expected: CommandUnit):
+    root, _ = build_parser()
+
+    assert command_unit(root.parse_args(argv)) == expected
+
+
+def test_a_flag_typed_before_the_subcommand_does_not_change_its_unit():
+    root, _ = build_parser()
+
+    assert command_unit(root.parse_args(["improve", "--quiet", "loop", "--topic", "t"])) == (
+        CommandUnit("improve loop", "watch")
+    )
+
+
+def test_every_parser_of_the_tree_carries_its_own_command_path():
+    root, _ = build_parser()
+
+    stamps = {path: parser.get_default(COMMAND_PATH_DEST) for path, parser in walk_commands(root)}
+
+    assert stamps == {path: path for path in stamps}
+    assert set(stamps) == set(command_parsers())

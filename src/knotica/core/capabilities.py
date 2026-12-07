@@ -149,8 +149,15 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
 # ``loop cadence`` reads with none of its change arguments and is an admin act with any.
 _CADENCE: Mapping[str, CapabilityClass] = {CADENCE_READ: "read", CADENCE_CHANGE: "admin"}
 
+# A bare lane or group (``knotica improve``) prints its help or its rail: it reads.
 _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
     "read": (
+        "desktop",
+        "improve",
+        "tend",
+        "fill",
+        "service",
+        "tend okf",
         "desktop status",
         "mcp",
         "status",

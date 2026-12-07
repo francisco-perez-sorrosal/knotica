@@ -7,21 +7,25 @@ here, so a test that compares the two is comparing two independent sources.
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import Any, get_args
 
+from knotica.cli import LOOP_COMMAND, build_parser, walk_commands
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.capabilities import (
     ACTION_VERBS,
     CADENCE_CHANGE,
     CADENCE_READ,
     CLASSIFICATION,
+    WATCH_MODE,
+    CommandUnit,
     McpUnit,
     Unit,
     census_name,
 )
-from knotica.core.principal import Principal, PrincipalKind
+from knotica.core.principal import Principal, PrincipalKind, Surface
 from knotica.core.process_model import LANES
 from knotica.mcp_server.tools_dispatch_lane_common import lane_actions, verb_actions
 
@@ -31,6 +35,9 @@ DECLARATION_PARAMETERS = frozenset({"principal_kind", "principal_id", "principal
 #: The one action whose arguments select between two acts of different classes.
 _CADENCE_ACTION = ("loop", "cadence")
 _CADENCE_FORMS = (CADENCE_READ, CADENCE_CHANGE)
+
+#: The flags that declare who is acting; a command a kind is refused must offer both.
+DECLARATION_FLAGS = frozenset({"--principal-kind", "--principal-id"})
 
 #: A lane tool is the router of the units it offers; ``home`` is a unit of its own.
 _LANE_TOOLS = frozenset(LANES) - {"home"}
@@ -114,4 +121,61 @@ def undeclared_entry_points(server: Any, policy: Policy = SHIPPED_POLICY) -> lis
 
 
 def _refuses(unit: Unit, kind: PrincipalKind, policy: Policy) -> bool:
-    return decide(AccessRequest(unit, Principal(kind, "probe", "mcp")), policy) is not None
+    surface: Surface = "cli" if isinstance(unit, CommandUnit) else "mcp"
+    return decide(AccessRequest(unit, Principal(kind, "probe", surface)), policy) is not None
+
+
+def _option_strings(parser: argparse.ArgumentParser) -> frozenset[str]:
+    return frozenset(flag for action in parser._actions for flag in action.option_strings)  # noqa: SLF001
+
+
+def _mode_flags(loop_parser: argparse.ArgumentParser) -> frozenset[str]:
+    """The flags of the loop's mutually exclusive group, each of which selects a mode."""
+    return frozenset(
+        flag
+        for group in loop_parser._mutually_exclusive_groups  # noqa: SLF001
+        for action in group._group_actions  # noqa: SLF001
+        for flag in action.option_strings
+        if flag.startswith("--")
+    )
+
+
+def command_parsers(
+    root: argparse.ArgumentParser | None = None,
+) -> Mapping[str, argparse.ArgumentParser]:
+    """Each command parser of the live tree, by command path; built fresh unless given."""
+    return MappingProxyType(dict(walk_commands(root or build_parser()[0])))
+
+
+def live_commands(root: argparse.ArgumentParser | None = None) -> frozenset[CommandUnit]:
+    """Every unit the command line offers: each parser of the tree, the loop once per mode."""
+    parsers = command_parsers(root)
+    units: set[CommandUnit] = set()
+    for path, parser in parsers.items():
+        if path == LOOP_COMMAND:
+            units.update(CommandUnit(path, mode) for mode in _mode_flags(parser) | {WATCH_MODE})
+        else:
+            units.add(CommandUnit(path))
+    return frozenset(units)
+
+
+def classified_commands() -> frozenset[CommandUnit]:
+    """The units of the classification that belong to the command line."""
+    return frozenset(unit for unit in CLASSIFICATION if isinstance(unit, CommandUnit))
+
+
+def undeclared_commands(
+    root: argparse.ArgumentParser | None = None, policy: Policy = SHIPPED_POLICY
+) -> list[str]:
+    """One line per command where a kind is refused a unit but the command lacks a declaration flag."""
+    parsers = command_parsers(root)
+    problems: list[str] = []
+    for unit in live_commands(root):
+        refused = [kind for kind in get_args(PrincipalKind) if _refuses(unit, kind, policy)]
+        missing = DECLARATION_FLAGS - _option_strings(parsers[unit.command])
+        if refused and missing:
+            problems.append(
+                f"{census_name(unit)}: refused to {', '.join(refused)}, but it does not offer "
+                f"{', '.join(sorted(missing))}"
+            )
+    return sorted(problems)

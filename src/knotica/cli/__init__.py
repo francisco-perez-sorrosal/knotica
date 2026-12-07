@@ -30,13 +30,14 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from importlib import import_module
 from importlib.metadata import version
 from typing import cast
 
 from knotica.cli.common import EXIT_ERROR, EXIT_MISUSE, CommandModule
 from knotica.core import process_model
+from knotica.core.capabilities import WATCH_MODE, CommandUnit
 
 #: Registered top-level command names, in help-listing order. Each maps to a
 #: ``knotica.cli.<name>`` module exporting ``configure`` and ``run``. The six
@@ -78,6 +79,21 @@ DEPRECATED_TOP_LEVEL: dict[str, tuple[str, ...]] = {
 
 _LONGEST_DEPRECATED_KEY = max(len(key.split()) for key in DEPRECATED_TOP_LEVEL)
 
+#: The namespace attribute that carries the invoked command's path, stamped on every
+#: parser of the tree (``"improve loop"``); the deepest parser the user reached wins.
+COMMAND_PATH_DEST = "command_path"
+
+#: The command whose mode flags each select a different act, and the flags in
+#: ``--set-baseline``-style spelling. The mode is the one flag given, or the watch.
+LOOP_COMMAND = "improve loop"
+LOOP_MODE_FLAGS: tuple[str, ...] = (
+    "--once",
+    "--set-baseline",
+    "--baseline-policy",
+    "--rebaseline",
+    "--mark-observed",
+)
+
 
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch to the selected command's ``run``.
@@ -86,15 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     and returns ``EXIT_MISUSE``; a stub command raising ``NotImplementedError``
     is reported cleanly on stderr as ``EXIT_ERROR``.
     """
-    parser = argparse.ArgumentParser(
-        prog="knotica",
-        description="AI-maintained, compounding knowledge wiki -- deterministic CLI surface.",
-    )
-    parser.add_argument("--version", action="version", version=f"knotica {version('knotica')}")
-    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
-
-    modules = _register_commands(subparsers)
-    parser.format_help = lambda: _format_top_level_help(subparsers)  # type: ignore[method-assign]
+    parser, modules = build_parser()
     args = parser.parse_args(_resolve_deprecated(sys.argv[1:] if argv is None else list(argv)))
 
     if args.command is None:
@@ -106,6 +114,56 @@ def main(argv: list[str] | None = None) -> int:
     except NotImplementedError as not_ready:
         print(f"knotica: {not_ready}", file=sys.stderr)
         return EXIT_ERROR
+
+
+def build_parser() -> tuple[argparse.ArgumentParser, dict[str, CommandModule]]:
+    """Build the whole parser tree, every parser stamped with its command path.
+
+    Returns the root parser and the module that runs each top-level command.
+    """
+    parser = argparse.ArgumentParser(
+        prog="knotica",
+        description="AI-maintained, compounding knowledge wiki -- deterministic CLI surface.",
+    )
+    parser.add_argument("--version", action="version", version=f"knotica {version('knotica')}")
+    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+
+    modules = _register_commands(subparsers)
+    parser.format_help = lambda: _format_top_level_help(subparsers)  # type: ignore[method-assign]
+    for path, command_parser in walk_commands(parser):
+        command_parser.set_defaults(**{COMMAND_PATH_DEST: path})
+    return parser, modules
+
+
+def walk_commands(
+    parser: argparse.ArgumentParser, prefix: str = ""
+) -> Iterator[tuple[str, argparse.ArgumentParser]]:
+    """Every command parser beneath ``parser``, each with its path (``"tend okf check"``).
+
+    Groups are yielded before their members: a bare group is a command of its own.
+    """
+    for action in parser._actions:  # noqa: SLF001 -- argparse exposes no public accessor for sub-parsers
+        if not isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
+            continue
+        for name, command_parser in action.choices.items():
+            path = f"{prefix} {name}".strip()
+            yield path, command_parser
+            yield from walk_commands(command_parser, path)
+
+
+def command_unit(args: argparse.Namespace) -> CommandUnit:
+    """The unit of work a parsed invocation asks for: its command, and for the loop its mode."""
+    command: str = getattr(args, COMMAND_PATH_DEST)
+    if command != LOOP_COMMAND:
+        return CommandUnit(command)
+    given = [flag for flag in LOOP_MODE_FLAGS if _mode_flag_given(args, flag)]
+    return CommandUnit(command, given[0] if given else WATCH_MODE)
+
+
+def _mode_flag_given(args: argparse.Namespace, flag: str) -> bool:
+    """Whether a mode flag was given; a value of ``0.0`` is a value, so it is not a truthiness test."""
+    value = getattr(args, flag.removeprefix("--").replace("-", "_"))
+    return value is not None and value is not False
 
 
 def _resolve_deprecated(argv: list[str]) -> list[str]:
