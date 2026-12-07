@@ -38,6 +38,7 @@ from knotica.core.status import (
     STATUS_SCHEMA_VERSION,
     gather_wiki_status,
 )
+from knotica.core.touch_metric import render_touch_metric, touch_metric_from_payload
 from knotica.store import LocalFSStore
 
 __all__ = [
@@ -139,6 +140,7 @@ def _cli_json(payload: dict[str, Any]) -> str:
         },
         "last_lint": payload["last_lint"],
         "unpushed": payload["unpushed"],
+        "human_touch": payload["human_touch"],
     }
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
@@ -222,6 +224,7 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
         items.append(f"{running} runner(s) running")
     if items:
         console.data("Needs attention: " + ", ".join(items))
+    _render_human_touch(console, payload)
 
     last_lint = payload.get("last_lint")
     if isinstance(last_lint, dict) and last_lint.get("stale"):
@@ -276,6 +279,14 @@ def _render_footer(console: Console, payload: dict[str, Any]) -> None:
         console.data("unpushed commits: n/a (no upstream configured)")
     else:
         console.data(f"unpushed commits: {unpushed}")
+    _render_human_touch(console, payload)
+
+
+def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
+    """Print the metric line; a payload without the block (an older shape) prints none."""
+    block = payload.get("human_touch")
+    if block is not None:
+        console.data(render_touch_metric(touch_metric_from_payload(block)))
 
 
 def _columns(wide: bool) -> int:

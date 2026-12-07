@@ -35,6 +35,7 @@ from knotica.core.records import (
 from knotica.core.status_counts import gap_block, golden_count, page_count, suggestion_block
 from knotica.core.status_lanes import lanes_block
 from knotica.core.topics import is_topic, topic_directories
+from knotica.core.touch_metric import read_touch_metric, touch_metric_payload
 from knotica.core.trainset import count_query_train_examples
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.golden import EVAL_MIN_GOLDEN
@@ -206,6 +207,7 @@ def gather_wiki_status(
         },
         "last_lint": last_lint,
         "unpushed": unpushed,
+        "human_touch": _human_touch(vcs),
         "gate": gate,
         "loop": loop,
         "compile": compile_info,
@@ -284,9 +286,9 @@ def _attention_status(store: VaultStore, vault_path: Path, vault_name: str) -> d
       lint date and whether it has gone stale; no ``lint_vault`` pass runs.
     * **No note-anchor resolution.** The drift row is a marker only, with no
       computed count -- it pays for itself on expansion, not on every poll.
-    * **No git subprocess at all**, and nothing that scales with topic count:
-      every field is a small file read, so the whole-vault cost grows only in
-      the number of topics, never in git process spawns.
+    * **One git subprocess, whatever the topic count**: the single history read
+      behind ``human_touch``. Every other field is a small file read, so the
+      whole-vault cost grows only in the number of topics, never in git spawns.
 
     Runner liveness reads :func:`~knotica.core.loop_heartbeat.read_runner_liveness`
     per topic -- the same producer ``service.manager.status()`` uses -- rather
@@ -311,6 +313,7 @@ def _attention_status(store: VaultStore, vault_path: Path, vault_name: str) -> d
             "runners_alive": sum(1 for row in rows if row["runner"]["alive"]),
         },
         "last_lint": _last_lint_status(store),
+        "human_touch": _human_touch(VaultVcs(vault_path)),
         # Marker, never a count: resolving drift means resolving every note's
         # anchor, which is exactly the cost this view exists to avoid.
         "drift": {"default_collapsed": True, "count": None},
@@ -761,6 +764,11 @@ def _anthropic_installed() -> bool:
         return find_spec("anthropic") is not None
     except (ImportError, ValueError):
         return False
+
+
+def _human_touch(vcs: VaultVcs) -> dict[str, Any]:
+    """The human-touch block; an unreadable history reports itself, never raises."""
+    return touch_metric_payload(read_touch_metric(vcs))
 
 
 def _unpushed(vault_path: Path) -> int | None:
