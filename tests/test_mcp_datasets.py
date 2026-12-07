@@ -10,7 +10,7 @@ from unittest.mock import patch
 import anyio
 import pytest
 
-from knotica.core.golden_review import save_golden_review
+from support.bound import save_golden_review
 from support.trainset import populate_query_trainset
 from knotica.store import LocalFSStore
 

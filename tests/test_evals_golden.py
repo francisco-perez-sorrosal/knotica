@@ -66,6 +66,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.vault import git_commit_count, git_commit_subjects, parse_knotica_commit
 
 from knotica.core.page import topic_relative_page_name
 from knotica.core.records import QARecord
@@ -82,7 +83,6 @@ from knotica.evals.golden import (
 )
 from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from knotica.store import LocalFSStore
-from support.vault import git_commit_count, git_commit_subjects, parse_knotica_commit
 
 # ``dspy`` lives in the eval-only dependency group; skip this whole module (not
 # abort collection) when the base test env has not installed it, so the plain
@@ -809,7 +809,7 @@ def test_bootstrap_restricts_generation_to_the_given_page_subset(
 def test_bootstrap_with_a_page_subset_never_touches_the_frozen_golden_set(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import bootstrap, entity_pages, freeze
+    from support.bound import bootstrap, entity_pages, freeze
 
     store = LocalFSStore(template_vault)
     freeze(
@@ -854,7 +854,7 @@ def test_bootstrap_with_an_empty_page_list_produces_no_candidates_without_error(
 def test_freeze_writes_a_content_addressed_golden_set_that_load_verifies(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     accepted = [
@@ -886,7 +886,7 @@ def test_freeze_writes_a_content_addressed_golden_set_that_load_verifies(
 def test_freeze_lands_exactly_one_commit_in_the_frozen_grammar(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     commits_before = git_commit_count(template_vault)
@@ -905,7 +905,7 @@ def test_freeze_lands_exactly_one_commit_in_the_frozen_grammar(
 def test_freeze_writes_only_the_reviewer_accepted_subset(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     generated = [
@@ -929,7 +929,7 @@ def test_freeze_writes_only_the_reviewer_accepted_subset(
 def test_freeze_refuses_a_candidate_already_in_the_flywheel_trainset(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     shared_question = "What distinguishes an agentic workflow memory?"
     _write_flywheel(template_vault, TOPIC, [_qa_record(record_id="qa-0001", query=shared_question)])
@@ -951,7 +951,7 @@ def test_freeze_refuses_a_candidate_already_in_the_flywheel_trainset(
 def test_freezing_below_the_minimum_floor_succeeds_rather_than_blocking(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     # Far fewer than EVAL_MIN_GOLDEN: the human is the gate, so a small set is a
@@ -973,7 +973,7 @@ def test_freezing_below_the_minimum_floor_succeeds_rather_than_blocking(
 def test_bootstrapped_candidates_freeze_and_load_end_to_end(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import bootstrap, freeze
+    from support.bound import bootstrap, freeze
 
     store = LocalFSStore(template_vault)
     fake = FakeLLMClient(_distinct_completions(5))
@@ -1162,7 +1162,7 @@ def test_bootstrap_tolerates_a_completion_that_omits_support_quotes(
 def test_freeze_tolerates_a_support_carrying_accepted_candidate(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     accepted = {
@@ -1248,7 +1248,7 @@ def _review_candidate(
 def test_staging_a_source_derived_candidate_leaves_the_flywheel_trainset_untouched(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.core.golden_review import save_golden_review
+    from support.bound import save_golden_review
 
     _write_flywheel(template_vault, TOPIC, [_qa_record(record_id="qa-0001")])
     trainset_path = _datasets_dir(template_vault, TOPIC) / "qa.jsonl"
@@ -1270,8 +1270,7 @@ def test_staging_a_source_derived_candidate_leaves_the_flywheel_trainset_untouch
 def test_freezing_a_staged_candidate_disjoint_from_the_trainset_succeeds(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.core.golden_review import load_golden_review, save_golden_review
-    from knotica.evals.golden import freeze
+    from support.bound import freeze, load_golden_review, save_golden_review
 
     _write_flywheel(
         template_vault,
@@ -1295,8 +1294,7 @@ def test_freezing_a_staged_candidate_disjoint_from_the_trainset_succeeds(
 def test_freezing_a_staged_candidate_that_collides_with_the_trainset_is_rejected(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.core.golden_review import load_golden_review, save_golden_review
-    from knotica.evals.golden import freeze
+    from support.bound import freeze, load_golden_review, save_golden_review
 
     shared_question = "What distinguishes an agentic workflow memory?"
     _write_flywheel(template_vault, TOPIC, [_qa_record(record_id="qa-0001", query=shared_question)])
@@ -1319,7 +1317,7 @@ def test_freezing_a_staged_candidate_that_collides_with_the_trainset_is_rejected
 def test_freeze_replaces_the_whole_frozen_set_so_a_naive_refreeze_loses_prior_entries(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     prior_question = "What was frozen before this source was ingested?"
@@ -1340,8 +1338,7 @@ def test_freeze_replaces_the_whole_frozen_set_so_a_naive_refreeze_loses_prior_en
 def test_reading_the_existing_frozen_set_before_refreezing_preserves_prior_entries(
     template_vault: Path, isolated_home: Path
 ) -> None:
-    from knotica.core.golden_review import load_golden_review, save_golden_review
-    from knotica.evals.golden import freeze
+    from support.bound import freeze, load_golden_review, save_golden_review
 
     store = LocalFSStore(template_vault)
     prior_question = "What was frozen before this source was ingested?"

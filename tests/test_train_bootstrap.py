@@ -13,7 +13,7 @@ from knotica.core.records import QARecord
 from knotica.core.trainset import count_query_train_examples, load_query_train_examples
 from knotica.evals.golden import entity_pages
 from knotica.evals.llm import Completion, FakeLLMClient, Message, TokenUsage
-from knotica.evals.train_bootstrap import SEED_SOURCE, bootstrap_trainset
+from support.bound import SEED_SOURCE, bootstrap_trainset
 from knotica.programs.query import _demos_from_train
 from knotica.store import LocalFSStore
 from support.vault import git_commit_count

@@ -43,7 +43,7 @@ from typing import Any
 import pytest
 
 from knotica.core import status as status_module
-from knotica.core.gapfill import report_gap
+from support.bound import report_gap
 from knotica.core.loop_heartbeat import write_heartbeat
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs

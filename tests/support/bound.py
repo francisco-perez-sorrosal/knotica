@@ -10,10 +10,12 @@ the line count of the file, untouched while every commit carries a principal:
   ``isinstance`` check and a monkeypatch target keep working. The transaction also
   maps a legacy string operation to the member that records it.
 - A name this module does not define is the real operations package's, or that of the
-  module a seam or a writer lives in (transaction, vcs, scaffold, arena, compile, repair),
-  so ``from support import bound as operations`` still reaches every other operation and
-  ``from support.bound import GitError, VaultVcs`` keeps the line count of the import it
-  replaces.
+  module a seam or a writer lives in (transaction, vcs, scaffold, arena, compile, repair,
+  gap-fill, golden, metrics, eval), so ``from support import bound as operations`` still
+  reaches every other operation and ``from support.bound import GitError, VaultVcs`` keeps
+  the line count of the import it replaces.
+- ``gapfill`` is this module itself, so a test that spelled ``gapfill.apply_decision`` keeps
+  its call sites while the writers it names are the bound ones.
 
 Nothing here is ambient: the principal is a plain default of each call, and a test
 that must assert on a different one passes it.
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import PurePath
 from typing import Any
@@ -31,6 +34,10 @@ from knotica.core import arena as _arena
 from knotica.core import compile_promote as _compile_promote
 from knotica.core import compile_run as _compile_run
 from knotica.core import compile_state as _compile_state
+from knotica.core import gap_classifier as _gap_classifier
+from knotica.core import gapfill as _gapfill
+from knotica.core import golden_review as _golden_review
+from knotica.core import metrics as _metrics
 from knotica.core import operations as _operations
 from knotica.core import transaction as _transaction
 from knotica.core import vault_scaffold as _vault_scaffold
@@ -47,6 +54,9 @@ from knotica.core.operations.reflow_sources import repair_pdf_sources as _repair
 from knotica.core.transaction import VaultTransaction as _VaultTransaction
 from knotica.core.vault_scaffold import scaffold_vault as _scaffold_vault
 from knotica.core.vcs import VaultVcs as _VaultVcs
+from knotica.evals import golden as _golden
+from knotica.evals import harness as _harness
+from knotica.evals import train_bootstrap as _train_bootstrap
 from knotica.okf import repair as _okf_repair
 from knotica.store import VaultStore
 from support.principal import TEST_OPERATION, TEST_PRINCIPAL
@@ -163,6 +173,31 @@ compile_promote = bound(_compile_promote.compile_promote)
 write_arena_state = bound(_arena.write_arena_state)
 append_arena_history = bound(_arena.append_arena_history)
 
+# The writers of the gap-fill, golden, eval and metrics areas.
+write_gap_records = bound(_gap_classifier.write_gap_records)
+apply_decision = bound(_gapfill.apply_decision)
+apply_gate_outcome = bound(_gapfill.apply_gate_outcome)
+apply_gap_decision = bound(_gapfill.apply_gap_decision)
+refresh_suggestions_for_gaps = bound(_gapfill.refresh_suggestions_for_gaps)
+report_gap = bound(_gapfill.report_gap)
+file_retracted_gap = bound(_gapfill.file_retracted_gap)
+freeze = bound(_golden.freeze)
+save_golden_review = bound(_golden_review.save_golden_review)
+bootstrap_trainset = bound(_train_bootstrap.bootstrap_trainset)
+run_eval = bound(_harness.run_eval)
+gapfill = sys.modules[__name__]
+
+_append_metrics_record = bound(_metrics.append_metrics_record)
+
+
+@functools.wraps(_metrics.append_metrics_record)
+def append_metrics_record(*args: Any, **kwargs: Any) -> Any:
+    """The real writer, mapping a legacy string ``operation`` to the member that records it."""
+    operation = kwargs.get("operation")
+    if isinstance(operation, str):
+        kwargs["operation"] = operation_for(operation)
+    return _append_metrics_record(*args, **kwargs)
+
 
 #: The class the code under test constructs: a patch target must be this one, not the subclass.
 RealVaultVcs = _VaultVcs
@@ -177,6 +212,13 @@ _FALLBACK_MODULES = (
     _compile_run,
     _compile_promote,
     _okf_repair,
+    _gapfill,
+    _gap_classifier,
+    _golden,
+    _golden_review,
+    _metrics,
+    _harness,
+    _train_bootstrap,
 )
 
 

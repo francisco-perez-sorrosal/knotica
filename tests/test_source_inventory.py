@@ -22,9 +22,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from support.bound import VaultTransaction, store_source
+from support.bound import VaultTransaction, gapfill, store_source
 
-from knotica.core import gapfill
 from knotica.core.records import GapEvidence, GapRecord
 from knotica.core.source_inventory import stored_source_url_keys
 from knotica.store import LocalFSStore

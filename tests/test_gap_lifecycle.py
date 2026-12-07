@@ -54,7 +54,7 @@ import anyio
 import pytest
 
 from knotica.core.gap_classifier import gaps_path
-from knotica.core.gapfill import apply_gate_outcome, suggestions_path
+from support.bound import apply_gate_outcome, suggestions_path
 from knotica.store import LocalFSStore
 from support.bound import VaultTransaction
 from support.vault import git_commit_count, git_status_porcelain, run_git
@@ -74,7 +74,7 @@ def _apply_gap_decision():
     lands: the first run must fail with ``ImportError`` inside the tests that
     need it, not a collection error that hides every other test in the file.
     """
-    from knotica.core.gapfill import apply_gap_decision
+    from support.bound import apply_gap_decision
 
     return apply_gap_decision
 

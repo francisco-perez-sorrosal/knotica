@@ -163,10 +163,10 @@ def test_source_gate_reaches_runner_keep_through_poll_once(
     Low-likelihood/High-impact risk for the coming extraction: a delegator
     stub for ``_keep`` alone (without ``_next_candidate``/``_process_candidate``
     also being reachable) would silently break this call path."""
-    from knotica.core import gapfill, source_ingest
+    from knotica.core import source_ingest
     from knotica.core.records import GapEvidence, GapRecord, parse_suggestions_jsonl
     from knotica.discovery.records import SourceCandidate
-    from support.bound import VaultTransaction
+    from support.bound import VaultTransaction, gapfill
 
     store = LocalFSStore(template_vault)
 

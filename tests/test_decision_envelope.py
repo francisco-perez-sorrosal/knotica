@@ -22,7 +22,7 @@ from typing import Any
 import anyio
 
 from knotica.core import gate_inputs
-from knotica.core.gapfill import apply_gate_outcome, suggestions_path
+from support.bound import apply_gate_outcome, suggestions_path
 from knotica.store import LocalFSStore
 from support.bound import VaultTransaction
 

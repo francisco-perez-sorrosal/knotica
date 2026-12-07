@@ -39,7 +39,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import gapfill, source_ingest
+from knotica.core import source_ingest
 from knotica.core.arena import ArenaStage, ArenaState
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gap_classifier import gaps_path
@@ -48,7 +48,7 @@ from knotica.core.loop_state import read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
-from support.bound import RealVaultVcs, VaultVcs
+from support.bound import RealVaultVcs, VaultVcs, gapfill
 from support.vault import git_commit_subjects, run_git
 
 TOPIC = "agentic-systems"
@@ -70,7 +70,7 @@ def _commit_content_change(vault: Path, note: str) -> None:
 
 
 def _freeze_n_gaps(vault: Path, n: int) -> list[str]:
-    from knotica.evals.golden import GoldenSetFloorWarning, freeze, load
+    from support.bound import GoldenSetFloorWarning, freeze, load
 
     store = LocalFSStore(vault)
     entries = [

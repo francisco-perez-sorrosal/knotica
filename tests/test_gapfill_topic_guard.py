@@ -21,9 +21,9 @@ from support.vault import git_commit_count
 
 
 def _gapfill_module():
-    import knotica.core.gapfill
+    from support import bound
 
-    return knotica.core.gapfill
+    return bound
 
 
 def test_report_gap_refuses_a_nonexistent_topic_and_creates_nothing(

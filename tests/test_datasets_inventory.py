@@ -13,7 +13,7 @@ from knotica.core.datasets_inventory import (
     load_dataset_records,
 )
 from knotica.core.errors import KnoticaError
-from knotica.core.golden_review import reviewed_relative_path, save_golden_review
+from support.bound import reviewed_relative_path, save_golden_review
 from support.trainset import populate_query_trainset
 from knotica.evals.golden import GoldenSetContaminationError
 from knotica.store import LocalFSStore

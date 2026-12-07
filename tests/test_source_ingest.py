@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import gapfill
+from support.bound import gapfill
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.store import LocalFSStore
 from support.bound import VaultVcs

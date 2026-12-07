@@ -19,7 +19,7 @@ from knotica.core.page import page_path
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs
-from knotica.evals.golden import GoldenSetFloorWarning, freeze, load
+from support.bound import GoldenSetFloorWarning, freeze, load
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 from support.vault import run_git

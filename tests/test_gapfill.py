@@ -35,9 +35,9 @@ TOPIC = "agentic-systems"
 
 
 def _gapfill_module():
-    import knotica.core.gapfill
+    from support import bound
 
-    return knotica.core.gapfill
+    return bound
 
 
 # ---------------------------------------------------------------------------

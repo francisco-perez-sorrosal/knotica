@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from support.bound import apply_guillotine
+from support.bound import apply_guillotine, report_gap, write_gap_records
 from support.vault import git_commit_count, git_head_sha, parse_knotica_commit, run_git
 
 # Reused fixture builders and doubles -- import, never copy-paste (per
@@ -60,8 +60,8 @@ from test_mcp_suggestions import (
 from test_wiki_status_gaps import _gaps_block
 from test_wiki_status_suggestions import _suggestions_block, _topic_row
 
-from knotica.core.gap_classifier import build_gap_records, classify_regression, write_gap_records
-from knotica.core.gapfill import report_gap, suggestions_path
+from knotica.core.gap_classifier import build_gap_records, classify_regression
+from knotica.core.gapfill import suggestions_path
 from knotica.core.loop import LoopRunner
 from knotica.core.records import (
     GAP_ORIGIN_MEASURED,
@@ -100,7 +100,7 @@ def _freeze_two_goldens(
     Each tuple is ``(query, answer, pages_used)``; ids are located by their own
     question text rather than assumed by list position.
     """
-    from knotica.evals.golden import GoldenSetFloorWarning, freeze, load
+    from support.bound import GoldenSetFloorWarning, freeze, load
 
     store = LocalFSStore(vault)
     with pytest.warns(GoldenSetFloorWarning):
@@ -272,7 +272,7 @@ def test_full_flywheel_reconciles_gap_report_guillotine_drain_review_and_status(
     # 3. The drain turns ALL open genuine gaps into pending suggestions
     #    carrying the motivating gap's own origin; dedup across a re-drain.
     # -----------------------------------------------------------------
-    from knotica.core.gapfill import refresh_suggestions_for_gaps
+    from support.bound import refresh_suggestions_for_gaps
 
     candidates = [
         _candidate(),  # default fixture candidate: arXiv-shaped DOI

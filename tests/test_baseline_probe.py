@@ -15,7 +15,7 @@ from knotica.core.baseline_probe import (
     topic_exists_for_probe,
 )
 from knotica.core.errors import KnoticaError
-from knotica.core.metrics import (
+from support.bound import (
     BASELINE_PROBE_HARNESS_VERSION,
     LEGACY_BASELINE_PROBE_HARNESS_VERSION,
     LEGACY_BASELINE_PROBE_HARNESS_VERSIONS,
@@ -155,7 +155,7 @@ def test_baseline_probe_eligible_when_only_legacy_probe(template_vault: Path) ->
 
 
 def test_maybe_auto_baseline_probe_runs_after_freeze(template_vault: Path) -> None:
-    from knotica.evals.golden import freeze
+    from support.bound import freeze
 
     store = LocalFSStore(template_vault)
     with patch("knotica.core.baseline_probe.maybe_auto_baseline_probe", return_value=None):

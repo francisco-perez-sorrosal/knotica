@@ -79,7 +79,7 @@ from knotica.evals.cache import ResponseCache
 from knotica.evals.config import DEFAULT_CONFIG, HarnessConfig, harness_version
 from knotica.evals.error_capture import classify_error
 from knotica.evals.golden import GoldenSetContaminationError, GoldenSetMissingError
-from knotica.evals.harness import (
+from support.bound import (
     EvalRunError,
     LiveVaultTargetError,
     SpendCeilingExceededError,

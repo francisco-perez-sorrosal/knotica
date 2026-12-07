@@ -33,7 +33,7 @@ from typing import Any
 import pytest
 
 from knotica.core.gap_classifier import gaps_path
-from knotica.core.gapfill import apply_gap_decision, suggestions_path
+from support.bound import apply_gap_decision, suggestions_path
 from knotica.store import LocalFSStore
 from support.bound import VaultTransaction
 from support.vault import git_commit_count, git_status_porcelain, run_git
@@ -293,7 +293,7 @@ def test_redraining_a_reopened_gap_restages_the_sources_its_dismissal_closed(
     this the reopened gap is sourceless forever (only a merged source resolves a
     gap, and the gate needs an approved suggestion) and its only exit is another
     dismissal. A human's own ``reject`` still dedups; that respect is the point."""
-    from knotica.core.gapfill import refresh_suggestions_for_gaps
+    from support.bound import refresh_suggestions_for_gaps
 
     store = LocalFSStore(template_vault)
     _seed_gaps(store, template_vault, [_gap_record(gap_id="gap-round-trip")])
@@ -320,7 +320,7 @@ def test_redraining_a_reopened_gap_restages_the_sources_its_dismissal_closed(
 
 def test_a_human_rejection_still_dedups_a_later_drain(template_vault: Path) -> None:
     """The narrow exclusion: only a cascade closure is re-proposable."""
-    from knotica.core.gapfill import apply_decision, refresh_suggestions_for_gaps
+    from support.bound import apply_decision, refresh_suggestions_for_gaps
 
     store = LocalFSStore(template_vault)
     _seed_gaps(store, template_vault, [_gap_record(gap_id="gap-human-reject")])
@@ -352,7 +352,7 @@ def test_a_decision_taken_during_a_slow_drain_survives_the_drains_write(
 
     Self-proving: the concurrent decision is injected from inside ``discover``,
     the exact window the old ordering left open."""
-    from knotica.core.gapfill import apply_decision, refresh_suggestions_for_gaps
+    from support.bound import apply_decision, refresh_suggestions_for_gaps
 
     store = LocalFSStore(template_vault)
     _seed_gaps(store, template_vault, [_gap_record(gap_id="gap-race")])

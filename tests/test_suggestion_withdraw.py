@@ -14,8 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from support.bound import gapfill
 
-from knotica.core import gapfill
 from knotica.core.errors import KnoticaError
 from knotica.core.records import parse_suggestions_jsonl
 from knotica.store import LocalFSStore

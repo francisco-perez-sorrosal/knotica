@@ -415,7 +415,7 @@ CANDIDATE_PAGE_PATH = f"{TOPIC}/{CANDIDATE_PAGE}.md"
 def _approved_suggestion(vault: Path, store) -> str:
     """Build one gap-fill suggestion and drive it to ``approved`` through the
     real decision state machine (never hand-forged), returning its id."""
-    from knotica.core import gapfill
+    from support.bound import gapfill
     from knotica.core.records import GapEvidence, GapRecord
     from knotica.discovery.records import SourceCandidate
     from support.bound import VaultTransaction

@@ -13,6 +13,7 @@ from support import bound
 from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 from support.vault import run_git
 
+from knotica.core import gapfill as real_gapfill
 from knotica.core import operations as real_operations
 from knotica.core.operation_classes import (
     CommitOperation,
@@ -21,6 +22,7 @@ from knotica.core.operation_classes import (
     read_trailer_block,
 )
 from knotica.core.principal import Principal
+from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.transaction import LOG_PATH as RealLogPath
 from knotica.core.transaction import VaultTransaction as RealVaultTransaction
 from knotica.core.vcs import GitError as RealGitError
@@ -29,6 +31,7 @@ from knotica.store import LocalFSStore
 
 OWN_PRINCIPAL = Principal("agent", "own-agent", "mcp")
 PAGE = "agentic-systems/bound-helpers.md"
+TOPIC = "agentic-systems"
 
 
 def _recorded(vault: Path) -> tuple[Principal, CommitOperation]:
@@ -166,3 +169,52 @@ def test_a_name_the_module_does_not_bind_is_the_real_modules() -> None:
     assert bound.GitError is RealGitError
     with pytest.raises(AttributeError):
         bound.no_such_operation  # noqa: B018
+
+
+def test_a_gap_fill_writer_records_the_test_principal_unless_told_otherwise(
+    template_vault: Path,
+) -> None:
+    store = LocalFSStore(template_vault)
+
+    bound.report_gap(store, template_vault, TOPIC, question="What is bound?")
+    assert _recorded(template_vault)[0] == TEST_PRINCIPAL
+
+    bound.report_gap(
+        store, template_vault, TOPIC, question="Who is acting?", principal=OWN_PRINCIPAL
+    )
+    assert _recorded(template_vault)[0] == OWN_PRINCIPAL
+
+
+def test_the_metrics_writer_maps_a_legacy_operation_name_to_the_member_that_records_it(
+    template_vault: Path,
+) -> None:
+    record = MetricsRecord(
+        topic=TOPIC,
+        timestamp="2026-07-17T12:00:00Z",
+        generation=1,
+        harness_version="test-harness",
+        scalar=0.5,
+        components=MetricsComponents(
+            qa_accuracy=0.7, citation_validity=1.0, lint_violations=0.0, token_cost=0.1
+        ),
+        n_examples=10,
+        corpus_ref="git:" + "a" * 40,
+        artifact_ref=None,
+    )
+
+    bound.append_metrics_record(
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        record,
+        operation="compile",
+        title="compile generation 1",
+    )
+
+    assert _recorded(template_vault) == (TEST_PRINCIPAL, bound.operation_for("compile"))
+
+
+def test_gapfill_names_the_bound_module_and_reaches_the_real_packages_other_names() -> None:
+    assert bound.gapfill is bound
+    assert bound.gapfill.apply_decision is not real_gapfill.apply_decision
+    assert bound.gapfill.suggestions_path is real_gapfill.suggestions_path
