@@ -43,12 +43,12 @@ from knotica.core import source_ingest
 from knotica.core.arena import ArenaStage, ArenaState
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gap_classifier import gaps_path
-from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
+from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.loop_state import read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
-from support.bound import RealVaultVcs, VaultVcs, gapfill
+from support.bound import LoopRunner, RealVaultVcs, VaultVcs, gapfill
 from support.vault import git_commit_subjects, run_git
 
 TOPIC = "agentic-systems"

@@ -56,11 +56,10 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
-from support.bound import capture_note, create_topic, curate_example
+from support.bound import LoopRunner, capture_note, create_topic, curate_example
 from support.vault import git_head_sha, run_git
 
 from knotica.core.lint import LintCheck, Violation, lint_vault
-from knotica.core.loop import LoopRunner
 from knotica.core.records import parse_log_entries
 from knotica.core.vcs import VaultVcs
 from knotica.evals.golden import entity_pages

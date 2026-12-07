@@ -11,11 +11,10 @@ from knotica.core.loop_state import (
     compute_gate,
     empty_loop_state,
     read_loop_state,
-    write_loop_state,
 )
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
-from support.bound import CompileStage, CompileState, write_compile_state
+from support.bound import CompileStage, CompileState, write_compile_state, write_loop_state
 
 TOPIC = "agentic-systems"
 

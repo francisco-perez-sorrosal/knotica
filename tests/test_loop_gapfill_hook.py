@@ -41,10 +41,10 @@ from pathlib import Path
 import pytest
 
 from knotica.core.gap_classifier import gaps_path
-from knotica.core.loop import LoopRunner, wrap_harness_result
+from knotica.core.loop import wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs
-from support.bound import GoldenSetFloorWarning, freeze, load
+from support.bound import GoldenSetFloorWarning, LoopRunner, freeze, load
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 from support.vault import git_commit_count, run_git

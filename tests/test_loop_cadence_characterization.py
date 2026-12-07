@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 
-from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
+from support.bound import LoopDecision, LoopRunner, wrap_harness_result
 from knotica.core.loop_state import read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs

@@ -11,9 +11,9 @@ the line count of the file, untouched while every commit carries a principal:
   maps a legacy string operation to the member that records it.
 - A name this module does not define is the real operations package's, or that of the
   module a seam or a writer lives in (transaction, vcs, scaffold, arena, compile, repair,
-  gap-fill, golden, metrics, eval), so ``from support import bound as operations`` still
-  reaches every other operation and ``from support.bound import GitError, VaultVcs`` keeps
-  the line count of the import it replaces.
+  gap-fill, golden, metrics, eval, loop, loop state, loop promote), so
+  ``from support import bound as operations`` still reaches every other operation and
+  ``from support.bound import GitError, VaultVcs`` keeps the line count of the import it replaces.
 - ``gapfill`` is this module itself, so a test that spelled ``gapfill.apply_decision`` keeps
   its call sites while the writers it names are the bound ones.
 
@@ -37,6 +37,9 @@ from knotica.core import compile_state as _compile_state
 from knotica.core import gap_classifier as _gap_classifier
 from knotica.core import gapfill as _gapfill
 from knotica.core import golden_review as _golden_review
+from knotica.core import loop as _loop
+from knotica.core import loop_promote as _loop_promote
+from knotica.core import loop_state as _loop_state
 from knotica.core import metrics as _metrics
 from knotica.core import operations as _operations
 from knotica.core import transaction as _transaction
@@ -149,6 +152,11 @@ class LoopRunner(_LoopRunner):
 scaffold_vault = bound(_scaffold_vault)
 build_loop_runner = bound(_build_loop_runner)
 
+# The runner's own entry points. ``set_baseline`` and ``set_baseline_policy`` are methods:
+# the ``LoopRunner`` above carries the principal into both, so they need no wrapper here.
+write_loop_state = bound(_loop_state.write_loop_state)
+loop_promote = bound(_loop_promote.loop_promote)
+
 # The writers of the page, note, vault-health, compile and arena areas. ``doctor_repair`` is
 # absent on purpose: it restores the working tree and makes no commit, so it takes no principal.
 write_page = bound(_operations.write_page)
@@ -219,6 +227,9 @@ _FALLBACK_MODULES = (
     _metrics,
     _harness,
     _train_bootstrap,
+    _loop,
+    _loop_state,
+    _loop_promote,
 )
 
 

@@ -77,14 +77,14 @@ from typing import Any
 from knotica.core import process_model
 from knotica.core.gapfill import suggestions_path
 from knotica.core.ingest_activity import append_ingest_event
-from knotica.core.loop_state import LoopStage, LoopState, write_loop_state
+from knotica.core.loop_state import LoopStage, LoopState
 from support.bound import append_metrics_record, build_compile_metrics_record
 from knotica.core.process_model import derive_stages
 from knotica.core.records import SuggestionRecord
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
 from support.bound import CompileHistoryEntry, empty_compile_state, write_compile_state
-from support.bound import VaultTransaction
+from support.bound import VaultTransaction, write_loop_state
 from support.trainset import populate_query_trainset
 
 TOPIC = "agentic-systems"

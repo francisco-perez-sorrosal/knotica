@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.loop import LoopRunner, wrap_harness_result
+from support.bound import LoopRunner, wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult

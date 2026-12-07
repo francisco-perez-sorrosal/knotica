@@ -19,9 +19,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from support.bound import append_metrics_record
+from support.bound import append_metrics_record, write_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.loop_state import empty_loop_state, write_loop_state
+from knotica.core.loop_state import empty_loop_state
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
 

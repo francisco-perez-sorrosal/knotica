@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.loop import LoopDecision, LoopRunner
+from support.bound import LoopDecision, LoopRunner
 from knotica.core.loop_retry_backoff import (
     BLOCKED_RETRY_FLOOR_SECONDS,
     FAILURE_RETRY_FLOOR_SECONDS,

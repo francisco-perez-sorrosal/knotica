@@ -27,11 +27,11 @@ import pytest
 
 from knotica.core import gate_inputs, source_ingest
 from knotica.core.branch_namespaces import quarantine_branch_name
-from knotica.core.loop import LoopRunner, wrap_harness_result
+from knotica.core.loop import wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
-from support.bound import VaultVcs, gapfill
+from support.bound import LoopRunner, VaultVcs, gapfill
 
 TOPIC = "agentic-systems"
 HARNESS = "fake-source-gate"

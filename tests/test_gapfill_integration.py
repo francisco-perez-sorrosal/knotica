@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from support.bound import apply_guillotine, report_gap, write_gap_records
+from support.bound import LoopRunner, apply_guillotine, report_gap, write_gap_records
 from support.vault import git_commit_count, git_head_sha, parse_knotica_commit, run_git
 
 # Reused fixture builders and doubles -- import, never copy-paste (per
@@ -62,7 +62,6 @@ from test_wiki_status_suggestions import _suggestions_block, _topic_row
 
 from knotica.core.gap_classifier import build_gap_records, classify_regression
 from knotica.core.gapfill import suggestions_path
-from knotica.core.loop import LoopRunner
 from knotica.core.records import (
     GAP_ORIGIN_MEASURED,
     GAP_ORIGIN_REPORTED,

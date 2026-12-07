@@ -30,12 +30,12 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.arena import heuristic_arena_score
-
 # Imported via `knotica.core.loop`, not `loop_factory` directly: the two modules
 # form a deliberate cycle the package resolves by re-exporting the factory from
 # `loop`, and every real caller goes through that seam.
-from knotica.core.loop import build_loop_runner
+from support.bound import build_loop_runner
+
+from knotica.core.arena import heuristic_arena_score
 
 
 def _write_config(

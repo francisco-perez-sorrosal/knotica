@@ -13,13 +13,13 @@ import pytest
 
 from knotica.core.arena import ArenaStage, ArenaState
 from knotica.core.gap_classifier import gaps_path
-from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
+from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.loop_state import read_loop_state
 from knotica.core.page import page_path
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs
-from support.bound import GoldenSetFloorWarning, freeze, load
+from support.bound import GoldenSetFloorWarning, LoopRunner, freeze, load
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 from support.vault import run_git

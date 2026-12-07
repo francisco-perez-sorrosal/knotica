@@ -37,6 +37,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from support.bound import LoopRunner
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -46,7 +47,6 @@ from support.vault import (
     run_git,
 )
 
-from knotica.core.loop import LoopRunner
 from knotica.core.notes.anchor import parse_note
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore

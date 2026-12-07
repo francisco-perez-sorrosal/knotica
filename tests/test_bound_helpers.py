@@ -14,7 +14,10 @@ from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 from support.vault import run_git
 
 from knotica.core import gapfill as real_gapfill
+from knotica.core import loop_promote as real_loop_promote
 from knotica.core import operations as real_operations
+from knotica.core.loop import LoopRunner as RealLoopRunner
+from knotica.core.loop_state import empty_loop_state
 from knotica.core.operation_classes import (
     CommitOperation,
     MergeOperation,
@@ -218,3 +221,50 @@ def test_gapfill_names_the_bound_module_and_reaches_the_real_packages_other_name
     assert bound.gapfill is bound
     assert bound.gapfill.apply_decision is not real_gapfill.apply_decision
     assert bound.gapfill.suggestions_path is real_gapfill.suggestions_path
+
+
+def test_write_loop_state_defaults_the_principal_and_keeps_its_operation(
+    template_vault: Path,
+) -> None:
+    store = LocalFSStore(template_vault)
+
+    bound.write_loop_state(
+        store,
+        template_vault,
+        empty_loop_state(TOPIC),
+        operation=TransactionOperation.BASELINE_POLICY,
+    )
+
+    assert _recorded(template_vault) == (TEST_PRINCIPAL, TransactionOperation.BASELINE_POLICY)
+
+
+def test_the_bound_loop_runner_records_the_test_principal_for_a_baseline_change(
+    template_vault: Path,
+) -> None:
+    runner = bound.LoopRunner(template_vault, TOPIC, evaluate=lambda: None)
+
+    runner.set_baseline_policy("best")
+
+    assert isinstance(runner, RealLoopRunner)
+    assert _recorded(template_vault) == (TEST_PRINCIPAL, TransactionOperation.BASELINE_POLICY)
+
+
+def test_a_bound_loop_runner_naming_its_own_principal_records_that_one(
+    template_vault: Path,
+) -> None:
+    runner = bound.LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=lambda: None,
+        principal=OWN_PRINCIPAL,
+    )
+
+    runner.set_baseline_policy("latest")
+
+    assert _recorded(template_vault)[0] == OWN_PRINCIPAL
+
+
+def test_loop_promote_is_bound_and_the_loop_modules_other_names_are_the_real_ones() -> None:
+    assert bound.loop_promote is not real_loop_promote.loop_promote
+    assert bound.loop_promote.__name__ == "loop_promote"
+    assert bound.loop_result_branch_name is real_loop_promote.loop_result_branch_name

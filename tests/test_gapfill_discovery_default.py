@@ -200,7 +200,7 @@ def test_a_valid_key_with_no_explicit_config_drains_discovery_automatically_on_a
     with no explicit ``discover_on_regression=True`` passed anywhere, only the
     resolved config feeding the shared factory."""
     from knotica.core import gapfill as gapfill_mod
-    from knotica.core.loop import build_loop_runner
+    from support.bound import build_loop_runner
 
     gapfill_config = _gapfill_config_module()
     missing_path = template_vault.parent / "does-not-exist.toml"

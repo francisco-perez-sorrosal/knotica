@@ -31,11 +31,11 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
+from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
-from support.bound import VaultVcs
+from support.bound import LoopRunner, VaultVcs
 from support.vault import run_git
 
 TOPIC = "agentic-systems"

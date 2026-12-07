@@ -7,8 +7,8 @@ import pytest
 from knotica.core.branch_delete import branch_delete
 from knotica.core.branch_scoreboard import gather_branch_scoreboard
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
-from knotica.core.loop_promote import loop_promote, loop_result_branch_name
-from knotica.core.loop_state import empty_loop_state, write_loop_state
+from knotica.core.loop_promote import loop_result_branch_name
+from knotica.core.loop_state import empty_loop_state
 from knotica.store import LocalFSStore
 from support.bound import (
     CompileHistoryEntry,
@@ -19,7 +19,7 @@ from support.bound import (
     write_compile_state,
 )
 from support.bound import ArenaState, ArenaStage, ArenaVariant, write_arena_state
-from support.bound import VaultVcs
+from support.bound import VaultVcs, loop_promote, write_loop_state
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
