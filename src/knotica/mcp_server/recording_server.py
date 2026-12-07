@@ -33,7 +33,10 @@ subclass intercepted all of them. The failure mode is silent and it flatters a
 naive test: a test that calls ``mcp.call_tool(...)`` directly passes, because it
 reaches the patched attribute, while production records nothing at all.
 
-Only ``event="dispatch"`` records originate here. The ``rejected`` and
+**It is also the one edge of the access decision.** The call is the unit of work, so the
+decision is taken here, before any handler runs: a refusal comes before the vault is
+resolved, a lock is taken, a client is built or a nonce is minted. A refusal is recorded
+like every other answer, so the record is the honest one -- ``denied``. Only ``event="dispatch"`` records originate here. The ``rejected`` and
 ``two_phase`` events stay with the handlers that raise them — they carry
 diagnostics (``valid_actions``, the billing ``phase``) that this layer cannot see,
 and they are distinct events, so a dispatcher that emits one still emits exactly
@@ -43,11 +46,12 @@ one ``dispatch`` record.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, ContentBlock
 
+from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.capabilities import (
     ACTION_VERBS,
     CADENCE_CHANGE,
@@ -55,10 +59,13 @@ from knotica.core.capabilities import (
     CLASSIFICATION,
     McpUnit,
 )
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.process_model import LANES
+from knotica.mcp_server import envelope
 from knotica.mcp_server.dispatch_telemetry import ROUTING_ERROR, ROUTING_OK, record_dispatch
 from knotica.mcp_server.tools_dispatch_lane_common import route
 from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
+from knotica.mcp_server.vault_ctx import resolve_principal
 
 __all__ = ["RecordingServer", "unit_of"]
 
@@ -67,20 +74,31 @@ _SELECTOR = "action"
 #: A lane renames the action parameter of the verb it routes to, so two verbs' actions never collide.
 _OWN_ACTION_SUFFIX = "_action"
 _CADENCE = ("loop", "cadence")
+#: The three parameters a caller declares itself with, in the order ``resolve_principal`` takes them.
+_DECLARATION = ("principal_kind", "principal_id", "principal_surface")
 
 
 class RecordingServer(FastMCP):
-    """A ``FastMCP`` that records one dispatch per tool call, after the handler."""
+    """A ``FastMCP`` that decides access, then records one dispatch per tool call."""
+
+    def __init__(self, *args: Any, policy: Policy = SHIPPED_POLICY, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._policy = policy
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any]
     ) -> Sequence[ContentBlock] | dict[str, Any]:
-        """Dispatch as usual, then record what the call actually did.
+        """Answer at the edge when the call is malformed or refused, else dispatch and record.
 
         A raise is recorded as ``error`` and re-raised unchanged: a tool that
         raises has still been *selected*, and dropping the record would make the
         instrument quietest exactly when something is wrong.
         """
+        answer = self._edge_answer(name, arguments)
+        if answer is not None:
+            _record(name, arguments, _outcome_of(answer))
+            # Tools return a CallToolResult too; FastMCP's own annotation just does not say so.
+            return cast("dict[str, Any]", answer)
         try:
             result = await super().call_tool(name, arguments)
         except Exception:
@@ -88,6 +106,35 @@ class RecordingServer(FastMCP):
             raise
         _record(name, arguments, _outcome_of(result))
         return result
+
+    def _edge_answer(self, name: str, arguments: Mapping[str, Any]) -> CallToolResult | None:
+        """The result that ends the call before any handler runs, or ``None`` to dispatch it.
+
+        A name this server does not publish, and a call that names no unit the
+        classification holds (an action a tool does not offer), are left to the
+        dispatch that answers them today. Anything else is decided here: a
+        malformed declaration is an ``INVALID_ARGUMENT``, a refusal is ``ACCESS_DENIED``.
+        """
+        if self._tool_manager.get_tool(name) is None:
+            return None
+        unit = unit_of(name, arguments)
+        if unit is None:
+            return None
+        try:
+            principal = resolve_principal(*(_declared(arguments, key) for key in _DECLARATION))
+        except KnoticaError as error:
+            return envelope.error_envelope(error)
+        request = AccessRequest(
+            unit, principal, _text(arguments.get("vault")), _text(arguments.get("topic"))
+        )
+        refusal = decide(request, self._policy)
+        if refusal is None:
+            return None
+        return envelope.error_envelope(
+            KnoticaError(
+                ErrorCode.ACCESS_DENIED, refusal.message(name), refusal.fix, retryable=False
+            )
+        )
 
 
 def unit_of(tool_name: str, arguments: Mapping[str, Any]) -> McpUnit | None:
@@ -174,6 +221,15 @@ def _envelope_of(result: object) -> Mapping[str, Any] | None:
     if isinstance(result, Mapping):
         return result
     return None
+
+
+def _declared(arguments: Mapping[str, Any], key: str) -> str:
+    """A declaration parameter exactly as the caller passed it; ``""`` when absent or not text.
+
+    Not trimmed: the handler receives the raw value, and the edge must judge the same one.
+    """
+    value = arguments.get(key)
+    return value if isinstance(value, str) else ""
 
 
 def _text(value: Any) -> str:

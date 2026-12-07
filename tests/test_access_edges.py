@@ -1,9 +1,10 @@
-"""The nine flat tools that gained the principal declaration answer exactly as before.
+"""The server's edge: what a call carrying a declaration is answered, and what it is derived to be.
 
-The three declaration parameters are published so a caller can say who it is; until an
-edge reads them, the handlers discard them. So a call that carries a declaration must
-return the very payload the same call returns without one -- the declaration is not
-yet an input to anything a flat tool computes.
+The three declaration parameters are published so a caller can say who it is. The nine
+flat tools that gained them still discard them in their handlers, so a call carrying a
+declaration must return the very payload the same call returns without one. The edge
+reads the declaration before any handler runs: a malformed one is an ``INVALID_ARGUMENT``,
+and a policy that withholds the unit's class refuses it with ``ACCESS_DENIED``.
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ from knotica.core.query_engine import QueryResult
 from knotica.mcp_server import server as server_mod
 from knotica.mcp_server.recording_server import unit_of
 from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
+from knotica.core.access import Policy
+from knotica.core.capabilities import CLASSES
 from support.capability_surface import mcp_offerings, published_tools
-from support.dispatch import build_full_server
+from support.dispatch import build_full_server, call_tool, payload_of
 
 TOPIC = "agentic-systems"
 KNOWN_PAGE = "agent-workflow-memory"
@@ -216,3 +219,110 @@ def test_the_cadence_is_a_change_when_any_one_change_argument_is_set(argument: s
 def test_the_verbs_with_actions_are_the_ones_the_derivation_reads_an_action_for() -> None:
     assert unit_of("search", {"action": "anything"}) == McpUnit("search")
     assert "search" not in ACTION_VERBS
+
+
+# --- the decision at the edge -------------------------------------------------------
+
+AGENT = {"principal_kind": "agent", "principal_id": "worker-1"}
+MALFORMED = {"principal_kind": "robot", "principal_id": "worker-1"}
+ENVELOPE_KEYS = {"code", "message", "fix", "retryable"}
+
+# A policy only a test builds: an agent is granted everything but reading.
+_NO_READING_FOR_AN_AGENT = Policy(
+    {"human": frozenset(CLASSES), "agent": frozenset(CLASSES) - {"read"}}
+)
+_REFUSING = server_mod.build_server(policy=_NO_READING_FOR_AN_AGENT)
+
+READS = [
+    pytest.param("list_topics", {}, id="flat"),
+    pytest.param("improve", {"action": "metrics_read", "topic": TOPIC}, id="lane-action"),
+    pytest.param(
+        "improve", {"action": "loop", "loop_action": "cadence", "topic": TOPIC}, id="lane-verb"
+    ),
+]
+
+
+def _error_of(result: Any) -> dict[str, Any]:
+    assert result.isError, payload_of(result)
+    return payload_of(result)["error"]
+
+
+@pytest.mark.parametrize(("tool", "arguments"), READS)
+def test_a_policy_that_withholds_the_class_refuses_the_call_naming_tool_unit_class_and_kind(
+    tool: str, arguments: dict[str, Any], vault_config: Path
+) -> None:
+    error = _error_of(call_tool(_REFUSING, tool, {**arguments, **AGENT}))
+
+    assert error["code"] == "ACCESS_DENIED"
+    assert error["retryable"] is False
+    assert [word for word in (tool, "read", "agent") if word not in error["message"]] == []
+
+
+@pytest.mark.parametrize(
+    "declaration", [{}, {"principal_kind": "human"}], ids=["undeclared", "human"]
+)
+@pytest.mark.parametrize(("tool", "arguments"), READS)
+def test_a_call_that_declares_no_one_or_a_person_is_not_refused_by_that_policy(
+    tool: str, arguments: dict[str, Any], declaration: dict[str, str], vault_config: Path
+) -> None:
+    result = call_tool(_REFUSING, tool, {**arguments, **declaration})
+
+    assert not result.isError, payload_of(result)
+
+
+def test_a_refusal_has_the_envelope_of_an_error_a_handler_builds(vault_config: Path) -> None:
+    refused = call_tool(_REFUSING, "list_topics", AGENT)
+    from_handler = call_tool(
+        build_full_server(),
+        "improve",
+        {"action": "loop", "loop_action": "no_such_action", "topic": TOPIC},
+    )
+
+    assert _error_of(from_handler)["code"] == "INVALID_ARGUMENT"
+    assert set(_error_of(refused)) == set(_error_of(from_handler)) == ENVELOPE_KEYS
+    assert refused.isError is from_handler.isError is True
+
+
+def test_a_refusal_is_recorded_as_denied_and_nothing_else(
+    vault_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KNOTICA_TELEMETRY_DIR", str(tmp_path / "telemetry"))
+
+    call_tool(_REFUSING, "list_topics", AGENT)
+
+    lines = [
+        json.loads(line)
+        for day in sorted((tmp_path / "telemetry").glob("dispatch-*.jsonl"))
+        for line in day.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [record["outcome"] for record in lines if record["event"] == "dispatch"] == ["denied"]
+
+
+CALLS_THAT_TAKE_A_DECLARATION = [
+    *[pytest.param(tool, arguments, id=tool) for tool, arguments in CALLS.items()],
+    pytest.param("improve", {"action": "metrics_read", "topic": TOPIC}, id="improve"),
+    pytest.param("fill", {"action": "gaps_read", "topic": TOPIC}, id="fill"),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments"), CALLS_THAT_TAKE_A_DECLARATION)
+def test_a_malformed_declaration_is_an_invalid_argument_naming_the_value_before_any_handler_runs(
+    tool: str, arguments: dict[str, Any], vault_config: Path
+) -> None:
+    error = _error_of(call_tool(build_full_server(), tool, {**arguments, **MALFORMED}))
+
+    assert error["code"] == "INVALID_ARGUMENT"
+    assert "robot" in error["message"]
+
+
+def test_a_declared_agent_calling_a_name_the_server_does_not_publish_is_answered_as_an_undeclared_caller(
+    vault_config: Path,
+) -> None:
+    arguments = {"action": "set_baseline", "topic": TOPIC, "scalar": 0.5}
+
+    declared = call_tool(build_full_server(), "loop", {**arguments, **AGENT})
+    undeclared = call_tool(build_full_server(), "loop", arguments)
+
+    assert declared.isError and undeclared.isError
+    assert declared.content[0].text == undeclared.content[0].text
+    assert "ACCESS_DENIED" not in declared.content[0].text
