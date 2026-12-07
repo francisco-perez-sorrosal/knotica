@@ -199,7 +199,7 @@ def write_loop_state(
     and writes the rest, so a state the loop read minutes ago cannot put a stale baseline
     or policy over one a person set meanwhile. The state returned is the one written.
     """
-    state = _with_the_baseline_this_write_may_set(
+    state = _with_the_baseline_and_policy_this_write_may_set(
         read_loop_state(store, state.topic), state, operation, measured
     )
     fresh = state.touch()
@@ -212,7 +212,7 @@ def write_loop_state(
     return fresh
 
 
-def _with_the_baseline_this_write_may_set(
+def _with_the_baseline_and_policy_this_write_may_set(
     stored: LoopState | None,
     state: LoopState,
     operation: TransactionOperation,
