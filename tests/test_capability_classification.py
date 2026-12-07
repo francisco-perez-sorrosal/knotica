@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import sys
 from dataclasses import FrozenInstanceError
 from itertools import takewhile
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import capabilities, process_model
+from knotica.core import access, capabilities, process_model
 from knotica.core.access import SHIPPED_POLICY
 from knotica.core.capabilities import (
     ACTION_VERBS,
@@ -25,6 +26,14 @@ from knotica.core.capabilities import (
     census_name,
 )
 from knotica.core.operation_classes import TransactionOperation
+from knotica.mcp_server.tools_dispatch_lane_common import verb_actions
+from support.capability_surface import (
+    classified_mcp_units,
+    live_mcp_units,
+    surface_disagreements,
+    undeclared_entry_points,
+)
+from support.dispatch import build_full_server
 
 CENSUS = {census_name(unit): cls for unit, cls in CLASSIFICATION.items()}
 
@@ -324,4 +333,104 @@ def test_a_missing_and_an_extra_census_row_are_each_reported_naming_their_unit()
     assert sorted(_disagreements(_census_table(), documented)) == [
         "`gone_tool`: not a unit of the classification",
         "`search`: missing from the document",
+    ]
+
+
+# --- the live MCP surface ---------------------------------------------------------
+
+#: Each verb that takes actions, with the module whose ``_ACTIONS`` it publishes.
+ACTION_MODULES = [
+    ("arena", "tools_dispatch_arena"),
+    ("branches", "tools_dispatch_branches"),
+    ("compile", "tools_dispatch_compile"),
+    ("datasets", "tools_dispatch_datasets"),
+    ("golden", "tools_dispatch_golden"),
+    ("loop", "tools_dispatch_loop"),
+    ("notes", "tools_dispatch_notes"),
+    ("vault_health", "tools_dispatch_vault_health"),
+    ("vault", "tools_dispatch_vault"),
+    ("suggestions_review", "tools_suggestions"),
+]
+
+
+@pytest.fixture(scope="module")
+def server():
+    return build_full_server()
+
+
+def test_the_live_mcp_surface_and_the_classification_agree_both_ways(server):
+    problems = surface_disagreements(live_mcp_units(server), classified_mcp_units())
+
+    assert problems == [], "\n".join(problems)
+
+
+@pytest.mark.parametrize(("verb", "module"), ACTION_MODULES)
+def test_the_enum_a_verb_publishes_is_the_tuple_its_module_enforces(verb: str, module: str):
+    actions = importlib.import_module(f"knotica.mcp_server.{module}")._ACTIONS
+
+    assert verb_actions(verb) == tuple(actions)
+
+
+def test_a_verb_that_takes_no_action_has_no_action_set_to_read():
+    with pytest.raises(ValueError, match="'search' is not a verb that takes actions"):
+        verb_actions("search")
+
+
+def test_the_five_actions_of_suggestions_review_are_units_like_any_verbs(server):
+    offered = {u.action for u in live_mcp_units(server) if u.verb == "suggestions_review"}
+
+    assert offered == SUGGESTION_ACTIONS
+
+
+def test_the_loop_cadence_is_offered_in_both_forms_and_no_other_way(server):
+    forms = {u.form for u in live_mcp_units(server) if (u.verb, u.action) == ("loop", "cadence")}
+
+    assert forms == {"read", "change"}
+
+
+def test_a_lane_tool_is_offered_as_the_units_it_routes_to_and_home_as_itself(server):
+    live = live_mcp_units(server)
+
+    assert McpUnit("home") in live
+    assert McpUnit("improve") not in live
+    assert McpUnit("loop", "run_once") in live
+
+
+# --- the checks fail with the unit named ------------------------------------------
+
+
+def test_a_published_tool_with_no_class_is_reported_naming_the_tool():
+    probe_server = build_full_server()
+
+    @probe_server.tool(name="probe_unclassified_tool")
+    def probe_unclassified_tool() -> str:
+        return "probe"
+
+    problems = surface_disagreements(live_mcp_units(probe_server), classified_mcp_units())
+
+    assert problems == [
+        "probe_unclassified_tool: offered on the live surface, with no class in the classification"
+    ]
+
+
+def test_a_class_kept_for_a_unit_that_is_gone_is_reported_naming_the_unit(server):
+    classified = classified_mcp_units() | {McpUnit("vanished_tool", "vanished_action")}
+
+    assert surface_disagreements(live_mcp_units(server), classified) == [
+        "vanished_tool.vanished_action: classified, but nothing on the live surface offers it"
+    ]
+
+
+def test_every_unit_some_kind_is_refused_is_offered_by_tools_that_publish_the_declaration(server):
+    assert undeclared_entry_points(server) == []
+
+
+def test_a_unit_made_refusable_on_a_tool_without_the_declaration_is_reported_with_its_tool(
+    server, monkeypatch: pytest.MonkeyPatch
+):
+    probe = {**CLASSIFICATION, McpUnit("home"): "instrument"}
+    monkeypatch.setattr(access, "CLASSIFICATION", probe)
+
+    assert undeclared_entry_points(server) == [
+        "home: refused to agent, gate, policy, but home does not publish the declaration"
     ]

@@ -72,6 +72,7 @@ from mcp.types import CallToolResult
 from pydantic import Field
 
 from knotica.core import process_model
+from knotica.core.capabilities import ACTION_VERBS
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.mcp_server import envelope, lane_next
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
@@ -82,6 +83,7 @@ from knotica.mcp_server.tools_dispatch_datasets import register_dispatch_dataset
 from knotica.mcp_server.tools_dispatch_golden import register_dispatch_golden_tools
 from knotica.mcp_server.tools_dispatch_loop import register_dispatch_loop_tools
 from knotica.mcp_server.tools_dispatch_notes import register_dispatch_notes_tools
+from knotica.mcp_server.tools_dispatch_vault import register_dispatch_vault_tools
 from knotica.mcp_server.tools_dispatch_vault_health import register_dispatch_vault_health_tools
 from knotica.mcp_server.tools_gaps import register_gaps_lane_tools, register_gaps_tools
 from knotica.mcp_server.tools_ingest import register_ingest_lane_tools, register_ingest_tools
@@ -94,7 +96,13 @@ from knotica.mcp_server.tools_status import register_status_lane_tools, register
 from knotica.mcp_server.tools_suggestions import register_suggestions_tools
 from knotica.mcp_server.tools_write import register_write_lane_tools, register_write_tools
 
-__all__ = ["lane_actions", "register_lane_dispatcher", "register_verb_handlers", "route"]
+__all__ = [
+    "lane_actions",
+    "register_lane_dispatcher",
+    "register_verb_handlers",
+    "route",
+    "verb_actions",
+]
 
 ToolResult = CallToolResult
 
@@ -210,6 +218,38 @@ def lane_actions(lane: str) -> tuple[str, ...]:
     """
     narrations = _lane_narrations(lane)
     return tuple(sorted(narrations, key=lambda verb: (narrations[verb][0][0], verb)))
+
+
+def _vault_handler() -> Callable[..., ToolResult]:
+    """The handler of ``vault``, which is published flat and so absent from the lane capture."""
+    capture = _HandlerCapture()
+    register_dispatch_vault_tools(cast(FastMCP, capture))
+    return capture.handlers["vault"]
+
+
+def _published_enum(handler: Callable[..., ToolResult]) -> tuple[str, ...]:
+    """The ``enum`` a handler's ``action`` parameter publishes through ``tool_params.grounded``."""
+    annotation = inspect.signature(handler, eval_str=True).parameters[_SELECTOR].annotation
+    _base, metadata = _split_annotation(annotation)
+    for item in metadata:
+        extra = getattr(item, "json_schema_extra", None)
+        if isinstance(extra, dict) and "enum" in extra:
+            return tuple(extra["enum"])
+    raise ValueError(f"{handler.__name__}: its action parameter publishes no enum")
+
+
+def verb_actions(verb: str) -> tuple[str, ...]:
+    """The actions ``verb`` takes on the live server, as its own ``action`` parameter publishes them.
+
+    Read off the grounded ``enum`` the verb's handler carries, so the set a caller reads
+    and the set the edge derives a unit from are one thing. Only a verb in
+    :data:`~knotica.core.capabilities.ACTION_VERBS` has actions; any other verb is a
+    ``ValueError``, never an empty set a caller could mistake for "no actions yet".
+    """
+    if verb not in ACTION_VERBS:
+        raise ValueError(f"{verb!r} is not a verb that takes actions")
+    handler = _vault_handler() if verb == "vault" else _flat_handlers()[verb]
+    return _published_enum(handler)
 
 
 def _action_lines(lane: str) -> str:
