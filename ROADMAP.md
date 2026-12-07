@@ -892,6 +892,15 @@ credential, short calls. Rules D5 and D7 exist because of this table.
   `wasmer-sandbox-mcp` repositories, and Wasmer's Edge skill:
   <https://github.com/wasmerio/docs.wasmer.io/blob/main/.agents/skills/wasmer-edge/SKILL.md>
 - Auto Ontology, studied on 2026-12-05 and not adopted: <https://github.com/NVIDIA/auto-ontology>
+- Wasmer's own MCP server, pointed out by the owner on 2026-12-06 and not yet evaluated:
+  <https://wasmer.io/wasmer/wasmer-mcp>. By its own page it inspects apps and packages and deploys
+  apps (29 tools: deploy a repository, follow a build, read runtime logs, set environment variables,
+  manage domains), over local stdio or authenticated remote HTTP, and can itself be hosted on
+  Edge. It bears on stage 6 twice: as the way an agent operates the deployment (steps 6.2, 6.6,
+  6.7), and as a worked example of a remote MCP endpoint on Edge (a bearer token on every request,
+  protected-resource metadata, tool annotations marking read-only and destructive tools), which
+  is evidence for step 6.5 and open decisions O-9 and O-14. Its page lists no database, volume or
+  cron tool
 
 The review and the three research reports of 2026-11-22 no longer exist. The research of
 2026-12-05 — on Wasmer Edge, the Wasmer SDK, hosted reading surfaces and Auto Ontology — was
