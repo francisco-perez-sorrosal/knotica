@@ -96,6 +96,7 @@ FORMS_OF_USE = [
     # The runtime lock directory.
     ("locks-text", "LOCKS = '.knotica/locks/'\n", RUNTIME_LOCK_DIRECTORY, 1),
     ("locks-file-text", "LOCK = '.knotica/locks/loop.lock'\n", RUNTIME_LOCK_DIRECTORY, 1),
+    ("locks-text-without-slash", "LOCKS = '.knotica/locks'\n", RUNTIME_LOCK_DIRECTORY, 1),
 ]
 
 FORMS_THAT_ARE_NOT_A_USE = [
@@ -124,6 +125,7 @@ FORMS_THAT_ARE_NOT_A_USE = [
     ("asyncio-without-a-process", "import asyncio\n\nasyncio.run(asyncio.sleep(0))\n"),
     ("os-path-only", OS + "NAME = os.path.join('a', 'b')\n"),
     ("tilde-not-leading", "PATTERN = 'a~/b'\n"),
+    ("tmp-not-leading", "OUTPUT = 'build/tmp/output'\n"),
     ("another-knotica-directory", "STATE = '.knotica/prompts/'\n"),
     ("another-environment-variable", OS + "VALUE = os.environ.get('KNOTICA_CONFIG')\n"),
     ("reached-through-another-module", "from pkg.helpers import run_git\n\nrun_git()\n"),

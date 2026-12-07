@@ -275,19 +275,18 @@ def test_a_human_declared_on_the_command_line_with_an_empty_id_is_recorded_as_th
 
 
 def test_a_principal_declared_on_the_command_line_is_recorded_on_its_commit(
-    vault_config: Path, template_vault: Path
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
 ) -> None:
-    before = every_commit(template_vault)
+    vault = tmp_path / "new-vault"
 
-    completed = freeze_baseline_from_cli(
-        template_vault, "0.50", Declaration("agent", "nightly-script")
-    )
+    completed = init_vault_from_cli(vault, hermetic_bin, Declaration("agent", "nightly-script"))
 
     assert completed.returncode == 0, completed.stderr
-    (commit,) = commits_made_since(template_vault, before)
-    assert principal_trailers(template_vault, commit) == principal(
-        "agent", "nightly-script", "cli", "rebaseline"
-    )
+    made = every_commit(vault)
+    assert made, "init must land an initial commit"
+    assert {sha: principal_trailers(vault, sha) for sha in made} == {
+        sha: principal("agent", "nightly-script", "cli", "vault-init") for sha in made
+    }
 
 
 def test_an_id_of_sixty_four_allowed_characters_is_recorded_verbatim(

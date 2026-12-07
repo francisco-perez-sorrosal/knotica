@@ -229,9 +229,14 @@ def cli_declaration_help(command: tuple[str, ...]) -> list[str]:
     ]
 
 
-def init_vault_from_cli(vault: Path, hermetic_path: Path) -> subprocess.CompletedProcess[str]:
+def init_vault_from_cli(
+    vault: Path, hermetic_path: Path, declaration: Declaration | None = None
+) -> subprocess.CompletedProcess[str]:
     """Scaffold a new vault with ``knotica init``, every optional external tool inert."""
-    return run_cli("init", "--yes", "--no-input", "--vault", str(vault), path=str(hermetic_path))
+    args = ["init", "--yes", "--no-input", "--vault", str(vault)]
+    if declaration is not None:
+        args += _cli_declaration_arguments(declaration)
+    return run_cli(*args, path=str(hermetic_path))
 
 
 # ---------------------------------------------------------------------------
