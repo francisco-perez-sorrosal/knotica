@@ -145,12 +145,22 @@ def register_read_tools(mcp: FastMCP) -> None:
     """
 
     @mcp.tool(name="list_topics", description=_LIST_TOPICS_DESCRIPTION)
-    def list_topics(vault: tool_params.Vault = "") -> ToolResult:
+    def list_topics(
+        vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
+    ) -> ToolResult:
         return _read(lambda store, _root: _collect_topics(store), vault_name=vault)
 
     @mcp.tool(name="read_page", description=_READ_PAGE_DESCRIPTION)
     def read_page(
-        topic: tool_params.Topic, page: tool_params.Page, vault: tool_params.Vault = ""
+        topic: tool_params.Topic,
+        page: tool_params.Page,
+        vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return _read(lambda store, _root: _read_one_page(store, topic, page), vault_name=vault)
 
@@ -163,6 +173,9 @@ def register_read_tools(mcp: FastMCP) -> None:
         # never mutated; the wire schema needs a literal `default: []`
         families: _Families = [],
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         # Validated inside the _read closure so a rejected family name becomes
         # an INVALID_ARGUMENT envelope like every other bad argument, rather
@@ -188,6 +201,9 @@ def register_read_tools(mcp: FastMCP) -> None:
         page: tool_params.Page,
         direction: _Direction = "both",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return _read(
             lambda store, _root: _collect_links(store, topic, page, direction), vault_name=vault

@@ -38,6 +38,9 @@ def register_query_tools(mcp: FastMCP) -> None:
         question: tool_params.Question,
         topic: tool_params.Topic,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,

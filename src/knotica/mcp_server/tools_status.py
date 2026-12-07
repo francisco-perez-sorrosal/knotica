@@ -116,6 +116,9 @@ def register_status_tools(mcp: FastMCP) -> None:
         topic: tool_params.Topic = "",
         vault: tool_params.Vault = "",
         view: _View = "summary",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,

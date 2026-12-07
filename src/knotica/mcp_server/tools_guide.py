@@ -55,7 +55,13 @@ def register_guide_tools(mcp: FastMCP) -> None:
     """
 
     @mcp.tool(name="read_protocol", description=_READ_PROTOCOL_DESCRIPTION)
-    def read_protocol(operation: _Operation, topic: tool_params.Topic = "") -> CallToolResult:
+    def read_protocol(
+        operation: _Operation,
+        topic: tool_params.Topic = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
+    ) -> CallToolResult:
         try:
             resolved = get_prompt(operation, topic)
         except KnoticaError as error:  # malformed vault: READY but missing prompt defaults
