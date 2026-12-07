@@ -45,6 +45,8 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
+from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
+from knotica.core.capabilities import SCHEDULED_PASS
 from knotica.core.config import diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_heartbeat import read_runner_liveness
@@ -423,8 +425,12 @@ def supervise(
             sleep(max(0.2, interval_seconds))
 
 
-def _default_run_topic(vault_root: Path, topic: str) -> None:
+def _default_run_topic(vault_root: Path, topic: str, *, policy: Policy = SHIPPED_POLICY) -> None:
     """One live watch tick for a topic: beat, observe the default branch, poll.
+
+    The tick is decided afresh each time: a refusal prints one line and skips this
+    tick only, the schedule continuing. ``policy`` exists so a test can put another
+    in force; the supervised process never passes one.
 
     Imports the loop machinery lazily -- the install/status control path never
     pays for it, and the heavy dependency loads only in the running daemon.
@@ -436,6 +442,12 @@ def _default_run_topic(vault_root: Path, topic: str) -> None:
     from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL
 
     write_heartbeat(vault_root, topic, interval_seconds=DEFAULT_SUPERVISION_INTERVAL_SECONDS)
+    refusal = decide(
+        AccessRequest(SCHEDULED_PASS, SCHEDULED_LOOP_PRINCIPAL, str(vault_root), topic), policy
+    )
+    if refusal is not None:
+        print(refusal.command_line(), file=sys.stderr)
+        return
     runner = build_loop_runner(
         vault_root,
         topic,

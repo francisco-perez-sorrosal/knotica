@@ -34,7 +34,9 @@ from knotica.cli.common import (
     principal_from_args,
     unconfigured,
 )
+from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.arena import VariantSpec
+from knotica.core.capabilities import SCHEDULED_PASS
 from knotica.core.config import diagnose
 from knotica.core.errors import KnoticaError
 from knotica.core.gapfill_config import resolve_gapfill_config
@@ -230,12 +232,21 @@ def run(args: argparse.Namespace) -> int:
     return _watch(runner, args, vault)
 
 
-def _watch(runner: LoopRunner, args: argparse.Namespace, vault: Path) -> int:
+def _watch(
+    runner: LoopRunner,
+    args: argparse.Namespace,
+    vault: Path,
+    *,
+    policy: Policy = SHIPPED_POLICY,
+) -> int:
     """Poll forever; heartbeat from a background thread; clean removal on exit.
 
     The beat runs on its own daemon thread because a tick can legitimately take
     minutes (a real eval): beating only between ticks would let the liveness
     readout go stale exactly when the runner is doing its most important work.
+
+    Each tick is decided afresh: a refused one prints a line and is skipped while
+    the schedule goes on. ``policy`` exists so a test can put another in force.
     """
     interval = max(0.2, float(args.interval))
     print(
@@ -283,7 +294,8 @@ def _watch(runner: LoopRunner, args: argparse.Namespace, vault: Path) -> int:
     cadence: LoopCadenceConfig | None = None
     try:
         while True:
-            _tick(runner, observe=not args.no_observe)
+            if _scheduled_pass_allowed(vault, args.topic, policy):
+                _tick(runner, observe=not args.no_observe)
             time.sleep(interval)
             runner, cadence = _refresh_runner(runner, cadence, args, vault)
     except KeyboardInterrupt:
@@ -293,6 +305,17 @@ def _watch(runner: LoopRunner, args: argparse.Namespace, vault: Path) -> int:
         stop_beating.set()
         beater.join(timeout=2.0)
         clear_heartbeat(vault, args.topic)
+
+
+def _scheduled_pass_allowed(vault: Path, topic: str, policy: Policy) -> bool:
+    """Whether the loop may run this tick; a refusal is said on stderr, once per tick."""
+    refusal = decide(
+        AccessRequest(SCHEDULED_PASS, SCHEDULED_LOOP_PRINCIPAL, str(vault), topic), policy
+    )
+    if refusal is None:
+        return True
+    print(refusal.command_line(), file=sys.stderr)
+    return False
 
 
 def _refresh_runner(
