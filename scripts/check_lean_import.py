@@ -36,8 +36,8 @@ EXPECTED_TOOL_COUNT = 21
 PROBE_TOOL = "wiki_status"
 EXPECTED_CODE = "NOT_CONFIGURED"
 
-_REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
-_EXTRA_CONDITION = re.compile(r"""\bextra\s*==""")
+_REQUIREMENT = re.compile(r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[(?P<extras>[^\]]*)\])?")
+_MARKER_EXTRA = re.compile(r"""\bextra\s*==\s*['"]([^'"]+)['"]""")
 
 
 def main() -> int:
@@ -53,7 +53,6 @@ def main() -> int:
 
 def _isolate_from_the_machine(scratch: str) -> None:
     os.environ["HOME"] = scratch
-    os.environ["XDG_CONFIG_HOME"] = os.path.join(scratch, ".config")
     os.environ.pop("KNOTICA_CONFIG", None)
 
 
@@ -81,11 +80,8 @@ async def _probe(built: FastMCP) -> list[str]:
 
 
 def _error_code(result: object) -> object:
+    # The tools return a ``CallToolResult``, which the server passes through unchanged.
     structured = getattr(result, "structuredContent", None)
-    if structured is None and isinstance(result, tuple):
-        structured = result[1] if len(result) > 1 else None
-    if structured is None and isinstance(result, dict):
-        structured = result
     error = structured.get("error") if isinstance(structured, dict) else None
     return error.get("code") if isinstance(error, dict) else None
 
@@ -115,35 +111,47 @@ def _loaded_distributions() -> set[str]:
 
 
 def _declared_closure(roots: Iterable[str]) -> set[str]:
-    """Roots plus everything they require, extras ignored.
+    """Roots plus everything they require.
 
-    An environment marker is not evaluated: a requirement is followed unless its
-    marker names an extra, so the closure is a superset of what any one platform
-    installs. The check stays strict where it matters, on what no marker can excuse.
+    A requirement is followed whenever its marker does not name an extra, so an
+    environment marker such as a platform or a Python version never excludes
+    anything: the closure is a superset of what any one platform installs. A
+    dependency's requested extras (``pyjwt[crypto]``) are followed too, because the
+    installer resolves them. The roots' own extras are not: that is the lean claim.
     """
-    seen: set[str] = set()
-    pending = [_canonical(root) for root in roots]
+    closure: set[str] = set()
+    walked: set[tuple[str, str]] = set()  # (distribution, extra); "" is the base
+    pending = [(_canonical(root), "") for root in roots]
     while pending:
-        name = pending.pop()
-        if name in seen:
+        key = pending.pop()
+        if key in walked:
             continue
-        seen.add(name)
+        walked.add(key)
+        name, extra = key
+        closure.add(name)
         try:
             requirements = metadata.requires(name) or []
         except metadata.PackageNotFoundError:
             continue
-        pending.extend(_unconditional_names(requirements))
-    return seen
+        pending.extend(_followed(requirements, extra))
+    return closure
 
 
-def _unconditional_names(requirements: Iterable[str]) -> list[str]:
-    names = []
+def _followed(requirements: Iterable[str], extra: str) -> list[tuple[str, str]]:
+    """The (distribution, extra) pairs a walk of one extra of a distribution follows."""
+    followed: list[tuple[str, str]] = []
     for requirement in requirements:
-        _, _, marker = requirement.partition(";")
-        match = _REQUIREMENT_NAME.match(requirement)
-        if match and not _EXTRA_CONDITION.search(marker):
-            names.append(_canonical(match.group(1)))
-    return names
+        match = _REQUIREMENT.match(requirement)
+        if not match:
+            continue
+        marker_extras = {_canonical(e) for e in _MARKER_EXTRA.findall(requirement)}
+        applies = extra in marker_extras if extra else not marker_extras
+        if not applies:
+            continue
+        name = _canonical(match.group("name"))
+        requested = [_canonical(e) for e in re.findall(r"[^\s,]+", match.group("extras") or "")]
+        followed.extend((name, wanted) for wanted in ["", *requested])
+    return followed
 
 
 def _canonical(name: str) -> str:

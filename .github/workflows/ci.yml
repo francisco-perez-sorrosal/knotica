@@ -1,6 +1,7 @@
-# The Python gate. Runs the `make verify` chain on every push and PR to the
-# default branch — the same seven checks, in the same order, so a red build
-# names the step a developer would have hit locally.
+# The Python gate. Two independent jobs run on every push and PR to the default
+# branch. `verify` runs the `make verify` chain — the same seven checks, in the
+# same order, so a red build names the step a developer would have hit locally.
+# `lean` checks the installation a user gets with no extra.
 #
 # Actions are SHA-pinned rather than tag-pinned: a tag is mutable, a commit is
 # not. The trailing `# vN.N.N` comment is what lets Dependabot's github-actions
@@ -22,7 +23,7 @@ on:
   pull_request:
     branches: [main]
 
-permissions: {}  # least-privilege; the job below grants only what it needs
+permissions: {}  # least-privilege; each job below grants only what it needs
 
 jobs:
   verify:
