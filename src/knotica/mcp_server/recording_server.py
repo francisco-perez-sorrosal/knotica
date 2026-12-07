@@ -48,9 +48,25 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, ContentBlock
 
+from knotica.core.capabilities import (
+    ACTION_VERBS,
+    CADENCE_CHANGE,
+    CADENCE_READ,
+    CLASSIFICATION,
+    McpUnit,
+)
+from knotica.core.process_model import LANES
 from knotica.mcp_server.dispatch_telemetry import ROUTING_ERROR, ROUTING_OK, record_dispatch
+from knotica.mcp_server.tools_dispatch_lane_common import route
+from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
 
-__all__ = ["RecordingServer"]
+__all__ = ["RecordingServer", "unit_of"]
+
+_HOME = "home"
+_SELECTOR = "action"
+#: A lane renames the action parameter of the verb it routes to, so two verbs' actions never collide.
+_OWN_ACTION_SUFFIX = "_action"
+_CADENCE = ("loop", "cadence")
 
 
 class RecordingServer(FastMCP):
@@ -72,6 +88,42 @@ class RecordingServer(FastMCP):
             raise
         _record(name, arguments, _outcome_of(result))
         return result
+
+
+def unit_of(tool_name: str, arguments: Mapping[str, Any]) -> McpUnit | None:
+    """The unit of work a call names, or ``None`` when it names none the classification holds.
+
+    A lane tool is never a unit: a call through it is the unit it routes to, found by
+    the same :func:`route` the dispatcher runs, so the two cannot disagree. ``home`` is
+    a unit of its own and takes no arguments. A verb with actions reads its action from
+    ``<verb>_action`` through a lane and from ``action`` when published flat.
+    """
+    if tool_name == _HOME:
+        return McpUnit(_HOME)
+    if tool_name not in LANES:
+        return _unit_of_verb(tool_name, arguments, _SELECTOR)
+    verb = route(tool_name, arguments)
+    if verb is None:
+        return None
+    return _unit_of_verb(verb, arguments, f"{verb}{_OWN_ACTION_SUFFIX}")
+
+
+def _unit_of_verb(verb: str, arguments: Mapping[str, Any], action_key: str) -> McpUnit | None:
+    if verb not in ACTION_VERBS:
+        unit = McpUnit(verb)
+    else:
+        # Normalised as every dispatcher does before it compares against its actions.
+        raw = arguments.get(action_key)
+        action = raw.strip().lower() if isinstance(raw, str) else ""
+        form = _cadence_form(arguments) if (verb, action) == _CADENCE else None
+        unit = McpUnit(verb, action, form)
+    return unit if unit in CLASSIFICATION else None
+
+
+def _cadence_form(arguments: Mapping[str, Any]) -> str:
+    """``change`` when any argument that writes the cadence is set, else ``read``."""
+    changes = any(arguments.get(name) is not None for name in CADENCE_CHANGE_ARGUMENTS)
+    return CADENCE_CHANGE if changes else CADENCE_READ
 
 
 def _record(name: str, arguments: Mapping[str, Any] | None, outcome: str) -> None:

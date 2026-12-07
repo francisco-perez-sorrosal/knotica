@@ -16,8 +16,14 @@ from unittest.mock import patch
 import anyio
 import pytest
 
+from knotica.core.capabilities import ACTION_VERBS, McpUnit
+from knotica.core.process_model import LANES
 from knotica.core.query_engine import QueryResult
 from knotica.mcp_server import server as server_mod
+from knotica.mcp_server.recording_server import unit_of
+from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
+from support.capability_surface import mcp_offerings, published_tools
+from support.dispatch import build_full_server
 
 TOPIC = "agentic-systems"
 KNOWN_PAGE = "agent-workflow-memory"
@@ -98,3 +104,115 @@ def test_a_declaration_changes_nothing_a_flat_tool_returns(
     del vault_config, template_vault
 
     assert _answer(tool, declared=True) == _answer(tool, declared=False)
+
+
+# --- the unit of a call ------------------------------------------------------------
+
+_SERVER = build_full_server()
+_OFFERINGS = [(unit, tool) for unit, tools in mcp_offerings(_SERVER).items() for tool in tools]
+
+
+def _call_naming(unit: McpUnit, tool: str) -> dict[str, Any]:
+    """The arguments a client passes to reach ``unit`` through ``tool``, as the tool publishes them."""
+    arguments: dict[str, Any] = {}
+    if tool in LANES:
+        arguments["action"] = unit.verb
+        action_key = f"{unit.verb}_action"
+    else:
+        action_key = "action"
+    if unit.action is not None:
+        arguments[action_key] = unit.action
+        assert action_key in published_tools(_SERVER)[tool], f"{tool} publishes no {action_key}"
+    if unit.form == "change":
+        arguments[CADENCE_CHANGE_ARGUMENTS[0]] = 1
+    return arguments
+
+
+@pytest.mark.parametrize(
+    ("unit", "tool"), _OFFERINGS, ids=[f"{tool}:{unit}" for unit, tool in _OFFERINGS]
+)
+def test_every_unit_the_live_server_offers_is_derived_from_the_call_that_reaches_it(
+    unit: McpUnit, tool: str
+) -> None:
+    assert unit_of(tool, _call_naming(unit, tool)) == unit
+
+
+def test_home_is_a_unit_of_its_own_and_takes_no_arguments() -> None:
+    assert unit_of("home", {}) == McpUnit("home")
+    assert unit_of("home", {"action": "ignored"}) == McpUnit("home")
+
+
+@pytest.mark.parametrize("spelling", [" Query ", "QUERY", "\tquery\n"])
+def test_whitespace_and_case_in_a_lane_action_do_not_change_its_unit(spelling: str) -> None:
+    assert unit_of("answer", {"action": spelling}) == unit_of("answer", {"action": "query"})
+    assert unit_of("answer", {"action": "query"}) == McpUnit("query")
+
+
+@pytest.mark.parametrize("spelling", ["  RUN_ONCE ", "Run_Once"])
+def test_whitespace_and_case_in_a_verbs_own_action_do_not_change_its_unit(spelling: str) -> None:
+    unit = unit_of("improve", {"action": "loop", "loop_action": spelling})
+
+    assert unit == McpUnit("loop", "run_once")
+
+
+def test_a_flat_verb_reads_its_action_from_action_not_from_a_suffixed_name() -> None:
+    assert unit_of("vault", {"action": " Status "}) == McpUnit("vault", "status")
+    assert unit_of("vault", {"vault_action": "status"}) is None
+
+
+def test_a_flat_verb_that_takes_actions_maps_to_its_action_like_any_other() -> None:
+    assert unit_of("suggestions_review", {"action": "approve"}) == McpUnit(
+        "suggestions_review", "approve"
+    )
+    assert unit_of(
+        "fill", {"action": "suggestions_review", "suggestions_review_action": "defer"}
+    ) == (McpUnit("suggestions_review", "defer"))
+
+
+def test_a_superseded_lane_action_is_derived_as_its_live_successor(monkeypatch) -> None:
+    from knotica.mcp_server import tools_dispatch_answer
+
+    monkeypatch.setitem(tools_dispatch_answer.SUPERSEDED_ACTIONS, "ask", "query")
+
+    assert unit_of("answer", {"action": " Ask "}) == McpUnit("query")
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("no_such_tool", {}),
+        ("answer", {"action": "no_such_verb"}),
+        ("answer", {}),
+        ("improve", {"action": "loop", "loop_action": "no_such_action"}),
+        ("improve", {"action": "loop"}),
+        ("improve", {"action": "loop", "loop_action": 7}),
+        ("vault", {"action": "no_such_action"}),
+        ("vault", {}),
+        ("suggestions_review", {"action": "no_such_action"}),
+    ],
+)
+def test_a_call_naming_no_known_tool_verb_or_action_has_no_unit(
+    tool: str, arguments: dict[str, Any]
+) -> None:
+    assert unit_of(tool, arguments) is None
+
+
+def test_the_cadence_is_read_without_any_change_argument() -> None:
+    call = {"action": "loop", "loop_action": "cadence"}
+
+    assert unit_of("improve", call) == McpUnit("loop", "cadence", "read")
+    assert unit_of("improve", {**call, CADENCE_CHANGE_ARGUMENTS[0]: None}) == McpUnit(
+        "loop", "cadence", "read"
+    )
+
+
+@pytest.mark.parametrize("argument", CADENCE_CHANGE_ARGUMENTS)
+def test_the_cadence_is_a_change_when_any_one_change_argument_is_set(argument: str) -> None:
+    call = {"action": "loop", "loop_action": "cadence", argument: 1}
+
+    assert unit_of("improve", call) == McpUnit("loop", "cadence", "change")
+
+
+def test_the_verbs_with_actions_are_the_ones_the_derivation_reads_an_action_for() -> None:
+    assert unit_of("search", {"action": "anything"}) == McpUnit("search")
+    assert "search" not in ACTION_VERBS
