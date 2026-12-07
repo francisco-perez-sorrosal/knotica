@@ -76,7 +76,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
-| 1.2 | Capabilities, access seam, portability ratchet | — | no | planned | | |
+| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`dbef439` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
@@ -149,6 +149,13 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-06 | A merged change is each commit on a vault's default branch, following first parents; a merge counts once and holds the commits it brought in. A human touch is a commit a person made whose operation is a decision; run records and vault upkeep never count. The metric counts commits, not messages, so it does not continue the hand count of step 0.2 |
 | 2026-12-06 | A fourth trailer, `Knotica-Operation`, names the exact operation from a closed set that can only grow, and the classifier reads it. Commit subjects reuse one name for several things (`loop` covers a re-baseline and loop bookkeeping), so reading the subject would have meant matching title wording. Amends the 2026-12-05 decision, which named three trailers |
 | 2026-12-06 | In a long pipeline the whole suite is run at three or four strategic checkpoints, not at every commit; each step is gated on its own targeted check. The final state still passes the full verification chain |
+| 2026-12-06 | The access check of step 1.2 binds every entry point: an MCP tool call, a command of the command line and a loop pass on its schedule. The step's text named one seam, `vault_ctx.py`, which does not carry every call |
+| 2026-12-06 | Any baseline set by hand is an `instrument` act, in either direction: setting it, re-freezing it from history, and choosing its policy. Replaces "lowering a baseline" in the class list of step 1.2 |
+| 2026-12-06 | An arena promotion inside a loop pass is the gate's commit, like any other verdict. The code changes at step 3.2, which rebuilds the promotion path. Closes O-17 |
+| 2026-12-06 | The coordinator's writes to `build-journal` name the principal `agent` / `coordinator`, every one. An unnamed write counts as the owner's, and the journal is a standing instruction the owner does not review before it lands |
+| 2026-12-06 | Answers to the intent questions of step 1.2. Every published MCP tool but `home` takes the principal declaration. The shipped policy grants `agent`, `gate` and `policy` every class but `instrument`. "Never `instrument`" binds every policy and covers `gate`. A pass started by a call is one `operate` act and keeps its own baseline bookkeeping. The trainset is not part of the instrument. CI checks only the lean import on Python 3.13; the whole suite stays on 3.12. Only the shipped policy exists, and nothing selects another. For the portability ratchet a use is the act, not the import |
+| 2026-12-07 | Where the access check runs was decided by a criterion the owner set: more quality and flexibility, even at more refactoring. One decision is called at each entry point's edge, over a request that carries the unit, the whole principal, the vault and the topic, so that a richer policy later changes no call site. Behind the edges the vault writer refuses an instrument change recorded for a principal that is not a person, on any path. The classification lives in a module of its own, so rule D3 names no file |
+| 2026-12-07 | A refusal never tells a caller to name itself as a different principal. Its fix says whose act it is and to ask them. On a self-declared principal, any other wording coaches an honest agent to claim to be a person |
 
 ### Open
 
@@ -163,7 +170,6 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
-| O-17 | When a loop pass promotes an arena winner, whose commit is it: the gate's, or whoever started the pass? Today it records the starter, so a pass the owner starts counts the machine's choice as an owner touch | The gate's, like any other verdict: a touch stays a choice a person made | 3.2 |
 
 ## 5. Where knotica stands
 
@@ -269,16 +275,16 @@ A step is done when all of these hold.
 ## 8. Deployment-readiness rules
 
 Everything runs locally first. These rules keep the architecture deployable while it does, and apply
-to all new code from step 1.2 on. Step 1.2 turns D2, D3 and D6 into tests.
+to all new code from step 1.2 on. Step 1.2 turned D2, D3 and D6 into checks.
 
 | Rule | Statement |
 |---|---|
 | D1 | **No new local state.** Whatever must outlive a call is a commit or a ref in the vault, a row in the database tier of step 6.8, or goes through the runtime-state seam of step 6.4 |
 | D2 | **No new process or OS coupling.** No new use of `subprocess`, `fcntl`, the home directory or the temp directory outside the modules that use them today |
-| D3 | **Every verb is classified.** Its capability class is declared once in `src/knotica/core/process_model.py`; an unclassified verb fails the build, and access is denied by default |
+| D3 | **Every unit of work is classified.** Each tool, action, command, mode and the scheduled loop pass has one capability class, stated once in `core` (setting a baseline by hand is `instrument`, in either direction); an unclassified unit fails the build, and access is denied by default |
 | D4 | **Every commit names its principal** |
 | D5 | **Nothing on the MCP surface outlives a call.** Long or billed work is requested and then observed, never awaited. Target: a call returns within 60 seconds |
-| D6 | **The lean path stays lean.** Importing the server pulls in `mcp` and `pydantic` only, and runs on Python 3.12 and 3.13 |
+| D6 | **The lean path stays lean.** In an installation with only the two runtime dependencies (`mcp` and `pydantic`), on Python 3.12 and on 3.13, the server imports, lists its tools, answers `NOT_CONFIGURED` when unconfigured, and loads no third-party distribution outside what those two require. CI checks all four on both versions |
 | D7 | **Tools are sufficient.** No capability is reachable only through MCP prompts, resources or the MCP App, because a personal agent may support tools alone |
 | D8 | **Time, randomness and identity are injected**, so audits and samples are reproducible |
 | D9 | **The loop's substrate is in git.** Pages, sources, the instrument, prompts and schemas — whatever the loop improves, measures against or gates — are versioned in the vault. A database holds only experience and data that can be rebuilt from git, and an evaluation reads database content only through a frozen, content-addressed export |
@@ -404,17 +410,42 @@ No behavior changes.
 
 - **Why.** Every verb added from here on should be born classified, and the instrument guardrail
   should be mechanical rather than a convention.
-- **Lands.** A capability class per verb in the process model — `read`, `write`, `operate` (bills or
-  runs a loop), `admin` (vault registry and configuration), `instrument` (golden, canary, rubric,
-  judge, lowering a baseline). One access check at the seam every tool call already passes through
-  (`src/knotica/mcp_server/vault_ctx.py`). The local policy grants the owner everything; principals
-  of kind `agent` or `policy` are never granted `instrument`. A ratchet test freezes today's set of
-  modules that use `subprocess`, `fcntl`, home or temp directories and `.knotica/locks/`. A check
-  that the server import path stays lean and runs on Python 3.13.
+- **Lands.** A capability class per unit of work — `read`, `write`, `operate` (bills or runs a
+  loop), `admin` (vault registry and configuration), `instrument` (golden, canary, rubric, judge,
+  setting a baseline). One access decision, called at the edge of every entry point: an MCP tool
+  call, a command of the command line, and a loop pass on its schedule. The local policy grants
+  the owner everything; principals of kind `agent`, `gate` or `policy` are never granted
+  `instrument`. A ratchet test freezes today's set of modules that start a program, take a file
+  lock, resolve the home directory, reach the temp directory or name `.knotica/locks/`. A check
+  that the server import path stays lean, on Python 3.12 and 3.13.
 - **See.** A census test listing every verb with its class; a refusal envelope exercised by a test
   policy; the ratchet in `make verify`.
 - **Falsifier.** A verb that needs two classes depending on its arguments and cannot be expressed
   through the process model's existing discriminator.
+- **Landed.** 2026-12-07. Each of 112 units of work (74 over MCP, 37 commands and modes, and the
+  scheduled pass) has one of five classes, stated as data in `core` and held complete against
+  the live server and the live command-line parser by the suite; nine units are `instrument`.
+  One pure decision is called once at each entry point's edge, before anything else happens: in
+  the MCP server's `call_tool`, in the command line's `main`, and at each scheduled tick of the
+  service and the watch. A refusal is `ACCESS_DENIED` with telemetry outcome `denied` over MCP
+  and exit status 6 on the command line, and its fix never tells a caller to name itself as a
+  different principal. Behind the edges the vault writer refuses the four hand-set instrument
+  operations to a principal that is not a person, so that rule holds for a script or a future
+  entry point too. Every published tool but `home` takes the principal declaration. Process and
+  OS coupling is frozen at 5, 1, 9, 3 and 5 modules for the five couplings, and a CI job checks
+  the lean installation on Python 3.12 and 3.13. Built by a plan of 25 driven steps from a spec
+  of 25 requirements, with 45 acceptance scenarios written before the design; 5,078 tests
+  passed at the last whole-suite checkpoint. **The falsifier fired**
+  ([measurement](.ai-state/measurements/CAPABILITIES_FALSIFIER.md)): seven units need more than
+  the action says. Two vary by arguments (`loop cadence`, `improve loop`), and the plan answered
+  by giving the unit's key a part beyond the action; five vary by vault state (a loop pass may
+  write a baseline inside an `operate` act), which the classification does not express, by the
+  owner's decision that a pass is one act whoever starts it. Limit, stated in the reference: a
+  local principal is self-declared, so the check stops an honest agent's mistakes and is not a
+  security boundary until step 6.5. Still open: the loop daemon's first tick under the new
+  check, to be watched after the stage merge; the arena promotion's attribution, decided and due
+  at step 3.2; and the documentation still describes as two-phase five billed actions that bill
+  in a single call (td-084). The step took five owner messages.
 
 #### 1.3 Noise floor of the scalar
 
