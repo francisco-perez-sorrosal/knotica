@@ -75,6 +75,7 @@ from pathlib import PurePath
 from types import TracebackType
 from typing import Literal, NoReturn
 
+from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.lock import (
     DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
@@ -131,6 +132,27 @@ def neutralize_wikilinks(title: str) -> str:
     flattened = _WIKILINK_RE.sub(lambda match: match.group("target").rpartition("|")[2], title)
     flattened = _RESIDUAL_WIKILINK_BRACKETS_RE.sub("", flattened)
     return flattened if flattened.strip() else _UNTITLED
+
+
+def _refuse_instrument_to_a_non_person(
+    operation: TransactionOperation, principal: Principal
+) -> None:
+    """Refuse an instrument commit whose principal is not a person.
+
+    The last line of the access decision, placed where every commit of vault
+    history is made so a path that never asked the decision is still refused.
+    """
+    if operation not in INSTRUMENT_OPERATIONS or principal.kind == "human":
+        return
+    raise KnoticaError(
+        ErrorCode.ACCESS_DENIED,
+        f"{operation.trailer} is an instrument commit, which a principal of kind"
+        f" {principal.kind} may not make.",
+        fix=(
+            "The instrument (a baseline set by hand, the golden set) is a person's act:"
+            " ask the person who owns this vault to make the change."
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -230,6 +252,9 @@ class VaultTransaction:
             argument entirely.
 
     Raises:
+        KnoticaError: With code ``ACCESS_DENIED`` at construction, when an
+            instrument operation is committed by a principal that is not a
+            person -- whatever route reached the writer, before anything else.
         ValueError: At construction, when ``op``/``topic``/``title`` violate
             the frozen commit-subject grammar (fail fast, before any lock).
         KnoticaError: With code ``LOCK_BUSY`` when the lock is contended past
@@ -248,6 +273,7 @@ class VaultTransaction:
         lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
         work_dir: str | PurePath | None = None,
     ) -> None:
+        _refuse_instrument_to_a_non_person(operation, principal)
         self._store = store
         canonical_vcs = VaultVcs(vault_root)
         # The lock always brackets the canonical vault, regardless of which

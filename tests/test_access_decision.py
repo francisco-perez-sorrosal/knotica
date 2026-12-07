@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import warnings
+from collections.abc import Callable
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import get_args
@@ -14,6 +16,7 @@ from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, Refusal, 
 from knotica.core.capabilities import (
     CLASSES,
     CLASSIFICATION,
+    INSTRUMENT_OPERATIONS,
     SCHEDULED_PASS,
     CapabilityClass,
     CommandUnit,
@@ -21,7 +24,17 @@ from knotica.core.capabilities import (
     Unit,
     census_name,
 )
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.golden_review import save_golden_review
+from knotica.core.lock import LOCK_RELATIVE_PATH
+from knotica.core.loop import LoopRunner
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal, PrincipalKind
+from knotica.core.records import MetricsComponents, MetricsRecord
+from knotica.evals.golden import GoldenSetFloorWarning, freeze
+from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
+from support.vault import git_head_sha, git_status_porcelain, run_git
 
 KINDS: tuple[PrincipalKind, ...] = get_args(PrincipalKind)
 NOT_A_PERSON: tuple[PrincipalKind, ...] = ("agent", "gate", "policy")
@@ -290,3 +303,159 @@ def test_the_module_imports_nothing_that_reads_a_file_a_clock_or_the_environment
         "knotica.core.capabilities",
         "knotica.core.principal",
     }
+
+
+# ---------------------------------------------------------------------------
+# The backstop at the one writer of vault history
+# ---------------------------------------------------------------------------
+
+TOPIC = "agentic-systems"
+PAGE = "agentic-systems/the-backstop.md"
+HARNESS = "the-backstop"
+INSTRUMENT_MEMBERS = sorted(INSTRUMENT_OPERATIONS, key=lambda member: member.trailer)
+OWNER = Principal("human", "owner", "cli")
+
+
+def open_transaction(
+    vault: Path, operation: TransactionOperation, principal: Principal
+) -> VaultTransaction:
+    return VaultTransaction(
+        LocalFSStore(vault), vault, operation, TOPIC, "the backstop", principal=principal
+    )
+
+
+@pytest.mark.parametrize("kind", NOT_A_PERSON)
+@pytest.mark.parametrize("operation", INSTRUMENT_MEMBERS, ids=lambda member: member.trailer)
+def test_an_instrument_commit_by_a_non_person_is_refused_before_anything_is_touched(
+    template_vault: Path, operation: TransactionOperation, kind: PrincipalKind
+) -> None:
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        open_transaction(template_vault, operation, Principal(kind, "somebody", "mcp"))
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED
+    assert operation.trailer in str(refused.value)
+    assert kind in str(refused.value)
+    assert refused.value.fix
+    assert git_head_sha(template_vault) == head
+    assert git_status_porcelain(template_vault) == ""
+    assert not (template_vault / LOCK_RELATIVE_PATH).exists()
+
+
+@pytest.mark.parametrize("principal_id", ["alice", "owner"])
+@pytest.mark.parametrize("operation", INSTRUMENT_MEMBERS, ids=lambda member: member.trailer)
+def test_an_instrument_commit_by_a_person_proceeds_whatever_their_id(
+    template_vault: Path, operation: TransactionOperation, principal_id: str
+) -> None:
+    head = git_head_sha(template_vault)
+
+    with open_transaction(
+        template_vault, operation, Principal("human", principal_id, "cli")
+    ) as txn:
+        txn.write(PAGE, "# The backstop\n")
+
+    assert git_head_sha(template_vault) != head
+    assert (template_vault / PAGE).exists()
+
+
+def test_the_loops_own_bookkeeping_by_a_policy_principal_proceeds(template_vault: Path) -> None:
+    head = git_head_sha(template_vault)
+    scheduled = Principal("policy", "loop", "loop")
+
+    with open_transaction(template_vault, TransactionOperation.LOOP_STATE, scheduled) as txn:
+        txn.write(PAGE, "# The bookkeeping\n")
+
+    assert git_head_sha(template_vault) != head
+
+
+def _commit_operation(vault: Path) -> str:
+    out = run_git(vault, "log", "-1", "--format=%(trailers:key=Knotica-Operation,valueonly)")
+    return out.strip()
+
+
+CANDIDATE = {
+    "question": "What does reusable workflow memory record?",
+    "reference_answer": "Reusable task strategies persisted across episodes.",
+    "citations": ["wang2024awm"],
+    "pages_used": ["agent-workflow-memory"],
+}
+
+
+def _freeze_golden(vault: Path) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", GoldenSetFloorWarning)
+        freeze(LocalFSStore(vault), vault, TOPIC, [CANDIDATE], principal=OWNER)
+
+
+def _review_golden(vault: Path) -> None:
+    save_golden_review(LocalFSStore(vault), vault, TOPIC, [CANDIDATE], principal=OWNER)
+
+
+def _runner(vault: Path) -> LoopRunner:
+    def evaluate(topic: str, source_root: Path, ref: str | None) -> object:
+        raise AssertionError("the unit under test never evaluates")
+
+    return LoopRunner(vault, TOPIC, evaluate=evaluate, principal=OWNER)  # type: ignore[arg-type]
+
+
+def _set_baseline(vault: Path) -> None:
+    _runner(vault).set_baseline(0.5, harness_version=HARNESS)
+
+
+def _rebaseline(vault: Path) -> None:
+    record = MetricsRecord(
+        topic=TOPIC,
+        timestamp="2026-07-18T00:01:00Z",
+        generation=1,
+        harness_version=HARNESS,
+        scalar=0.7,
+        components=MetricsComponents(
+            qa_accuracy=0.7, citation_validity=1.0, lint_violations=0.0, token_cost=0.0
+        ),
+        n_examples=1,
+        corpus_ref="git:seeded",
+        artifact_ref=None,
+    )
+    history = vault / TOPIC / ".knotica" / "metrics.jsonl"
+    history.parent.mkdir(parents=True, exist_ok=True)
+    history.write_text(record.to_json_line() + "\n", encoding="utf-8")
+    run_git(vault, "add", "-A")
+    run_git(vault, "commit", "-m", "test: seed metrics history")
+    _runner(vault).rebaseline("latest")
+
+
+def _set_baseline_policy(vault: Path) -> None:
+    _runner(vault).set_baseline_policy("best")
+
+
+def _mark_observed(vault: Path) -> None:
+    _runner(vault).mark_observed()
+
+
+INSTRUMENT_DRIVERS: dict[str, Callable[[Path], None]] = {
+    "datasets freeze": _freeze_golden,
+    "golden save": _review_golden,
+    "loop set_baseline": _set_baseline,
+    "loop rebaseline": _rebaseline,
+    "loop baseline_policy": _set_baseline_policy,
+}
+
+
+@pytest.mark.parametrize("driver", list(INSTRUMENT_DRIVERS.values()), ids=list(INSTRUMENT_DRIVERS))
+def test_an_instrument_unit_driven_as_the_owner_commits_an_instrument_operation(
+    template_vault: Path, driver: Callable[[Path], None]
+) -> None:
+    driver(template_vault)
+
+    committed = {member.trailer for member in INSTRUMENT_OPERATIONS}
+    assert _commit_operation(template_vault) in committed
+
+
+def test_a_non_instrument_unit_driven_as_the_owner_commits_no_instrument_operation(
+    template_vault: Path,
+) -> None:
+    _mark_observed(template_vault)
+
+    committed = {member.trailer for member in INSTRUMENT_OPERATIONS}
+    assert _commit_operation(template_vault) not in committed
