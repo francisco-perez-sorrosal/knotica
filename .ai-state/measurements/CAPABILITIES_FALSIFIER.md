@@ -275,3 +275,101 @@ uv run --frozen --extra evals pytest tests/test_capability_classification.py -q
 122 passed on the run recorded with this measurement; the verdict above is
 consistent with the keys this test pins (two units hold more than one class; the six modes and
 two cadence forms are the only parts beyond an action).
+
+---
+
+## After verification
+
+**Date:** 2026-12-07. **Cost:** zero billed calls, no vault touched. **Code measured:** this
+branch at `a0f26ba` (41 commits above the base `69d8833`), working tree clean for `src/` and
+`tests/`. The sections above stay as they were measured at `da09815`; this one records what the
+verification of that code found, what changed in answer, and the counts taken again.
+
+### What the verification found
+
+The measurement above examined the flags of `improve loop` and listed `--push`, `--no-arena`,
+`--fake-scalar` and `--interval` as flags that "refine the act and keep its class". For
+`--fake-scalar` that was wrong, and the assumption under it was never tested: that every scalar a
+pass writes into the baseline is a measured one. `--fake-scalar` is a hidden flag
+(`argparse.SUPPRESS`) that replaces the pass's evaluation with a reading the caller supplies
+(`cli/loop.py:392-393`). Passed with `--once`, which is `operate` and so granted to an agent, the
+pass froze the caller's value as the first baseline, or took the "instrument changed" branch and
+re-froze a baseline a person had set, committing both as `loop-state`. Neither the edge nor the
+backstop at the vault-history writer saw it: `loop-state` is not one of the four hand-set
+operations.
+
+It is a third unit of the same kind as the two the verdict names: a command whose class depends
+on which of its flags is given, found by reading what the flag does and not what the flag is
+called. Counted on its own it makes eight units, three of them firing by arguments; its key sits
+inside the command the second one already names, so the command's key count rises from six to
+seven and no new command appears.
+
+### How the classification answers it
+
+`improve loop` gains a seventh key, `--fake-scalar`, class `instrument`. `command_unit` tests it
+first (`cli/__init__.py`, `SUPPLIED_READING_FLAG`), so `--once --fake-scalar` and
+`--set-baseline --fake-scalar` are both that unit, and the other flags of the command still refine
+the act and keep its class. The reason is the one the research gave `--set-baseline`: the
+baseline that pass freezes is a value the caller chose, not one measured. A principal that is not
+a person is refused at the command line's edge, exit status `6`, before the command's module is
+entered. The route is not closed: a person can still run it, and code inside knotica's process
+can still hand the loop-state writer a reading it made up.
+
+The second answer is on the writer's side (`core/loop_state.py`): a record of the loop's own state
+changes a baseline only when it carries the reading the baseline was taken from, a record with
+none keeps the stored baseline and writes the rest, and a reading that does not match is refused.
+Neither answer stops a fabricated evaluation inside the process, and nothing inside it can. One
+more window stays open, recorded as `td-086`: a pass that measured a new baseline can replace one
+a person set by hand while it was evaluating.
+
+The same verification found the MCP edge dispatching an offered tool or action that nobody had
+classed, where the command line refused. It now refuses it.
+
+### The counts again
+
+```
+uv run --frozen --extra evals python - <<'EOF'
+from collections import Counter
+from knotica.core.capabilities import CLASSES, CLASSIFICATION
+print(len(CLASSIFICATION), dict(Counter(type(u).__name__ for u in CLASSIFICATION)))
+print([(c, Counter(CLASSIFICATION.values())[c]) for c in CLASSES])
+EOF
+```
+
+```
+113 {'McpUnit': 74, 'CommandUnit': 38, 'ScheduledPass': 1}
+[('read', 48), ('write', 32), ('operate', 15), ('admin', 8), ('instrument', 10)]
+```
+
+113 units, one more than the 112 above: the command units go from 37 to 38 and the `instrument`
+class from nine to ten, both by the one new mode. The units that share one action or command and
+hold more than one class, by the same command as above:
+
+```
+106
+('improve loop',) [('--baseline-policy', 'instrument'), ('--fake-scalar', 'instrument'), ('--mark-observed', 'write'), ('--once', 'operate'), ('--rebaseline', 'instrument'), ('--set-baseline', 'instrument'), ('watch', 'operate')]
+('loop', 'cadence') [('change', 'admin'), ('read', 'read')]
+```
+
+106 actions and commands, two of them holding more than one class: `improve loop` with seven keys
+(five mode flags, `--fake-scalar` and the watch) and `loop cadence` with two. The published
+arguments, by the same command as above, are unchanged: 35 handlers, 73 distinct parameters. The
+baseline writes, by the same two `grep` commands, are the same five (`core/loop_observe.py:240`,
+`:251`, `:269` for the pass; `core/loop.py:217`, `:413` for the hand-set ones) reached from the
+same four call sites of `observe_default`; only their line numbers moved. The three pinned pass
+states still pass (`3 passed, 24 deselected`), and so does the classification's own test:
+
+```
+uv run --frozen --extra evals pytest tests/test_capability_classification.py -q
+```
+
+```
+130 passed
+```
+
+### The verdict stands
+
+Fired, on eight units counted the way the first section counts them: three by arguments
+(`loop.cadence`, `improve loop` and its `--fake-scalar` form) and five by state, which the
+classification still deliberately does not express. What changed is the one place the first
+measurement took "refines the act and keeps its class" without reading what the flag does.

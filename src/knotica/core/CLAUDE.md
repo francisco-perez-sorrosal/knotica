@@ -26,7 +26,7 @@ Adding an operation: put it here, give it exactly one transaction, and let the M
 
 ## Capability classes and the access decision
 
-`capabilities.py` declares every unit's class as immutable data; `access.py::decide` is the one pure decision over it. Both are standard library plus `principal` and `operation_classes`: no file, clock or vault. The decision is called **only at an entry point's edge** (`call_tool`, the command line's `main`, each scheduled tick), never inside an operation; the one check inside `core/` is the `VaultTransaction` backstop that refuses an instrument operation to a principal that is not a person.
+`capabilities.py` declares every unit's class as immutable data; `access.py::decide` is the one pure decision over it. Both are standard library plus `principal` and `operation_classes`: no file, clock or vault. The decision is called **only at an entry point's edge** (`call_tool`, the command line's `main`, each scheduled tick), never inside an operation; two checks sit inside `core/`, and no more. The `VaultTransaction` backstop refuses an instrument operation to a principal that is not a person. The loop-state writer's (`loop_state.write_loop_state`) is the second: a baseline changes only by a hand-set operation or with its reading (`Reading`, the scalar and harness version the baseline was taken from), and a write with no reading keeps the stored baseline and writes the rest. Neither stops code inside the process that fabricates an evaluation; a pass that measured a baseline can still replace one a person set while it was evaluating (`td-086`).
 
 ## The loop cluster
 

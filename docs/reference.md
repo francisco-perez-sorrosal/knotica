@@ -476,14 +476,21 @@ The five classes, from the weakest effect to the strongest:
 - `admin` decides which vaults knotica knows and how it is set up on the machine.
 - `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, or the golden set.
 
-**Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit with no class is refused to every principal, and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
+**Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit the server or the parser offers with no class is refused to every principal at each entry point (the tool call, the command line), and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
 
 **A refusal.** A call whose principal's kind is not granted the unit's class is refused before anything happens: no vault is resolved, no lock is taken, nothing is billed, no commit is made, and a refusal is answered the same whether or not a vault is configured. The refusal names the unit, its class and the kind of principal, and it does not retry: over MCP it is an `ACCESS_DENIED` error envelope that also names the tool called (recorded in dispatch telemetry as `denied`); on the command line it is one line on stderr, nothing on stdout (`--json` included), and exit status `6`. The fix says what the call needs and whose act it is, never to declare a different principal.
 
-`instrument` is refused to every kind but `human` whatever the policy holds, and the vault's one writer of history repeats that refusal for each hand-set commit, so a route that reaches it by another path is refused the same way.
+`instrument` is refused to every kind but `human` whatever the policy holds. `improve loop` with `--fake-scalar` is an `instrument` unit of its own, whichever mode flag it travels with: the flag replaces the pass's evaluation with a reading the caller supplies, so a baseline that pass freezes is a value the caller chose, not one measured.
+
+Two rules sit behind the entry points, in the code every route to the vault passes through, and two limits remain:
+
+- The vault's one writer of history refuses the four hand-set instrument operations (`rebaseline`, `baseline-policy`, `golden-freeze`, `golden-review`) to a principal that is not a person, whoever called it. A route that reaches the writer by another path is refused the same way.
+- The writer of the loop's own state changes a baseline only when its record carries the reading the baseline was taken from. A record with no reading keeps the stored baseline and writes the rest; a reading that does not match the baseline being written is refused. A pass's own measured first baseline, re-freeze or raise is the one record that carries a reading.
+- **Not stopped:** code running inside knotica's process that fabricates an evaluation, and so hands the writer a reading it made up, passes both rules; nothing inside the process can stop it.
+- **Not stopped:** a pass that measured a new baseline can still replace one a person set by hand while that pass was evaluating. It decided against the baseline it read when it started (known debt `td-086`).
 
 > [!WARNING]
-> **This is not a security boundary.** A local principal is self-declared: a caller that declares `human` is granted every class, `instrument` included. The check guards against an honest agent's mistakes: an agent that declares what it is cannot set a baseline or freeze the golden set by accident. It becomes a boundary only when principals are authenticated. A call that declares nothing is the owner's, a person, and is granted every class.
+> **This is not a security boundary.** A local principal is self-declared: a caller that declares `human` is granted every class, `instrument` included. The check guards against an honest agent's mistakes: an agent that declares what it is cannot set a baseline by hand, supply the reading a pass takes, or freeze the golden set by accident. A pass an agent starts still freezes a first baseline from what it measures. It becomes a boundary only when principals are authenticated. A call that declares nothing is the owner's, a person, and is granted every class.
 
 ### Census
 

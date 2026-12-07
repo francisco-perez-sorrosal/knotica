@@ -31,6 +31,6 @@ Exit codes are the deterministic branch — never signal failure by printing:
 5. Route unconfigured state through the shared `unconfigured(console)` helper rather than inventing a message.
 6. If the command spends money, gate it behind an explicit flag or confirmation — the CLI has no two-phase nonce, so the flag *is* the gate.
 
-Hidden flags exist (`--fake-scalar` on `improve loop` is `argparse.SUPPRESS`-ed for testing). Keep test affordances suppressed rather than documented.
+Hidden flags exist (`--fake-scalar` on `improve loop` is `argparse.SUPPRESS`-ed for testing). Keep test affordances suppressed rather than documented, and class one that changes what a call does: `--fake-scalar` supplies the reading a pass would have measured, so it is classed `instrument`, checked ahead of the mode flags.
 
 User-facing reference: [`docs/reference.md`](../../../docs/reference.md).
