@@ -1,0 +1,237 @@
+"""The capability classification: every unit of work, its one class, and how a census names it."""
+
+from __future__ import annotations
+
+import ast
+import sys
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+
+import pytest
+
+from knotica.core import capabilities, process_model
+from knotica.core.capabilities import (
+    ACTION_VERBS,
+    CLASSES,
+    CLASSIFICATION,
+    INSTRUMENT_OPERATIONS,
+    SCHEDULED_PASS,
+    CommandUnit,
+    McpUnit,
+    ScheduledPass,
+    Unit,
+    census_name,
+)
+from knotica.core.operation_classes import TransactionOperation
+
+CENSUS = {census_name(unit): cls for unit, cls in CLASSIFICATION.items()}
+
+INSTRUMENT_UNITS = {
+    "datasets.freeze",
+    "golden.save",
+    "loop.set_baseline",
+    "loop.rebaseline",
+    "loop.baseline_policy",
+    "cli: improve freeze",
+    "cli: improve loop --set-baseline",
+    "cli: improve loop --rebaseline",
+    "cli: improve loop --baseline-policy",
+}
+
+CLASS_BY_NAME = [
+    ("datasets.bootstrap", "operate"),
+    ("cli: improve eval", "operate"),
+    ("curate_example", "write"),
+    ("notes.promote", "write"),
+    ("datasets.bootstrap_train", "operate"),
+    ("cli: improve bootstrap-train", "operate"),
+    ("baseline_probe", "write"),
+    ("loop.cadence (read)", "read"),
+    ("loop.cadence (change)", "admin"),
+    ("cli: improve loop --once", "operate"),
+    ("cli: improve loop --mark-observed", "write"),
+    ("cli: improve loop (watch)", "operate"),
+    ("loop.run_once", "operate"),
+    ("loop.run_eval", "operate"),
+    ("loop pass on its schedule", "operate"),
+    ("cli: init", "admin"),
+    ("cli: desktop install", "admin"),
+    ("cli: service install", "admin"),
+    ("cli: service uninstall", "admin"),
+    ("cli: desktop status", "read"),
+    ("cli: service status", "read"),
+    ("cli: learn", "read"),
+    ("cli: answer", "read"),
+    ("cli: mcp", "read"),
+    ("cli: tend migrate", "write"),
+    ("cli: tend guillotine", "write"),
+    ("cli: tend okf export", "write"),
+]
+
+SPELLINGS = [
+    (McpUnit("search"), "search"),
+    (McpUnit("loop", "set_baseline"), "loop.set_baseline"),
+    (McpUnit("loop", "cadence", "read"), "loop.cadence (read)"),
+    (McpUnit("loop", "cadence", "change"), "loop.cadence (change)"),
+    (CommandUnit("improve freeze"), "cli: improve freeze"),
+    (CommandUnit("improve loop", "--once"), "cli: improve loop --once"),
+    (CommandUnit("improve loop", "watch"), "cli: improve loop (watch)"),
+    (SCHEDULED_PASS, "loop pass on its schedule"),
+]
+
+IMPROVE_LOOP_MODES = {
+    "--once",
+    "--set-baseline",
+    "--rebaseline",
+    "--baseline-policy",
+    "--mark-observed",
+    "watch",
+}
+
+SUGGESTION_ACTIONS = {"approve", "reject", "defer", "mark_ingested", "withdraw"}
+
+
+# --- one class per unit, out of five --------------------------------------------
+
+
+def test_the_five_classes_run_from_the_weakest_effect_to_the_strongest():
+    assert CLASSES == ("read", "write", "operate", "admin", "instrument")
+
+
+def test_every_unit_has_one_of_the_five_classes():
+    outside = {census_name(u): c for u, c in CLASSIFICATION.items() if c not in CLASSES}
+
+    assert outside == {}
+
+
+def test_no_two_units_share_a_census_spelling():
+    assert len(CENSUS) == len(CLASSIFICATION)
+
+
+def test_the_units_classed_instrument_are_exactly_the_hand_set_baselines_and_the_golden_acts():
+    instrument = {name for name, cls in CENSUS.items() if cls == "instrument"}
+
+    assert instrument == INSTRUMENT_UNITS
+
+
+@pytest.mark.parametrize(("name", "expected"), CLASS_BY_NAME)
+def test_each_named_unit_has_the_class_its_effect_calls_for(name: str, expected: str):
+    assert CENSUS.get(name) == expected
+
+
+def test_a_lane_tool_is_not_a_unit_while_home_is():
+    verbs = {u.verb for u in CLASSIFICATION if isinstance(u, McpUnit)}
+    lane_tools = set(process_model.LANES) - {"home"}
+
+    assert verbs & lane_tools == set()
+    assert "home" in verbs
+
+
+def test_suggestions_review_is_keyed_by_its_five_actions_each_a_write():
+    actions = {
+        u.action: cls
+        for u, cls in CLASSIFICATION.items()
+        if isinstance(u, McpUnit) and u.verb == "suggestions_review"
+    }
+
+    assert actions == dict.fromkeys(SUGGESTION_ACTIONS, "write")
+
+
+def test_improve_loop_has_six_modes_each_on_its_own():
+    modes = {
+        u.mode for u in CLASSIFICATION if isinstance(u, CommandUnit) and u.command == "improve loop"
+    }
+
+    assert modes == IMPROVE_LOOP_MODES
+
+
+def test_the_classification_lists_the_pass_once():
+    passes = [u for u in CLASSIFICATION if isinstance(u, ScheduledPass)]
+
+    assert passes == [SCHEDULED_PASS]
+
+
+# --- the verbs whose action decides the unit ------------------------------------
+
+
+def test_action_verbs_are_the_verbs_whose_units_carry_an_action():
+    derived = {u.verb for u in CLASSIFICATION if isinstance(u, McpUnit) and u.action is not None}
+
+    assert ACTION_VERBS == derived
+
+
+@pytest.mark.parametrize("verb", ["loop", "vault", "datasets", "suggestions_review", "notes"])
+def test_a_verb_with_actions_is_an_action_verb(verb: str):
+    assert verb in ACTION_VERBS
+
+
+@pytest.mark.parametrize("verb", ["search", "home", "query", "baseline_probe"])
+def test_a_flat_tool_is_not_an_action_verb(verb: str):
+    assert verb not in ACTION_VERBS
+
+
+# --- the census spelling --------------------------------------------------------
+
+
+@pytest.mark.parametrize(("unit", "spelling"), SPELLINGS)
+def test_census_name_spells_each_variant_as_the_reference_reader_does(unit: Unit, spelling: str):
+    assert census_name(unit) == spelling
+
+
+# --- the instrument operations --------------------------------------------------
+
+
+def test_the_instrument_operations_are_exactly_the_four_hand_set_commits():
+    assert INSTRUMENT_OPERATIONS == frozenset(
+        {
+            TransactionOperation.REBASELINE,
+            TransactionOperation.BASELINE_POLICY,
+            TransactionOperation.GOLDEN_FREEZE,
+            TransactionOperation.GOLDEN_REVIEW,
+        }
+    )
+
+
+# --- data, not state ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", [u for u, _ in SPELLINGS])
+def test_a_unit_is_immutable(unit: Unit):
+    with pytest.raises(FrozenInstanceError):
+        unit.verb = "other"  # type: ignore[union-attr,misc,attr-defined]
+
+
+def test_units_with_the_same_parts_are_equal_and_hash_alike():
+    assert McpUnit("loop", "cadence", "read") == McpUnit("loop", "cadence", "read")
+    assert hash(McpUnit("loop", "cadence", "read")) == hash(McpUnit("loop", "cadence", "read"))
+    assert McpUnit("loop", "cadence", "read") != McpUnit("loop", "cadence", "change")
+
+
+def test_the_classification_cannot_be_edited():
+    with pytest.raises(TypeError):
+        CLASSIFICATION[McpUnit("search")] = "admin"  # type: ignore[index]
+
+
+def test_a_unit_listed_under_two_classes_is_refused_when_the_classification_is_built():
+    with pytest.raises(ValueError, match="search"):
+        capabilities._index([(McpUnit("search"), "read"), (McpUnit("search"), "write")])
+
+
+# --- the module's import surface ------------------------------------------------
+
+
+def test_the_module_imports_only_the_standard_library_and_the_operation_classes():
+    source = Path(capabilities.__file__).read_text(encoding="utf-8")
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            imported.add(node.module)
+    outside = {
+        name
+        for name in imported
+        if name.split(".")[0] not in sys.stdlib_module_names
+        and name != "knotica.core.operation_classes"
+    }
+    assert outside == set()

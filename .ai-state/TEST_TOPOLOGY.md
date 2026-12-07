@@ -321,6 +321,7 @@ selectors:
       - tests/test_architecture_boundaries.py
       - tests/test_baseline_probe.py
       - tests/test_bound_helpers.py
+      - tests/test_capability_classification.py
       - tests/test_config.py
       - tests/test_config_write.py
       - tests/test_core_jsonl.py
@@ -365,6 +366,7 @@ selectors:
 file_dependencies:
   - "src/knotica/core/__init__.py"
   - "src/knotica/core/baseline_probe.py"
+  - "src/knotica/core/capabilities.py"
   - "src/knotica/core/config.py"
   - "src/knotica/core/config_write.py"
   - "src/knotica/core/datasets_inventory.py"
