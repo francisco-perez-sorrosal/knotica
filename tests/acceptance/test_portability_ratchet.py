@@ -65,6 +65,16 @@ FORMS_OF_USE = [
         CHILD_PROCESS,
         5,
     ),
+    (
+        "asyncio-event-loop",
+        "import asyncio\n\n\nasync def go() -> None:\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    await loop.subprocess_exec(asyncio.SubprocessProtocol, 'git')\n",
+        CHILD_PROCESS,
+        6,
+    ),
+    ("process-pool", "from concurrent.futures import ProcessPoolExecutor\n", CHILD_PROCESS, 1),
+    ("pty-spawn", "import pty\n\npty.spawn(['sh'])\n", CHILD_PROCESS, 3),
     # File locks.
     ("import-fcntl", "import fcntl\n", FILE_LOCK, 1),
     ("from-fcntl", "from fcntl import flock\n", FILE_LOCK, 1),
@@ -82,6 +92,18 @@ FORMS_OF_USE = [
     ("tilde-path-text", "CONFIG = '~/.config/knotica/config.toml'\n", HOME_DIRECTORY, 1),
     ("environ-home", OS + "ROOT = os.environ['HOME']\n", HOME_DIRECTORY, 3),
     ("getenv-home", OS + "ROOT = os.getenv('HOME')\n", HOME_DIRECTORY, 3),
+    (
+        "home-named-for-expansion",
+        OS + "ROOT = os.path.expandvars('$HOME/data')\n",
+        HOME_DIRECTORY,
+        3,
+    ),
+    (
+        "user-database",
+        "import os\nimport pwd\n\nROOT = pwd.getpwuid(os.getuid()).pw_dir\n",
+        HOME_DIRECTORY,
+        4,
+    ),
     # The operating system's temp directory.
     ("mkdtemp-no-dir", "import tempfile\n\nSCRATCH = tempfile.mkdtemp()\n", TEMP_DIRECTORY, 3),
     (
@@ -124,6 +146,10 @@ FORMS_THAT_ARE_NOT_A_USE = [
     ),
     ("asyncio-without-a-process", "import asyncio\n\nasyncio.run(asyncio.sleep(0))\n"),
     ("os-path-only", OS + "NAME = os.path.join('a', 'b')\n"),
+    (
+        "thread-pool",
+        "from concurrent.futures import ThreadPoolExecutor\n\nPOOL = ThreadPoolExecutor\n",
+    ),
     ("tilde-not-leading", "PATTERN = 'a~/b'\n"),
     ("tmp-not-leading", "OUTPUT = 'build/tmp/output'\n"),
     ("another-knotica-directory", "STATE = '.knotica/prompts/'\n"),

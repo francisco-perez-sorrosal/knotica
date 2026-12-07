@@ -105,6 +105,12 @@ def instrument_commands(topic: str = TOPIC) -> dict[str, CliUnit]:
         "improve loop --baseline-policy": CliUnit(
             (*loop, "--baseline-policy", "latest"), ("improve loop", "baseline-policy")
         ),
+        # A pass whose reading the caller supplies: the arena and the observer stay off,
+        # so the pass touches nothing beyond the supplied reading if it is not refused.
+        "improve loop --once --fake-scalar": CliUnit(
+            (*loop, "--once", "--fake-scalar", "0.90", "--no-arena", "--no-observe"),
+            ("improve loop", "fake-scalar"),
+        ),
     }
 
 

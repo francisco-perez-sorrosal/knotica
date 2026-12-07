@@ -34,6 +34,7 @@ INSTRUMENT_UNITS = {
     "cli: improve loop --set-baseline",
     "cli: improve loop --rebaseline",
     "cli: improve loop --baseline-policy",
+    "cli: improve loop --fake-scalar",
 }
 
 CLASSES_FIXED_BY_NAME = [
@@ -50,6 +51,7 @@ CLASSES_FIXED_BY_NAME = [
     ("loop.cadence (change)", "admin"),
     ("cli: improve loop --once", "operate"),
     ("cli: improve loop --mark-observed", "write"),
+    ("cli: improve loop --fake-scalar", "instrument"),
     ("cli: improve loop (watch)", "operate"),
     ("loop.run_once", "operate"),
     ("loop.run_eval", "operate"),
