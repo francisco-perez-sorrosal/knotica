@@ -94,7 +94,7 @@ from knotica.mcp_server.tools_status import register_status_lane_tools, register
 from knotica.mcp_server.tools_suggestions import register_suggestions_tools
 from knotica.mcp_server.tools_write import register_write_lane_tools, register_write_tools
 
-__all__ = ["lane_actions", "register_lane_dispatcher", "register_verb_handlers"]
+__all__ = ["lane_actions", "register_lane_dispatcher", "register_verb_handlers", "route"]
 
 ToolResult = CallToolResult
 
@@ -403,15 +403,40 @@ def _reject(lane: str, raw_action: str, actions: tuple[str, ...]) -> ToolResult:
     )
 
 
+def _requested_action(arguments: Mapping[str, Any]) -> str:
+    """The verb the caller named, spelled the one way routing compares it."""
+    return str(arguments.get(_SELECTOR, "") or "").strip().lower()
+
+
+def route(lane: str, arguments: Mapping[str, Any]) -> str | None:
+    """The live verb ``arguments`` select in ``lane``, or ``None`` when none does.
+
+    The one place an action string becomes a verb: stripped, lower-cased,
+    a declared superseded name replaced by its live successor, then checked
+    against the lane's action table. The edge that decides who may call and
+    the dispatcher that runs the call both ask here, so the two can never
+    disagree about which verb a call names.
+    """
+    requested = _requested_action(arguments)
+    live = _superseded_actions(lane).get(requested, requested)
+    return live if live in lane_actions(lane) else None
+
+
 def _dispatch(lane: str, actions: tuple[str, ...], arguments: dict[str, Any]) -> ToolResult:
+    verb = route(lane, arguments)
+    requested = _requested_action(arguments)
     raw_action = str(arguments.pop(_SELECTOR, "") or "")
-    verb = raw_action.strip().lower()
-    replacement = _superseded_actions(lane).get(verb)
-    if replacement is not None:
-        result = _dispatch(lane, actions, {**arguments, _SELECTOR: replacement})
-        return envelope.with_deprecation_note(result, replacement)
-    if verb not in actions:
+    if verb is None:
         return _reject(lane, raw_action, actions)
+    result = _run_verb(lane, actions, verb, arguments)
+    if verb != requested:
+        return envelope.with_deprecation_note(result, verb)
+    return result
+
+
+def _run_verb(
+    lane: str, actions: tuple[str, ...], verb: str, arguments: Mapping[str, Any]
+) -> ToolResult:
     handler = _flat_handlers().get(verb)
     if handler is None:
         return envelope.error_envelope(

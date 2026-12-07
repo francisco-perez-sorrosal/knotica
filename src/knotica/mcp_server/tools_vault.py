@@ -12,6 +12,7 @@ imported directly by ``tools_dispatch_vault_health.py`` and
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,16 @@ from knotica.okf.repair import RepairOptions, repair_vault
 from knotica.store import VaultStore
 
 ToolResult = CallToolResult
+
+#: The ``[loop]`` keys a ``cadence`` call may change, each with the check its
+#: value passes before anything is written. Order is the order they are checked.
+_CADENCE_VALIDATORS: Mapping[str, Callable[..., object]] = {
+    "eval_min_interval_hours": validate_eval_min_interval_hours,
+    "eval_window": validate_eval_window,
+    "eval_num_threads": validate_eval_num_threads,
+    "arena_scorer": validate_arena_scorer,
+}
+CADENCE_CHANGE_ARGUMENTS: tuple[str, ...] = tuple(_CADENCE_VALIDATORS)
 
 
 def _doctor_payload(
@@ -437,10 +448,12 @@ def _loop_cadence_payload(
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
     updates = _validated_cadence_updates(
-        eval_min_interval_hours=eval_min_interval_hours,
-        eval_window=eval_window,
-        eval_num_threads=eval_num_threads,
-        arena_scorer=arena_scorer,
+        {
+            "eval_min_interval_hours": eval_min_interval_hours,
+            "eval_window": eval_window,
+            "eval_num_threads": eval_num_threads,
+            "arena_scorer": arena_scorer,
+        }
     )
     if updates:
         preview = _arena_scorer_spend_gate(vault_path, cleaned, updates, confirm)
@@ -459,36 +472,22 @@ def _loop_cadence_payload(
     )
 
 
-def _validated_cadence_updates(
-    *,
-    eval_min_interval_hours: float | None,
-    eval_window: str | None,
-    eval_num_threads: int | None,
-    arena_scorer: str | None,
-) -> dict[str, object]:
+def _validated_cadence_updates(arguments: Mapping[str, object]) -> dict[str, object]:
     """The supplied ``[loop]`` keys, every one validated; empty when none were.
 
-    **All four** are checked before any of them is written. Validating one key
-    and writing the rest raw leaves a config the resolver refuses to parse --
-    the caller gets an error *and* every unrelated ``[loop]`` reader
-    (``build_loop_runner``, the cadence check, the CLI watcher) breaks until a
-    human edits the file by hand. ``from_argument`` codes the refusal as a bad
-    argument rather than a broken install, because that is what it is here.
+    **All four** (:data:`CADENCE_CHANGE_ARGUMENTS`) are checked before any of
+    them is written. Validating one key and writing the rest raw leaves a config
+    the resolver refuses to parse -- the caller gets an error *and* every
+    unrelated ``[loop]`` reader (``build_loop_runner``, the cadence check, the
+    CLI watcher) breaks until a human edits the file by hand. ``from_argument``
+    codes the refusal as a bad argument rather than a broken install, because
+    that is what it is here.
     """
-    updates: dict[str, object] = {}
-    if eval_min_interval_hours is not None:
-        updates["eval_min_interval_hours"] = validate_eval_min_interval_hours(
-            eval_min_interval_hours, from_argument=True
-        )
-    if eval_window is not None:
-        updates["eval_window"] = validate_eval_window(eval_window, from_argument=True)
-    if eval_num_threads is not None:
-        updates["eval_num_threads"] = validate_eval_num_threads(
-            eval_num_threads, from_argument=True
-        )
-    if arena_scorer is not None:
-        updates["arena_scorer"] = validate_arena_scorer(arena_scorer, from_argument=True)
-    return updates
+    return {
+        name: _CADENCE_VALIDATORS[name](arguments[name], from_argument=True)
+        for name in CADENCE_CHANGE_ARGUMENTS
+        if arguments.get(name) is not None
+    }
 
 
 def _arena_scorer_spend_gate(
