@@ -72,7 +72,6 @@ from mcp.types import CallToolResult
 from pydantic import Field
 
 from knotica.core import process_model
-from knotica.core.capabilities import ACTION_VERBS
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.mcp_server import envelope, lane_next
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
@@ -98,10 +97,12 @@ from knotica.mcp_server.tools_write import register_write_lane_tools, register_w
 
 __all__ = [
     "lane_actions",
+    "published_actions",
     "register_lane_dispatcher",
     "register_verb_handlers",
     "route",
     "verb_actions",
+    "verb_handler",
 ]
 
 ToolResult = CallToolResult
@@ -227,29 +228,41 @@ def _vault_handler() -> Callable[..., ToolResult]:
     return capture.handlers["vault"]
 
 
-def _published_enum(handler: Callable[..., ToolResult]) -> tuple[str, ...]:
-    """The ``enum`` a handler's ``action`` parameter publishes through ``tool_params.grounded``."""
-    annotation = inspect.signature(handler, eval_str=True).parameters[_SELECTOR].annotation
-    _base, metadata = _split_annotation(annotation)
+def published_actions(handler: Callable[..., ToolResult]) -> tuple[str, ...] | None:
+    """The actions a handler's ``action`` parameter publishes through ``tool_params.grounded``.
+
+    ``None`` when the handler takes no such parameter or publishes no ``enum`` on it: it is
+    a flat unit. Read off the handler itself, never off the classification, so a verb whose
+    actions nobody classed is still seen to have them.
+    """
+    parameter = inspect.signature(handler, eval_str=True).parameters.get(_SELECTOR)
+    if parameter is None:
+        return None
+    _base, metadata = _split_annotation(parameter.annotation)
     for item in metadata:
         extra = getattr(item, "json_schema_extra", None)
         if isinstance(extra, dict) and "enum" in extra:
             return tuple(extra["enum"])
-    raise ValueError(f"{handler.__name__}: its action parameter publishes no enum")
+    return None
+
+
+def verb_handler(verb: str) -> Callable[..., ToolResult] | None:
+    """The handler the live server runs for ``verb``, or ``None`` when no verb of that name exists."""
+    return _vault_handler() if verb == "vault" else _flat_handlers().get(verb)
 
 
 def verb_actions(verb: str) -> tuple[str, ...]:
     """The actions ``verb`` takes on the live server, as its own ``action`` parameter publishes them.
 
     Read off the grounded ``enum`` the verb's handler carries, so the set a caller reads
-    and the set the edge derives a unit from are one thing. Only a verb in
-    :data:`~knotica.core.capabilities.ACTION_VERBS` has actions; any other verb is a
-    ``ValueError``, never an empty set a caller could mistake for "no actions yet".
+    and the set the edge derives a unit from are one thing. A verb whose handler publishes
+    none is a ``ValueError``, never an empty set a caller could mistake for "no actions yet".
     """
-    if verb not in ACTION_VERBS:
+    handler = verb_handler(verb)
+    actions = published_actions(handler) if handler is not None else None
+    if actions is None:
         raise ValueError(f"{verb!r} is not a verb that takes actions")
-    handler = _vault_handler() if verb == "vault" else _flat_handlers()[verb]
-    return _published_enum(handler)
+    return actions
 
 
 def _action_lines(lane: str) -> str:

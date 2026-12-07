@@ -192,7 +192,6 @@ def test_a_superseded_lane_action_is_derived_as_its_live_successor(monkeypatch) 
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
-        ("no_such_tool", {}),
         ("answer", {"action": "no_such_verb"}),
         ("answer", {}),
         ("improve", {"action": "loop", "loop_action": "no_such_action"}),

@@ -45,25 +45,23 @@ one ``dispatch`` record.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, ContentBlock
 
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
-from knotica.core.capabilities import (
-    ACTION_VERBS,
-    CADENCE_CHANGE,
-    CADENCE_READ,
-    CLASSIFICATION,
-    McpUnit,
-)
+from knotica.core.capabilities import CADENCE_CHANGE, CADENCE_READ, McpUnit
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.process_model import LANES
 from knotica.mcp_server import envelope
 from knotica.mcp_server.dispatch_telemetry import ROUTING_ERROR, ROUTING_OK, record_dispatch
-from knotica.mcp_server.tools_dispatch_lane_common import route
+from knotica.mcp_server.tools_dispatch_lane_common import (
+    published_actions,
+    route,
+    verb_handler,
+)
 from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
 from knotica.mcp_server.vault_ctx import resolve_principal
 
@@ -110,14 +108,15 @@ class RecordingServer(FastMCP):
     def _edge_answer(self, name: str, arguments: Mapping[str, Any]) -> CallToolResult | None:
         """The result that ends the call before any handler runs, or ``None`` to dispatch it.
 
-        A name this server does not publish, and a call that names no unit the
-        classification holds (an action a tool does not offer), are left to the
-        dispatch that answers them today. Anything else is decided here: a
-        malformed declaration is an ``INVALID_ARGUMENT``, a refusal is ``ACCESS_DENIED``.
+        A name this server does not publish, and a call that names no unit (an action
+        a tool does not offer), are left to the dispatch that answers them today.
+        Anything else is decided here, a unit with no class included: a malformed
+        declaration is an ``INVALID_ARGUMENT``, a refusal is ``ACCESS_DENIED``.
         """
-        if self._tool_manager.get_tool(name) is None:
+        tool = self._tool_manager.get_tool(name)
+        if tool is None:
             return None
-        unit = unit_of(name, arguments)
+        unit = unit_of(name, arguments, tool.fn)
         if unit is None:
             return None
         try:
@@ -137,34 +136,53 @@ class RecordingServer(FastMCP):
         )
 
 
-def unit_of(tool_name: str, arguments: Mapping[str, Any]) -> McpUnit | None:
-    """The unit of work a call names, or ``None`` when it names none the classification holds.
+def unit_of(
+    tool_name: str,
+    arguments: Mapping[str, Any],
+    handler: Callable[..., Any] | None = None,
+) -> McpUnit | None:
+    """The unit of work a call names, whether or not the classification holds it.
+
+    ``None`` is only for a call that names no unit: a lane action the lane does not route,
+    or an action its verb does not offer -- each is answered by the dispatch that answers
+    it today. A tool no handler is known for is a flat unit, refused unless classed; the
+    server answers a name it does not publish before it asks. A unit with no class is *named* here so that
+    :func:`~knotica.core.access.decide` refuses it; dropping it would delegate the call.
 
     A lane tool is never a unit: a call through it is the unit it routes to, found by
     the same :func:`route` the dispatcher runs, so the two cannot disagree. ``home`` is
-    a unit of its own and takes no arguments. A verb with actions reads its action from
+    a unit of its own and takes no arguments. Whether a verb takes actions, and which, is
+    read from its live handler -- ``handler`` for a tool the server publishes, else the
+    one the lanes route to -- and a verb with actions reads its action from
     ``<verb>_action`` through a lane and from ``action`` when published flat.
     """
     if tool_name == _HOME:
         return McpUnit(_HOME)
     if tool_name not in LANES:
-        return _unit_of_verb(tool_name, arguments, _SELECTOR)
+        live = handler if handler is not None else verb_handler(tool_name)
+        return _unit_of_verb(tool_name, arguments, _SELECTOR, live)
     verb = route(tool_name, arguments)
     if verb is None:
         return None
-    return _unit_of_verb(verb, arguments, f"{verb}{_OWN_ACTION_SUFFIX}")
+    return _unit_of_verb(verb, arguments, f"{verb}{_OWN_ACTION_SUFFIX}", verb_handler(verb))
 
 
-def _unit_of_verb(verb: str, arguments: Mapping[str, Any], action_key: str) -> McpUnit | None:
-    if verb not in ACTION_VERBS:
-        unit = McpUnit(verb)
-    else:
-        # Normalised as every dispatcher does before it compares against its actions.
-        raw = arguments.get(action_key)
-        action = raw.strip().lower() if isinstance(raw, str) else ""
-        form = _cadence_form(arguments) if (verb, action) == _CADENCE else None
-        unit = McpUnit(verb, action, form)
-    return unit if unit in CLASSIFICATION else None
+def _unit_of_verb(
+    verb: str,
+    arguments: Mapping[str, Any],
+    action_key: str,
+    handler: Callable[..., Any] | None,
+) -> McpUnit | None:
+    actions = published_actions(handler) if handler is not None else None
+    if actions is None:
+        return McpUnit(verb)
+    # Normalised as every dispatcher does before it compares against its actions.
+    raw = arguments.get(action_key)
+    action = raw.strip().lower() if isinstance(raw, str) else ""
+    if action not in actions:
+        return None
+    form = _cadence_form(arguments) if (verb, action) == _CADENCE else None
+    return McpUnit(verb, action, form)
 
 
 def _cadence_form(arguments: Mapping[str, Any]) -> str:
