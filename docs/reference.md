@@ -669,7 +669,7 @@ success envelope as warnings only.
 | `SUGGESTION_NOT_FOUND` | `suggestion_id` not in queue. | Call `fill action=suggestions_read`. |
 | `SUGGESTION_NOT_APPROVED` | Action requires `approved` status. | Approve first: `fill action=suggestions_review suggestions_review_action=approve mode=apply`. |
 | `NOTE_NOT_FOUND` | `note_id` not in topic. | Call `tend action=notes notes_action=list`. |
-| `ACCESS_DENIED` | The call's principal has not been granted the capability class the operation needs; nothing ran. | Declare a principal that holds the class and call again. |
+| `ACCESS_DENIED` | The call's principal has not been granted the capability class the operation needs; nothing ran. | The call needs a principal that has been granted this capability class; ask a principal that holds it to make the call. |
 | `SECRET_SCRUBBED` | **Warning only** — write succeeded, a secret was redacted. | Review the redacted spans. |
 | `ANCHOR_DEGRADED` | **Warning only** — note saved, anchor pin weak/unprovable. | Call `tend action=notes notes_action=read`; re-capture naming a more specific page. |
 

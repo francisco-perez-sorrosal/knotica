@@ -100,7 +100,7 @@ DEFAULT_FIX: Mapping[ErrorCode, str] = MappingProxyType(
         ),
         ErrorCode.ACCESS_DENIED: (
             "The call needs a principal that has been granted this capability class;"
-            " declare one that holds it and call again."
+            " ask a principal that holds it to make the call."
         ),
     }
 )

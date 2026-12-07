@@ -97,7 +97,7 @@ class Refusal:
             return _INSTRUMENT_FIX
         return (
             f"The call needs a principal that has been granted the {self.cls} class;"
-            " declare one that holds it and call again."
+            " ask a principal that holds it to make the call."
         )
 
     def command_line(self) -> str:

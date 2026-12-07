@@ -24,7 +24,7 @@ from knotica.core.capabilities import (
     Unit,
     census_name,
 )
-from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError
 from knotica.core.golden_review import save_golden_review
 from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.loop import LoopRunner
@@ -459,3 +459,58 @@ def test_a_non_instrument_unit_driven_as_the_owner_commits_no_instrument_operati
 
     committed = {member.trailer for member in INSTRUMENT_OPERATIONS}
     assert _commit_operation(template_vault) not in committed
+
+
+# ---------------------------------------------------------------------------
+# No fix coaches a refused caller to claim to be someone else
+# ---------------------------------------------------------------------------
+
+COACHING_WORDS = ("declare", "become")
+
+#: Every fix a refusal can carry, apart from the backstop's, which needs a vault to be raised.
+REFUSAL_FIXES = [
+    pytest.param(DEFAULT_FIX[ErrorCode.ACCESS_DENIED], id="default-fix-of-the-code"),
+    *(
+        pytest.param(Refusal(unit_of(cls), cls, kind).fix, id=f"{cls}-to-{kind}")
+        for cls in CLASSES
+        for kind in KINDS
+    ),
+]
+
+
+def assert_never_coaches(fix: str) -> None:
+    assert fix.strip()
+    for word in COACHING_WORDS:
+        assert word not in fix.lower(), fix
+
+
+@pytest.mark.parametrize("fix", REFUSAL_FIXES)
+def test_a_refusal_fix_asks_and_never_coaches_the_caller_to_claim_another_principal(
+    fix: str,
+) -> None:
+    assert_never_coaches(fix)
+    assert "ask" in fix.lower(), fix
+
+
+def test_the_fix_of_an_unclassified_unit_never_coaches_either() -> None:
+    assert_never_coaches(Refusal(UNCLASSIFIED, None, "agent").fix)
+
+
+@pytest.mark.parametrize("operation", INSTRUMENT_MEMBERS, ids=lambda member: member.trailer)
+def test_the_backstop_fix_asks_and_never_coaches(
+    template_vault: Path, operation: TransactionOperation
+) -> None:
+    with pytest.raises(KnoticaError) as refused:
+        open_transaction(template_vault, operation, Principal("agent", "somebody", "mcp"))
+
+    assert_never_coaches(refused.value.fix)
+    assert "ask" in refused.value.fix.lower(), refused.value.fix
+
+
+def test_the_fix_for_a_withheld_class_is_pinned_in_full() -> None:
+    fix = Refusal(unit_of("write"), "write", "agent").fix
+
+    assert fix == (
+        "The call needs a principal that has been granted the write class;"
+        " ask a principal that holds it to make the call."
+    )
