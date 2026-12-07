@@ -7,9 +7,12 @@ each coupling, so a check can hold them to a frozen set.
 
 Blind spots, stated so nobody mistakes the scan for more than it is: a use reached
 through another module of the package is a use of that module, not of this one; a name
-built at run time (``getattr(os, "sys" + "tem")``) is invisible; ``from x import *``
-binds names the scan does not follow; a local name that shadows an import is read as
-the import.
+built at run time (``getattr(os, "sys" + "tem")``, ``Path(".knotica") / "locks"``, an
+environment variable named by a variable) is invisible; ``from x import *`` binds names
+the scan does not follow; a local name that shadows an import is read as the import.
+
+A directory named in text counts wherever the text sits, a message included: the scan
+reads string literals, not what the program does with them.
 
 A module is named by its dotted path inside the scanned package, the package's own
 directory name first: a scan of ``<root>/pkg`` names ``pkg/sub/mod.py`` as
@@ -20,7 +23,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,6 +67,33 @@ _LIBRARIES_THAT_ARE_THE_COUPLING = {
 }
 _OS_LOCKF = "os.lockf"
 
+HOME_TEXT_PREFIX = "~/"
+HOME_VARIABLE = "HOME"
+EXPANDUSER = "expanduser"
+_PATH_HOME = "pathlib.Path.home"
+
+TEMP_TEXT_PREFIX = "/tmp/"
+TEMP_VARIABLE = "TMPDIR"
+_TEMPFILE_PREFIX = "tempfile."
+# Where each ``tempfile`` function takes its ``dir`` as a positional argument; None means
+# the function has no such parameter, so every call asks for the system's own location.
+_TEMPFILE_DIRECTORY_POSITION = {
+    "mkdtemp": 2,
+    "mkstemp": 2,
+    "mktemp": 2,
+    "TemporaryDirectory": 2,
+    "NamedTemporaryFile": 6,
+    "TemporaryFile": 6,
+    "SpooledTemporaryFile": 7,
+    "gettempdir": None,
+    "gettempdirb": None,
+}
+
+_RUNTIME_LOCK_DIRECTORY_TEXT = re.compile(r"\.knotica/locks(?:/|$)")
+
+_ENVIRONMENT_READS = frozenset({"os.environ.get", "os.getenv"})
+_ENVIRONMENT = "os.environ"
+
 
 @dataclass(frozen=True)
 class Use:
@@ -90,6 +120,29 @@ def find_uses(package: Path) -> list[Use]:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         uses.extend(Use(module, coupling, line) for coupling, line in _uses_in(tree))
     return uses
+
+
+def ratchet_failures(package: Path, frozen: Mapping[str, frozenset[str]]) -> list[RatchetFailure]:
+    """Hold the package's uses to ``frozen``; a coupling missing from it has an empty set."""
+    uses = find_uses(package)
+    failures: list[RatchetFailure] = []
+    for coupling in COUPLINGS:
+        allowed = frozen.get(coupling, frozenset())
+        own = [use for use in uses if use.coupling == coupling]
+        failures.extend(_new_use(use) for use in own if use.module not in allowed)
+        using = {use.module for use in own}
+        failures.extend(_stale_entry(module, coupling) for module in sorted(allowed - using))
+    return failures
+
+
+def _new_use(use: Use) -> RatchetFailure:
+    message = f"{use.module} uses the {use.coupling} at line {use.line}, outside its frozen set"
+    return RatchetFailure(use.module, use.coupling, use.line, message)
+
+
+def _stale_entry(module: str, coupling: str) -> RatchetFailure:
+    message = f"{module} is in the frozen set for the {coupling} but no longer uses it or exists"
+    return RatchetFailure(module, coupling, None, message)
 
 
 def _module_name(package: Path, path: Path) -> str:
@@ -124,11 +177,78 @@ def _couplings_of(node: ast.AST, aliases: dict[str, str]) -> set[str]:
         found.add(CHILD_PROCESS)
     if _OS_LOCKF in reached:
         found.add(FILE_LOCK)
+    if _uses_home(node, aliases):
+        found.add(HOME_DIRECTORY)
+    if _uses_temp(node, aliases):
+        found.add(TEMP_DIRECTORY)
+    if _names_runtime_lock_directory(node):
+        found.add(RUNTIME_LOCK_DIRECTORY)
     return found
 
 
 def _starts_a_child(dotted: str) -> bool:
     return dotted in _STARTS_A_CHILD or _OS_EXEC_OR_SPAWN.fullmatch(dotted) is not None
+
+
+def _uses_home(node: ast.AST, aliases: dict[str, str]) -> bool:
+    text = _text_of(node)
+    if text is not None:
+        return text.startswith(HOME_TEXT_PREFIX)
+    if isinstance(node, ast.Attribute) and node.attr == EXPANDUSER:
+        return True
+    if any(name.rsplit(".", 1)[-1] == EXPANDUSER for name in _imported_names(node)):
+        return True
+    return _dotted_name(node, aliases) == _PATH_HOME or _reads_variable(
+        node, aliases, HOME_VARIABLE
+    )
+
+
+def _uses_temp(node: ast.AST, aliases: dict[str, str]) -> bool:
+    text = _text_of(node)
+    if text is not None:
+        return text.startswith(TEMP_TEXT_PREFIX)
+    if _reads_variable(node, aliases, TEMP_VARIABLE):
+        return True
+    return isinstance(node, ast.Call) and _asks_for_default_temp(node, aliases)
+
+
+def _names_runtime_lock_directory(node: ast.AST) -> bool:
+    text = _text_of(node)
+    return text is not None and _RUNTIME_LOCK_DIRECTORY_TEXT.search(text) is not None
+
+
+def _text_of(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _reads_variable(node: ast.AST, aliases: dict[str, str], variable: str) -> bool:
+    """``os.environ[v]``, ``os.environ.get(v)`` or ``os.getenv(v)`` for the variable ``v``."""
+    if isinstance(node, ast.Subscript):
+        return (
+            _dotted_name(node.value, aliases) == _ENVIRONMENT and _text_of(node.slice) == variable
+        )
+    if isinstance(node, ast.Call) and node.args:
+        return _dotted_name(node.func, aliases) in _ENVIRONMENT_READS and (
+            _text_of(node.args[0]) == variable
+        )
+    return False
+
+
+def _asks_for_default_temp(call: ast.Call, aliases: dict[str, str]) -> bool:
+    """A ``tempfile`` call that names no directory of its own (``dir=None`` names none)."""
+    dotted = _dotted_name(call.func, aliases)
+    if dotted is None or not dotted.startswith(_TEMPFILE_PREFIX):
+        return False
+    function = dotted.removeprefix(_TEMPFILE_PREFIX)
+    if function not in _TEMPFILE_DIRECTORY_POSITION:
+        return False
+    position = _TEMPFILE_DIRECTORY_POSITION[function]
+    directory = next((keyword.value for keyword in call.keywords if keyword.arg == "dir"), None)
+    if directory is None and position is not None and len(call.args) > position:
+        directory = call.args[position]
+    return directory is None or (isinstance(directory, ast.Constant) and directory.value is None)
 
 
 def _top(dotted: str) -> str:
@@ -199,10 +319,16 @@ def _imported_names(node: ast.AST) -> list[str]:
 
 def _attribute_names(node: ast.AST, aliases: dict[str, str]) -> list[str]:
     """``alias.attr`` spelled out through the import that binds ``alias``."""
+    dotted = _dotted_name(node, aliases) if isinstance(node, ast.Attribute) else None
+    return [dotted] if dotted else []
+
+
+def _dotted_name(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """A name or attribute chain spelled out through the import that binds its first name."""
     parts: list[str] = []
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
-    if not parts or not isinstance(node, ast.Name) or node.id not in aliases:
-        return []
-    return [".".join([aliases[node.id], *reversed(parts)])]
+    if not isinstance(node, ast.Name) or node.id not in aliases:
+        return None
+    return ".".join([aliases[node.id], *reversed(parts)])
