@@ -69,6 +69,11 @@ def test_the_same_command_is_not_refused_to_a_caller_that_declares_no_one(
             ("improve loop", "set-baseline"),
             id="loop-mode",
         ),
+        pytest.param(
+            ["improve", "loop", "--topic", TOPIC, "--once", "--fake-scalar", "0.9"],
+            ("improve loop", "fake-scalar"),
+            id="loop-supplied-reading",
+        ),
     ],
 )
 def test_an_instrument_command_is_refused_by_the_shipped_policy_naming_its_mode(
@@ -110,6 +115,11 @@ UNDECLARED_CALLS = [
     pytest.param(["init", "--yes"], "init", id="init"),
     pytest.param(["improve", "loop", "--topic", TOPIC], "improve loop", id="loop-watch"),
     pytest.param(["improve", "loop", "--topic", TOPIC, "--once"], "improve loop", id="loop-once"),
+    pytest.param(
+        ["improve", "loop", "--topic", TOPIC, "--once", "--fake-scalar", "0.9"],
+        "improve loop",
+        id="loop-supplied-reading",
+    ),
     pytest.param(["doctor"], "tend doctor", id="deprecated-name"),
     pytest.param(["improve"], "improve", id="bare-lane"),
 ]

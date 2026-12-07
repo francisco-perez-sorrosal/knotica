@@ -474,7 +474,7 @@ The five classes, from the weakest effect to the strongest:
 - `write` is any other change to a vault.
 - `operate` spends money or runs a loop pass.
 - `admin` decides which vaults knotica knows and how it is set up on the machine.
-- `instrument` sets what knowledge is measured against: a baseline set by hand, or the golden set.
+- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, or the golden set.
 
 **Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit with no class is refused to every principal, and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
 
@@ -594,6 +594,7 @@ The five classes, from the weakest effect to the strongest:
 | `vault.use` | admin |
 | `cli: improve freeze` | instrument |
 | `cli: improve loop --baseline-policy` | instrument |
+| `cli: improve loop --fake-scalar` | instrument |
 | `cli: improve loop --rebaseline` | instrument |
 | `cli: improve loop --set-baseline` | instrument |
 | `datasets.freeze` | instrument |

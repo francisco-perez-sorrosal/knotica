@@ -39,6 +39,9 @@ _CADENCE_FORMS = (CADENCE_READ, CADENCE_CHANGE)
 #: The flags that declare who is acting; a command a kind is refused must offer both.
 DECLARATION_FLAGS = frozenset({"--principal-kind", "--principal-id"})
 
+#: The loop's hidden flag that supplies the pass's reading, spelled here rather than imported.
+_SUPPLIED_READING_FLAG = "--fake-scalar"
+
 #: A lane tool is the router of the units it offers; ``home`` is a unit of its own.
 _LANE_TOOLS = frozenset(LANES) - {"home"}
 
@@ -130,14 +133,19 @@ def _option_strings(parser: argparse.ArgumentParser) -> frozenset[str]:
 
 
 def _mode_flags(loop_parser: argparse.ArgumentParser) -> frozenset[str]:
-    """The flags of the loop's mutually exclusive group, each of which selects a mode."""
-    return frozenset(
+    """The loop's mode flags: those of its mutually exclusive group, and the supplied reading.
+
+    The supplied reading sits outside the group (it combines with ``--once``) yet names a unit of
+    its own, so it is a mode wherever the parser offers it.
+    """
+    grouped = frozenset(
         flag
         for group in loop_parser._mutually_exclusive_groups  # noqa: SLF001
         for action in group._group_actions  # noqa: SLF001
         for flag in action.option_strings
         if flag.startswith("--")
     )
+    return grouped | (_option_strings(loop_parser) & {_SUPPLIED_READING_FLAG})
 
 
 def command_parsers(

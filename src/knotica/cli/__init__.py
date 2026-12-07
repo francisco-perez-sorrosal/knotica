@@ -100,6 +100,9 @@ LOOP_MODE_FLAGS: tuple[str, ...] = (
     "--rebaseline",
     "--mark-observed",
 )
+#: The hidden flag that replaces a pass's evaluation with a reading the caller supplies. It
+#: names the unit whatever mode flag it travels with: it is checked before them.
+SUPPLIED_READING_FLAG = "--fake-scalar"
 
 
 def main(argv: list[str] | None = None, *, policy: Policy = SHIPPED_POLICY) -> int:
@@ -171,7 +174,9 @@ def command_unit(args: argparse.Namespace) -> CommandUnit:
     command: str = getattr(args, COMMAND_PATH_DEST)
     if command != LOOP_COMMAND:
         return CommandUnit(command)
-    given = [flag for flag in LOOP_MODE_FLAGS if _mode_flag_given(args, flag)]
+    given = [
+        flag for flag in (SUPPLIED_READING_FLAG, *LOOP_MODE_FLAGS) if _mode_flag_given(args, flag)
+    ]
     return CommandUnit(command, given[0] if given else WATCH_MODE)
 
 
