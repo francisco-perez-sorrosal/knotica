@@ -336,7 +336,8 @@ def test_an_instrument_commit_by_a_non_person_is_refused_before_anything_is_touc
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert operation.trailer in str(refused.value)
-    assert kind in str(refused.value)
+    # "kind policy", not "policy": the baseline-policy operation's own name holds the bare word.
+    assert f"kind {kind}" in str(refused.value)
     assert refused.value.fix
     assert git_head_sha(template_vault) == head
     assert git_status_porcelain(template_vault) == ""
@@ -433,16 +434,28 @@ def _mark_observed(vault: Path) -> None:
     _runner(vault).mark_observed()
 
 
-INSTRUMENT_DRIVERS: dict[str, Callable[[Path], None]] = {
-    "datasets freeze": _freeze_golden,
-    "golden save": _review_golden,
-    "loop set_baseline": _set_baseline,
-    "loop rebaseline": _rebaseline,
-    "loop baseline_policy": _set_baseline_policy,
+INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
+    McpUnit("datasets", "freeze"): _freeze_golden,
+    McpUnit("golden", "save"): _review_golden,
+    McpUnit("loop", "set_baseline"): _set_baseline,
+    McpUnit("loop", "rebaseline"): _rebaseline,
+    McpUnit("loop", "baseline_policy"): _set_baseline_policy,
 }
 
 
-@pytest.mark.parametrize("driver", list(INSTRUMENT_DRIVERS.values()), ids=list(INSTRUMENT_DRIVERS))
+def test_every_mcp_unit_classed_instrument_has_a_driver_proving_its_commit() -> None:
+    undriven = [
+        census_name(unit)
+        for unit in INSTRUMENT_UNITS
+        if isinstance(unit, McpUnit) and unit not in INSTRUMENT_DRIVERS
+    ]
+
+    assert not undriven, f"no owner-driven proof that its commit is an instrument one: {undriven}"
+
+
+@pytest.mark.parametrize(
+    "driver", list(INSTRUMENT_DRIVERS.values()), ids=[census_name(u) for u in INSTRUMENT_DRIVERS]
+)
 def test_an_instrument_unit_driven_as_the_owner_commits_an_instrument_operation(
     template_vault: Path, driver: Callable[[Path], None]
 ) -> None:

@@ -116,6 +116,8 @@ def register_status_tools(mcp: FastMCP) -> None:
         topic: tool_params.Topic = "",
         vault: tool_params.Vault = "",
         view: _View = "summary",
+        # The server's edge reads the three principal_* declarations before this handler
+        # runs; the handler discards them, so they are not dead parameters.
         principal_kind: tool_params.PrincipalKind = "",
         principal_id: tool_params.PrincipalId = "",
         principal_surface: tool_params.PrincipalSurface = "",

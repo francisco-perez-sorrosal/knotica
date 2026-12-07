@@ -564,6 +564,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_edges_cli.py
       - tests/test_architecture_boundaries.py
       - tests/test_cli_desktop.py
       - tests/test_cli_doctor.py
@@ -914,6 +915,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_edges_scheduled.py
       - tests/test_cli_service.py
       - tests/test_file_size_ratchet.py
       - tests/test_service_daemon_env.py

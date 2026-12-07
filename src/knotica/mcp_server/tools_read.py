@@ -147,6 +147,8 @@ def register_read_tools(mcp: FastMCP) -> None:
     @mcp.tool(name="list_topics", description=_LIST_TOPICS_DESCRIPTION)
     def list_topics(
         vault: tool_params.Vault = "",
+        # The server's edge reads the three principal_* declarations before this handler
+        # runs; the handler discards them, so they are not dead parameters.
         principal_kind: tool_params.PrincipalKind = "",
         principal_id: tool_params.PrincipalId = "",
         principal_surface: tool_params.PrincipalSurface = "",
