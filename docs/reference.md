@@ -124,6 +124,11 @@ fixed-behavior tools (4 read + 3 write + 7 grouped by purpose below). Every tool
 exceptions are the `vault` dispatcher itself (no vault to target before one resolves) and
 `read_protocol`, whose prompt body resolves from the active vault only.
 
+Every tool but `home` also accepts the three declaration parameters, `principal_kind`,
+`principal_id` and `principal_surface` (all `""` by default; leave them empty unless you were told to
+declare who is acting — see [The declaration](#the-declaration)). The tables below spell them out
+for the nine tools that gained them with the capability check; every other row omits them.
+
 > [!NOTE]
 > All three write tools (`write_page`, `store_source`, `curate_example`) and every mutating
 > dispatcher action carry the same instruction: never call from detection alone — only after the
@@ -133,10 +138,10 @@ exceptions are the `vault` dispatcher itself (no vault to target before one reso
 
 | Tool | Params | Returns |
 |---|---|---|
-| `list_topics` | `vault=""` | `{topics: [{name, page_count}, ...]}` |
-| `read_page` | `topic` (req), `page` (req), `vault=""` | `{topic, path, frontmatter, frontmatter_error, body, content}` |
-| `search` | `query` (req), `topic=""`, `cursor=""`, `limit=10`, `families=[]`, `vault=""` | `{results, next_cursor, has_more, total_count}` |
-| `list_links` | `topic` (req), `page` (req), `direction="both"`, `vault=""` | `{page, direction, out?, in?}` |
+| `list_topics` | `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{topics: [{name, page_count}, ...]}` |
+| `read_page` | `topic` (req), `page` (req), `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{topic, path, frontmatter, frontmatter_error, body, content}` |
+| `search` | `query` (req), `topic=""`, `cursor=""`, `limit=10`, `families=[]`, `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{results, next_cursor, has_more, total_count}` |
+| `list_links` | `topic` (req), `page` (req), `direction="both"`, `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{page, direction, out?, in?}` |
 
 `search`'s `families` values: `page`, `source`, `note`. Empty defaults to `page`+`source` (never
 `note` — notes are private marginalia). `limit` caps at `50`; default `10`. `families` must stay
@@ -154,8 +159,8 @@ identical across a paginated walk or the cursor is invalidated.
 
 | Tool | Params | Notes |
 |---|---|---|
-| `query` | `question`, `topic` (req), `vault=""` | The one wiki-answer tool; grounded pages + citations. Read-only. |
-| `wiki_status` | `topic=""`, `vault=""`, `view="summary"` | Four views. `summary` (default) is the full per-topic payload. `scope` is the cheapest read (topic names + totals) for conversational routing. `process_model` serves the lane/stage declaration, vault- and topic-independent. `attention` is the cross-topic inbox — see below. |
+| `query` | `question`, `topic` (req), `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | The one wiki-answer tool; grounded pages + citations. Read-only. |
+| `wiki_status` | `topic=""`, `vault=""`, `view="summary"`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Four views. `summary` (default) is the full per-topic payload. `scope` is the cheapest read (topic names + totals) for conversational routing. `process_model` serves the lane/stage declaration, vault- and topic-independent. `attention` is the cross-topic inbox — see below. |
 
 `wiki_status view="attention"` returns `{schema_version, vault_name, topics, totals, last_lint,
 drift}`. Each `topics` row is `{topic, suggestions, gaps, compile_ready, runner, arena, gate}`:
@@ -186,9 +191,9 @@ read is a single `git log` of the default branch's history, for the vault-wide `
 whole-vault cost never grows in process spawns as topics are added.
 | `gap_report` | `topic`, `question` (req); `reason=""`, `reference_pages=None`, `vault=""` | Files a conversationally-reported gap (`origin=reported`). Dedups on repeat identical question. |
 | `note_capture` | `topic`, `note` (req); `quote=""`, `pages=[]`, `intent="reflection"`, `tags=[]`, `vault=""` | Writes under `notes/<topic>/`, never a wiki page. A weak/unprovable anchor degrades to `ANCHOR_DEGRADED`, never fails. |
-| `ingest_progress` | `topic`, `stage`, `title` (req); `status="info"`, `detail=""`, `run_id=""`, `citation_key=""`, `vault=""` | Best-effort journal append (**not** a git commit) for the dashboard's `learn` lane rail. |
-| `read_protocol` | `operation` (req, `ingest`\|`query`\|`lint`\|`curate`), `topic=""` | Returns the operation prompt body as a tool result — closes the gap for hosts without MCP-prompt support. |
-| `open_dashboard` | `topic=""` (vault-wide), `vault=""`, `lane=""`, `focus=""` | Opens the dashboard on a process lane; `focus` names a stage or object within it. An unrecognized `lane`/`focus` degrades to the lane's own landing view rather than failing the call (`dec-092`). See [dashboard](dashboard.md). Falls back to a `TextContent` URL on hosts without MCP Apps support. |
+| `ingest_progress` | `topic`, `stage`, `title` (req); `status="info"`, `detail=""`, `run_id=""`, `citation_key=""`, `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Best-effort journal append (**not** a git commit) for the dashboard's `learn` lane rail. |
+| `read_protocol` | `operation` (req, `ingest`\|`query`\|`lint`\|`curate`), `topic=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Returns the operation prompt body as a tool result — closes the gap for hosts without MCP-prompt support. |
+| `open_dashboard` | `topic=""` (vault-wide), `vault=""`, `lane=""`, `focus=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Opens the dashboard on a process lane; `focus` names a stage or object within it. An unrecognized `lane`/`focus` degrades to the lane's own landing view rather than failing the call (`dec-092`). See [dashboard](dashboard.md). Falls back to a `TextContent` URL on hosts without MCP Apps support. |
 
 ### Action dispatchers — 7
 
@@ -387,8 +392,12 @@ calls.
 
 | Entry point | Parameters / flags | Default |
 |---|---|---|
-| Every MCP tool that can commit | `principal_kind`, `principal_id`, `principal_surface` | `""` for each |
+| Every published MCP tool but `home` | `principal_kind`, `principal_id`, `principal_surface` | `""` for each |
 | Every CLI command | `--principal-kind KIND`, `--principal-id ID` | empty for each |
+| The dashboard | none: it sets `principal_surface="dashboard"` on every call it makes | the owner, `human` / `owner` |
+| A loop pass on its schedule | none: it is `policy` / `loop` on surface `loop`, never declared | — |
+
+`home` takes no arguments and so declares nothing; it is `read`, and it is the owner's.
 
 **Leave the declaration empty unless you were explicitly told to declare who is acting.** An empty
 declaration records the owner, a person: `human`, id `owner`, and the surface the call came
@@ -405,13 +414,16 @@ Rules, checked once at the edge before any lock or git command:
 - A scheduled loop pass records `policy` / `loop` on surface `loop`, and a gate's verdict records
   kind `gate`; neither is declared by a caller.
 - A refused declaration makes no commit. Over MCP it is an `INVALID_ARGUMENT` envelope naming the
-  offending value; on the CLI it prints `knotica: <message>` to stderr and exits `2`.
+  offending value; on the CLI it prints `knotica: <message>` to stderr and exits `2`. The same holds
+  on every command and tool, including those that ignored the flags before the check existed, and a
+  malformed declaration is never answered as `ACCESS_DENIED`.
 
 > [!WARNING]
 > **A local principal is self-declared, not authenticated.** Anyone who can run the CLI or call the
 > MCP server can declare any principal, the dashboard's surface included. The trailers record what
-> was declared, not who it was proven to be, and nothing grants or refuses an action by principal.
-> They become trustworthy as identity only when authentication lands.
+> was declared, not who it was proven to be. A caller that declares `human` is granted every
+> [capability class](#capability-classes), so the check guards against an honest agent's mistakes
+> and is not a security boundary until principals are authenticated.
 
 ### The `human_touch` metric
 
@@ -454,13 +466,24 @@ Human touches per merged change: unavailable (history could not be read)
 
 ## Capability classes
 
-Every unit of work knotica offers has exactly one capability class, that of its strongest effect, and a call is allowed only when its principal's kind is granted that class. A lane tool is not a unit: a call through it is the unit it routes to.
+Every unit of work knotica offers has exactly one capability class, that of its strongest effect, and a call is allowed only when its principal's kind is granted that class. A unit is each published MCP tool that takes no action, each action of a tool or of a lane-routed verb, each command, each mode of `improve loop` and the loop pass on its schedule. A lane tool is not a unit: a call through it is the unit it routes to, so a unit's class never depends on the surface or the lane it came through. A dry run shares its apply's class, and both phases of a two-phase call share the second's.
+
+The five classes, from the weakest effect to the strongest:
 
 - `read` changes nothing and spends nothing.
 - `write` is any other change to a vault.
 - `operate` spends money or runs a loop pass.
 - `admin` decides which vaults knotica knows and how it is set up on the machine.
 - `instrument` sets what knowledge is measured against: a baseline set by hand, or the golden set.
+
+**Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit with no class is refused to every principal, and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
+
+**A refusal.** A call whose principal's kind is not granted the unit's class is refused before anything happens: no vault is resolved, no lock is taken, nothing is billed, no commit is made, and a refusal is answered the same whether or not a vault is configured. The refusal names the unit, its class and the kind of principal, and it does not retry: over MCP it is an `ACCESS_DENIED` error envelope that also names the tool called (recorded in dispatch telemetry as `denied`); on the command line it is one line on stderr, nothing on stdout (`--json` included), and exit status `6`. The fix says what the call needs and whose act it is, never to declare a different principal.
+
+`instrument` is refused to every kind but `human` whatever the policy holds, and the vault's one writer of history repeats that refusal for each hand-set commit, so a route that reaches it by another path is refused the same way.
+
+> [!WARNING]
+> **This is not a security boundary.** A local principal is self-declared: a caller that declares `human` is granted every class, `instrument` included. The check guards against an honest agent's mistakes: an agent that declares what it is cannot set a baseline or freeze the golden set by accident. It becomes a boundary only when principals are authenticated. A call that declares nothing is the owner's, a person, and is granted every class.
 
 ### Census
 
