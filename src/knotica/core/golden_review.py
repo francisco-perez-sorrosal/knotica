@@ -104,12 +104,12 @@ def save_golden_review(
     vault_path: Path,
     topic: str,
     accepted: list[dict[str, Any]],
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Normalize kept candidates and commit them as ``golden.staging.reviewed.jsonl``.
 
     ``principal`` is who acted, recorded in the commit's trailer block (and in the
-    cold-start probe's commit this may trigger); ``None`` writes no block.
+    cold-start probe's commit this may trigger).
     """
     cleaned = require_topic(store, topic)
     rows = [_normalized_candidate(row) for row in accepted]

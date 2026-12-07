@@ -49,7 +49,8 @@ def store_source(
     source_url: str,
     source_type: str = _DEFAULT_SOURCE_TYPE,
     candidate: str = "",
-    principal: Principal | None = None,
+    *,
+    principal: Principal,
 ) -> dict[str, object]:
     """Persist a raw source immutably under ``sources/<topic>/<citation_key>.md``.
 
@@ -66,8 +67,7 @@ def store_source(
             omitting it), or the WIP branch handle of an open ingest session --
             the store then lands on that candidate's private worktree, never the
             default branch.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope with pointer ``{path, commit_sha, changed}`` (plus any
@@ -156,7 +156,7 @@ def _commit_source(
     path: str,
     document: str,
     work_dir: PurePath | None,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Open the transaction, declare the source write, and envelope the result.
 

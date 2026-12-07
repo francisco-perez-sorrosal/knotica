@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from knotica.core.datasets_inventory import (
+from support.bound import (
     freeze_reviewed_dataset,
     gather_datasets_inventory,
     load_dataset_records,

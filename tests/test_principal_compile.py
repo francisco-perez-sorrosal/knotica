@@ -107,9 +107,9 @@ def _compile_after_seed(vault: Path, **extra: Any) -> str:
     return result.branch
 
 
-def _compile(vault: Path, **extra: Any) -> str:
+def _compile(vault: Path) -> str:
     _seeded_head(vault)
-    return _compile_after_seed(vault, **extra)
+    return _compile_after_seed(vault, principal=TEST_PRINCIPAL)
 
 
 # --- a compile run ------------------------------------------------------------------
@@ -142,15 +142,16 @@ def test_the_artifact_commit_on_the_compile_branch_records_the_principal(
     )
 
 
-def test_a_compile_run_given_no_principal_records_no_block(template_vault: Path) -> None:
-    base = _seeded_head(template_vault)
+def test_a_compile_run_given_no_principal_is_refused_and_commits_nothing(
+    template_vault: Path,
+) -> None:
+    _seeded_head(template_vault)
+    before = git_commit_count(template_vault)
 
-    branch = _compile_after_seed(template_vault)
+    with pytest.raises(TypeError, match="principal"):
+        _compile_after_seed(template_vault)
 
-    assert [_trailers(template_vault, sha) for sha in _commits_since(template_vault, base)] == [
-        []
-    ] * len(_commits_since(template_vault, base))
-    assert _trailers(template_vault, branch) == []
+    assert git_commit_count(template_vault) == before
 
 
 def test_a_failed_compile_records_the_principal_on_its_terminal_state(
@@ -251,18 +252,6 @@ def test_the_records_that_follow_a_promote_carry_the_principal_under_their_own_o
         _tester_block("metrics-record"),
     ]
     assert _subject(template_vault, after[0]).startswith(f"knotica(compile): {TOPIC}")
-
-
-def test_a_promote_given_no_principal_records_no_block_on_any_commit_it_makes(
-    template_vault: Path,
-) -> None:
-    branch = _compile(template_vault)
-    before = git_head_sha(template_vault)
-
-    _promote(template_vault, branch)
-
-    made = _commits_since(template_vault, before)
-    assert [_trailers(template_vault, sha) for sha in made] == [[]] * len(made)
 
 
 def test_a_promote_that_resolves_a_log_conflict_still_records_the_merge_block(

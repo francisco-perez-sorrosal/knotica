@@ -34,7 +34,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from knotica.core.loop import harness_evaluate
+from support.bound import harness_evaluate
 from knotica.core.loop_progress import read_progress, write_progress
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore

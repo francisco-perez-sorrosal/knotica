@@ -78,7 +78,7 @@ def run(args: argparse.Namespace) -> int:
     store = LocalFSStore(vault.path)
     topic = args.topic or ""
 
-    plan = migrate_op(store, vault.path, topic=topic, apply=False)
+    plan = migrate_op(store, vault.path, topic=topic, apply=False, principal=principal)
     if _is_error(plan):
         return _report_error(console, plan)
 

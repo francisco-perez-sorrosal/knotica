@@ -50,7 +50,7 @@ def _delete_payload(
     topic: str,
     branch: str,
     mode: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = mode.strip().lower().replace("_", "-")
     if cleaned not in {"dry-run", "apply"}:

@@ -36,7 +36,7 @@ def reflow_stored_source_document(text: str) -> tuple[str, bool]:
 def repair_pdf_sources(
     store: VaultStore,
     vault_root: str | PurePath,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Reflow every stored PDF source in the vault and commit changed files."""
     changed_paths: list[str] = []

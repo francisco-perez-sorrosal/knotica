@@ -215,7 +215,7 @@ def _submit_payload(
     suggestion_id: str,
     *,
     mode: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_topic = _validate_topic(topic)
     cleaned_mode = _validate_mode(mode)
@@ -362,7 +362,7 @@ def _apply_payload(
     topic: str,
     suggestion_id: str,
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     handle = source_ingest.open_ingest(store, vault_path, topic, suggestion_id)
     if not (handle.resume.source_present and handle.resume.pages_present):
@@ -403,7 +403,7 @@ def _run_gate(
     topic: str,
     target_branch: str,
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> None:
     """Drive the loop's gate synchronously until ``target_branch`` is processed.
 

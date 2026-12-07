@@ -15,7 +15,7 @@ from support.bound import (
 )
 from support.vault import run_git
 
-from knotica.core.branch_delete import branch_delete
+from support.bound import branch_delete
 from knotica.core.compiled import (
     CompiledArtifact,
     CompiledDemo,

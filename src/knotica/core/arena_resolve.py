@@ -51,7 +51,7 @@ def run_arena_and_resolve(
     baseline: float,
     on_win: Callable[[ArenaState], "LoopCycleResult"],
     on_lose: Callable[[ArenaState], "LoopCycleResult"],
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> "LoopCycleResult":
     """Generate prompt variants, race them, and dispatch on the winner outcome.
 

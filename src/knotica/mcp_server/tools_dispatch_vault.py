@@ -254,9 +254,7 @@ def _create_payload(
     path: str,
     topic: str,
     make_default: bool,
-    # ``None`` only while callers are migrated to name who acted; removed with the
-    # other transitional defaults once every caller passes a principal.
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = _vault_name("create", name)
     cleaned_path = path.strip()

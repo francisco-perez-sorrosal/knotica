@@ -93,7 +93,7 @@ def run_eval(
     on_substage: Callable[[str, int, int], None] | None = None,
     on_outcome: OnOutcome | None = None,
     instructions_override: str | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
     **overrides: Unpack[HarnessOverrides],
 ) -> EvalRunResult:
     """Evaluate ``topic`` against its frozen golden set and append one metrics record.
@@ -144,8 +144,7 @@ def run_eval(
             (:mod:`knotica.core.arena_eval`); ``None`` evaluates the vault's own
             prompt, which is every other caller.
         principal: Who acted, recorded in the trailer block of the eval commit made
-            in the clone (the commit is fetched home, so the block travels with it);
-            ``None`` writes no block.
+            in the clone (the commit is fetched home, so the block travels with it).
         **overrides: CLI-flag-style config overrides (e.g. ``max_total_tokens=1``)
             re-validated onto ``config``.
 

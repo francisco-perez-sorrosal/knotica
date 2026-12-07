@@ -61,13 +61,9 @@ __all__ = [
 GATE_ID = "loop-gate"
 
 
-def gate_principal(run: Principal | None) -> Principal | None:
-    """The principal of a verdict commit: the gate, on the surface ``run`` came through.
-
-    ``None`` while the run has no principal (transitional, like the runner's own
-    default), so the verdict commits with no block rather than half of one.
-    """
-    return None if run is None else Principal("gate", GATE_ID, run.surface)
+def gate_principal(run: Principal) -> Principal:
+    """The principal of a verdict commit: the gate, on the surface ``run`` came through."""
+    return Principal("gate", GATE_ID, run.surface)
 
 
 def poll_once(runner: "LoopRunner") -> LoopCycleResult:
@@ -104,8 +100,7 @@ def _merge_or_leave_clean(
     branch: str,
     result_branch: str,
     *,
-    # Transitional default, removed once every caller passes the run's principal.
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> None:
     """Merge the eval tip onto the default branch, or leave no wreckage behind.
 
@@ -249,7 +244,7 @@ def process_candidate(
             }
         ),
         title=f"evaluating {branch}",
-        principal=runner._principal,
+        principal=runner.principal,
     )
 
     try:
@@ -266,7 +261,7 @@ def process_candidate(
                 }
             ).mark_processed(branch, sha),
             title=f"eval error on {branch}",
-            principal=runner._principal,
+            principal=runner.principal,
         )
         return LoopCycleResult(
             acted=True,
@@ -356,7 +351,7 @@ def _refuse_stale_baseline(
         ).mark_processed(branch, sha),
         title=f"gate refused {branch}: stale baseline instrument",
         # The only record of a gate refusal is the gate's verdict, as in ``discard``.
-        principal=gate_principal(runner._principal),
+        principal=gate_principal(runner.principal),
     )
     return LoopCycleResult(
         acted=True,
@@ -386,14 +381,14 @@ def keep(
             runner._root,
             state.model_copy(update={"stage": LoopStage.merging}),
             title=f"merging {branch}",
-            principal=runner._principal,
+            principal=runner.principal,
         )
         default = runner._vcs.default_branch()
         result_branch = f"{RESULT_BRANCH_PREFIX}{sha[:12]}"
         # Pull the clone tip (includes the eval metrics commit) onto the source.
         runner._vcs.fetch_ref_from(outcome.clone_root, "HEAD", result_branch)
         runner._vcs.checkout_branch(default)
-        _merge_or_leave_clean(runner, state, branch, result_branch, principal=runner._principal)
+        _merge_or_leave_clean(runner, state, branch, result_branch, principal=runner.principal)
         # Candidate is consumed; drop it so the watch does not re-fire.
         runner._safe_delete_branch(branch)
         if runner._push_remote:
@@ -417,7 +412,7 @@ def keep(
                 }
             ).mark_processed(branch, sha),
             title=f"kept {branch} scalar={outcome.scalar:.4f}",
-            principal=runner._principal,
+            principal=runner.principal,
         )
     return LoopCycleResult(
         acted=True,
@@ -441,7 +436,7 @@ def discard(
             runner._root,
             state.model_copy(update={"stage": LoopStage.reverting}),
             title=f"reverting {branch}",
-            principal=runner._principal,
+            principal=runner.principal,
         )
         default = runner._vcs.default_branch()
         if runner._vcs.current_branch() == branch:
@@ -465,7 +460,7 @@ def discard(
             ).mark_processed(branch, sha),
             title=f"reverted {branch} scalar={outcome.scalar:.4f}",
             # The record of a rejected candidate is the gate's verdict, not the run's.
-            principal=gate_principal(runner._principal),
+            principal=gate_principal(runner.principal),
         )
     return LoopCycleResult(
         acted=True,

@@ -191,7 +191,9 @@ def _approved_suggestion(vault: Path) -> str:
     with VaultTransaction(store, vault, "test_seed", TOPIC, "seed suggestions") as txn:
         txn.write(gapfill.suggestions_path(TOPIC), body)
     suggestion_id = records[0].suggestion_id
-    gapfill.apply_decision(store, vault, TOPIC, suggestion_id, decision="approve")
+    gapfill.apply_decision(
+        store, vault, TOPIC, suggestion_id, decision="approve", principal=TEST_PRINCIPAL
+    )
     return suggestion_id
 
 
@@ -222,10 +224,6 @@ def headless_trainset_grower(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_gate_principal_keeps_only_the_surface_of_the_run_that_reached_it() -> None:
     assert gate_principal(DECLARED_AGENT) == Principal("gate", GATE_ID, "mcp")
-
-
-def test_a_run_with_no_principal_gives_the_verdict_none_rather_than_half_a_block() -> None:
-    assert gate_principal(None) is None
 
 
 # --- the candidate gate -------------------------------------------------------------

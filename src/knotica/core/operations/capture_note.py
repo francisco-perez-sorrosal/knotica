@@ -118,7 +118,7 @@ def capture_note(
     pages: Sequence[str] = (),
     intent: str = DEFAULT_INTENT,
     tags: Sequence[str] = (),
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Write one note under ``notes/<topic>/``, degrading the anchor as needed.
 
@@ -133,8 +133,7 @@ def capture_note(
             from, best-first. May be empty.
         intent: One of :data:`~knotica.core.notes.anchor.NOTE_INTENTS`.
         tags: Free-form labels recorded in the note's frontmatter.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope ``{note_id, path, fidelity, duplicate, commit,

@@ -25,6 +25,7 @@ from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 from support.vault import run_git
+from support.principal import TEST_PRINCIPAL
 
 TOPIC = "agentic-systems"
 
@@ -143,21 +144,23 @@ def test_the_rebaseline_payload_reports_when_the_bar_did_not_move(template_vault
     _seed_metrics_history(template_vault, [0.65, 0.95])
     store = LocalFSStore(template_vault)
 
-    first = _loop_rebaseline_payload(store, template_vault, TOPIC, "best")
+    first = _loop_rebaseline_payload(store, template_vault, TOPIC, "best", principal=TEST_PRINCIPAL)
     assert first["baseline_scalar"] == 0.95
     assert first["changed"] is True
 
-    again = _loop_rebaseline_payload(store, template_vault, TOPIC, "best")
+    again = _loop_rebaseline_payload(store, template_vault, TOPIC, "best", principal=TEST_PRINCIPAL)
     assert again["changed"] is False, "re-selecting the same record is not a change"
     assert "unchanged" in again["message"]
 
     _seed_metrics_history(template_vault, [0.65, 0.95, 0.80])
-    lowered = _loop_rebaseline_payload(store, template_vault, TOPIC, "latest")
+    lowered = _loop_rebaseline_payload(
+        store, template_vault, TOPIC, "latest", principal=TEST_PRINCIPAL
+    )
     assert lowered["previous_scalar"] == 0.95
     assert lowered["baseline_scalar"] == 0.80, "latest lowers the bar to the newest record"
 
     with pytest.raises(KnoticaError) as caught:
-        _loop_rebaseline_payload(store, template_vault, TOPIC, "best")
+        _loop_rebaseline_payload(store, template_vault, TOPIC, "best", principal=TEST_PRINCIPAL)
     assert caught.value.code is ErrorCode.INVALID_ARGUMENT, (
         "the unreachable high-water pick surfaces as the typed refusal, not NOT_CONFIGURED"
     )

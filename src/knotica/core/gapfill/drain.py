@@ -172,7 +172,7 @@ def refresh_suggestions_for_gaps(
     service: DiscoveryService | None,
     max_gaps: int | None = None,
     clock: Callable[[], str] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> RefreshResult:
     """Drain open ``genuine_gap`` records into staged ``pending`` suggestions.
 
@@ -199,7 +199,7 @@ def refresh_suggestions_for_gaps(
     seconds-to-minutes and then rewriting the whole file from that snapshot
     silently reverted every decision an operator took meanwhile.
 
-    ``principal`` is recorded in the commit's trailer block (``None`` writes none).
+    ``principal`` is recorded in the commit's trailer block.
     """
     open_gaps = _open_genuine_gaps(store, topic)
     selected = _select_gaps(open_gaps, max_gaps) if service is not None else []
@@ -229,7 +229,7 @@ def _stage_discovered(
     discovered: Sequence[tuple[GapRecord, Sequence[SuggestionRecord]]],
     *,
     stamp: Callable[[], str],
-    principal: Principal | None,
+    principal: Principal,
 ) -> RefreshResult:
     """Heal the queue, stage the new candidates, restamp the gaps, write once (lock held).
 
@@ -479,7 +479,7 @@ def _write_queues(
     staged: int,
     closed: int,
     gaps_body: str | None,
-    principal: Principal | None,
+    principal: Principal,
 ) -> None:
     """Rewrite ``suggestions.jsonl`` (and, when restamped, ``gaps.jsonl``) in one commit.
 

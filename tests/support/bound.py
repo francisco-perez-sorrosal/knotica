@@ -10,8 +10,9 @@ the line count of the file, untouched while every commit carries a principal:
   ``isinstance`` check and a monkeypatch target keep working. The transaction also
   maps a legacy string operation to the member that records it.
 - A name this module does not define is the real operations package's, or that of the
-  module a seam or a writer lives in (transaction, vcs, scaffold, arena, compile, repair,
-  gap-fill, golden, metrics, eval, loop, loop state, loop promote), so
+  module a seam or a writer lives in (transaction, vcs, scaffold, arena, arena scorer, arena
+  resolve, baseline probe, branch delete, datasets, compile, repair, gap-fill, golden, metrics,
+  eval, loop, loop state, loop promote), so
   ``from support import bound as operations`` still reaches every other operation and
   ``from support.bound import GitError, VaultVcs`` keeps the line count of the import it replaces.
 - ``gapfill`` is this module itself, so a test that spelled ``gapfill.apply_decision`` keeps
@@ -31,9 +32,14 @@ from pathlib import PurePath
 from typing import Any
 
 from knotica.core import arena as _arena
+from knotica.core import arena_eval as _arena_eval
+from knotica.core import arena_resolve as _arena_resolve
+from knotica.core import baseline_probe as _baseline_probe
+from knotica.core import branch_delete as _branch_delete
 from knotica.core import compile_promote as _compile_promote
 from knotica.core import compile_run as _compile_run
 from knotica.core import compile_state as _compile_state
+from knotica.core import datasets_inventory as _datasets_inventory
 from knotica.core import gap_classifier as _gap_classifier
 from knotica.core import gapfill as _gapfill
 from knotica.core import golden_review as _golden_review
@@ -195,6 +201,17 @@ bootstrap_trainset = bound(_train_bootstrap.bootstrap_trainset)
 run_eval = bound(_harness.run_eval)
 gapfill = sys.modules[__name__]
 
+# The entry points that reach those writers on a caller's behalf: a race, its scorer and its
+# resolution, the loop's eval, the cold-start probe, a dataset freeze and a branch delete.
+race_variants = bound(_arena.race_variants)
+run_arena_and_resolve = bound(_arena_resolve.run_arena_and_resolve)
+build_eval_scorer = bound(_arena_eval.build_eval_scorer)
+harness_evaluate = bound(_loop.harness_evaluate)
+run_baseline_probe = bound(_baseline_probe.run_baseline_probe)
+maybe_auto_baseline_probe = bound(_baseline_probe.maybe_auto_baseline_probe)
+freeze_reviewed_dataset = bound(_datasets_inventory.freeze_reviewed_dataset)
+branch_delete = bound(_branch_delete.branch_delete)
+
 _append_metrics_record = bound(_metrics.append_metrics_record)
 
 
@@ -216,6 +233,11 @@ _FALLBACK_MODULES = (
     _vcs,
     _vault_scaffold,
     _arena,
+    _arena_eval,
+    _arena_resolve,
+    _baseline_probe,
+    _branch_delete,
+    _datasets_inventory,
     _compile_state,
     _compile_run,
     _compile_promote,

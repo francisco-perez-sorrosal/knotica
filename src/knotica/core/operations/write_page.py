@@ -41,7 +41,7 @@ def write_page(
     *,
     index_entry: str | None = None,
     candidate: str = "",
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Create or replace one wiki page atomically (scrub + write + commit + log).
 
@@ -58,8 +58,7 @@ def write_page(
             omitting it), or the WIP branch handle of an open ingest session --
             the page (and its index upsert) then land on that candidate's
             private worktree, never the default branch.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope with pointer ``{path, commit_sha, changed}`` (plus any
@@ -163,7 +162,7 @@ def _commit_page(
     summary: str,
     index_entry: str | None,
     work_dir: PurePath | None,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Open the transaction, declare the page (and optional index) write, envelope the result.
 

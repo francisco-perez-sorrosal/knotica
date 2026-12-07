@@ -30,6 +30,7 @@ from knotica.programs.query import bootstrap_query_artifact
 from knotica.service.manager import _default_run_topic
 from knotica.store import LocalFSStore
 from support.dispatch import build_verb_server, call_tool, payload_of
+from support.principal import TEST_PRINCIPAL
 from support.trainset import populate_query_trainset
 from support.vault import git_commit_count, git_head_sha, run_git
 
@@ -360,6 +361,7 @@ def _compile_branch(vault: Path) -> str:
         use_mipro=False,
         optimize_fn=lambda s, t, train, **k: bootstrap_query_artifact(s, t, train, golden_n=20),
         compare_fn=lambda *a: (0.41, 0.72),
+        principal=TEST_PRINCIPAL,
     )
     assert result.branch is not None
     return result.branch

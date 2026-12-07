@@ -272,7 +272,7 @@ def freeze_reviewed_dataset(
     store: VaultStore,
     vault_root: str | Path | PurePath,
     topic: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Freeze ``golden.staging.reviewed.jsonl`` into held-out golden + MANIFEST."""
     cleaned = require_topic(store, topic)

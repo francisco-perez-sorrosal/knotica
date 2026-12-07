@@ -97,7 +97,7 @@ def run_compile(
     use_mipro: bool = True,
     optimize_fn: Callable[..., CompiledArtifact] | None = None,
     compare_fn: CompareFn | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> CompileResult:
     """Run the Phase 3a compile pipeline; return branch merge instructions on success.
 

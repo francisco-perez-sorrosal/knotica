@@ -76,7 +76,7 @@ def migrate(
     *,
     topic: str = "",
     apply: bool = False,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Compare vault vs. packaged-template schema version and (optionally) migrate.
 
@@ -87,8 +87,7 @@ def migrate(
             of the root constitution.
         apply: When ``True`` and a migration is available, write the changes
             through a single transaction; otherwise compute the plan only.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope whose pointer carries the plan (``available``,
@@ -198,7 +197,7 @@ def _apply(
     plan: MigrationPlan,
     template_root: Path,
     version_rel: str,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Write additions and the version bump through one transaction; envelope it.
 

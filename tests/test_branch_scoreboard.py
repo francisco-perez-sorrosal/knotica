@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.branch_delete import branch_delete
+from support.bound import branch_delete
 from knotica.core.branch_scoreboard import gather_branch_scoreboard
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
 from knotica.core.loop_promote import loop_result_branch_name

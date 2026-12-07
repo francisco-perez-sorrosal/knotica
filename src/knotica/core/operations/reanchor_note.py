@@ -89,7 +89,7 @@ def reanchor(
     *,
     page: str = "",
     quote: str = "",
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Append a new anchor correcting ``anchor``, leaving it byte-unchanged.
 
@@ -104,8 +104,7 @@ def reanchor(
         page: The page to re-pin to. Empty (with ``quote``) means "accept the
             currently-resolved projection".
         quote: The passage to pin. Empty (with ``page``) means the same.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope ``{note_id, path, anchor_index, kind, commit}``,
@@ -167,7 +166,7 @@ def detach(
     topic: str,
     note_id: str,
     anchor: int,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Append a terminal ``detached`` record for ``anchor``'s page.
 
@@ -178,8 +177,7 @@ def detach(
         topic: The note's owning topic.
         note_id: The note's id (its filename stem).
         anchor: 0-based index into the note's anchor history; must be live.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope ``{note_id, path, anchor_index, kind, commit}``,
@@ -216,7 +214,7 @@ def archive(
     vcs: VaultVcs,
     topic: str,
     note_id: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Set the note's frontmatter ``status`` to ``archived``; touches no anchor.
 
@@ -231,8 +229,7 @@ def archive(
         vcs: Vault git access, read here for the current ``HEAD`` sha.
         topic: The note's owning topic.
         note_id: The note's id (its filename stem).
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope ``{note_id, path, status, written, duplicate,
@@ -295,7 +292,7 @@ def _append_and_commit(
     topic: str,
     note_id: str,
     path: str,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Splice ``new_anchor`` onto the file's existing bytes and commit it once.
 

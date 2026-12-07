@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from knotica.store.local import LocalFSStore
+from support.principal import TEST_PRINCIPAL
 
 TOPIC = "agentic-systems"
 
@@ -33,7 +34,7 @@ def test_phase_one_call_with_no_confirm_never_bills(
 
     store, vault_path = _store_and_path(template_vault)
     with patch("knotica.mcp_server.tools_vault._execute_run_once") as billing:
-        result = _loop_once_payload(store, vault_path, TOPIC, confirm="")
+        result = _loop_once_payload(store, vault_path, TOPIC, confirm="", principal=TEST_PRINCIPAL)
 
     billing.assert_not_called()
     payload = result["data"] if "data" in result else result
@@ -51,7 +52,9 @@ def test_phase_one_call_with_mismatched_nonce_never_bills(
 
     store, vault_path = _store_and_path(template_vault)
     with patch("knotica.mcp_server.tools_vault._execute_run_once") as billing:
-        result = _loop_once_payload(store, vault_path, TOPIC, confirm="not-a-real-nonce")
+        result = _loop_once_payload(
+            store, vault_path, TOPIC, confirm="not-a-real-nonce", principal=TEST_PRINCIPAL
+        )
 
     billing.assert_not_called()
     payload = result["data"] if "data" in result else result
@@ -69,13 +72,13 @@ def test_phase_two_call_with_valid_nonce_bills_exactly_once(
 
     with patch("knotica.mcp_server.tools_vault._execute_run_once") as billing:
         billing.return_value = {"billed": True}
-        preview = _loop_once_payload(store, vault_path, TOPIC, confirm="")
+        preview = _loop_once_payload(store, vault_path, TOPIC, confirm="", principal=TEST_PRINCIPAL)
         preview_payload = preview["data"] if "data" in preview else preview
         nonce = preview_payload["confirm_nonce"]
 
         billing.assert_not_called()
 
-        _loop_once_payload(store, vault_path, TOPIC, confirm=nonce)
+        _loop_once_payload(store, vault_path, TOPIC, confirm=nonce, principal=TEST_PRINCIPAL)
 
     billing.assert_called_once()
 
@@ -90,7 +93,7 @@ def test_expired_nonce_is_rejected_and_does_not_bill(
     store, vault_path = _store_and_path(template_vault)
 
     with patch("knotica.mcp_server.tools_vault._execute_run_once") as billing:
-        preview = _loop_once_payload(store, vault_path, TOPIC, confirm="")
+        preview = _loop_once_payload(store, vault_path, TOPIC, confirm="", principal=TEST_PRINCIPAL)
         preview_payload = preview["data"] if "data" in preview else preview
         nonce = preview_payload["confirm_nonce"]
 
@@ -103,7 +106,9 @@ def test_expired_nonce_is_rejected_and_does_not_bill(
         ).isoformat()
         nonce_path.write_text(json.dumps(record), encoding="utf-8")
 
-        result = _loop_once_payload(store, vault_path, TOPIC, confirm=nonce)
+        result = _loop_once_payload(
+            store, vault_path, TOPIC, confirm=nonce, principal=TEST_PRINCIPAL
+        )
 
     billing.assert_not_called()
     result_payload = result["data"] if "data" in result else result
@@ -122,15 +127,17 @@ def test_second_phase_two_call_reusing_consumed_nonce_is_rejected(
 
     with patch("knotica.mcp_server.tools_vault._execute_run_once") as billing:
         billing.return_value = {"billed": True}
-        preview = _loop_once_payload(store, vault_path, TOPIC, confirm="")
+        preview = _loop_once_payload(store, vault_path, TOPIC, confirm="", principal=TEST_PRINCIPAL)
         preview_payload = preview["data"] if "data" in preview else preview
         nonce = preview_payload["confirm_nonce"]
 
-        _loop_once_payload(store, vault_path, TOPIC, confirm=nonce)
+        _loop_once_payload(store, vault_path, TOPIC, confirm=nonce, principal=TEST_PRINCIPAL)
         billing.assert_called_once()
 
         # Replay: the same nonce, a second time.
-        replay_result = _loop_once_payload(store, vault_path, TOPIC, confirm=nonce)
+        replay_result = _loop_once_payload(
+            store, vault_path, TOPIC, confirm=nonce, principal=TEST_PRINCIPAL
+        )
 
     # No second billing call -- still exactly one.
     billing.assert_called_once()
@@ -157,8 +164,10 @@ def test_run_once_and_run_eval_nonces_do_not_collide(
         patch("knotica.mcp_server.tools_vault._execute_run_once"),
         patch("knotica.mcp_server.tools_vault._execute_run_eval"),
     ):
-        _loop_once_payload(store, vault_path, TOPIC, confirm="")
-        _loop_run_eval_payload(store, vault_path, TOPIC, confirm="", num_threads=None)
+        _loop_once_payload(store, vault_path, TOPIC, confirm="", principal=TEST_PRINCIPAL)
+        _loop_run_eval_payload(
+            store, vault_path, TOPIC, confirm="", num_threads=None, principal=TEST_PRINCIPAL
+        )
 
     assert _run_once_nonce_path(vault_path, TOPIC) != _run_eval_nonce_path(vault_path, TOPIC)
     assert _run_once_nonce_path(vault_path, TOPIC).exists()
@@ -178,12 +187,14 @@ def test_run_eval_nonce_cannot_confirm_run_once(vault_config: Path, template_vau
         patch("knotica.mcp_server.tools_vault._execute_run_eval"),
     ):
         eval_preview = _loop_run_eval_payload(
-            store, vault_path, TOPIC, confirm="", num_threads=None
+            store, vault_path, TOPIC, confirm="", num_threads=None, principal=TEST_PRINCIPAL
         )
         eval_preview_payload = eval_preview["data"] if "data" in eval_preview else eval_preview
         eval_nonce = eval_preview_payload["confirm_nonce"]
 
-        result = _loop_once_payload(store, vault_path, TOPIC, confirm=eval_nonce)
+        result = _loop_once_payload(
+            store, vault_path, TOPIC, confirm=eval_nonce, principal=TEST_PRINCIPAL
+        )
 
     run_once_billing.assert_not_called()
     result_payload = result["data"] if "data" in result else result
@@ -202,12 +213,14 @@ def test_run_once_nonce_cannot_confirm_run_eval(vault_config: Path, template_vau
         patch("knotica.mcp_server.tools_vault._execute_run_once"),
         patch("knotica.mcp_server.tools_vault._execute_run_eval") as run_eval_billing,
     ):
-        once_preview = _loop_once_payload(store, vault_path, TOPIC, confirm="")
+        once_preview = _loop_once_payload(
+            store, vault_path, TOPIC, confirm="", principal=TEST_PRINCIPAL
+        )
         once_preview_payload = once_preview["data"] if "data" in once_preview else once_preview
         once_nonce = once_preview_payload["confirm_nonce"]
 
         result = _loop_run_eval_payload(
-            store, vault_path, TOPIC, confirm=once_nonce, num_threads=None
+            store, vault_path, TOPIC, confirm=once_nonce, num_threads=None, principal=TEST_PRINCIPAL
         )
 
     run_eval_billing.assert_not_called()

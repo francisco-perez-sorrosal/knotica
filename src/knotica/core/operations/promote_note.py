@@ -127,7 +127,7 @@ def promote_note(
     question: str = "",
     answer: str = "",
     verdict: str = "good",
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Promote one note's derived question across the notes/KB boundary.
 
@@ -143,7 +143,7 @@ def promote_note(
         answer: The grounded answer, used only by ``target="trainset"``.
         verdict: ``"good"`` or ``"bad"``, used only by ``target="trainset"``.
         principal: Who acted, forwarded to whichever delegate commits so it records
-            the same principal; ``None`` writes no block.
+            the same principal.
 
     Returns:
         A success envelope (the delegate's own), or a typed failure envelope.
@@ -204,7 +204,7 @@ def _promote_to_trainset(
     question: str,
     answer: str,
     verdict: str,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Append one curated example, reusing ``curate_example`` -- no re-implementation.
 
@@ -269,7 +269,7 @@ def _promote_to_gap(
     pages_used: tuple[str, ...],
     *,
     question: str,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """File one reported gap, reusing ``report_gap`` -- no re-implementation."""
     if document.intent not in GAP_ELIGIBLE_INTENTS:

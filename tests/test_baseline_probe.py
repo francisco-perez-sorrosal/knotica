@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from knotica.core.baseline_probe import (
+from support.bound import (
     NAIVE_COLD_START_SCALAR,
     baseline_probe_eligible,
     maybe_auto_baseline_probe,

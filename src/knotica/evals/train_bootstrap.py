@@ -63,7 +63,7 @@ def bootstrap_trainset(
     per_page: int = _DEFAULT_PER_PAGE,
     pages: Sequence[str] | None = None,
     on_page: Callable[[int, int, str], None] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Synthesize up to ``target_n`` seeded train records from the topic's pages.
 
@@ -80,8 +80,7 @@ def bootstrap_trainset(
     zero pages and returns with zero appended records rather than falling back
     to "all pages".
 
-    ``principal`` is who acted, recorded in the commit's trailer block; ``None``
-    writes no block.
+    ``principal`` is who acted, recorded in the commit's trailer block.
     """
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned or not store.exists(cleaned):

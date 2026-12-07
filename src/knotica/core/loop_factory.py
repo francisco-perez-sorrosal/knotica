@@ -36,7 +36,7 @@ def build_loop_runner(
     vault: str | Path,
     topic: str,
     *,
-    evaluate: EvaluateFn | None = None,
+    evaluate: Callable[..., EvalOutcome] | None = None,
     store: VaultStore | None = None,
     branch_prefix: str = DEFAULT_BRANCH_PREFIX,
     push_remote: str | None = None,
@@ -53,7 +53,7 @@ def build_loop_runner(
     eval_window: tuple[_time_of_day, _time_of_day] | None = None,
     now_fn: Callable[[], datetime] = _local_now,
     runner_cls: type[LoopRunner] = LoopRunner,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> LoopRunner:
     """Construct a :class:`LoopRunner`, the single factory both construction sites share.
 
@@ -146,14 +146,14 @@ def build_loop_runner(
     )
 
 
-def _carrying(evaluate: Callable[..., EvalOutcome], principal: Principal | None) -> EvaluateFn:
+def _carrying(evaluate: Callable[..., EvalOutcome], principal: Principal) -> EvaluateFn:
     """``evaluate`` bound to ``principal`` when it can record one.
 
     The eval commit a pass fetches home is made inside the evaluate callable, so the
     principal must reach it. A stand-in that takes no ``principal`` keyword (a test
     double, ``--fake-scalar``) makes no such commit and is used as it is.
     """
-    if principal is None or "principal" not in inspect.signature(evaluate).parameters:
+    if "principal" not in inspect.signature(evaluate).parameters:
         return evaluate
     return partial(evaluate, principal=principal)
 
@@ -164,7 +164,7 @@ def _resolve_arena_scorer(
     *,
     store: VaultStore | None,
     num_threads: int | None,
-    principal: Principal | None,
+    principal: Principal,
 ) -> tuple[ScoreFn, ScorerInfo]:
     """The configured arena scorer and the descriptor that says what it is.
 
@@ -188,11 +188,6 @@ def _resolve_arena_scorer(
     try:
         from knotica.core.arena_eval import build_eval_scorer
 
-        # An absent principal is left off rather than passed as ``None``: the two
-        # are the same to the scorer, and a builder that predates the keyword (a
-        # substituted one) keeps resolving instead of falling back to the heuristic.
-        if principal is None:
-            return build_eval_scorer(resolved_store, topic, num_threads=threads)
         return build_eval_scorer(resolved_store, topic, num_threads=threads, principal=principal)
     except Exception:  # noqa: BLE001 -- an unavailable scorer must not break construction
         _LOGGER.warning(

@@ -42,7 +42,7 @@ from knotica.core.notes.anchor import (
 from knotica.core.notes.resolve import Projection
 from knotica.core.notes.store import ResolvedNote
 from knotica.core.operations.create_topic import qa_dataset_path
-from knotica.core.operations.reanchor_note import detach as core_detach
+from support.bound import detach as core_detach
 from knotica.core.records import GapRecord, QARecord, parse_gaps_jsonl, parse_qa_jsonl
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs

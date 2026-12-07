@@ -174,7 +174,7 @@ def append_metrics_record(
     *,
     operation: str | TransactionOperation,
     title: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> MetricsRecord:
     """Append one metrics line under the vault lock (one commit).
 

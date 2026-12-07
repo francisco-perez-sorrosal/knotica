@@ -85,7 +85,7 @@ def _write_guillotine_transaction(
     diff_text: str,
     json_text: str,
     dry_run: bool,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Commit guillotine verdict artifacts and the catalog index line.
 
@@ -142,7 +142,7 @@ def persist_guillotine_artifacts(
     diff_text: str,
     *,
     summary: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Write guillotine report artifacts in one vault transaction (dry-run mode)."""
     report_path, diff_path, json_path, report_md, json_text = _artifact_bundle(
@@ -171,7 +171,7 @@ def apply_guillotine(
     diff_text: str,
     *,
     summary: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Commit the verdict artifacts as applied and file the retracted-knowledge gap.
 
@@ -214,7 +214,7 @@ def _maybe_file_retracted_gap(
     result: GuillotineResult,
     report_path: str,
     envelope: dict[str, object],
-    principal: Principal | None,
+    principal: Principal,
 ) -> None:
     """File a ``retracted`` gap when an applied weakening verdict left a hole.
 

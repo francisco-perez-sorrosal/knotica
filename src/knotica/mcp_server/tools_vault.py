@@ -183,7 +183,7 @@ def _loop_once_payload(
     topic: str,
     *,
     confirm: str = "",
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for a billed, human-triggered loop tick.
 
@@ -223,7 +223,7 @@ def _loop_once_payload(
             ),
             # What would decline this tick if confirmed now. `run_once` does not
             # force, so both pacing holds apply to it.
-            "holds": _hold_preview(store, vault_path, cleaned, force=False),
+            "holds": _hold_preview(store, vault_path, cleaned, force=False, principal=principal),
             "confirm_nonce": nonce,
             "ttl": confirm_nonce.NONCE_TTL_SECONDS,
         }
@@ -231,7 +231,7 @@ def _loop_once_payload(
 
 
 def _hold_preview(
-    store: VaultStore, vault_path: Path, topic: str, *, force: bool
+    store: VaultStore, vault_path: Path, topic: str, *, force: bool, principal: Principal
 ) -> dict[str, Any]:
     """Read-only: what would decline this billed action if it were confirmed now.
 
@@ -242,14 +242,19 @@ def _hold_preview(
     preview: dict[str, Any] = {"held": False, "reasons": [], "cadence_remaining_seconds": None}
     with best_effort():
         runner = build_loop_runner(
-            vault_path, topic, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
+            vault_path,
+            topic,
+            evaluate=harness_evaluate,
+            store=store,
+            runner_cls=LoopRunner,
+            principal=principal,
         )
         preview = runner.hold_preview(force=force)
     return preview
 
 
 def _execute_run_once(
-    store: VaultStore, vault_path: Path, topic: str, *, principal: Principal | None = None
+    store: VaultStore, vault_path: Path, topic: str, *, principal: Principal
 ) -> dict[str, Any]:
     """Run one actual loop tick -- the billing boundary for ``run_once``."""
     runner = build_loop_runner(
@@ -297,7 +302,7 @@ def _execute_run_once(
 
 
 def _runner_for_call(
-    store: VaultStore, vault_path: Path, topic: str, principal: Principal | None
+    store: VaultStore, vault_path: Path, topic: str, principal: Principal
 ) -> LoopRunner:
     """A runner for one baseline write, acting as the call's principal."""
     return build_loop_runner(
@@ -316,7 +321,7 @@ def _loop_set_baseline_payload(
     topic: str,
     scalar: float,
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
@@ -342,7 +347,7 @@ def _loop_policy_payload(
     topic: str,
     policy: str,
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
@@ -370,7 +375,7 @@ def _loop_rebaseline_payload(
     topic: str,
     mode: str,
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
@@ -575,7 +580,7 @@ def _loop_run_eval_payload(
     *,
     confirm: str,
     num_threads: int | None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for a billed, human-triggered eval.
 
@@ -635,7 +640,7 @@ def _loop_run_eval_payload(
                 f"topic's golden-set size)"
             ),
             # `run_eval` forces, so only the non-pacing ingest hold can bite.
-            "holds": _hold_preview(store, vault_path, cleaned, force=True),
+            "holds": _hold_preview(store, vault_path, cleaned, force=True, principal=principal),
             "confirm_nonce": nonce,
             "ttl": confirm_nonce.NONCE_TTL_SECONDS,
         }
@@ -650,7 +655,7 @@ def _execute_run_eval(
     worker: str,
     judge: str,
     num_threads: int,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     evaluate = partial(
         harness_evaluate,

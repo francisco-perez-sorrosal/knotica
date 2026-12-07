@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from knotica.core.arena import EVAL_SCORER_ID, HEURISTIC_SCORER_ID
-from knotica.core.arena_eval import build_eval_scorer, estimated_race_calls
+from support.bound import build_eval_scorer, estimated_race_calls
 from knotica.core.errors import KnoticaError
 from knotica.core.loop_cadence_config import resolve_loop_cadence_config
 from knotica.store import LocalFSStore

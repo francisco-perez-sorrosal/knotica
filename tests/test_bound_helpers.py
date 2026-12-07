@@ -13,7 +13,14 @@ from support import bound
 from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 from support.vault import run_git
 
+from knotica.core import arena as real_arena
+from knotica.core import arena_eval as real_arena_eval
+from knotica.core import arena_resolve as real_arena_resolve
+from knotica.core import baseline_probe as real_baseline_probe
+from knotica.core import branch_delete as real_branch_delete
+from knotica.core import datasets_inventory as real_datasets_inventory
 from knotica.core import gapfill as real_gapfill
+from knotica.core import loop as real_loop
 from knotica.core import loop_promote as real_loop_promote
 from knotica.core import operations as real_operations
 from knotica.core.loop import LoopRunner as RealLoopRunner
@@ -268,3 +275,28 @@ def test_loop_promote_is_bound_and_the_loop_modules_other_names_are_the_real_one
     assert bound.loop_promote is not real_loop_promote.loop_promote
     assert bound.loop_promote.__name__ == "loop_promote"
     assert bound.loop_result_branch_name is real_loop_promote.loop_result_branch_name
+
+
+@pytest.mark.parametrize(
+    ("name", "module"),
+    [
+        ("race_variants", real_arena),
+        ("run_arena_and_resolve", real_arena_resolve),
+        ("build_eval_scorer", real_arena_eval),
+        ("harness_evaluate", real_loop),
+        ("run_baseline_probe", real_baseline_probe),
+        ("maybe_auto_baseline_probe", real_baseline_probe),
+        ("freeze_reviewed_dataset", real_datasets_inventory),
+        ("branch_delete", real_branch_delete),
+    ],
+)
+def test_an_entry_point_that_reaches_a_writer_is_bound_around_the_real_one(
+    name: str, module: object
+) -> None:
+    assert getattr(bound, name).__wrapped__ is getattr(module, name)
+
+
+def test_the_entry_point_modules_other_names_are_the_real_ones() -> None:
+    assert bound.estimated_race_calls is real_arena_eval.estimated_race_calls
+    assert bound.topic_exists_for_probe is real_baseline_probe.topic_exists_for_probe
+    assert bound.gather_datasets_inventory is real_datasets_inventory.gather_datasets_inventory

@@ -127,7 +127,7 @@ def write_compile_state(
     state: CompileState,
     *,
     title: str = "compile state",
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> CompileState:
     """Persist compile state under the vault lock (one commit) as ``principal``."""
     stamped = state.model_copy(
@@ -186,7 +186,7 @@ def record_compile_finished(
     base_sha: str,
     scalar_before: float | None,
     scalar_after: float | None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> CompileState:
     """Append or refresh history when a compile branch is published."""
     entry = CompileHistoryEntry(
@@ -216,7 +216,7 @@ def record_compile_promoted(
     merge_sha: str,
     base_sha: str,
     head_sha: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> CompileState | None:
     """Persist merge parents so prompt diffs survive branch deletion."""
     state = read_compile_state(store, topic) or empty_compile_state(topic)
@@ -259,7 +259,7 @@ def mark_compile_branch_deleted(
     head_sha: str | None = None,
     base_sha: str | None = None,
     merge_sha: str | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> CompileState | None:
     """Mark a compile branch deleted while keeping preserved SHAs."""
     state = read_compile_state(store, topic)

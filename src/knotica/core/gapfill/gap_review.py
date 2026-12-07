@@ -112,7 +112,7 @@ def apply_gap_decision(
     decision: str,
     reason: str | None = None,
     clock: Callable[[], str] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> GapDecisionResult:
     """Apply one human ``dismiss`` / ``reopen`` gap transition, one commit.
 
@@ -163,7 +163,7 @@ def _apply_gap_decision_locked(
     decision: str,
     reason: str | None,
     stamp: Callable[[], str],
-    principal: Principal | None,
+    principal: Principal,
 ) -> GapDecisionResult:
     """Plan and commit one gap transition; the vault lock is already held."""
     gaps = _read_gaps(store, topic)

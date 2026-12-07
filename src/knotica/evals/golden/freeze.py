@@ -98,7 +98,7 @@ def freeze(
     vault_root: str | PurePath,
     topic: str,
     accepted: Sequence[Mapping[str, object]],
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> FreezeResult:
     """Freeze human-accepted candidates into the topic's held-out golden set.
 
@@ -121,7 +121,7 @@ def freeze(
             least a ``question`` and ``reference_answer``; ``citations`` and
             ``pages_used`` default to empty when absent).
         principal: Who acted, recorded in the commit's trailer block (and in the
-            cold-start probe's commit this may trigger); ``None`` writes no block.
+            cold-start probe's commit this may trigger).
 
     Returns:
         A :class:`FreezeResult` with the written manifest, the commit sha, and any

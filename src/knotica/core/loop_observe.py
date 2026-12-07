@@ -159,7 +159,7 @@ def observe_default(
             runner._root,
             attempt,
             title=f"observing {default}@{head[:12]}",
-            principal=runner._principal,
+            principal=runner.principal,
         )
     )
     # Pin the eval clone AFTER the state commit above: the live side then has
@@ -183,7 +183,7 @@ def observe_default(
             head=head,
             exc=exc,
             same_content=retrying,
-            principal=runner._principal,
+            principal=runner.principal,
         )
         return LoopCycleResult(
             acted=True,
@@ -206,8 +206,8 @@ def observe_default(
             runner._vcs.checkout_branch(default)
             runner._vcs.merge_branch(
                 result_branch,
-                principal=runner._principal,
-                operation=(MergeOperation.OBSERVE_MERGE if runner._principal is not None else None),
+                principal=runner.principal,
+                operation=MergeOperation.OBSERVE_MERGE,
                 ff_only=False,
             )
             if runner._push_remote:
@@ -287,7 +287,7 @@ def observe_default(
                 runner._root,
                 state.model_copy(update=updates).mark_processed(default, merged_head),
                 title=message,
-                principal=runner._principal,
+                principal=runner.principal,
             )
 
         # A re-frozen (instrument-changed) baseline is by definition not a
@@ -314,7 +314,7 @@ def observe_default(
                     update={"stage": LoopStage.failed, "last_decision": LoopDecision.fail}
                 ),
                 title="observation regression (arena disabled)",
-                principal=runner._principal,
+                principal=runner.principal,
             )
             return LoopCycleResult(
                 acted=True,
@@ -405,7 +405,7 @@ def heal_prompts_after_regression(
         runner._root,
         state.model_copy(update={"stage": LoopStage.racing}),
         title="arena racing after observation regression",
-        principal=runner._principal,
+        principal=runner.principal,
     )
 
     def _resolve(arena: ArenaState, *, won: bool) -> LoopCycleResult:
@@ -426,7 +426,7 @@ def heal_prompts_after_regression(
                 if won
                 else "arena no-winner after regression"
             ),
-            principal=runner._principal,
+            principal=runner.principal,
         )
         return LoopCycleResult(
             acted=True,
@@ -453,5 +453,5 @@ def heal_prompts_after_regression(
         baseline=baseline,
         on_win=lambda arena: _resolve(arena, won=True),
         on_lose=lambda arena: _resolve(arena, won=False),
-        principal=runner._principal,
+        principal=runner.principal,
     )

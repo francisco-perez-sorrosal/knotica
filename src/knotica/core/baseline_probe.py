@@ -132,7 +132,7 @@ def maybe_auto_baseline_probe(
     store: VaultStore,
     vault_root: str | Path,
     topic: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> BaselineProbeResult | None:
     """Run ``run_baseline_probe`` once when the topic exists and no score yet."""
     cleaned = topic.strip().strip("/")
@@ -159,7 +159,7 @@ def run_baseline_probe(
     topic: str,
     *,
     persist: bool = True,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> BaselineProbeResult:
     """Persist the naive zero cold-start scalar on the live vault."""
     cleaned = topic.strip().strip("/")

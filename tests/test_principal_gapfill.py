@@ -236,13 +236,15 @@ def test_a_writer_given_a_principal_records_its_block_and_keeps_the_subject(
     assert _head_subject(template_vault) == expected_subject
 
 
-@pytest.mark.parametrize("writer", sorted(DIRECT_WRITERS))
-def test_a_writer_given_no_principal_records_no_block(writer: str, template_vault: Path) -> None:
-    act, _ = DIRECT_WRITERS[writer]
+def test_a_gap_writer_given_no_principal_is_refused_and_commits_nothing(
+    template_vault: Path,
+) -> None:
+    before = git_commit_count(template_vault)
 
-    act(template_vault)
+    with pytest.raises(TypeError, match="principal"):
+        _write_gap_records(template_vault)
 
-    assert _head_trailers(template_vault) == []
+    assert git_commit_count(template_vault) == before
 
 
 # --- the handlers, called over MCP -------------------------------------------------

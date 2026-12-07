@@ -261,7 +261,7 @@ def _persist(
     manifest: str,
     budget: _Budget,
     config: HarnessConfig,
-    principal: Principal | None,
+    principal: Principal,
 ) -> None:
     """Append the record + manifest (+ frozen budget on gen 0) in one transaction.
 

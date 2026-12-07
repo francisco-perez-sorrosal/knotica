@@ -8,6 +8,7 @@ the headless report is deterministic regardless of the host's real environment.
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,9 @@ from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.evals.llm import API_KEY_ENV_VAR, OAUTH_TOKEN_ENV_VAR
 from knotica.mcp_server import tools_dispatch_vault as vd
+from support.principal import TEST_PRINCIPAL
+
+_create_payload = functools.partial(vd._create_payload, principal=TEST_PRINCIPAL)
 
 
 def _clear_creds(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,7 +163,7 @@ def test_add_rejects_a_dotted_name_that_would_register_a_phantom_vault(
 def test_create_scaffolds_and_registers_a_new_vault(vault_config: Path, tmp_path: Path) -> None:
     target = tmp_path / "new-vault"
 
-    payload = vd._create_payload("scratch", str(target), "", make_default=False)
+    payload = _create_payload("scratch", str(target), "", make_default=False)
 
     assert payload["name"] == "scratch"
     assert payload["created"] is True
@@ -175,19 +179,19 @@ def test_create_scaffolds_and_registers_a_new_vault(vault_config: Path, tmp_path
 def test_create_with_make_default_switches_active(vault_config: Path, tmp_path: Path) -> None:
     target = tmp_path / "new-vault"
 
-    vd._create_payload("scratch", str(target), "", make_default=True)
+    _create_payload("scratch", str(target), "", make_default=True)
 
     assert config_mod.list_vaults()["default_vault"] == "scratch"
 
 
 def test_create_requires_a_name(vault_config: Path, tmp_path: Path) -> None:
     with pytest.raises(KnoticaError):
-        vd._create_payload("", str(tmp_path / "new-vault"), "", make_default=False)
+        _create_payload("", str(tmp_path / "new-vault"), "", make_default=False)
 
 
 def test_create_requires_a_path(vault_config: Path) -> None:
     with pytest.raises(KnoticaError):
-        vd._create_payload("scratch", "   ", "", make_default=False)
+        _create_payload("scratch", "   ", "", make_default=False)
 
 
 def test_create_rejects_an_invalid_name_before_scaffolding_anything(
@@ -202,7 +206,7 @@ def test_create_rejects_an_invalid_name_before_scaffolding_anything(
     target = tmp_path / "new-vault"
 
     with pytest.raises(KnoticaError) as exc:
-        vd._create_payload("my vault", str(target), "", make_default=False)
+        _create_payload("my vault", str(target), "", make_default=False)
 
     assert exc.value.code is ErrorCode.INVALID_ARGUMENT
     assert not target.exists(), "nothing may be scaffolded for a name that cannot be registered"
@@ -216,7 +220,7 @@ def test_create_rejects_clobbering_a_non_empty_non_vault_directory(
     (target / "unrelated.txt").write_text("pre-existing content", encoding="utf-8")
 
     with pytest.raises(KnoticaError) as exc:
-        vd._create_payload("scratch", str(target), "", make_default=False)
+        _create_payload("scratch", str(target), "", make_default=False)
 
     assert exc.value.code is ErrorCode.INVALID_ARGUMENT
     catalog_names = {v["name"] for v in config_mod.list_vaults()["vaults"]}
@@ -228,7 +232,7 @@ def test_create_produces_a_bare_vault_without_the_demo_topic(
 ) -> None:
     target = tmp_path / "decision-making"
 
-    vd._create_payload("decision-making", str(target), "choices", make_default=False)
+    _create_payload("decision-making", str(target), "choices", make_default=False)
 
     assert (target / "choices" / "SCHEMA.md").is_file(), "the requested topic is seeded"
     assert not (target / "agentic-systems").exists(), (

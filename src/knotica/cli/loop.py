@@ -22,6 +22,7 @@ import argparse
 import sys
 import threading
 import time
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -362,7 +363,7 @@ def _runner_principal(args: argparse.Namespace) -> Principal:
 
 def _build_runner(args: argparse.Namespace, vault: Path) -> LoopRunner:
     principal = _runner_principal(args)
-    evaluate: EvaluateFn = harness_evaluate
+    evaluate: Callable[..., EvalOutcome] = harness_evaluate
     if args.eval_threads is not None:
         evaluate = partial(harness_evaluate, num_threads=max(1, args.eval_threads))
     if args.fake_scalar is not None:

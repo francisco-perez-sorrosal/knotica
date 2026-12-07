@@ -159,7 +159,7 @@ def write_loop_state(
     *,
     title: str = "update loop state",
     operation: TransactionOperation = TransactionOperation.LOOP_STATE,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> LoopState:
     """Persist ``state`` via one ``VaultTransaction`` and return the touched copy.
 

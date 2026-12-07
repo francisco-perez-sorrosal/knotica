@@ -47,7 +47,8 @@ def create_topic(
     vault_root: str | PurePath,
     topic: str,
     description: str | None = None,
-    principal: Principal | None = None,
+    *,
+    principal: Principal,
 ) -> dict[str, object]:
     """Scaffold a new topic (or report it already existed) as one atomic commit.
 
@@ -56,8 +57,7 @@ def create_topic(
         vault_root: The already-resolved vault root (operations are config-agnostic).
         topic: New topic name; must not collide with a reserved top-level name.
         description: Optional one-line description for the topic's catalog section.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope with pointer ``{topic, path, commit_sha, existed}``
@@ -92,7 +92,7 @@ def _scaffold_topic(
     vault_root: str | PurePath,
     topic: str,
     description: str | None,
-    principal: Principal | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Buffer every scaffolding write into one transaction and envelope the result."""
     try:

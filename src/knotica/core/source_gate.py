@@ -173,7 +173,7 @@ def handle_source_pass(
             suggestion_id,
             verdict=GATE_VERDICT_MERGED,
             gate_outcome=gate_outcome,
-            principal=gate_principal(runner._principal),
+            principal=gate_principal(runner.principal),
         )
     _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result
@@ -230,7 +230,7 @@ def handle_source_refuse(
                 # landed there, and that ref is what a rework resumes from.
                 INPUTS_KEY: _gate_inputs(runner, topic, quarantine, state).to_dict(),
             },
-            principal=gate_principal(runner._principal),
+            principal=gate_principal(runner.principal),
         )
         _prune_quarantine_branches(runner, topic)
         _record_refusal_state(runner, state, branch, sha, outcome)
@@ -302,7 +302,7 @@ def _grow_trainset_from_merge(
             AnthropicClient(),
             WORKER_SNAPSHOT,
             pages=changed_pages,
-            principal=runner._principal,
+            principal=runner.principal,
         )
 
 
@@ -524,7 +524,7 @@ def _commit_quarantine_diff(
                 TransactionOperation.QUARANTINE_RECORD,
                 topic,
                 f"quarantine diff {id8}",
-                principal=gate_principal(runner._principal),
+                principal=gate_principal(runner.principal),
             ) as txn:
                 txn.write(_quarantine_diff_path(topic, id8), body)
     finally:
@@ -596,5 +596,5 @@ def _record_refusal_state(
             }
         ).mark_processed(branch, sha),
         title=f"source refused {branch} scalar={outcome.scalar:.4f}",
-        principal=runner._principal,
+        principal=runner.principal,
     )

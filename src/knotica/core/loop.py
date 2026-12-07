@@ -145,7 +145,7 @@ class LoopRunner:
         eval_min_interval_hours: float = 0.0,
         eval_window: tuple[_time_of_day, _time_of_day] | None = None,
         now_fn: Callable[[], datetime] = _local_now,
-        principal: Principal | None = None,
+        principal: Principal,
     ) -> None:
         self._root = Path(vault_root).resolve()
         self._topic = topic.strip().strip("/")
@@ -185,6 +185,11 @@ class LoopRunner:
         # Held for the whole pass: every commit the runner makes records who
         # started it, whichever leg of the pass makes the commit.
         self._principal = principal
+
+    @property
+    def principal(self) -> Principal:
+        """Who started this pass; the gate, observe and promote legs record it."""
+        return self._principal
 
     def set_baseline(
         self,
@@ -589,7 +594,7 @@ def harness_evaluate(
     source_root: Path,
     ref: str | None,
     *,
-    principal: Principal | None = None,
+    principal: Principal,
     **overrides: object,
 ) -> EvalOutcome:
     """Production evaluate callable — imports evals lazily (keeps MCP cold path clean).

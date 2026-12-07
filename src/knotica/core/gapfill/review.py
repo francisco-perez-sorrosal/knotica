@@ -157,7 +157,7 @@ def apply_decision(
     decision: str,
     reason: str | None = None,
     clock: Callable[[], str] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> DecisionResult:
     """Apply one approve / reject / defer / mark-ingested transition, one commit.
 
@@ -168,7 +168,7 @@ def apply_decision(
     for mark-ingested) and commits the whole file once in an own ``VaultTransaction``.
     Imports nothing from ``discovery`` -- safe for an MCP tool to call on the
     cold-start path. Raises ``ValueError`` when no record has ``suggestion_id``.
-    ``principal`` is recorded in the commit's trailer block (``None`` writes none).
+    ``principal`` is recorded in the commit's trailer block.
     """
     stamp = clock or _utc_now_iso
     path = suggestions_path(topic)
@@ -232,7 +232,7 @@ def apply_gate_outcome(
     verdict: str,
     gate_outcome: Mapping[str, object],
     clock: Callable[[], str] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> DecisionResult:
     """Stamp a source candidate's gate ``gate_outcome`` in one commit (machine path).
 

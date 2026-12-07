@@ -237,13 +237,13 @@ def test_marking_the_head_observed_records_loop_state_by_the_runners_principal(
     assert _trailers(template_vault) == _tester_block("loop-state")
 
 
-def test_a_runner_given_no_principal_records_no_block(template_vault: Path) -> None:
-    runner = LoopRunner(template_vault, TOPIC, evaluate=_unused_evaluate)  # type: ignore[arg-type]
+def test_a_runner_given_no_principal_is_refused_and_commits_nothing(template_vault: Path) -> None:
+    base = git_head_sha(template_vault)
 
-    runner.set_baseline_policy("best")
+    with pytest.raises(TypeError, match="principal"):
+        LoopRunner(template_vault, TOPIC, evaluate=_unused_evaluate)  # type: ignore[call-arg, arg-type]
 
-    assert _trailers(template_vault) == []
-    assert _subject(template_vault) == f"knotica(loop): {TOPIC} — baseline policy best"
+    assert git_head_sha(template_vault) == base
 
 
 # --- an arena resolved inside a loop pass -------------------------------------------

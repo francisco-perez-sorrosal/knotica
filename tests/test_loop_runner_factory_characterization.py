@@ -32,6 +32,7 @@ import pytest
 from knotica.core.arena import heuristic_arena_score
 from knotica.core.loop import LoopRunner, harness_evaluate
 from knotica.store import LocalFSStore
+from support.principal import TEST_PRINCIPAL
 
 TOPIC = "agentic-systems"
 
@@ -155,11 +156,11 @@ def test_run_gate_constructs_a_loop_runner_with_todays_effective_config(
     monkeypatch.setattr(tools_source_ingest, "LoopRunner", _SpyLoopRunner)
     store = LocalFSStore(tmp_path)
 
-    tools_source_ingest._run_gate(store, tmp_path, TOPIC, target_branch)
+    tools_source_ingest._run_gate(store, tmp_path, TOPIC, target_branch, principal=TEST_PRINCIPAL)
 
     assert len(captured) == 1
     runner = captured[0]
-    assert runner._evaluate is harness_evaluate
+    assert runner._evaluate.func is harness_evaluate  # type: ignore[attr-defined]
     assert runner._store is store
     assert runner._arena_enabled is True
     assert runner._arena_score is heuristic_arena_score

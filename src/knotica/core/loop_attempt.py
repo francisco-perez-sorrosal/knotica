@@ -125,7 +125,7 @@ def record_failed_attempt(
     head: str,
     exc: BaseException,
     same_content: bool,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> LoopState:
     """Persist the failed-attempt state as ``principal``, unless it would record nothing new.
 

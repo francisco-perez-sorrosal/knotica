@@ -79,7 +79,7 @@ def report_gap(
     reason: str | None = None,
     reference_pages: Sequence[str] = (),
     clock: Callable[[], str] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> ReportedGapResult:
     """File one conversationally reported ``genuine_gap`` into the P1 queue.
 
@@ -95,7 +95,7 @@ def report_gap(
     ``reported_reason`` field. ``clock`` injects the
     ``detected_at`` stamp for deterministic tests. Raises a typed ``KnoticaError``
     on an empty/blank question (never fabricates content). ``principal`` is
-    recorded in the commit's trailer block (``None`` writes none).
+    recorded in the commit's trailer block.
     """
     cleaned_question = question.strip()
     if not cleaned_question:
@@ -126,7 +126,7 @@ def file_retracted_gap(
     report_path: str,
     reference_pages: Sequence[str] = (),
     clock: Callable[[], str] | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> ReportedGapResult:
     """File one ``origin="retracted"`` gap for a claim a guillotine verdict weakened.
 
@@ -170,7 +170,7 @@ def _file_synthetic_gap(
     reason: str | None,
     reference_pages: Sequence[str],
     clock: Callable[[], str] | None,
-    principal: Principal | None,
+    principal: Principal,
 ) -> ReportedGapResult:
     """Shared body for filing an origin-tagged synthetic ``genuine_gap`` (no eval evidence).
 

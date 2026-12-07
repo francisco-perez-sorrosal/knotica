@@ -74,9 +74,7 @@ class RepairResult:
     relocated_reports: list[tuple[str, str]] = field(default_factory=list)
 
 
-def repair_vault(
-    store: VaultStore, options: RepairOptions, principal: Principal | None = None
-) -> RepairResult:
+def repair_vault(store: VaultStore, options: RepairOptions, principal: Principal) -> RepairResult:
     """Repair the active vault for native OKF compatibility.
 
     On apply, every write (repaired pages, the canonicalized ``log.md``, and the
@@ -199,7 +197,7 @@ def _apply_repairs(
     result: RepairResult,
     planned: dict[str, str],
     relocations: dict[str, str],
-    principal: Principal | None,
+    principal: Principal,
 ) -> None:
     """Write the plan, relocate legacy reports, write the new report, and commit
     -- all through one vault transaction."""

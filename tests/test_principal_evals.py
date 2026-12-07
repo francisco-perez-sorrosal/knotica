@@ -180,13 +180,15 @@ def test_a_writer_given_a_principal_records_its_block_and_keeps_the_subject(
     assert _subject(template_vault) == expected_subject
 
 
-@pytest.mark.parametrize("writer", sorted(DIRECT_WRITERS))
-def test_a_writer_given_no_principal_records_no_block(writer: str, template_vault: Path) -> None:
-    act, _ = DIRECT_WRITERS[writer]
+def test_an_eval_writer_given_no_principal_is_refused_and_commits_nothing(
+    template_vault: Path,
+) -> None:
+    before = git_commit_count(template_vault)
 
-    act(template_vault)
+    with pytest.raises(TypeError, match="principal"):
+        _golden_freeze(template_vault)
 
-    assert _trailers(template_vault) == []
+    assert git_commit_count(template_vault) == before
 
 
 def test_the_golden_freeze_records_golden_freeze_and_never_curate_example(
@@ -265,7 +267,7 @@ class _RoutingClient:
 
 
 def _eval_in_clone(vault: Path, clone: Path, **extra: Any) -> None:
-    _freeze(vault)
+    _freeze(vault, principal=TEST_PRINCIPAL)
     run_eval(
         TOPIC,
         source_root=vault,
@@ -287,20 +289,10 @@ def test_an_eval_run_records_its_principal_and_eval_record_on_the_clone_commit(
     assert _subject(clone) == f"knotica(eval): {TOPIC} — generation 1"
 
 
-def test_an_eval_run_given_no_principal_records_no_block(
-    eval_group: None, template_vault: Path, tmp_path: Path
-) -> None:
-    clone = tmp_path / "eval-clone"
-
-    _eval_in_clone(template_vault, clone)
-
-    assert _trailers(clone) == []
-
-
 def test_the_arena_scorer_forwards_its_principal_to_every_eval_it_runs(
     template_vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _freeze(template_vault)
+    _freeze(template_vault, principal=TEST_PRINCIPAL)
     seen: list[dict[str, object]] = []
 
     def _stub(topic: str, **kwargs: object) -> object:

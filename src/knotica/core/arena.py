@@ -218,7 +218,7 @@ def write_arena_state(
     state: ArenaState,
     *,
     title: str,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> ArenaState:
     """Persist arena state under the vault lock (one commit) as ``principal``."""
     touched = state.touch()
@@ -264,7 +264,7 @@ def append_arena_history(
     topic: str,
     entry: dict[str, Any],
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> None:
     """Append one JSONL history row (commit) as ``principal``."""
     path = arena_history_path(topic)
@@ -294,7 +294,7 @@ def race_variants(
     scorer: ScorerInfo | None = None,
     baseline_golden_manifest_sha: str | None = None,
     base_body: str | None = None,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> ArenaState:
     """Score variants, persist leaderboard, promote winner or mark reverted.
 
@@ -563,7 +563,7 @@ def load_base_query_body(store: VaultStore, topic: str) -> str:
 
 
 def _promote_prompt(
-    store: VaultStore, vault_root: Path, topic: str, body: str, *, principal: Principal | None
+    store: VaultStore, vault_root: Path, topic: str, body: str, *, principal: Principal
 ) -> None:
     path = query_prompt_path(topic, prefer_override=True)
     payload = body if body.endswith("\n") else body + "\n"

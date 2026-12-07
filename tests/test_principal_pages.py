@@ -128,12 +128,16 @@ def test_a_writer_given_a_principal_records_its_block_and_keeps_the_subject(
 
 
 @pytest.mark.parametrize("tool", sorted(DIRECT_WRITERS))
-def test_a_writer_given_no_principal_records_no_block(tool: str, template_vault: Path) -> None:
+def test_a_writer_given_no_principal_is_refused_and_commits_nothing(
+    tool: str, template_vault: Path
+) -> None:
     write, _ = DIRECT_WRITERS[tool]
+    before = git_commit_count(template_vault)
 
-    write(template_vault)
+    with pytest.raises(TypeError, match="principal"):
+        write(template_vault)
 
-    assert _head_trailers(template_vault) == []
+    assert git_commit_count(template_vault) == before
 
 
 def test_recreating_an_existing_topic_with_a_principal_makes_no_commit(

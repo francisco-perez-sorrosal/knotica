@@ -33,7 +33,7 @@ def branch_delete(
     branch: str,
     *,
     apply: bool,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Plan or apply deleting a local ``compile/<topic>/…`` branch.
 

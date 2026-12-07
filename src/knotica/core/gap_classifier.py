@@ -336,7 +336,7 @@ def write_gap_records(
     topic: str,
     records: Sequence[GapRecord],
     *,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> None:
     """Append gap records to ``<topic>/.knotica/gaps/gaps.jsonl`` in one own commit.
 
@@ -344,8 +344,7 @@ def write_gap_records(
     already has an ``open`` entry (dedup so a persistent regression does not spam
     the queue every cycle), and writes the whole file once inside a single
     :class:`VaultTransaction`. Writing zero survivors opens no transaction -- no
-    empty commit. ``principal`` is recorded in the commit's trailer block (``None``
-    writes no block).
+    empty commit. ``principal`` is recorded in the commit's trailer block.
     """
     if not records:
         return

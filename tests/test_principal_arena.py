@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from knotica.core.arena import (
     EVAL_SCORER_ID,
     HEURISTIC_SCORER,
@@ -119,16 +121,6 @@ def test_appending_arena_history_records_the_state_member_and_keeps_the_subject(
     assert _subject(template_vault) == f"knotica(arena): {TOPIC} — arena history"
 
 
-def test_the_arena_writers_given_no_principal_record_no_block(template_vault: Path) -> None:
-    store = LocalFSStore(template_vault)
-
-    write_arena_state(store, template_vault, ArenaState(topic=TOPIC), title="arena state")
-    assert _trailers(template_vault) == []
-
-    append_arena_history(store, template_vault, TOPIC, {"race_id": "r1"})
-    assert _trailers(template_vault) == []
-
-
 # --- a race -------------------------------------------------------------------------
 
 
@@ -205,11 +197,10 @@ def test_a_race_that_aborts_records_its_state_as_the_principal(template_vault: P
     assert _subject(template_vault).endswith("aborted")
 
 
-def test_a_race_given_no_principal_records_no_block_on_any_commit(template_vault: Path) -> None:
+def test_a_race_given_no_principal_is_refused_and_commits_nothing(template_vault: Path) -> None:
     base = git_head_sha(template_vault)
 
-    _race(template_vault, best=0.9)
+    with pytest.raises(TypeError, match="principal"):
+        _race(template_vault, best=0.9)
 
-    made = _commits_since(template_vault, base)
-    assert made
-    assert [_trailers(template_vault, sha) for sha in made] == [[]] * len(made)
+    assert git_head_sha(template_vault) == base

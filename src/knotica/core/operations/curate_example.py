@@ -47,7 +47,8 @@ def curate_example(
     verdict: str,
     notes: str | None = None,
     extra_writes: Callable[[str], Mapping[str, str]] | None = None,
-    principal: Principal | None = None,
+    *,
+    principal: Principal,
 ) -> dict[str, object]:
     """Append one curated example to the topic's dataset, or report a duplicate.
 
@@ -67,8 +68,7 @@ def curate_example(
             one-commit-per-mutating-operation invariant means a caller cannot
             append here and then write elsewhere. Default ``None`` preserves
             every existing caller's behaviour exactly.
-        principal: Who acted, recorded in the commit's trailer block; ``None``
-            writes no block.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope with pointer ``{path, example_count, appended}``

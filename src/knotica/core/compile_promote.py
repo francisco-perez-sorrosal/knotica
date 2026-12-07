@@ -42,7 +42,7 @@ def compile_promote(
     *,
     apply: bool,
     lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Plan or apply merging ``branch`` into the vault default branch.
 
@@ -196,7 +196,7 @@ def _append_compile_metrics_on_promote(
     branch: str,
     *,
     merge_sha: str,
-    principal: Principal | None,
+    principal: Principal,
 ) -> None:
     """Record the promoted compile scalar in metrics.jsonl for Loop charting."""
     state = read_compile_state(store, topic)
@@ -232,13 +232,11 @@ def _append_compile_metrics_on_promote(
 
 
 def _merge_compile_branch(
-    vcs: VaultVcs, branch: str, *, cleaned_topic: str, principal: Principal | None
+    vcs: VaultVcs, branch: str, *, cleaned_topic: str, principal: Principal
 ) -> str:
     """Merge a compile branch, resolving known audit-path conflicts on the default branch."""
     allowed_ours = {"log.md", compile_state_path(cleaned_topic)}
-    # A merge names its operation only together with who made it, so a caller that
-    # has not yet passed a principal commits no block.
-    operation = MergeOperation.COMPILE_PROMOTE if principal is not None else None
+    operation = MergeOperation.COMPILE_PROMOTE
     try:
         return vcs.merge_branch(branch, principal=principal, operation=operation, no_ff=True)
     except GitError:

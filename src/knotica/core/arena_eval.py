@@ -43,7 +43,7 @@ def build_eval_scorer(
     topic: str,
     *,
     num_threads: int = 4,
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> tuple[ScoreFn, ScorerInfo]:
     """A scorer that evaluates a variant prompt on the gate's own instrument.
 
@@ -53,7 +53,7 @@ def build_eval_scorer(
     claim that unlocks ranking against the gate baseline; it is true here
     precisely because only the prompt body differs between this measurement and
     the baseline's. ``principal`` is who acted, recorded on the eval commit each
-    scored variant makes in its clone; ``None`` writes no block.
+    scored variant makes in its clone.
 
     Raises:
         KnoticaError: ``NOT_CONFIGURED`` when the topic has no frozen golden

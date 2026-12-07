@@ -48,8 +48,7 @@ def loop_promote(
     *,
     apply: bool,
     lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
-    # Transitional default, removed once every caller passes who promotes.
-    principal: Principal | None = None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Plan or apply merging a loop result branch into the default branch.
 
@@ -170,12 +169,10 @@ def loop_promote(
     )
 
 
-def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str, principal: Principal | None) -> str:
+def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str, principal: Principal) -> str:
     """Merge a loop result branch, preferring default-branch audit paths on conflict."""
     allowed_ours = {"log.md", loop_state_path(topic)}
-    # A merge names its operation only together with who made it, so a caller that
-    # has not yet passed a principal commits no block.
-    operation = MergeOperation.LOOP_PROMOTE if principal is not None else None
+    operation = MergeOperation.LOOP_PROMOTE
     try:
         return vcs.merge_branch(branch, principal=principal, operation=operation, ff_only=False)
     except GitError:
