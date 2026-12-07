@@ -470,14 +470,20 @@ Every unit of work knotica offers has exactly one capability class, that of its 
 | `arena.status` | read |
 | `branches.scoreboard` | read |
 | `cli: answer` | read |
+| `cli: desktop` | read |
 | `cli: desktop status` | read |
+| `cli: fill` | read |
 | `cli: home` | read |
+| `cli: improve` | read |
 | `cli: learn` | read |
 | `cli: mcp` | read |
 | `cli: prompt` | read |
+| `cli: service` | read |
 | `cli: service status` | read |
 | `cli: status` | read |
+| `cli: tend` | read |
 | `cli: tend doctor` | read |
+| `cli: tend okf` | read |
 | `cli: tend okf check` | read |
 | `compile.status` | read |
 | `datasets.inventory` | read |
