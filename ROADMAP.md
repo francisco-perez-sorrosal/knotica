@@ -76,7 +76,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
-| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`1747be2` | 3 drafts, numbered on merge |
+| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`287bba8` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | planned | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
@@ -157,7 +157,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-07 | Where the access check runs was decided by a criterion the owner set: more quality and flexibility, even at more refactoring. One decision is called at each entry point's edge, over a request that carries the unit, the whole principal, the vault and the topic, so that a richer policy later changes no call site. Behind the edges the vault writer refuses an instrument change recorded for a principal that is not a person, on any path. The classification lives in a module of its own, so rule D3 names no file |
 | 2026-12-07 | A refusal never tells a caller to name itself as a different principal. Its fix says whose act it is and to ask them. On a self-declared principal, any other wording coaches an honest agent to claim to be a person |
 | 2026-12-07 | A loop pass whose reading its caller supplies (`improve loop` with the hidden `--fake-scalar` flag) is an `instrument` act: the caller chooses the value, so it is a baseline set by hand. Verification found an agent able to re-freeze a person's baseline through it; the owner's decisions of 2026-12-06 on hand-set baselines and on a pass's own bookkeeping already covered the case |
-| 2026-12-07 | A record of the loop's own state changes a baseline only when it carries the reading the baseline was taken from. Without one the stored baseline is kept and the rest of the record is written; a reading that does not match is refused. A first version refused every unmeasured change, and was dropped before it was committed: it turned a baseline set by hand during a pass into a failed pass |
+| 2026-12-07 | A record of the loop's own state changes a baseline only when it carries the reading the baseline was taken from. Without one the stored baseline is kept and the rest of the record is written; a reading that does not match is refused; and such a record never changes the baseline's policy, which only the hand-set act changes. A first version refused every unmeasured change, and was dropped before it was committed: it turned a baseline set by hand during a pass into a failed pass |
 
 ### Open
 
@@ -434,16 +434,18 @@ No behavior changes.
   different principal. A unit nobody classified is refused at each edge, to a person too.
   Behind the edges two rules hold in `core` for a path that skips the check: the vault writer
   refuses the four hand-set instrument operations to a principal that is not a person, and a
-  record of the loop's own state changes a baseline only with the reading it was taken from.
+  record of the loop's own state changes a baseline only with the reading it was taken from,
+  and never its policy.
   Neither stops code inside the process that fabricates an evaluation; nothing in-process can.
   Every published tool but `home` takes the principal declaration. Process and
   OS coupling is frozen at 5, 1, 9, 3 and 5 modules for the five couplings, and a CI job checks
-  the lean installation on Python 3.12 and 3.13. Built by a plan of 30 driven steps from a spec
+  the lean installation on Python 3.12 and 3.13. Built by a plan of 31 driven steps from a spec
   of 25 requirements, with 45 acceptance scenarios written before the design; the suite holds
-  5,200 tests on the final commit. **Verification failed the first time.** An independent
+  5,212 tests on the final commit. **Verification failed the first time.** An independent
   verifier changed a person's baseline as an agent, through a hidden flag of `improve loop`
   that supplies a pass's reading, and found the writer's rule trusted the label its caller
-  passed. Five of the 30 steps are that rework. **The falsifier fired**
+  passed. Six of the 31 steps are that rework, and the second verification found no failure:
+  four warnings, each closed or recorded. **The falsifier fired**
   ([measurement](.ai-state/measurements/CAPABILITIES_FALSIFIER.md)): eight units need more than
   the action says. Three vary by arguments (`loop cadence`, the modes of `improve loop`, and
   its supplied reading), and the plan answered by giving the unit's key a part beyond the
