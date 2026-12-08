@@ -12,71 +12,33 @@ person's baseline is the one left stored.
 from __future__ import annotations
 
 import tempfile
-import threading
 from collections.abc import Callable
-from pathlib import Path, PurePath
+from pathlib import Path
 
+from support.baseline_moved import HARNESS, TOPIC
+from support.baseline_moved import OnNextLoopStateRead as _OnNextLoopStateRead
+from support.baseline_moved import PersonWaitingOnTheLock as _PersonWaitingOnTheLock
+from support.baseline_moved import clear_by_hand as _clear_by_hand
+from support.baseline_moved import lock_is_held_elsewhere as _lock_is_held_elsewhere
+from support.baseline_moved import set_by_hand as _set_by_hand
+from support.baseline_moved import stored_baseline as _stored_baseline
 from support.bound import LoopDecision, LoopRunner, wrap_harness_result
-from support.principal import TEST_PRINCIPAL
 from support.vault import run_git
 
 from knotica.core.arena import ArenaStage, ScorerInfo, read_arena_state
-from knotica.core.lock import LockBusyError, vault_lock
-from knotica.core.loop_state import (
-    LoopStage,
-    loop_state_path,
-    read_loop_state,
-    write_loop_state,
-)
-from knotica.core.operation_classes import TransactionOperation
+from knotica.core.loop_state import LoopStage, read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 
-TOPIC = "agentic-systems"
 CANDIDATE = "loop/c/wound"
 #: The candidate's prompt body; the default branch holds it only once the candidate merges.
 CANDIDATE_QUERY = "# candidate query\n"
-HARNESS = "fake-candidate-baseline-moved"
-#: Bound on any wait for the person's thread; a deadlock fails instead of hanging.
-JOIN_TIMEOUT_SECONDS = 30.0
 #: A race whose second variant scores 0.95 and every other one below the baseline.
 _SECOND_VARIANT_WINS = {1: 0.50, 2: 0.95, 3: 0.60, 4: 0.40}
 #: A race may rank its variants against the gate's baseline only under this scorer.
 _COMPARABLE_SCORER = ScorerInfo(id="fake-candidate-baseline-moved", comparable_to_eval=True)
-
-
-def _set_by_hand(vault: Path, scalar: float, harness_version: str = HARNESS) -> None:
-    """A person's hand-set baseline, through the runner's own entry point."""
-    LoopRunner(vault, TOPIC, evaluate=_never_evaluated, arena_enabled=False).set_baseline(
-        scalar, harness_version=harness_version
-    )
-
-
-def _clear_by_hand(vault: Path) -> None:
-    """A person's hand-set write that leaves the topic with no baseline."""
-    store = LocalFSStore(vault)
-    stored = read_loop_state(store, TOPIC)
-    assert stored is not None
-    write_loop_state(
-        store,
-        vault,
-        stored.model_copy(
-            update={
-                "baseline_scalar": None,
-                "baseline_harness_version": None,
-                "baseline_corpus_ref": None,
-                "baseline_golden_manifest_sha": None,
-            }
-        ),
-        operation=TransactionOperation.REBASELINE,
-        principal=TEST_PRINCIPAL,
-    )
-
-
-def _never_evaluated(topic: str, source_root: Path, ref: str | None) -> object:
-    raise AssertionError("a runner that only sets the baseline never evaluates")
 
 
 def _evaluating(scalar: float, *, during: Callable[[], None] = lambda: None):
@@ -133,12 +95,6 @@ def _candidate_merged(vault: Path) -> bool:
     return query.exists() and query.read_text(encoding="utf-8") == CANDIDATE_QUERY
 
 
-def _stored_baseline(vault: Path) -> tuple[float | None, str | None]:
-    stored = read_loop_state(LocalFSStore(vault), TOPIC)
-    assert stored is not None
-    return stored.baseline_scalar, stored.baseline_harness_version
-
-
 def _scored_by_variant_tweak_index(scores: dict[int, float]) -> Callable[..., float]:
     def _score(topic: str, root: Path, body: str) -> float:
         del topic, root
@@ -161,66 +117,6 @@ def _probing_the_lock(
         return score(topic, root, body)
 
     return _score
-
-
-class _OnNextLoopStateRead(LocalFSStore):
-    """A store that runs an armed interlude once, right after its next read of the loop state."""
-
-    def __init__(self, root: Path) -> None:
-        super().__init__(root)
-        self._interlude: Callable[[], None] | None = None
-
-    def arm(self, interlude: Callable[[], None]) -> None:
-        self._interlude = interlude
-
-    def read_text(self, path: str | PurePath) -> str:
-        text = super().read_text(path)
-        if self._interlude is not None and str(path) == loop_state_path(TOPIC):
-            interlude, self._interlude = self._interlude, None
-            interlude()
-        return text
-
-
-class _PersonWaitingOnTheLock:
-    """A person's hand-set baseline, started from another thread while the gate holds the lock."""
-
-    def __init__(self, vault: Path, scalar: float) -> None:
-        self._vault = vault
-        self._errors: list[BaseException] = []
-        self._thread = threading.Thread(target=self._set, args=(scalar,))
-        self.started_while_the_lock_was_held: bool | None = None
-
-    def _set(self, scalar: float) -> None:
-        try:
-            _set_by_hand(self._vault, scalar)
-        except BaseException as error:  # surfaced by ``finish`` on the test's thread
-            self._errors.append(error)
-
-    def start(self) -> None:
-        self.started_while_the_lock_was_held = _lock_is_held_elsewhere(self._vault)
-        self._thread.start()
-
-    def finish(self) -> None:
-        self._thread.join(JOIN_TIMEOUT_SECONDS)
-        assert not self._thread.is_alive(), "the hand-set write never acquired the vault lock"
-        assert not self._errors, f"the hand-set write failed: {self._errors!r}"
-
-
-def _lock_is_held_elsewhere(vault: Path) -> bool:
-    """Whether another holder has the vault flock, probed from a thread holding no span."""
-    held: list[bool] = []
-
-    def probe() -> None:
-        try:
-            with vault_lock(vault, timeout=0):
-                held.append(False)
-        except LockBusyError:
-            held.append(True)
-
-    prober = threading.Thread(target=probe)
-    prober.start()
-    prober.join(JOIN_TIMEOUT_SECONDS)
-    return held == [True]
 
 
 def test_a_candidate_that_cleared_the_old_baseline_is_discarded_below_one_raised_by_hand(

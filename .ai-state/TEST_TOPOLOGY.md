@@ -818,6 +818,7 @@ selectors:
       - tests/test_records_gap.py
       - tests/test_records_suggestion.py
       - tests/test_source_gate.py
+      - tests/test_source_gate_baseline_moved.py
       - tests/test_source_ingest.py
       - tests/test_source_ingest_rework.py
       - tests/test_source_inventory.py
