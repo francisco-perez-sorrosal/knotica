@@ -717,6 +717,7 @@ selectors:
       - tests/test_loop_factory_cadence_wiring.py
       - tests/test_loop_flock_contention.py
       - tests/test_loop_noop_attempt_characterization.py
+      - tests/test_loop_observe_baseline_moved.py
       - tests/test_loop_observe_characterization.py
       - tests/test_loop_progress.py
       - tests/test_loop_rebaseline.py

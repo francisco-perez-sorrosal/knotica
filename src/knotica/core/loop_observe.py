@@ -26,6 +26,8 @@ per-call debounce would settle forever.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from datetime import time as _time_of_day
 from typing import TYPE_CHECKING
@@ -43,6 +45,7 @@ from knotica.core.loop_state import (
     LoopDecision,
     LoopStage,
     LoopState,
+    baseline_identity,
     empty_loop_state,
     read_loop_state,
     Reading,
@@ -52,7 +55,7 @@ from knotica.core.operation_classes import MergeOperation
 from knotica.core.vcs import discarded_clone
 
 if TYPE_CHECKING:
-    from knotica.core.loop import LoopCycleResult, LoopRunner
+    from knotica.core.loop import EvalOutcome, LoopCycleResult, LoopRunner
 
 __all__ = [
     "cadence_hold",
@@ -215,8 +218,19 @@ def observe_default(
                 runner._vcs.push(runner._push_remote, default)
             runner._prune_result_branches()
 
+            # Decide against the baseline stored now, under the lock, not the one read
+            # before the evaluation: a person may have set one meanwhile.
+            stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
+                runner._topic
+            )
+            verdict = _decide(
+                stored_now,
+                outcome,
+                auto_baseline=auto_baseline,
+                baseline_moved=baseline_identity(stored_now) != baseline_identity(state),
+                golden_manifest_sha=runner._golden_manifest_sha,
+            )
             scalar = float(outcome.scalar)
-            baseline = state.baseline_scalar
             updates: dict[str, object] = {
                 "last_scalar": scalar,
                 "last_generation": int(outcome.generation),
@@ -225,96 +239,36 @@ def observe_default(
                 "candidate_sha": None,
                 "last_error": None,
                 "pending_retry": False,
+                **verdict.updates,
             }
-            # A baseline is only comparable under the instrument that produced it.
-            # When the harness fingerprint rotates (judge prompt edit, model
-            # rotation, dspy upgrade), the first observation on the new instrument
-            # re-freezes the reference — the old scalar is not a valid bar anymore.
-            instrument_changed = (
-                baseline is not None
-                and state.baseline_harness_version is not None
-                and state.baseline_harness_version != outcome.harness_version
-            )
-            if baseline is None and auto_baseline:
-                updates |= {
-                    "baseline_scalar": scalar,
-                    "baseline_harness_version": outcome.harness_version,
-                    "baseline_corpus_ref": outcome.corpus_ref,
-                    "baseline_golden_manifest_sha": runner._golden_manifest_sha(),
-                    "stage": LoopStage.passed,
-                    "last_decision": LoopDecision.pass_,
-                }
-                message = f"first observation auto-froze baseline at {scalar:.4f}"
-            elif instrument_changed and auto_baseline:
-                assert baseline is not None  # implied by ``instrument_changed``
-                updates |= {
-                    "baseline_scalar": scalar,
-                    "baseline_harness_version": outcome.harness_version,
-                    "baseline_corpus_ref": outcome.corpus_ref,
-                    "baseline_golden_manifest_sha": runner._golden_manifest_sha(),
-                    "stage": LoopStage.passed,
-                    "last_decision": LoopDecision.pass_,
-                }
-                message = (
-                    f"instrument changed; baseline re-frozen at {scalar:.4f} "
-                    f"(was {float(baseline):.4f} under a previous harness)"
-                )
-            elif (
-                baseline is not None
-                and scalar > float(baseline)
-                and state.baseline_policy == "best"
-            ):
-                # High-water-mark policy: a better reading raises the bar itself.
-                updates |= {
-                    "baseline_scalar": scalar,
-                    "baseline_harness_version": outcome.harness_version,
-                    "baseline_corpus_ref": outcome.corpus_ref,
-                    "baseline_golden_manifest_sha": runner._golden_manifest_sha(),
-                    "stage": LoopStage.passed,
-                    "last_decision": LoopDecision.pass_,
-                }
-                message = f"new high-water baseline {scalar:.4f} (was {float(baseline):.4f})"
-            elif baseline is None or scalar >= float(baseline):
-                updates |= {"stage": LoopStage.passed, "last_decision": LoopDecision.pass_}
-                message = f"observation {scalar:.4f} holds baseline"
-            else:
-                message = f"observation {scalar:.4f} regressed below baseline {float(baseline):.4f}"
-
             # Mark the POST-merge head processed so the metrics commit itself never
             # re-triggers an observation (the merge moved HEAD past ``head``).
             merged_head = runner._vcs.head_sha()
-            # Only a write that sets the baseline carries the reading it is taken from.
-            measured = (
-                Reading(scalar=scalar, harness_version=outcome.harness_version)
-                if "baseline_scalar" in updates
-                else None
-            )
             state = write_loop_state(
                 runner._store,
                 runner._root,
                 state.model_copy(update=updates).mark_processed(default, merged_head),
-                title=message,
+                title=verdict.message,
                 principal=runner.principal,
-                measured=measured,
+                measured=verdict.reading,
             )
 
-        # A re-frozen (instrument-changed) baseline is by definition not a
-        # regression: cross-instrument scalars are incomparable.
-        regressed = (
-            baseline is not None
-            and scalar < float(baseline)
-            and not (instrument_changed and auto_baseline)
-        )
-        if regressed:
-            assert baseline is not None  # implied by ``regressed``
+        # Everything after the span (the gap redirect, the arena race, the failed stage)
+        # follows the verdict against the baseline it was decided on, not a later read.
+        regressed_below = verdict.regressed_below
+        if regressed_below is not None:
             redirect = loop_gap_redirect.maybe_redirect_to_gaps(
-                runner, state, default, merged_head, scalar, float(baseline), outcome
+                runner, state, default, merged_head, scalar, regressed_below, outcome
             )
             if redirect is not None:
                 return redirect
-        if regressed and runner._arena_enabled and runner._arena_score is not None:
+        if (
+            regressed_below is not None
+            and runner._arena_enabled
+            and runner._arena_score is not None
+        ):
             return heal_prompts_after_regression(runner, state, default, merged_head, scalar)
-        if regressed:
+        if regressed_below is not None:
             write_loop_state(
                 runner._store,
                 runner._root,
@@ -330,7 +284,7 @@ def observe_default(
                 sha=head,
                 decision=LoopDecision.fail,
                 scalar=scalar,
-                message=message,
+                message=verdict.message,
             )
         return LoopCycleResult(
             acted=True,
@@ -338,8 +292,84 @@ def observe_default(
             sha=head,
             decision=LoopDecision.pass_,
             scalar=scalar,
-            message=message,
+            message=verdict.message,
         )
+
+
+@dataclass(frozen=True)
+class _Verdict:
+    """What one observation decided, and what its record of the decision carries."""
+
+    #: The stage, the decision and, when the pass takes a baseline, its four fields.
+    updates: Mapping[str, object]
+    message: str
+    #: The reading a baseline taken by this pass comes from; ``None`` when it takes none.
+    reading: Reading | None
+    #: The baseline the reading fell below; ``None`` when it did not regress.
+    regressed_below: float | None
+
+
+_PASSED: Mapping[str, object] = {"stage": LoopStage.passed, "last_decision": LoopDecision.pass_}
+
+
+def _decide(
+    stored: LoopState,
+    outcome: "EvalOutcome",
+    *,
+    auto_baseline: bool,
+    baseline_moved: bool,
+    golden_manifest_sha: Callable[[], str | None],
+) -> _Verdict:
+    """Compare ``outcome`` with the baseline ``stored`` holds, and say what to record.
+
+    A pass that finds the baseline moved since it read it before evaluating takes no
+    baseline of its own, whatever its reading (no first freeze, no re-freeze, no raise):
+    the baseline a person set meanwhile is the one it is held to, by the same comparison.
+    """
+    scalar = float(outcome.scalar)
+    baseline = stored.baseline_scalar
+    may_take_a_baseline = not baseline_moved
+
+    def taking_this_reading(message: str) -> _Verdict:
+        return _Verdict(
+            updates={
+                "baseline_scalar": scalar,
+                "baseline_harness_version": outcome.harness_version,
+                "baseline_corpus_ref": outcome.corpus_ref,
+                "baseline_golden_manifest_sha": golden_manifest_sha(),
+                **_PASSED,
+            },
+            message=message,
+            reading=Reading(scalar=scalar, harness_version=outcome.harness_version),
+            regressed_below=None,
+        )
+
+    if baseline is None:
+        if auto_baseline and may_take_a_baseline:
+            return taking_this_reading(f"first observation auto-froze baseline at {scalar:.4f}")
+        return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
+    # A baseline is only comparable under the instrument that produced it. When the
+    # harness fingerprint rotates (judge prompt edit, model rotation, dspy upgrade), the
+    # first observation on the new instrument re-freezes the reference; a re-frozen
+    # baseline is by definition not a regression, cross-instrument scalars being
+    # incomparable.
+    instrument_changed = (
+        stored.baseline_harness_version is not None
+        and stored.baseline_harness_version != outcome.harness_version
+    )
+    if instrument_changed and auto_baseline and may_take_a_baseline:
+        return taking_this_reading(
+            f"instrument changed; baseline re-frozen at {scalar:.4f} "
+            f"(was {baseline:.4f} under a previous harness)"
+        )
+    if scalar > baseline and stored.baseline_policy == "best" and may_take_a_baseline:
+        # High-water-mark policy: a better reading raises the bar itself.
+        return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
+    if scalar >= baseline:
+        return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
+    return _Verdict(
+        {}, f"observation {scalar:.4f} regressed below baseline {baseline:.4f}", None, baseline
+    )
 
 
 def observation_hold(runner: "LoopRunner", head: str) -> str | None:
