@@ -128,7 +128,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | `src/knotica/core/gapfill/` | 7 |
 | `src/knotica/core/notes/` | 8 |
 | `src/knotica/core/operations/` | 13 |
-| `src/knotica/core/records/` | 8 |
+| `src/knotica/core/records/` | 9 |
 | `src/knotica/dashboard/` | 1 |
 | `src/knotica/discovery/` | 10 |
 | `src/knotica/evals/` | 14 |

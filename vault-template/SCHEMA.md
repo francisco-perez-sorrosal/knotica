@@ -208,8 +208,8 @@ A bullet needs at minimum a fidelity and a `pinned@` token — that pair is what
 
 ## Machine-record schemas (frozen)
 
-The five record formats below are **frozen**. The JSONL and frontmatter records each carry
-their own `schema_version` field (currently `1`); the two line formats (log entry, commit
+The record formats below are **frozen**. The JSONL, frontmatter and JSON-file records each
+carry their own `schema_version` field (currently `1`); the two line formats (log entry, commit
 message) are versioned by this constitution's `schema_version`. All evolve additive-only under
 `knotica migrate`.
 
@@ -343,3 +343,63 @@ note the supersession in the new source's body. The defective source stays (immu
 but nothing may cite it going forward. Conversion judgment calls (repairing renderer
 artifacts, dropping figures) should be reported to the user *before* storing — immutability
 plus the `sha256` seal makes them permanent (amended 2026-07-03 after Phase-0 validation).
+
+### 6. Noise measurement (record `schema_version: 1`)
+
+One repeat measurement of a topic's eval scalar — the same topic evaluated K times cold at
+one commit — is stored **immutably** as one JSON object (not JSONL) at
+`<topic>/.knotica/noise/<measurement_id>.json`, committed with `Knotica-Operation:
+noise-record`. It is never rewritten; a later measurement is a new file. It keeps every
+question's grades and answer text in every repeat, so each number it reports can be
+recomputed from the kept scores.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Record schema version (`1`). |
+| `measurement_id` | string | `<UTC yyyymmddThhmmssZ>-<8 hex>`; also the filename. |
+| `topic` | string | Topic measured. |
+| `corpus_ref` | string | Commit evaluated by every repeat, `git:<sha>`. |
+| `harness_version` | string | Version of the eval harness that scored the repeats. |
+| `golden_manifest_sha` | string | Digest of the topic's frozen golden-set manifest. |
+| `questions` | integer | Number of questions; the length of `per_question`. |
+| `repeats_asked` | integer | Repeats the run was asked to make. |
+| `repeats` | integer | Repeats kept: at least `2`, at most `repeats_asked`. |
+| `stopped_reason` | string or `null` | Why the run stopped early; `null` exactly when `repeats` equals `repeats_asked`. |
+| `runs` | array of objects | One entry per repeat kept, in order (below). |
+| `per_question` | array of objects | One entry per question (below). |
+| `mean_scalar` | number | Mean of the repeats' scalars. |
+| `pooled_spread` | number | Run-to-run standard deviation of one run's scalar, estimated from the questions' variances. |
+| `spread_of_runs` | number | Sample standard deviation of the repeats' scalars. |
+| `independence_check` | `passed` \| `failed` | `failed` when `spread_of_runs` exceeds what `pooled_spread` allows at this many repeats. |
+| `spread` | number | `pooled_spread` when the check passed, else `spread_of_runs`. |
+| `flip_rate` | number | Mean of the questions' `flip_rate`. |
+| `cost_usd` | number | Cost of the whole run. |
+
+Each `per_question` entry:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The question's id in the golden set. |
+| `scores` | array of objects | One entry per repeat kept, in order (below). |
+| `flip_rate` | number | Share of pairs of repeats in which `quality` differs by more than one millionth. |
+| `accuracy_flip_rate` | number | The same for `qa_accuracy`. |
+| `citation_flip_rate` | number | The same for `citation_validity`. |
+| `answer_change_rate` | number | Share of pairs whose `answer` texts differ. |
+| `regrade_flip_rate` | number | Share of pairs with identical `answer` texts whose `qa_accuracy` differs. |
+| `variance_share` | number or `null` | The question's sample variance of `quality` as a share of the sum over all questions; `null` when that sum is zero. |
+
+Each `runs` entry:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `scalar` | number | The eval scalar of that repeat. |
+| `cost_usd` | number | What that repeat cost. |
+
+Each `scores` entry:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `qa_accuracy` | number | The question's accuracy grade in that repeat. |
+| `citation_validity` | number | The question's citation validity in that repeat. |
+| `quality` | number | The question's quality in that repeat. |
+| `answer` | string | The answer text the question received in that repeat. |
