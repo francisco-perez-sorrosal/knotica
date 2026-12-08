@@ -251,12 +251,13 @@ def write_loop_state(
 
     The baseline (each field of ``BaselineIdentity``) changes only by a person's hand (a
     hand-set ``operation``, which the transaction holds to a person) or together with the
-    ``measured`` reading it was taken from, and either way it is one run with no
-    measurements; the baseline's policy changes only by a person's hand, and the band by
-    no write here. Any other write keeps the policy as stored and the baseline too unless
-    it carries its reading, and writes the rest, so a state the loop read minutes ago
-    cannot put a stale baseline, policy or band over one a person set meanwhile. A state
-    the model would refuse is never written. The state returned is the one written.
+    ``measured`` reading it was taken from, and it is one run with no measurements unless a
+    person puts measurements into use (``band-adopt``); the baseline's policy changes only by
+    a person's hand, and the band only by ``band-adopt``, which changes nothing else. Any
+    other write keeps the policy as stored and the baseline too unless it carries its
+    reading, and writes the rest, so a state the loop read minutes ago cannot put a stale
+    baseline, policy or band over one a person set meanwhile. A state the model would
+    refuse is never written. The state returned is the one written.
 
     The stored state is read under the same vault flock the commit takes (the span is
     re-entrant, so the transaction reuses it): a hand-set write that arrives between the
@@ -288,8 +289,13 @@ def _with_the_protected_fields_this_write_may_set(
     a record of the runner's own bookkeeping must not be able to choose the bar the
     gate holds the topic to, nor whether that bar may fall. A reading justifies a
     baseline value of one run, never a policy, a band or a mean.
+
+    Putting measurements into use takes the band and the baseline from ``state`` and every
+    other field from what is stored: the act changes only what it is entitled to.
     """
     before = stored or empty_loop_state(state.topic)
+    if operation is TransactionOperation.BAND_ADOPT:
+        return before.model_copy(update={"band": state.band, **baseline_identity(state)._asdict()})
     kept: dict[str, object] = {"band": before.band}
     if operation is TransactionOperation.REBASELINE:
         return state.model_copy(update={**kept, **_ONE_RUN})

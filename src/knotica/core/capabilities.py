@@ -73,6 +73,7 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
     {
         TransactionOperation.REBASELINE,
         TransactionOperation.BASELINE_POLICY,
+        TransactionOperation.BAND_ADOPT,
         TransactionOperation.GOLDEN_FREEZE,
         TransactionOperation.GOLDEN_REVIEW,
     }

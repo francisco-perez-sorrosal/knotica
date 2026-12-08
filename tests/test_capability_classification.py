@@ -223,11 +223,12 @@ def test_census_name_spells_each_variant_as_the_reference_reader_does(unit: Unit
 # --- the instrument operations --------------------------------------------------
 
 
-def test_the_instrument_operations_are_exactly_the_four_hand_set_commits():
+def test_the_instrument_operations_are_exactly_the_five_hand_set_commits():
     assert INSTRUMENT_OPERATIONS == frozenset(
         {
             TransactionOperation.REBASELINE,
             TransactionOperation.BASELINE_POLICY,
+            TransactionOperation.BAND_ADOPT,
             TransactionOperation.GOLDEN_FREEZE,
             TransactionOperation.GOLDEN_REVIEW,
         }

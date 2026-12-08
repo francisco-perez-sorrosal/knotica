@@ -31,6 +31,7 @@ HUMAN_DECISIONS = frozenset(
         "golden-review",
         "rebaseline",
         "baseline-policy",
+        "band-adopt",
         "arena-promote",
         "compile-promote",
         "loop-promote",
@@ -92,9 +93,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_thirty_six_values():
+def test_the_closed_set_equals_the_frozen_set_of_thirty_seven_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 36
+    assert len(OPERATION_BY_TRAILER) == 37
 
 
 def test_every_member_is_registered_under_its_own_trailer():
@@ -136,6 +137,7 @@ def test_every_overloaded_subject_name_splits_into_the_exact_members():
     assert by_subject["loop"] == {
         "rebaseline",
         "baseline-policy",
+        "band-adopt",
         "loop-state",
         "quarantine-record",
         "merge-attribute",
