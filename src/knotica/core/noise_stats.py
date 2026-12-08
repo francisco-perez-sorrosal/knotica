@@ -20,7 +20,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import combinations
-from statistics import fmean
+from statistics import fmean, variance
 
 #: The weight answer quality carries in the scalar, ``1 - W_LINT`` in
 #: ``evals.scalar``. Held here so the server's import path never loads the evals
@@ -336,8 +336,9 @@ def _nonzero(value: float) -> float:
 
 
 def _sample_variance(values: Sequence[float]) -> float:
-    centre = fmean(values)
-    return math.fsum((v - centre) ** 2 for v in values) / (len(values) - 1)
+    """Exact in the standard library's rational arithmetic: identical values give 0.0,
+    where centring on the floating-point mean can leave a spread of one unit in the last place."""
+    return float(variance(values))
 
 
 def _moved(first: float, second: float) -> bool:

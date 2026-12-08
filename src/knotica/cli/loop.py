@@ -11,6 +11,8 @@ One command owns the whole autonomous loop for a topic:
 * ``--once``: one watch tick (observation + at most one candidate), then exit.
 * ``--set-baseline SCALAR``: freeze the gate baseline explicitly and exit
   (rarely needed now that the first observation freezes itself).
+* ``--adopt-band ID [ID ...]``: put noise measurements into use as the topic's band
+  and exit; ``--adopt-band none`` takes the band out of use. No eval runs.
 
 All state lands in loop-state / ``metrics.jsonl`` via ``VaultTransaction`` --
 ``wiki_status`` / ``metrics_read`` remain the only dashboard data paths.
@@ -23,11 +25,13 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
 from knotica.cli.common import (
     EXIT_ERROR,
+    EXIT_MISUSE,
     EXIT_SUCCESS,
     common_parent,
     console_from_args,
@@ -36,6 +40,7 @@ from knotica.cli.common import (
 )
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.arena import VariantSpec
+from knotica.core.band import Multiples, MultipleName
 from knotica.core.capabilities import SCHEDULED_PASS
 from knotica.core.config import diagnose
 from knotica.core.errors import KnoticaError
@@ -52,7 +57,9 @@ from knotica.core.loop_cadence_config import LoopCadenceConfig, resolve_loop_cad
 from knotica.core.loop_heartbeat import clear_heartbeat, write_heartbeat
 from knotica.core.loop_progress import read_progress
 from knotica.core.loop_state import LoopDecision
+from knotica.core.operations.adopt_band import OUT_OF_USE, BaselineFrom, adopt_band
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
+from knotica.store import LocalFSStore
 
 __all__ = ["configure", "run"]
 
@@ -63,6 +70,18 @@ _DEFAULT_INTERVAL_SECONDS = 5.0
 #: Default HEAD-stability window before a watch-mode observation fires — long
 #: enough to coalesce a multi-commit burst, short enough to feel live.
 _DEFAULT_OBSERVE_QUIET_SECONDS = 20.0
+
+#: What each flag of the adoption stands for. They default to ``None`` so that one given
+#: is told from one left out -- ``--baseline-from keep`` without the mode is a misuse too;
+#: the defaults stated in the help are the operation's.
+_ADOPTION_MODE = "--adopt-band"
+_BASELINE_FROM_DEFAULT: BaselineFrom = "keep"
+_BASELINE_FROM_FLAG = "--baseline-from"
+_MULTIPLE_FLAGS: dict[MultipleName, str] = {
+    "better": "--better-multiple",
+    "worse": "--worse-multiple",
+    "alarm": "--alarm-multiple",
+}
 
 
 def configure(
@@ -115,6 +134,17 @@ def configure(
             "idle) after reconciling an interrupted observation by hand; no eval"
         ),
     )
+    mode.add_argument(
+        _ADOPTION_MODE,
+        nargs="+",
+        metavar="ID",
+        help=(
+            "put the noise measurements ID [ID ...] into use as the topic's band and exit "
+            f"(no eval); the single id '{OUT_OF_USE}' takes the band out of use instead, "
+            "and then takes none of the four flags below"
+        ),
+    )
+    _add_adoption_flags(parser)
     parser.add_argument(
         "--interval",
         type=float,
@@ -173,11 +203,43 @@ def configure(
     return parser
 
 
+def _add_adoption_flags(parser: argparse.ArgumentParser) -> None:
+    """The four flags that go with ``--adopt-band`` and mean nothing without it."""
+    parser.add_argument(
+        _BASELINE_FROM_FLAG,
+        choices=("keep", "mean"),
+        metavar="{keep,mean}",
+        help=(
+            f"with {_ADOPTION_MODE}: keep the stored baseline, or set it to the mean of the "
+            f"pooled repeats (default: {_BASELINE_FROM_DEFAULT})"
+        ),
+    )
+    defaults = Multiples()
+    for name, flag in _MULTIPLE_FLAGS.items():
+        parser.add_argument(
+            flag,
+            type=float,
+            metavar="MULTIPLE",
+            help=(
+                f"with {_ADOPTION_MODE}: the {name} multiple, a number of standard errors "
+                f"(default: the topic's, else {defaults.named(name):g})"
+            ),
+        )
+
+
 def run(args: argparse.Namespace) -> int:
     """Execute the selected loop mode; returns the process exit code."""
+    misuse = _adoption_misuse(args)
+    if misuse is not None:
+        print(f"knotica loop: {misuse}", file=sys.stderr)
+        return EXIT_MISUSE
+
     vault = _resolve_vault(args.vault)
     if vault is None:
         return unconfigured(console_from_args(args))
+
+    if args.adopt_band is not None:
+        return _adopt_band(args, vault)
 
     runner = _build_runner(args, vault)
 
@@ -230,6 +292,57 @@ def run(args: argparse.Namespace) -> int:
         return EXIT_ERROR if acted_fail else EXIT_SUCCESS
 
     return _watch(runner, args, vault)
+
+
+def _multiples_given(args: argparse.Namespace) -> dict[MultipleName, float]:
+    """The multiples the caller gave, each under its name; one left out is not here."""
+    given = {name: getattr(args, _dest(flag)) for name, flag in _MULTIPLE_FLAGS.items()}
+    return {name: value for name, value in given.items() if value is not None}
+
+
+def _dest(flag: str) -> str:
+    return flag.removeprefix("--").replace("-", "_")
+
+
+def _adoption_misuse(args: argparse.Namespace) -> str | None:
+    """Why the arguments are not a use of ``--adopt-band``, or ``None`` when they are.
+
+    Decided from the arguments alone, before the operation is called: the operation
+    refuses a misuse of the off form and a band that is not there to take out of use with
+    the same error code, so only here can the first be told from the second (exit 2 and 1).
+    """
+    ids = args.adopt_band
+    if ids is None:
+        flags = (_BASELINE_FROM_FLAG, *_MULTIPLE_FLAGS.values())
+        given = [flag for flag in flags if getattr(args, _dest(flag)) is not None]
+        return f"{', '.join(given)} only go with {_ADOPTION_MODE}" if given else None
+    if OUT_OF_USE not in ids:
+        return None
+    if len(ids) != 1:
+        return f"'{OUT_OF_USE}' takes the band out of use and names no measurement besides it"
+    if args.baseline_from == "mean" or _multiples_given(args):
+        return f"'{OUT_OF_USE}' takes the band out of use, so it takes no 'mean' and no multiple"
+    return None
+
+
+def _adopt_band(args: argparse.Namespace, vault: Path) -> int:
+    """Put the named measurements into use as the topic's band, or take it out; exit 1 on a refusal."""
+    result = adopt_band(
+        LocalFSStore(vault),
+        vault,
+        topic=args.topic,
+        ids=args.adopt_band,
+        baseline_from=args.baseline_from or _BASELINE_FROM_DEFAULT,
+        multiples=_multiples_given(args),
+        principal=principal_from_args(args),
+        now=datetime.now(UTC),
+    )
+    refusal = result.get("error")
+    if isinstance(refusal, dict):
+        print(f"knotica loop: {refusal['message']} {refusal['fix']}", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"band for topic={args.topic}: {result['band']}", file=sys.stderr)
+    return EXIT_SUCCESS
 
 
 def _watch(

@@ -582,6 +582,7 @@ selectors:
       - tests/test_cli_lane_rail.py
       - tests/test_cli_lanes.py
       - tests/test_cli_loop.py
+      - tests/test_cli_loop_adopt_band.py
       - tests/test_cli_mcp.py
       - tests/test_cli_migrate.py
       - tests/test_cli_principal_flags.py

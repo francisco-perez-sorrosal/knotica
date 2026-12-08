@@ -191,6 +191,7 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
     "--set-baseline": "instrument",
     "--rebaseline": "instrument",
     "--baseline-policy": "instrument",
+    "--adopt-band": "instrument",
     # The pass's reading is the caller's, so a baseline it freezes is a value the caller chose.
     "--fake-scalar": "instrument",
 }

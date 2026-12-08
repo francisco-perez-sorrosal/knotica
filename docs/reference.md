@@ -631,6 +631,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `vault.create` | admin |
 | `vault.use` | admin |
 | `cli: improve freeze` | instrument |
+| `cli: improve loop --adopt-band` | instrument |
 | `cli: improve loop --baseline-policy` | instrument |
 | `cli: improve loop --fake-scalar` | instrument |
 | `cli: improve loop --rebaseline` | instrument |

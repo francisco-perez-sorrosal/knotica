@@ -72,6 +72,19 @@ def test_the_pooled_spread_is_the_weighted_root_of_summed_question_variances() -
     assert pooled_spread(STEADY_AND_MOVING) == pytest.approx(0.085)
 
 
+# The first four are values whose mean, summed and divided in floating point, lands one
+# unit in the last place off the value itself: centring on that mean makes identical
+# repeats look spread. The last two are exact in binary and never did.
+IDENTICAL_VALUES = (0.11, 0.21, 0.42, 0.81, 0.5, 1.0)
+
+
+@pytest.mark.parametrize("repeats", [5, 10])
+@pytest.mark.parametrize("value", IDENTICAL_VALUES)
+def test_identical_repeats_have_a_spread_of_exactly_zero(value: float, repeats: int) -> None:
+    assert spread_of_runs((value,) * repeats) == 0.0
+    assert pooled_spread(((value,) * repeats, (value,) * repeats)) == 0.0
+
+
 def test_the_spread_of_runs_divides_by_one_less_than_the_repeats() -> None:
     assert spread_of_runs(THREE_SCALARS) == pytest.approx(0.05)
 
