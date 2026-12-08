@@ -13,7 +13,6 @@ from typing import Any
 from knotica.core.errors import ErrorCode, err, ok
 from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS, LockBusyError, vault_lock
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
-from knotica.core.loop_state import loop_state_path
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.principal import Principal
 from knotica.core.vcs import GitError, VaultVcs
@@ -145,7 +144,7 @@ def loop_promote(
         try:
             if current != default:
                 vcs.checkout_branch(default)
-            commit_sha = _merge_loop_branch(vcs, target_branch, cleaned_topic, principal)
+            commit_sha = _merge_loop_branch(vcs, target_branch, principal)
         except GitError as error:
             return err(
                 ErrorCode.GIT_ERROR,
@@ -169,9 +168,13 @@ def loop_promote(
     )
 
 
-def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str, principal: Principal) -> str:
+#: The audit paths a promote resolves to the default branch's side on a conflict. A
+#: topic's loop state is not one: ``merge_branch`` refuses any branch carrying it.
+_RESOLVED_TO_OURS = frozenset({"log.md"})
+
+
+def _merge_loop_branch(vcs: VaultVcs, branch: str, principal: Principal) -> str:
     """Merge a loop result branch, preferring default-branch audit paths on conflict."""
-    allowed_ours = {"log.md", loop_state_path(topic)}
     operation = MergeOperation.LOOP_PROMOTE
     try:
         return vcs.merge_branch(branch, principal=principal, operation=operation, ff_only=False)
@@ -179,7 +182,7 @@ def _merge_loop_branch(vcs: VaultVcs, branch: str, topic: str, principal: Princi
         if not vcs.is_merge_in_progress():
             raise
         unmerged = vcs.unmerged_paths()
-        if not unmerged or not all(path in allowed_ours for path in unmerged):
+        if not unmerged or not all(path in _RESOLVED_TO_OURS for path in unmerged):
             vcs.abort_merge()
             raise
         for path in unmerged:

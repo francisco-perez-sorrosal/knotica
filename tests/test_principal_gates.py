@@ -20,7 +20,6 @@ from knotica.core import gapfill, source_ingest
 from knotica.core.candidate_gate import GATE_ID, gate_principal
 from knotica.core.loop import LoopRunner, wrap_harness_result
 from knotica.core.loop_promote import loop_promote
-from knotica.core.loop_state import loop_state_path
 from knotica.core.principal import Principal
 from knotica.core.records import GapEvidence, GapRecord, MetricsComponents, MetricsRecord
 from knotica.core.transaction import VaultTransaction
@@ -421,10 +420,10 @@ def test_a_person_promoting_a_loop_result_records_a_loop_promote_by_that_person(
     assert _trailers(template_vault) == _block(TEST_PRINCIPAL, "loop-promote")
 
 
-def test_a_promote_that_resolves_a_loop_state_conflict_still_records_the_loop_promote(
+def test_a_promote_that_resolves_a_log_conflict_still_records_the_loop_promote(
     template_vault: Path,
 ) -> None:
-    _result_branch_beside_the_default(template_vault, both_touch=loop_state_path(TOPIC))
+    _result_branch_beside_the_default(template_vault, both_touch="log.md")
 
     result = loop_promote(
         LocalFSStore(template_vault),

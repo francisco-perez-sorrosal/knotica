@@ -43,6 +43,7 @@ __all__ = [
     "TOP_LEVEL_FAMILY_DIRS",
     "Family",
     "family_of",
+    "is_protected_machine_record",
     "topic_of",
 ]
 
@@ -110,6 +111,32 @@ def topic_of(rel_path: str) -> str:
     ``".."`` and propagate it into a scored surface.
     """
     return _classify(rel_path)[1]
+
+
+#: A topic's machine folder, and the records in it that only knotica writes on the
+#: default branch -- each by its own writer, under the vault lock. If either name
+#: moves, ``core.loop_state`` and ``core.records.noise`` move with it.
+_MACHINE_DIR = ".knotica"
+_LOOP_STATE_FILENAME = "loop-state.json"
+_NOISE_DIR = "noise"
+
+
+def is_protected_machine_record(rel_path: str) -> bool:
+    """Return whether ``rel_path`` is a topic's loop state or a measurement record.
+
+    ``<topic>/.knotica/loop-state.json`` and any path under ``<topic>/.knotica/noise/``.
+    No merge may bring one in: a branch built outside knotica could otherwise carry a
+    baseline, a band or a measurement past every writer's guard.
+
+    Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
+    """
+    match _vault_relative_parts(rel_path):
+        case (_, folder, name) if folder == _MACHINE_DIR:
+            return name == _LOOP_STATE_FILENAME
+        case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR:
+            return subfolder == _NOISE_DIR
+        case _:
+            return False
 
 
 def _classify(rel_path: str) -> tuple[Family, str]:

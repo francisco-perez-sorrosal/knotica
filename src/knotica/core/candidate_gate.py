@@ -41,7 +41,7 @@ from knotica.core.loop_state import (
 )
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.principal import Principal
-from knotica.core.vcs import discarded_clone
+from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
@@ -136,6 +136,8 @@ def _merge_or_leave_clean(
             ff_only=False,
         )
         return
+    except MachineRecordMergeError as exc:
+        raise _record_refusal(runner, state, branch, exc, principal=principal) from exc
     except Exception as exc:
         conflicted = _abort_and_report(runner)
         write_loop_state(
@@ -163,6 +165,44 @@ def _merge_or_leave_clean(
                 "default branch and re-submit."
             ),
         ) from exc
+
+
+def _record_refusal(
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    refusal: MachineRecordMergeError,
+    *,
+    principal: Principal,
+) -> KnoticaError:
+    """Record the guard's refusal as a failed cycle; return the error naming what it refused.
+
+    The guard refuses before git merges anything, so there is no merge to abort.
+    """
+    refused = ", ".join(refusal.paths)
+    write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": LoopStage.failed,
+                "last_decision": LoopDecision.fail,
+                "last_error": f"merge of {refusal.branch} refused: it changes {refused}",
+            }
+        ),
+        title=f"merge refused on {branch}",
+        principal=principal,
+    )
+    return KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"refused to merge {refusal.branch!r} onto the default branch: it changes {refused}, "
+        "which only knotica's own writers change, on the default branch. Nothing was merged; "
+        "the candidate branch is untouched and still pending.",
+        fix=(
+            "Rebuild the candidate from the default branch without changing a topic's loop "
+            "state or its measurement records, and re-submit."
+        ),
+    )
 
 
 def _abort_and_report(runner: "LoopRunner") -> str:

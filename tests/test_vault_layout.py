@@ -46,6 +46,7 @@ from knotica.core.vault_layout import (
     SOURCES_DIR,
     TOP_LEVEL_FAMILY_DIRS,
     family_of,
+    is_protected_machine_record,
     topic_of,
 )
 
@@ -186,3 +187,51 @@ def test_bare_root_level_filename_with_no_reserved_name_significance_has_no_topi
     # that business logic lives in lint._check_reserved_names, not here.
     assert family_of("scratch.md") == "page"
     assert topic_of("scratch.md") == ""
+
+
+# ---------------------------------------------------------------------------
+# Machine records only knotica writes on the default branch: no merge brings one in.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/.knotica/loop-state.json", id="a-topics-loop-state"),
+        pytest.param(
+            "agentic-systems/.knotica/noise/20261208T101500Z-0a1b2c3d.json",
+            id="a-topics-noise-record",
+        ),
+        pytest.param("agentic-systems/.knotica/noise/nested/stray.json", id="deeper-under-noise"),
+    ),
+)
+def test_a_topics_loop_state_and_anything_under_its_noise_folder_are_protected(
+    rel_path: str,
+) -> None:
+    assert is_protected_machine_record(rel_path)
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/loop-state.json", id="vault-root-machine-folder"),
+        pytest.param("agentic-systems/.knotica/noise", id="the-noise-folder-itself"),
+        pytest.param("agentic-systems/.knotica/metrics.jsonl", id="the-evaluations-record"),
+        pytest.param("agentic-systems/.knotica/eval-runs/gen-1/manifest.json", id="a-run-manifest"),
+        pytest.param("agentic-systems/.knotica/compiled/query_v1.json", id="a-compiled-artifact"),
+        pytest.param("agentic-systems/loop-state.json", id="a-page-named-like-the-state"),
+        pytest.param("agentic-systems/noise/page.md", id="a-page-folder-named-noise"),
+        pytest.param("agentic-systems/sub/.knotica/loop-state.json", id="nested-below-a-topic"),
+        pytest.param(".knotica/prompts/query.md", id="a-root-prompt"),
+    ),
+)
+def test_every_other_path_a_merge_brings_in_is_not_protected(rel_path: str) -> None:
+    assert not is_protected_machine_record(rel_path)
+
+
+@pytest.mark.parametrize("rel_path", INVALID_VAULT_RELATIVE_PATHS)
+def test_is_protected_machine_record_raises_on_a_path_that_is_not_vault_relative(
+    rel_path: str,
+) -> None:
+    with pytest.raises(ValueError):
+        is_protected_machine_record(rel_path)
