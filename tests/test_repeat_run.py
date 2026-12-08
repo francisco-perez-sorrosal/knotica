@@ -411,6 +411,33 @@ def test_a_failed_request_ends_the_run_and_the_repeats_before_it_are_kept(vault:
     assert _recorded(vault).stopped_reason == outcome.reason
 
 
+def test_a_run_stopped_by_a_failed_repeat_leaves_no_clone_behind(
+    vault: Path, scratch_tempdir: Path
+) -> None:
+    requests_per_repeat = sum(_one_evaluation(vault)[0].values())
+
+    def failing_from_the_third_repeat(index: int) -> Completion:
+        if index >= 2 * requests_per_repeat:
+            return Completion(text="not json at all", usage=NORMAL_USAGE)
+        return _completion()
+
+    outcome = _run(_confirmed(vault), vault, ScriptedClient(failing_from_the_third_repeat))
+
+    assert isinstance(outcome, Stopped)
+    assert list(scratch_tempdir.iterdir()) == []
+
+
+def test_a_run_stopped_by_a_breached_ceiling_leaves_no_clone_behind(
+    vault: Path, scratch_tempdir: Path
+) -> None:
+    config = DEFAULT_CONFIG.with_overrides(max_total_tokens=1)
+
+    outcome = _run(_confirmed(vault, config), vault, _steady_client(), config)
+
+    assert isinstance(outcome, Stopped)
+    assert list(scratch_tempdir.iterdir()) == []
+
+
 def test_a_record_the_operation_refuses_is_raised_after_the_repeats_were_paid_for(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

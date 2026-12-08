@@ -19,7 +19,9 @@ from pathlib import Path
 import pytest
 
 from knotica.core.records import QARecord
+from knotica.core.vcs import GitError
 from knotica.evals.cache import ResponseCache
+from knotica.evals.harness.errors import SpendCeilingExceededError
 from knotica.evals.harness.run import EvalRunResult, discard_run_clone
 from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from support.bound import run_eval
@@ -183,3 +185,51 @@ def test_discarding_twice_is_not_an_error(source_vault: Path, tmp_path: Path) ->
     discard_run_clone(result)
 
     assert not result.clone_root.exists()
+
+
+def _run_breaching_the_token_ceiling(source: Path, *, work_root: Path | None = None) -> None:
+    """A run that raises after it has cloned and begun to score."""
+    run_eval(
+        TOPIC,
+        source_root=source,
+        llm_client=_scripted_client(),
+        cache=ResponseCache(),
+        work_root=work_root,
+        max_total_tokens=1,
+    )
+
+
+def test_a_run_that_raises_after_cloning_leaves_no_directory_of_its_own_behind(
+    source_vault: Path, scratch_tempdir: Path
+) -> None:
+    with pytest.raises(SpendCeilingExceededError):
+        _run_breaching_the_token_ceiling(source_vault)
+
+    assert list(scratch_tempdir.iterdir()) == []
+
+
+def test_a_run_that_raises_after_cloning_into_a_given_directory_removes_the_clone_only(
+    source_vault: Path, tmp_path: Path
+) -> None:
+    neighbour = tmp_path / "neighbour.txt"
+    neighbour.write_text("keep", encoding="utf-8")
+    clone = tmp_path / "clone"
+
+    with pytest.raises(SpendCeilingExceededError):
+        _run_breaching_the_token_ceiling(source_vault, work_root=clone)
+
+    assert not clone.exists()
+    assert neighbour.read_text(encoding="utf-8") == "keep"
+
+
+def test_a_given_directory_the_clone_cannot_use_is_left_as_the_caller_had_it(
+    source_vault: Path, tmp_path: Path
+) -> None:
+    occupied = tmp_path / "occupied"
+    occupied.mkdir()
+    (occupied / "mine.txt").write_text("keep", encoding="utf-8")
+
+    with pytest.raises(GitError):
+        _run_breaching_the_token_ceiling(source_vault, work_root=occupied)
+
+    assert (occupied / "mine.txt").read_text(encoding="utf-8") == "keep"
