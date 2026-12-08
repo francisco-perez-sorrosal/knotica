@@ -151,6 +151,18 @@ def _scored_by_variant_tweak_index(scores: dict[int, float]) -> Callable[..., fl
     return _score
 
 
+def _probing_the_lock(
+    vault: Path, score: Callable[..., float], lock_was_held: list[bool]
+) -> Callable[..., float]:
+    """``score``, recording on each call whether the vault lock is held meanwhile."""
+
+    def _score(topic: str, root: Path, body: str) -> float:
+        lock_was_held.append(_lock_is_held_elsewhere(vault))
+        return score(topic, root, body)
+
+    return _score
+
+
 class _OnNextLoopStateRead(LocalFSStore):
     """A store that runs an armed interlude once, right after its next read of the loop state."""
 
@@ -246,15 +258,18 @@ def test_a_candidate_below_the_old_baseline_is_kept_above_one_lowered_by_hand(
     assert _stored_baseline(template_vault) == (0.30, HARNESS)
 
 
-def test_a_candidate_failing_a_baseline_raised_by_hand_races_against_that_baseline(
+def test_a_candidate_failing_a_baseline_raised_by_hand_races_against_that_baseline_without_the_lock(
     template_vault: Path,
 ) -> None:
     _set_by_hand(template_vault, 0.40)
+    lock_was_held: list[bool] = []
     runner = _gate(
         template_vault,
         _evaluating(0.60, during=lambda: _set_by_hand(template_vault, 0.80)),
         arena_enabled=True,
-        arena_score=_scored_by_variant_tweak_index(_SECOND_VARIANT_WINS),
+        arena_score=_probing_the_lock(
+            template_vault, _scored_by_variant_tweak_index(_SECOND_VARIANT_WINS), lock_was_held
+        ),
         arena_scorer_info=_COMPARABLE_SCORER,
     )
     _open_candidate(template_vault)
@@ -270,6 +285,10 @@ def test_a_candidate_failing_a_baseline_raised_by_hand_races_against_that_baseli
     )
     assert result.message == f"arena winner v2; deleted wound {CANDIDATE}"
     assert _stored_baseline(template_vault) == (0.80, HARNESS)
+    # A race lasts minutes; holding the vault's lock through it would hold off every writer.
+    assert lock_was_held and set(lock_was_held) == {False}, (
+        f"the race scored its variants with the vault lock held: {lock_was_held!r}"
+    )
 
 
 def test_a_candidate_is_refused_not_compared_when_a_baseline_is_set_by_hand_under_another_instrument(

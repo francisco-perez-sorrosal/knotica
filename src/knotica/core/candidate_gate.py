@@ -250,27 +250,7 @@ def process_candidate(
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
-        write_loop_state(
-            runner._store,
-            runner._root,
-            state.model_copy(
-                update={
-                    "stage": LoopStage.failed,
-                    "last_error": str(exc),
-                    "last_decision": LoopDecision.fail,
-                }
-            ).mark_processed(branch, sha),
-            title=f"eval error on {branch}",
-            principal=runner.principal,
-        )
-        return LoopCycleResult(
-            acted=True,
-            branch=branch,
-            sha=sha,
-            decision=LoopDecision.fail,
-            scalar=None,
-            message=f"eval failed: {exc}",
-        )
+        return _record_eval_failure(runner, state, branch, sha, exc)
 
     with discarded_clone(outcome.clone_root):
         # A source candidate (an ingested gap-fill source, named
@@ -301,6 +281,33 @@ def process_candidate(
             if not (runner._arena_enabled and runner._arena_score is not None):
                 return discard(runner, stored_now, branch, sha, outcome)
         return runner._race_then_resolve(stored_now, branch, sha, outcome)
+
+
+def _record_eval_failure(
+    runner: "LoopRunner", state: LoopState, branch: str, sha: str, exc: Exception
+) -> LoopCycleResult:
+    """Record the failed evaluation and mark the tip processed, so it costs one eval, not one per tick."""
+    write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": LoopStage.failed,
+                "last_error": str(exc),
+                "last_decision": LoopDecision.fail,
+            }
+        ).mark_processed(branch, sha),
+        title=f"eval error on {branch}",
+        principal=runner.principal,
+    )
+    return LoopCycleResult(
+        acted=True,
+        branch=branch,
+        sha=sha,
+        decision=LoopDecision.fail,
+        scalar=None,
+        message=f"eval failed: {exc}",
+    )
 
 
 def _stale_baseline_instrument(state: LoopState, outcome: "EvalOutcome") -> str | None:
