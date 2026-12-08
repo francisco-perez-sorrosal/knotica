@@ -328,6 +328,7 @@ selectors:
       - tests/test_core_jsonl.py
       - tests/test_core_metrics.py
       - tests/test_commit_argv_boundary.py
+      - tests/test_comparison_decision.py
       - tests/test_core_topics.py
       - tests/test_datasets_inventory.py
       - tests/test_errors.py
