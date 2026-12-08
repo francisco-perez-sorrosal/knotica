@@ -350,17 +350,25 @@ def _decide(
         return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
     # A baseline is only comparable under the instrument that produced it. When the
     # harness fingerprint rotates (judge prompt edit, model rotation, dspy upgrade), the
-    # first observation on the new instrument re-freezes the reference; a re-frozen
-    # baseline is by definition not a regression, cross-instrument scalars being
-    # incomparable.
+    # first observation on the new instrument re-freezes the reference. Cross-instrument
+    # scalars are incomparable, so such a reading is never a regression, even when a
+    # baseline a person set meanwhile keeps it from re-freezing.
     instrument_changed = (
         stored.baseline_harness_version is not None
         and stored.baseline_harness_version != outcome.harness_version
     )
-    if instrument_changed and auto_baseline and may_take_a_baseline:
-        return taking_this_reading(
-            f"instrument changed; baseline re-frozen at {scalar:.4f} "
-            f"(was {baseline:.4f} under a previous harness)"
+    if instrument_changed and auto_baseline:
+        if may_take_a_baseline:
+            return taking_this_reading(
+                f"instrument changed; baseline re-frozen at {scalar:.4f} "
+                f"(was {baseline:.4f} under a previous harness)"
+            )
+        return _Verdict(
+            _PASSED,
+            f"instrument changed; observation {scalar:.4f} not compared with baseline "
+            f"{baseline:.4f} set under another harness",
+            None,
+            None,
         )
     if scalar > baseline and stored.baseline_policy == "best" and may_take_a_baseline:
         # High-water-mark policy: a better reading raises the bar itself.

@@ -17,10 +17,17 @@ from collections.abc import Callable
 from pathlib import Path, PurePath
 
 from support.bound import LoopDecision, LoopRunner, seed_baseline_policy, wrap_harness_result
+from support.principal import TEST_PRINCIPAL
 from support.vault import run_git
 
 from knotica.core.lock import LockBusyError, vault_lock
-from knotica.core.loop_state import LoopStage, loop_state_path, read_loop_state
+from knotica.core.loop_state import (
+    LoopStage,
+    loop_state_path,
+    read_loop_state,
+    write_loop_state,
+)
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
@@ -36,6 +43,27 @@ def _set_by_hand(vault: Path, scalar: float, harness_version: str = HARNESS) -> 
     """A person's hand-set baseline, through the runner's own entry point."""
     LoopRunner(vault, TOPIC, evaluate=_never_evaluated, arena_enabled=False).set_baseline(
         scalar, harness_version=harness_version
+    )
+
+
+def _clear_by_hand(vault: Path) -> None:
+    """A person's hand-set write that leaves the topic with no baseline."""
+    store = LocalFSStore(vault)
+    stored = read_loop_state(store, TOPIC)
+    assert stored is not None
+    write_loop_state(
+        store,
+        vault,
+        stored.model_copy(
+            update={
+                "baseline_scalar": None,
+                "baseline_harness_version": None,
+                "baseline_corpus_ref": None,
+                "baseline_golden_manifest_sha": None,
+            }
+        ),
+        operation=TransactionOperation.REBASELINE,
+        principal=TEST_PRINCIPAL,
     )
 
 
@@ -171,7 +199,7 @@ def test_a_baseline_set_by_hand_during_a_first_evaluation_is_not_replaced_by_a_f
     assert result.message == "observation 0.4200 regressed below baseline 0.9000"
 
 
-def test_a_baseline_set_by_hand_during_an_evaluation_is_not_replaced_by_a_high_water_raise(
+def test_a_pass_under_the_best_policy_decides_against_a_baseline_raised_by_hand_meanwhile(
     template_vault: Path,
 ) -> None:
     _set_by_hand(template_vault, 0.50)
@@ -190,7 +218,7 @@ def test_a_baseline_set_by_hand_during_an_evaluation_is_not_replaced_by_a_high_w
     assert result.decision is LoopDecision.fail
 
 
-def test_a_baseline_set_by_hand_under_the_new_instrument_is_not_replaced_by_a_re_freeze(
+def test_a_pass_decides_against_a_baseline_set_by_hand_meanwhile_under_its_own_instrument(
     template_vault: Path,
 ) -> None:
     _set_by_hand(template_vault, 0.90, harness_version="harness-old")
@@ -210,6 +238,72 @@ def test_a_baseline_set_by_hand_under_the_new_instrument_is_not_replaced_by_a_re
 
     assert _stored_baseline(template_vault) == (0.80, "harness-new")
     assert result.message == "observation 0.6000 regressed below baseline 0.8000"
+
+
+def test_a_baseline_cleared_by_hand_during_an_evaluation_is_not_replaced_by_a_first_freeze(
+    template_vault: Path,
+) -> None:
+    _set_by_hand(template_vault, 0.50)
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluating(0.42, during=lambda: _clear_by_hand(template_vault)),
+        arena_enabled=False,
+    )
+    _commit_content_change(template_vault)
+
+    result = runner.observe_default()
+
+    assert _stored_baseline(template_vault) == (None, None)
+    assert result.message == "observation 0.4200 holds baseline"
+
+
+def test_a_baseline_lowered_by_hand_under_the_best_policy_is_not_replaced_by_a_high_water_raise(
+    template_vault: Path,
+) -> None:
+    _set_by_hand(template_vault, 0.50)
+    seed_baseline_policy(LocalFSStore(template_vault), template_vault, TOPIC, "best")
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluating(0.70, during=lambda: _set_by_hand(template_vault, 0.30)),
+        arena_enabled=False,
+    )
+    _commit_content_change(template_vault)
+
+    result = runner.observe_default()
+
+    assert _stored_baseline(template_vault) == (0.30, HARNESS)
+    assert result.decision is LoopDecision.pass_
+    assert result.message == "observation 0.7000 holds baseline"
+
+
+def test_a_baseline_set_by_hand_under_another_instrument_is_not_re_frozen_nor_called_regressed(
+    template_vault: Path,
+) -> None:
+    _set_by_hand(template_vault, 0.90, harness_version="harness-old")
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluating(
+            0.60,
+            harness_version="harness-new",
+            during=lambda: _set_by_hand(template_vault, 0.80, harness_version="harness-other"),
+        ),
+        arena_enabled=False,
+    )
+    _commit_content_change(template_vault)
+
+    result = runner.observe_default()
+
+    stored = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert stored is not None
+    assert (stored.baseline_scalar, stored.baseline_harness_version) == (0.80, "harness-other")
+    assert (result.decision, stored.stage) == (LoopDecision.pass_, LoopStage.passed)
+    assert result.message == (
+        "instrument changed; observation 0.6000 not compared with baseline 0.8000 "
+        "set under another harness"
+    )
 
 
 def test_a_pass_decides_against_a_baseline_lowered_by_hand_and_still_records_its_reading(
