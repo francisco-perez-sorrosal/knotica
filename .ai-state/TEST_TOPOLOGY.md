@@ -730,6 +730,7 @@ selectors:
       - tests/test_gapfill_session_status.py
       - tests/test_loop_state.py
       - tests/test_loop_state_additive_fields.py
+      - tests/test_loop_state_band_fields.py
       - tests/test_loop_state_locked_read.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_td011_eval_rearm.py

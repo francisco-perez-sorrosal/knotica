@@ -33,6 +33,7 @@ from knotica.core.loop_retry_backoff import (
     BLOCKED_RETRY_FLOOR_SECONDS,
     FAILURE_RETRY_FLOOR_SECONDS,
 )
+from knotica.core.band import Band, Multiples
 from knotica.core.loop_state import LoopDecision, LoopStage, LoopState
 
 TOPIC = "agentic-systems"
@@ -58,6 +59,19 @@ _PERTURBATIONS: dict[str, Any] = {
     # Information, not timing: it identifies which questions the baseline was
     # measured on, so a change to it changes what the recorded state means.
     "baseline_golden_manifest_sha": "222e2eb707b9da30",
+    # A mean baseline and the band beside it are what the gate holds the topic to.
+    "baseline_runs": 5,
+    "baseline_measurements": ("20261208T000000Z-aaaa0001",),
+    "band": Band(
+        spread=0.012,
+        repeats=5,
+        questions=20,
+        measurement_ids=("20261208T000000Z-aaaa0001",),
+        harness_version="h1",
+        golden_manifest_sha="222e2eb707b9da30",
+        adopted_at=datetime(2026, 12, 8, tzinfo=UTC),
+        multiples=Multiples(),
+    ),
     "candidate_branch": "loop/c/other",
     "last_scalar": 0.42,
     "last_generation": 7,

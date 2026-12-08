@@ -17,10 +17,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from knotica.core.band import Band, parse_stored_band
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operation_classes import TransactionOperation
@@ -51,6 +52,8 @@ __all__ = [
 _KNOTICA_DIR = ".knotica"
 LOOP_STATE_FILENAME = "loop-state.json"
 LOOP_STATE_SCHEMA_VERSION: Literal[1] = 1
+#: A baseline taken from one evaluation's reading, or set by hand, averages one run.
+SINGLE_RUN = 1
 
 
 class LoopStage(StrEnum):
@@ -98,6 +101,15 @@ class LoopState(BaseModel):
     #: identify the measurement, not just its value. ``None`` on a state written
     #: before this field existed, which reads as "unknown" -- never as "matching".
     baseline_golden_manifest_sha: str | None = None
+    #: How many evaluations the baseline averages: one for a baseline taken from a reading
+    #: or set by hand (and for any stored before this field existed), the pooled repeats for
+    #: a mean a person put into use.
+    baseline_runs: int = Field(default=SINGLE_RUN, ge=SINGLE_RUN)
+    #: The measurements a mean baseline was taken from; empty exactly when it is one run.
+    baseline_measurements: tuple[str, ...] = ()
+    #: The band a person put into use, stored beside the baseline it was measured against.
+    #: Whether it applies is derived on each read (``band.band_status``), never stored.
+    band: Band | None = None
     candidate_branch: str | None = None
     candidate_sha: str | None = None
     last_scalar: float | None = None
@@ -128,6 +140,22 @@ class LoopState(BaseModel):
             raise ValueError(f"topic must be a single path segment, got {value!r}")
         return cleaned
 
+    @field_validator("band", mode="before")
+    @classmethod
+    def _malformed_band_reads_as_none(cls, raw: object) -> Band | None:
+        # A bad band must not make the whole state unreadable: read_loop_state answers
+        # None for any invalid document, and the baseline would be lost with it.
+        return parse_stored_band(raw)
+
+    @model_validator(mode="after")
+    def _measurements_exactly_when_a_mean(self) -> Self:
+        if (self.baseline_runs == SINGLE_RUN) != (not self.baseline_measurements):
+            raise ValueError(
+                "baseline_measurements must be empty exactly when baseline_runs is 1, got "
+                f"{self.baseline_runs} runs from {list(self.baseline_measurements)}"
+            )
+        return self
+
     def touch(self) -> LoopState:
         """Return a copy with ``updated_at`` set to now (UTC)."""
         return self.model_copy(update={"updated_at": datetime.now(UTC)})
@@ -147,36 +175,40 @@ class Reading:
     harness_version: str
 
 
-#: The loop-state fields that make up a baseline. ``baseline_policy`` says how the
-#: baseline evolves, not what it is, so it is not among them; it is a hand-set field of its
-#: own, carried forward whether or not a write has a reading.
-_BASELINE_FIELDS = (
-    "baseline_scalar",
-    "baseline_harness_version",
-    "baseline_corpus_ref",
-    "baseline_golden_manifest_sha",
-)
+class BaselineIdentity(NamedTuple):
+    """What makes two baselines the same one: its value, instrument, corpus, golden set,
+    how many runs it averages and which measurements they came from.
+
+    Each name is a ``LoopState`` field, and this is the one list of them: the writer keeps
+    exactly these on a write with no reading. ``baseline_policy`` says how the baseline
+    evolves, not what it is, and the band is measured beside it, so neither is here; each
+    is guarded by the writer on its own.
+    """
+
+    baseline_scalar: float | None
+    baseline_harness_version: str | None
+    baseline_corpus_ref: str | None
+    baseline_golden_manifest_sha: str | None
+    baseline_runs: int
+    baseline_measurements: tuple[str, ...]
 
 
-#: What makes two baselines the same one: its value, instrument, corpus and golden set.
-type BaselineIdentity = tuple[float | None, str | None, str | None, str | None]
+#: What the writer forces on a baseline taken from a reading or set by hand.
+_ONE_RUN: dict[str, object] = {"baseline_runs": SINGLE_RUN, "baseline_measurements": ()}
 
 
 def baseline_identity(state: LoopState | None) -> BaselineIdentity:
     """The baseline ``state`` holds, as one comparable value; no state holds no baseline.
 
     A caller that read the state before slow work compares this with a fresh read's to
-    learn whether a person set the baseline meanwhile; the policy and the runner's own
-    bookkeeping are not part of it.
+    learn whether a person set the baseline meanwhile; the policy, the band and the
+    runner's own bookkeeping are not part of it. No state has the identity of an empty one.
     """
     if state is None:
-        return (None, None, None, None)
-    return (
-        state.baseline_scalar,
-        state.baseline_harness_version,
-        state.baseline_corpus_ref,
-        state.baseline_golden_manifest_sha,
-    )
+        return BaselineIdentity(
+            **{name: LoopState.model_fields[name].default for name in BaselineIdentity._fields}
+        )
+    return BaselineIdentity(**{name: getattr(state, name) for name in BaselineIdentity._fields})
 
 
 def loop_state_path(topic: str) -> str:
@@ -215,12 +247,14 @@ def write_loop_state(
     rebaseline or policy change, or the runner's own record) and ``principal`` who
     made it.
 
-    The four baseline fields change only by a person's hand (a hand-set ``operation``,
-    which the transaction holds to a person) or together with the ``measured`` reading
-    they were taken from, and the baseline's policy only by a person's hand. Any other
-    write keeps the policy as stored and the baseline too unless it carries its reading,
-    and writes the rest, so a state the loop read minutes ago cannot put a stale baseline
-    or policy over one a person set meanwhile. The state returned is the one written.
+    The baseline (each field of ``BaselineIdentity``) changes only by a person's hand (a
+    hand-set ``operation``, which the transaction holds to a person) or together with the
+    ``measured`` reading it was taken from, and either way it is one run with no
+    measurements; the baseline's policy changes only by a person's hand, and the band by
+    no write here. Any other write keeps the policy as stored and the baseline too unless
+    it carries its reading, and writes the rest, so a state the loop read minutes ago
+    cannot put a stale baseline, policy or band over one a person set meanwhile. A state
+    the model would refuse is never written. The state returned is the one written.
 
     The stored state is read under the same vault flock the commit takes (the span is
     re-entrant, so the transaction reuses it): a hand-set write that arrives between the
@@ -228,9 +262,11 @@ def write_loop_state(
     must not hold the plain, non-re-entrant ``vault_lock`` around this call.
     """
     with vault_mutation_span(vault_root):
-        fresh = _with_the_baseline_and_policy_this_write_may_set(
+        allowed = _with_the_protected_fields_this_write_may_set(
             read_loop_state(store, state.topic), state, operation, measured
         ).touch()
+        # model_copy skips validation; the bytes about to land must read back as a state.
+        fresh = LoopState.model_validate(allowed.model_dump())
         with VaultTransaction(
             store, vault_root, operation, fresh.topic, title, principal=principal
         ) as txn:
@@ -238,30 +274,33 @@ def write_loop_state(
     return fresh
 
 
-def _with_the_baseline_and_policy_this_write_may_set(
+def _with_the_protected_fields_this_write_may_set(
     stored: LoopState | None,
     state: LoopState,
     operation: TransactionOperation,
     measured: Reading | None,
 ) -> LoopState:
-    """``state`` with the baseline and policy it is entitled to carry; a reading that disagrees is refused.
+    """``state`` with the baseline, policy and band it is entitled to carry; a reading that disagrees is refused.
 
     Every principal is held to it, because the label a caller passes is its own word:
     a record of the runner's own bookkeeping must not be able to choose the bar the
     gate holds the topic to, nor whether that bar may fall. A reading justifies a
-    baseline value, never a policy.
+    baseline value of one run, never a policy, a band or a mean.
     """
+    before = stored or empty_loop_state(state.topic)
+    kept: dict[str, object] = {"band": before.band}
+    if operation is TransactionOperation.REBASELINE:
+        return state.model_copy(update={**kept, **_ONE_RUN})
     if operation in INSTRUMENT_OPERATIONS:
-        return state
-    state = state.model_copy(
-        update={
-            "baseline_policy": (stored or empty_loop_state(state.topic)).baseline_policy,
-        }
-    )
+        return state.model_copy(update=kept)
+    kept["baseline_policy"] = before.baseline_policy
     if measured is None:
-        return state.model_copy(
-            update={name: getattr(stored, name, None) for name in _BASELINE_FIELDS}
-        )
+        return state.model_copy(update={**kept, **baseline_identity(before)._asdict()})
+    _refuse_a_baseline_that_is_not_its_reading(state, measured)
+    return state.model_copy(update={**kept, **_ONE_RUN})
+
+
+def _refuse_a_baseline_that_is_not_its_reading(state: LoopState, measured: Reading) -> None:
     if (state.baseline_scalar, state.baseline_harness_version) != (
         measured.scalar,
         measured.harness_version,
@@ -273,7 +312,6 @@ def _with_the_baseline_and_policy_this_write_may_set(
             f"the reading it claims ({measured.scalar!r} under {measured.harness_version!r}).",
             fix="A baseline written with a reading must equal it; pass the reading it came from.",
         )
-    return state
 
 
 def compute_gate(

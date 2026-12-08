@@ -147,17 +147,19 @@ def test_a_write_inside_a_callers_span_reuses_its_lock_and_makes_one_commit(
     assert stored.last_error == "inside a span"
 
 
-def test_the_baseline_identity_is_its_value_instrument_corpus_and_golden_set() -> None:
+def test_the_baseline_identity_is_its_value_instrument_corpus_golden_set_runs_and_measurements() -> (
+    None
+):
     state = _with_baseline(STORED_SCALAR).model_copy(
         update={"baseline_corpus_ref": "git:abc", "baseline_golden_manifest_sha": "e" * 64}
     )
 
-    assert baseline_identity(state) == (STORED_SCALAR, HARNESS, "git:abc", "e" * 64)
+    assert baseline_identity(state) == (STORED_SCALAR, HARNESS, "git:abc", "e" * 64, 1, ())
 
 
 def test_no_state_has_the_identity_of_no_baseline() -> None:
     assert baseline_identity(None) == baseline_identity(empty_loop_state(TOPIC))
-    assert baseline_identity(None) == (None, None, None, None)
+    assert baseline_identity(None) == (None, None, None, None, 1, ())
 
 
 def test_a_different_golden_set_is_a_different_baseline() -> None:
