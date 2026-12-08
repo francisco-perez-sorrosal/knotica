@@ -28,6 +28,10 @@ Challenge classification for consults at or after this instant is made by a blin
 
 | timestamp | task-slug | discipline | stage | challenge-id | classification | matched-prior-id | seal-witness | prompt-areas |
 |---|---|---|---|---|---|---|---|---|
+| 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-01 | matched | P-06 | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
+| 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-02 | matched | P-08 | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
+| 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-03 | novel |  | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
+| 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-04 | novel |  | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
 
 ## Column Definitions
 

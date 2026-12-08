@@ -19,3 +19,4 @@ Append-only. One row per consult spawn, written at disposition time alongside th
 **No `cost_usd` column.** A dollar figure decays with every price change and would inject a derivation into a file of raw observations. `tokens` + `model` is durable and re-priceable in a single pass.
 
 **Not recorded here.** A spawn that never became a consult (blocked at discipline resolution) produces no cost row — folding a resolution failure into the cost distribution would contaminate it.
+| 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | 226230 | opus | standard | Four challenges; three switch-now, one deferred to the step's own measurement |
