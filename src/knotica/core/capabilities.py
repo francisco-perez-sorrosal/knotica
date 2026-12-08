@@ -3,9 +3,9 @@
 A *unit* is what an access decision is made about: a published MCP tool that takes no
 action, an action of a tool or of a lane-routed verb, a form of one action whose
 arguments select acts of different classes, a command of the command line, a mode of
-``improve loop``, or the loop pass on its schedule. A lane tool is not a unit: a call
-through it is the unit it routes to, so a unit's class never depends on the surface or
-the lane it came through.
+``improve loop`` or of ``improve eval``, or the loop pass on its schedule. A lane tool is
+not a unit: a call through it is the unit it routes to, so a unit's class never depends
+on the surface or the lane it came through.
 
 Every unit has exactly one class, that of its strongest effect, from the weakest to the
 strongest: ``read`` (no change, no spending), ``write`` (any other change), ``operate``
@@ -52,7 +52,7 @@ class McpUnit:
 
 @dataclass(frozen=True)
 class CommandUnit:
-    """A command of the command line, or one mode of ``improve loop``."""
+    """A command of the command line, or one mode of ``improve loop`` or ``improve eval``."""
 
     command: str
     mode: str | None = None

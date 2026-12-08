@@ -160,7 +160,7 @@ def command_parsers(
 
 
 def live_commands(root: argparse.ArgumentParser | None = None) -> frozenset[CommandUnit]:
-    """Every unit the command line offers: each parser of the tree, the loop once per mode, the evaluation once more when it offers repeats."""
+    """Every unit the command line offers: each parser, plus a unit per loop or eval mode."""
     parsers = command_parsers(root)
     units: set[CommandUnit] = set()
     for path, parser in parsers.items():

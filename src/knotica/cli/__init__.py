@@ -174,7 +174,7 @@ def walk_commands(
 
 
 def command_unit(args: argparse.Namespace) -> CommandUnit:
-    """The unit of work a parsed invocation asks for: its command, and for the loop or a repeat run its mode."""
+    """The unit a parsed invocation asks for: its command, plus its mode for a moded command."""
     command: str = getattr(args, COMMAND_PATH_DEST)
     if command == EVAL_COMMAND and _mode_flag_given(args, REPEATS_MODE_FLAG):
         return CommandUnit(command, REPEATS_MODE_FLAG)

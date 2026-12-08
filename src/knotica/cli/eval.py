@@ -9,6 +9,11 @@ topic's entity pages and stages them (uncommitted) for human review -- freezing 
 accepted subset into the held-out set is a separate, human-gated act, so the command
 never auto-accepts a pair.
 
+With ``--repeats`` or ``--confirm-usd`` it hands the whole run to
+:mod:`knotica.cli.eval_repeats` -- the spend-gated noise measurement, which documents
+its own preview, confirmation and exit statuses; the statuses below are those of the
+single evaluation and the bootstrap.
+
 This adapter is thin by design. It does exactly one piece of config work --
 resolve the source vault (mirroring ``status``'s ``diagnose()`` shape) -- then
 delegates the whole evaluation to :func:`knotica.evals.harness.run_eval` and
@@ -23,8 +28,8 @@ boundary lives in ``evals.llm``), **OAuth-first**: a ``CLAUDE_CODE_OAUTH_TOKEN``
 (subscription; no metered spend) is preferred, falling back to the metered
 ``ANTHROPIC_API_KEY`` only when it is absent. This adapter never reads, passes, or
 echoes either credential; it does surface the library's metered-fallback warning
-as a visible ``WARNING:`` stderr line (on both the eval and the ``--bootstrap``
-path) so metered spend is never silent. Neither credential set surfaces as the
+as a visible ``WARNING:`` stderr line (on the eval, the ``--bootstrap`` and the
+``--repeats`` path) so metered spend is never silent. Neither credential set surfaces as the
 clean "eval is not configured" error naming both variables.
 
 Exit codes (documented interface -- hooks and scripts branch on these):
@@ -221,7 +226,7 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Resolve the source vault, then evaluate the topic (or bootstrap its set)."""
+    """Resolve the source vault, then evaluate the topic, bootstrap its set, or run repeats."""
     # Imported here, not at the top: only an evaluation that reaches this command pays for it.
     from knotica.cli import eval_repeats
 
@@ -233,7 +238,14 @@ def run(args: argparse.Namespace) -> int:
     # Before the bootstrap branch, so that ``--repeats`` with ``--bootstrap`` is refused
     # by the repeat flow rather than quietly running the bootstrap.
     if eval_repeats.requested(args):
-        return _run_repeats(console, diagnosis.vault, args, principal)
+        try:
+            run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
+        except ValueError as bad_override:
+            console.error(str(bad_override))
+            return EXIT_MISUSE
+        # A repeat run bills like any evaluation, so it surfaces a metered fallback too.
+        with _surfacing_metered_fallback(console):
+            return eval_repeats.run(console, diagnosis.vault.path, args, principal, run_config)
     if args.bootstrap:
         return _run_bootstrap(console, diagnosis.vault, args)
     return _run_eval(console, diagnosis.vault, args, principal)
@@ -247,21 +259,6 @@ def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
     if diagnosis.remediation:
         console.error(f"To fix: {diagnosis.remediation}")
     return EXIT_NOT_CONFIGURED
-
-
-def _run_repeats(
-    console: Console, vault: ResolvedVault, args: argparse.Namespace, principal: Principal
-) -> int:
-    """Hand a repeat run to its flow, surfacing a metered-key fallback it may bill to."""
-    from knotica.cli import eval_repeats
-
-    try:
-        run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
-    except ValueError as bad_override:
-        console.error(str(bad_override))
-        return EXIT_MISUSE
-    with _surfacing_metered_fallback(console):
-        return eval_repeats.run(console, vault.path, args, principal, run_config)
 
 
 def _run_eval(
