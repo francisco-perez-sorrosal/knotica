@@ -107,6 +107,55 @@ def test_merging_a_branch_that_carries_a_noise_record_is_refused_naming_the_file
     assert _head_and_file(template_vault, NOISE_RECORD) == (before, False)
 
 
+def test_a_branch_carrying_the_loop_state_under_another_case_is_refused(
+    template_vault: Path,
+) -> None:
+    # A case-insensitive filesystem writes this spelling onto the real loop state.
+    upper_case = f"{TOPIC}/.knotica/LOOP-STATE.JSON"
+    _branch_carrying(template_vault, SIDE, upper_case, FORGED_LOOP_STATE)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        VaultVcs(template_vault).merge_branch(
+            SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE
+        )
+
+    assert refused.value.paths == (upper_case,)
+
+
+def test_a_loop_state_under_a_topic_named_outside_ascii_is_read_unquoted_and_refused(
+    template_vault: Path,
+) -> None:
+    # git quotes a non-ASCII path by default; a quoted path ends in a quote, not the name.
+    forged = loop_state_path("t\N{LATIN SMALL LETTER O WITH ACUTE}pico")
+    _branch_carrying(template_vault, SIDE, forged, FORGED_LOOP_STATE)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        VaultVcs(template_vault).merge_branch(
+            SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE
+        )
+
+    assert refused.value.paths == (forged,)
+
+
+def test_a_branch_that_renames_the_loop_state_away_is_refused_naming_the_loop_state(
+    template_vault: Path,
+) -> None:
+    _commit_file(template_vault, LOOP_STATE, FORGED_LOOP_STATE, "default: its own state")
+    vcs = VaultVcs(template_vault)
+    default = vcs.default_branch()
+    vcs.create_branch(SIDE, default)
+    vcs.checkout_branch(SIDE)
+    run_git(template_vault, "mv", LOOP_STATE, f"{LOOP_STATE}.bak")
+    run_git(template_vault, "commit", "-m", "outside: move the state away")
+    vcs.checkout_branch(default)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
+
+    assert refused.value.paths == (LOOP_STATE,)
+    assert (template_vault / LOOP_STATE).exists()
+
+
 def test_an_ordinary_content_branch_still_merges(template_vault: Path) -> None:
     _branch_carrying(template_vault, SIDE, f"{TOPIC}/.knotica/metrics.jsonl", "{}\n")
     vcs = VaultVcs(template_vault)
@@ -307,3 +356,4 @@ def test_the_gate_reports_a_refused_merge_by_the_paths_it_refused_and_the_guards
     recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
     assert recorded is not None and recorded.last_error is not None
     assert "refused" in recorded.last_error and LOOP_STATE in recorded.last_error
+    assert refused.value.fix in recorded.last_error, recorded.last_error

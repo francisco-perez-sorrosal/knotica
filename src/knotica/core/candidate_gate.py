@@ -167,6 +167,13 @@ def _merge_or_leave_clean(
         ) from exc
 
 
+#: The way out of a guard refusal, recorded in the loop state and raised alike.
+_REFUSAL_WAY_OUT = (
+    "Rebuild the candidate from the default branch without changing a topic's loop "
+    "state or its measurement records, and re-submit."
+)
+
+
 def _record_refusal(
     runner: "LoopRunner",
     state: LoopState,
@@ -187,7 +194,8 @@ def _record_refusal(
             update={
                 "stage": LoopStage.failed,
                 "last_decision": LoopDecision.fail,
-                "last_error": f"merge of {refusal.branch} refused: it changes {refused}",
+                "last_error": f"merge of {refusal.branch} refused: it changes {refused}. "
+                + _REFUSAL_WAY_OUT,
             }
         ),
         title=f"merge refused on {branch}",
@@ -198,10 +206,7 @@ def _record_refusal(
         f"refused to merge {refusal.branch!r} onto the default branch: it changes {refused}, "
         "which only knotica's own writers change, on the default branch. Nothing was merged; "
         "the candidate branch is untouched and still pending.",
-        fix=(
-            "Rebuild the candidate from the default branch without changing a topic's loop "
-            "state or its measurement records, and re-submit."
-        ),
+        fix=_REFUSAL_WAY_OUT,
     )
 
 

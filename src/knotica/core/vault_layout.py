@@ -128,9 +128,13 @@ def is_protected_machine_record(rel_path: str) -> bool:
     No merge may bring one in: a branch built outside knotica could otherwise carry a
     baseline, a band or a measurement past every writer's guard.
 
+    Names compare case-folded: on a case-insensitive filesystem (the macOS default)
+    ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
+
     Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
     """
-    match _vault_relative_parts(rel_path):
+    parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
+    match parts:
         case (_, folder, name) if folder == _MACHINE_DIR:
             return name == _LOOP_STATE_FILENAME
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR:

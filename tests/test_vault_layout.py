@@ -193,6 +193,10 @@ def test_bare_root_level_filename_with_no_reserved_name_significance_has_no_topi
 # Machine records only knotica writes on the default branch: no merge brings one in.
 # ---------------------------------------------------------------------------
 
+#: Case-folds to an ASCII ``k``, so ``.<KELVIN SIGN>notica`` is ``.knotica`` on a
+#: case-insensitive filesystem.
+KELVIN_SIGN = "\N{KELVIN SIGN}"
+
 
 @pytest.mark.parametrize(
     "rel_path",
@@ -227,6 +231,24 @@ def test_a_topics_loop_state_and_anything_under_its_noise_folder_are_protected(
 )
 def test_every_other_path_a_merge_brings_in_is_not_protected(rel_path: str) -> None:
     assert not is_protected_machine_record(rel_path)
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/.knotica/LOOP-STATE.JSON", id="upper-case-state-name"),
+        pytest.param("agentic-systems/.KNOTICA/loop-state.json", id="upper-case-machine-folder"),
+        pytest.param("agentic-systems/.knotica/Noise/n1.json", id="capitalized-noise-folder"),
+        pytest.param(
+            f"agentic-systems/.{KELVIN_SIGN}notica/loop-state.json", id="kelvin-sign-for-k"
+        ),
+    ),
+)
+def test_a_spelling_a_case_insensitive_filesystem_folds_onto_a_record_is_protected(
+    rel_path: str,
+) -> None:
+    # On the macOS default filesystem each of these lands on the real record.
+    assert is_protected_machine_record(rel_path)
 
 
 @pytest.mark.parametrize("rel_path", INVALID_VAULT_RELATIVE_PATHS)

@@ -155,15 +155,23 @@ class VaultVcs(VaultHistoryQueries):
         return int(result.stdout.strip() or "0")
 
     def changed_paths(
-        self, base: str, head: str = "HEAD", *, triple_dot: bool = False
+        self, base: str, head: str = "HEAD", *, triple_dot: bool = False, exact: bool = False
     ) -> list[str]:
         """Repo-relative paths that differ between ``base`` and ``head`` (read-only).
 
         ``triple_dot=True`` reads only what ``head`` changed since it forked from ``base``.
+        ``exact=True`` lists both sides of a rename (git otherwise names only where a
+        file went) and every path as stored, never quoted for a non-ASCII byte.
         """
         sep = "..." if triple_dot else ".."
-        result = self._run(["diff", "--name-only", f"{base}{sep}{head}"], optional_locks=False)
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if not exact:
+            result = self._run(["diff", "--name-only", f"{base}{sep}{head}"], optional_locks=False)
+            return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        result = self._run(
+            ["diff", "--name-only", "--no-renames", "-z", f"{base}{sep}{head}"],
+            optional_locks=False,
+        )
+        return [path for path in result.stdout.split("\0") if path]
 
     def commit_timestamp(self, commit: str) -> int:
         """The commit's committer timestamp (unix seconds; read-only)."""
@@ -481,7 +489,7 @@ class VaultVcs(VaultHistoryQueries):
         return self.head_sha()
 
     def _refuse_machine_records(self, branch: str) -> None:
-        incoming = self.changed_paths("HEAD", branch, triple_dot=True)
+        incoming = self.changed_paths("HEAD", branch, triple_dot=True, exact=True)
         protected = [path for path in incoming if is_protected_machine_record(path)]
         if protected:
             raise MachineRecordMergeError(branch, protected)
