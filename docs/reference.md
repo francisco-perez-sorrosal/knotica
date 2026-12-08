@@ -98,7 +98,7 @@ silently discarded.
 | `home` | No | (common only) | The cross-topic inbox: what needs attention right now, as plain text. Exits `0` **unconditionally** — an unconfigured install is an empty inbox, not an error — and signals emptiness with empty stdout. Polls the MCP `wiki_status` tool with `view="attention"` (no full-vault lint, no note-anchor resolution — only per-topic gap queue and runner liveness). Implemented via `status --nudge` to keep the two surfaces aligned. |
 | `learn` | No | (common only) | Guidance only, exits `0`: Learn is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:ingest` and `knotica prompt ingest`. |
 | `answer` | No | (common only) | Guidance only, exits `0`: Answer is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:query` and `knotica prompt query`. |
-| `improve eval` | Yes (clone's `metrics.jsonl` only) | `--topic NAME` required<br>`--ref COMMIT` source vault's HEAD<br>`--bootstrap` off (stages golden candidates, does not freeze)<br>`--json` off<br>`--max-total-tokens N` packaged ceiling<br>`--max-usd USD` packaged ceiling<br>`--judge-snapshot MODEL` pinned default<br>`--worker-snapshot MODEL` pinned default<br>`--n-judge-samples N` harness default, must be odd<br>`--num-threads N` `4` | Headless per-topic eval harness. Clones the source vault at a pinned SHA — **never touches the live vault**. Credential: `CLAUDE_CODE_OAUTH_TOKEN` preferred, falls back to `ANTHROPIC_API_KEY` (warns on fallback). |
+| `improve eval` | Yes (clone's `metrics.jsonl` only; with `--repeats` and `--confirm-usd`, one record on the live vault) | `--topic NAME` required<br>`--ref COMMIT` source vault's HEAD<br>`--bootstrap` off (stages golden candidates, does not freeze)<br>`--json` off<br>`--max-total-tokens N` packaged ceiling<br>`--max-usd USD` packaged ceiling<br>`--judge-snapshot MODEL` pinned default<br>`--worker-snapshot MODEL` pinned default<br>`--n-judge-samples N` harness default, must be odd<br>`--num-threads N` `4`<br>`--repeats K` none = one evaluation<br>`--confirm-usd USD` none = preview only | Headless per-topic eval harness. Clones the source vault at a pinned SHA — **never touches the live vault** (the one exception is a confirmed `--repeats` run, which commits one measurement record; see [Measuring the noise](#measuring-the-noise-improve-eval---repeats)). Credential: `CLAUDE_CODE_OAUTH_TOKEN` preferred, falls back to `ANTHROPIC_API_KEY` (warns on fallback). |
 | `improve loop` | Yes | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--once` off<br>`--set-baseline SCALAR`<br>`--baseline-policy {latest,best}`<br>`--rebaseline {best,latest}`<br>`--mark-observed` off<br>`--interval SECONDS` `5.0`<br>`--eval-threads N` `4`<br>`--observe-quiet SECONDS` `20.0`<br>`--push REMOTE` none<br>`--no-arena` off<br>`--no-observe` off<br>`--branch-prefix` `DEFAULT_BRANCH_PREFIX`<br>`--arena-variants JSON` none = generated variants | The self-improvement watcher (observe → gate → heal). No mode flag ⇒ watch forever (the default; there is no `--watch` flag); the five mode flags above are mutually exclusive with each other. **Never writes to stdout** — no `--json` exists here. |
 | `improve compile` | Yes | `--topic NAME` required for the top-level run (checked manually)<br>`--json` off<br>`--no-mipro` off — skip MIPROv2, write a bootstrap artifact instead | Clone → gate on ≥30 query-train examples + a held-out golden set → MIPROv2 optimize → write `<topic>/.knotica/compiled/` → return a branch for human review. No auto-merge. |
 | `improve promote` | Yes on `--apply` | `--topic NAME` required<br>`--branch NAME` required<br>`--json` off<br>`--dry-run` / `--apply` mutually exclusive, required | Human gate: merges `compile/<topic>/<sha>` into the default branch with `--no-ff`, vault-lock guarded. Refuses arbitrary branch names and dirty trees. |
@@ -115,6 +115,36 @@ silently discarded.
 | `service install` | Yes (idempotent) | `--vault NAME` configured default<br>`--dry-run` off | Installs the OS-managed loop daemon (launchd macOS, systemd Linux — "code-complete but untested"). Rolls back the partial unit on failure. **Never runs automatically** — a live install is something you run yourself. |
 | `service uninstall` | Yes | `--dry-run` off | Clean no-op if nothing installed. |
 | `service status` | No | `--vault NAME` configured default<br>`--json` off | Read-only: install state + per-topic runner liveness via the heartbeat convention. |
+
+### Measuring the noise: `improve eval --repeats`
+
+`improve eval --topic NAME --repeats K` measures how much the scalar moves between runs that should agree: it evaluates the topic **K times, each cold** (an empty cache of its own, so no answer, grade or token count is carried from another repeat or from disk), at one commit, and commits **one record** of what the repeats scored. It bills, so it takes two steps.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--repeats K` | none — one ordinary evaluation | The number of cold repeats. At least `2`: one repeat has no spread. |
+| `--confirm-usd USD` | none — preview only | The most the run may spend. A positive amount. No repeat is started whose estimated cost would take the spend past it. Needs `--repeats`. |
+
+The per-run ceilings `--max-usd` (packaged `$10.00`) and `--max-total-tokens` (packaged `5,000,000`) apply to **each repeat**, not to the run.
+
+**The preview** (no `--confirm-usd`) calls no model and writes nothing. It states the topic, the commit measured (`corpus_ref`, `git:<sha>`), the number of questions, the repeats asked, the judge and the worker, the per-repeat ceilings (`max_usd`, `max_total_tokens`), the estimated cost (`estimated_usd`) and its basis (`estimate_basis`), and the amount to confirm — the estimate rounded up, so that typing it as printed is not refused. The basis is `last-evaluation` when the topic's last evaluation used the same two models (its recorded tokens repriced at the table below, times K), otherwise `ceiling` (the per-repeat USD ceiling times K, the dearest a run can be). With `--json` the preview is one object whose `schema_version` is `1`.
+
+**The run** (`--confirm-usd` at or above the estimate) keeps each repeat's scores in memory, discards the clone each repeat made, and stops at the confirmed amount, at a per-run ceiling a repeat breached, or at a failed request. A repeat that breached a ceiling or failed is dropped and carries no cost figure, so the spend reported counts the kept repeats only. Two or more kept repeats become **one record** at `<topic>/.knotica/noise/<measurement_id>.json`, committed once with the operation `noise-record`; fewer than two record nothing. A record is written once and never rewritten. The run writes **neither** `metrics.jsonl`, nor an eval-run manifest, nor the loop's state, so no baseline, band or policy moves and no later pass reads a repeat as an evaluation. It is a `cli: improve eval --repeats` unit of class `operate`, and it has no MCP counterpart: no published tool takes a number of repeats or a confirmed amount.
+
+| Exit | When |
+|---|---|
+| `0` | A preview, or a run that kept every repeat it was asked for and recorded the measurement. |
+| `1` | The run stopped before its last repeat (the confirmed amount, a per-run ceiling or a failed request; what it kept is still recorded when two or more), a `--confirm-usd` below the estimate, or an operational failure. |
+| `2` | Misuse: `--repeats` below `2`, `--repeats` with `--bootstrap`, `--confirm-usd` without `--repeats` or not a positive amount; or a pinned model the price table does not list. Nothing was billed and nothing was written. |
+
+`3` and `5` keep their single-evaluation meaning (not configured; no golden set). A preview and a refusal make no request to a model.
+
+**The price table** is packaged in `src/knotica/evals/harness/accounting.py`, in USD per million tokens, and a test fails when a pinned default model has no entry. A repeat run reads it strictly (an unpriced model is exit `2`); an ordinary evaluation reads it leniently (an override the table does not list contributes `$0`, and the token ceiling is the only live guard).
+
+| Snapshot | Input $/Mtok | Output $/Mtok |
+|---|---|---|
+| `claude-sonnet-5` (judge) | 2.00 | 10.00 |
+| `claude-haiku-4-5-20251001` (worker) | 1.00 | 5.00 |
 
 ## MCP tools
 
@@ -379,7 +409,7 @@ or of vault upkeep:
   `suggestion-review`, and the merges `compile-promote` and `loop-promote`.
 - **Records**: `loop-state`, `quarantine-record`, `gate-outcome`, `merge-attribute`,
   `arena-state`, `compile-state`, `eval-record`, `metrics-record`, `baseline-probe`,
-  `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, the merges `gate-merge`
+  `noise-record`, `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, the merges `gate-merge`
   and `observe-merge`, and the vault's first commit, `vault-init`.
 
 A commit without a complete, valid block (every pre-existing commit, or one made by hand) reads as
@@ -677,6 +707,7 @@ Not shipped in the template — populated by tool usage:
 | `gaps/gaps.jsonl` | gap classifier | Diagnosed knowledge gaps. |
 | `suggestions/suggestions.jsonl` | gap-fill discovery | Candidate sources gated through approval. |
 | `metrics.jsonl` | eval harness | Per-generation eval history — absent means "not yet evaluated." |
+| `noise/<measurement_id>.json` | `improve eval --repeats` | One immutable record of K cold repeats: every question's grades and answers in every repeat. Written once, never rewritten. |
 | `compiled/query_v1.json` + `MANIFEST.json` | `compile promote` | Compiled DSPy artifact, live only after a merge. |
 
 ## Error envelope

@@ -296,6 +296,16 @@ people: an example whose prediction lacks usage accounting is an *instrument* fa
 runner response, an unparseable judge score — and the run **aborts loudly** rather than diluting the
 scalar with a silent `0.0`.
 
+## Measuring the noise
+
+The scalar of one run is a reading with noise: two runs of the same topic at the same commit do not return the same number. `knotica improve eval --topic NAME --repeats K` measures how much, so a later comparison can know what a difference of a few hundredths is worth. The flags, the preview and the exit statuses are in the [reference](reference.md#measuring-the-noise-improve-eval---repeats).
+
+**What a repeat run records.** It evaluates the topic K times, each repeat **cold** (a cache of its own that starts empty, never the shared one) at the one commit it names, and keeps every question's grades and answer text in every repeat. Two or more kept repeats become **one record** at `<topic>/.knotica/noise/<measurement_id>.json`, committed once as the operation `noise-record`. The spread of the scalar, its per-question flip rates and variance shares are computed from those kept scores, so each number in the record can be recomputed from it. A record is written once and never rewritten; a run with fewer than two kept repeats records nothing, because one repeat has no spread.
+
+**What it never touches.** The run writes no line of `metrics.jsonl` and no eval-run manifest, and it never writes the loop's state: no baseline is frozen, raised or replaced, no policy changes, and no gate or observation pass reads a repeat as an evaluation. Its clones are discarded as each repeat ends, and nothing is cached on disk or carried between repeats. Without `--confirm-usd` it makes no request to a model and writes nothing at all.
+
+**What it costs.** Each repeat is one full evaluation, billed at the packaged list prices of [What bills money](#what-bills-money). The preview prices the run before it starts, and the run starts no repeat that would take its spend past the amount confirmed; a confirmed run bills the credential in use.
+
 ## Cadence, throttling, and threads
 
 The `[loop]` table in `config.toml` carries three keys. See [configuration](configuration.md).
@@ -337,6 +347,7 @@ no `[models]` table — the default — the packaged snapshots apply and nothing
   `improve action=loop loop_action=run_once` with content pending, `knotica improve eval`. Roughly one worker call plus up to
   three judge samples **per golden question**, minus cache hits.
 - `improve action=compile compile_action=run` — the optimization plus the baseline-vs-compiled post-eval.
+- `knotica improve eval --repeats K` — K cold evaluations, a preview first and a confirmed amount to run it (see [Measuring the noise](#measuring-the-noise)).
 - Golden bootstrap, trainset bootstrap, and the best-effort trainset grower that runs after a source
   candidate passes the gate.
 - The opt-in gap-discovery drain (external search API), capped at **5** gaps per regression. Off by
@@ -356,8 +367,8 @@ Override with `--max-total-tokens` and `--max-usd`. Cost comes from a packaged t
 
 | Snapshot | Input $/Mtok | Output $/Mtok |
 |---|---|---|
-| `claude-sonnet-5` (judge) | 5.00 | 25.00 |
-| `claude-haiku-4-5-20251001` (worker) | 3.00 | 15.00 |
+| `claude-sonnet-5` (judge) | 2.00 | 10.00 |
+| `claude-haiku-4-5-20251001` (worker) | 1.00 | 5.00 |
 
 A snapshot absent from that table contributes `$0` — so a `[models]` override to a snapshot the price
 map does not know zeroes the USD figure for every eval, background ones included, and the token
