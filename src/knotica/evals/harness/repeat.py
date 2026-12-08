@@ -6,12 +6,20 @@ the plan names the commit, the two models, the per-repeat ceilings and an estima
 whole run's cost; the owner confirms an amount; the run starts no repeat that would take
 the spend past that amount.
 
-This module is the planning half and calls no model. ``plan_repeats`` gathers (the vault's
-commit, the golden set's size, the topic's last evaluation) and hands plain values to the
-pure estimate; ``decide_start`` turns a plan and an optional confirmed amount into a
-preview, a refusal or a confirmation; ``Confirmed.allows_another_repeat`` is the rule that
-stops a run. :data:`RepeatOutcome` is every way a run can end, for the command line to
-report; it is a sum so that a caller must name each ending.
+The planning half calls no model. ``plan_repeats`` gathers (the vault's commit, the golden
+set's size, the topic's last evaluation) and hands plain values to the pure estimate;
+``decide_start`` turns a plan and an optional confirmed amount into a preview, a refusal or
+a confirmation; ``Confirmed.allows_another_repeat`` is the rule that stops a run.
+:data:`RepeatOutcome` is every way a run can end, for the command line to report; it is a
+sum so that a caller must name each ending.
+
+The running half is :func:`run_repeats`: K cold evaluations at the one planned commit, each
+with a cache of its own that starts empty so no answer, grade or token count is carried
+from another repeat or from disk. It keeps what each repeat scored, releases the clone the
+repeat made, and stops at the confirmed amount, at a per-run ceiling or at a failed request.
+Two or more kept repeats become one record, committed once through ``record_noise``;
+fewer record nothing, because one repeat has no spread. The run writes neither
+``metrics.jsonl``, nor an eval-run manifest, nor the loop state: its one write is the record.
 
 **The estimate.** When the topic's last evaluation used the same two models, its recorded
 tokens repriced through the price table and multiplied by K; otherwise (no evaluation, other
@@ -23,15 +31,35 @@ command line, never by the server.
 """
 
 import json
+import math
+import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import Literal
+from typing import Any, Literal, cast
 
+from knotica.core import noise_stats
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.metrics import BASELINE_PROBE_ARTIFACT_PREFIX, read_metrics_window
+from knotica.core.noise_stats import RepeatScores
+from knotica.core.operations.record_noise import record_noise
+from knotica.core.principal import Principal
+from knotica.core.records import (
+    NoiseMeasurement,
+    NoiseQuestion,
+    NoiseRun,
+    NoiseScore,
+    new_measurement_id,
+)
+from knotica.core.vcs import VaultVcs
 from knotica.evals import golden
+from knotica.evals.cache import ResponseCache
 from knotica.evals.config import HarnessConfig
 from knotica.evals.harness.accounting import price_of
-from knotica.core.vcs import VaultVcs
+from knotica.evals.harness.errors import EvalRunError, SpendCeilingExceededError
+from knotica.evals.harness.run import ExampleAnswer, discard_run_clone, run_eval
+from knotica.evals.llm import LLMClient
 from knotica.store import LocalFSStore, VaultStore
 
 EstimateBasis = Literal["last-evaluation", "ceiling"]
@@ -199,6 +227,211 @@ def decide_start(plan: RepeatPlan, confirm_usd: float | None) -> Previewed | Ref
             f"{_usd(plan.estimated_usd)} of {plan.repeats} repeats",
         )
     return Confirmed(plan, confirm_usd)
+
+
+# --------------------------------------------------------------------------- #
+# Running the repeats -- the one place this module bills.
+# --------------------------------------------------------------------------- #
+
+
+def run_repeats(
+    confirmed: Confirmed,
+    *,
+    source_root: str | PurePath,
+    config: HarnessConfig,
+    principal: Principal,
+    llm_client: LLMClient | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    random_bytes: Callable[[int], bytes] = secrets.token_bytes,
+) -> Completed | Stopped:
+    """Run the planned repeats one after another and record what was kept.
+
+    ``config`` is the one the plan was made from, so each repeat holds the per-run
+    ceilings the owner saw. ``llm_client`` ``None`` uses the real client; tests inject a
+    fake. ``clock`` and ``random_bytes`` make the record's id.
+
+    Raises:
+        KnoticaError: The record could not be committed, after the repeats were paid for.
+    """
+    plan = confirmed.plan
+    kept, stop_reason = _keep_repeats(
+        confirmed,
+        lambda: _evaluate_once(plan, source_root, config, principal, llm_client),
+    )
+    spent_usd = math.fsum(repeat.cost_usd for repeat in kept)
+    recorded = None
+    if len(kept) >= MIN_REPEATS:
+        measurement = _measurement(plan, kept, stop_reason, new_measurement_id(clock, random_bytes))
+        recorded = _commit(source_root, measurement, principal)
+    if stop_reason is None and recorded is not None:
+        return Completed(plan, spent_usd, recorded)
+    return Stopped(plan, stop_reason or "no repeat was kept", len(kept), spent_usd, recorded)
+
+
+@dataclass(frozen=True, slots=True)
+class _KeptRepeat:
+    """What one repeat leaves once its clone is gone."""
+
+    scalar: float
+    cost_usd: float
+    answers: tuple[ExampleAnswer, ...]
+    harness_version: str
+    golden_dataset_sha: str
+
+
+def _keep_repeats(
+    confirmed: Confirmed, evaluate_once: Callable[[], _KeptRepeat]
+) -> tuple[list[_KeptRepeat], str | None]:
+    """The repeats kept, and why the run ended before its last one (``None``: it did not).
+
+    A repeat that breached a per-run ceiling or failed is dropped, never kept, and ends the
+    run: the next would meet the same instrument.
+    """
+    kept: list[_KeptRepeat] = []
+    while len(kept) < confirmed.plan.repeats:
+        spent = math.fsum(repeat.cost_usd for repeat in kept)
+        number = len(kept) + 1
+        if not confirmed.allows_another_repeat(spent):
+            return kept, (
+                f"repeat {number} was not started: {_usd(spent)} spent plus one repeat's "
+                f"estimate {_usd(confirmed.plan.per_repeat_usd)} would pass the confirmed "
+                f"amount {_usd(confirmed.confirmed_usd)}"
+            )
+        try:
+            kept.append(evaluate_once())
+        except SpendCeilingExceededError as breach:
+            return (
+                kept,
+                f"repeat {number} breached a per-run ceiling and was dropped: {breach.message}",
+            )
+        except EvalRunError as failed:
+            return kept, f"repeat {number} failed and was dropped: {failed.message}"
+    return kept, None
+
+
+def _evaluate_once(
+    plan: RepeatPlan,
+    source_root: str | PurePath,
+    config: HarnessConfig,
+    principal: Principal,
+    llm_client: LLMClient | None,
+) -> _KeptRepeat:
+    """One cold evaluation of the planned commit; its clone is released whatever happens next."""
+    result = run_eval(
+        plan.topic,
+        source_root=source_root,
+        ref=plan.commit,
+        llm_client=llm_client,
+        config=config,
+        cache=ResponseCache(),
+        principal=principal,
+    )
+    try:
+        manifest = _read_run_manifest(result.clone_root, result.record.artifact_ref)
+        return _KeptRepeat(
+            scalar=result.record.scalar,
+            cost_usd=float(manifest["cost_usd"]),
+            answers=result.answers,
+            harness_version=result.record.harness_version,
+            golden_dataset_sha=str(manifest["dataset_sha256"]),
+        )
+    finally:
+        discard_run_clone(result)
+
+
+def _read_run_manifest(clone_root: Path, artifact_ref: str | None) -> dict[str, Any]:
+    if artifact_ref is None:
+        raise ValueError("an evaluation that wrote no manifest has no cost to keep")
+    return cast(dict[str, Any], json.loads(LocalFSStore(clone_root).read_text(artifact_ref)))
+
+
+# --------------------------------------------------------------------------- #
+# From the kept repeats to the record -- pure, through ``noise_stats``.
+# --------------------------------------------------------------------------- #
+
+
+def _measurement(
+    plan: RepeatPlan,
+    kept: list[_KeptRepeat],
+    stopped_reason: str | None,
+    measurement_id: str,
+) -> NoiseMeasurement:
+    """The record of ``kept``: its scores as they were, its statistics recomputable from them."""
+    by_question = _answers_by_question(kept)
+    qualities = tuple(tuple(a.quality for a in answers) for answers in by_question)
+    summary = noise_stats.summarize(
+        RepeatScores(scalars=tuple(r.scalar for r in kept), qualities=qualities)
+    )
+    shares = noise_stats.variance_shares(qualities)
+    per_question = tuple(
+        _noise_question(answers, share) for answers, share in zip(by_question, shares, strict=True)
+    )
+    return NoiseMeasurement(
+        measurement_id=measurement_id,
+        topic=plan.topic,
+        corpus_ref=plan.corpus_ref,
+        harness_version=kept[0].harness_version,
+        golden_manifest_sha=kept[0].golden_dataset_sha,
+        questions=len(per_question),
+        repeats_asked=plan.repeats,
+        repeats=len(kept),
+        stopped_reason=stopped_reason,
+        runs=tuple(NoiseRun(scalar=r.scalar, cost_usd=r.cost_usd) for r in kept),
+        per_question=per_question,
+        mean_scalar=summary.mean_scalar,
+        pooled_spread=summary.pooled_spread,
+        spread_of_runs=summary.spread_of_runs,
+        independence_check=summary.independence_check,
+        spread=summary.spread,
+        flip_rate=noise_stats.topic_flip_rate([q.flip_rate for q in per_question]),
+        cost_usd=math.fsum(r.cost_usd for r in kept),
+    )
+
+
+def _answers_by_question(kept: list[_KeptRepeat]) -> list[tuple[ExampleAnswer, ...]]:
+    """Each question's answers across the repeats, in the golden set's order."""
+    ids = [answer.id for answer in kept[0].answers]
+    if any([answer.id for answer in repeat.answers] != ids for repeat in kept):
+        raise ValueError("the repeats did not evaluate the same questions in the same order")
+    return [tuple(repeat.answers[index] for repeat in kept) for index in range(len(ids))]
+
+
+def _noise_question(
+    answers: tuple[ExampleAnswer, ...], variance_share: float | None
+) -> NoiseQuestion:
+    texts = [a.answer for a in answers]
+    accuracies = [a.qa_accuracy for a in answers]
+    return NoiseQuestion(
+        id=answers[0].id,
+        scores=tuple(
+            NoiseScore(
+                qa_accuracy=a.qa_accuracy,
+                citation_validity=a.citation_validity,
+                quality=a.quality,
+                answer=a.answer,
+            )
+            for a in answers
+        ),
+        flip_rate=noise_stats.flip_rate([a.quality for a in answers]),
+        accuracy_flip_rate=noise_stats.accuracy_flip_rate(accuracies),
+        citation_flip_rate=noise_stats.citation_flip_rate([a.citation_validity for a in answers]),
+        answer_change_rate=noise_stats.answer_change_rate(texts),
+        regrade_flip_rate=noise_stats.regrade_flip_rate(texts, accuracies),
+        variance_share=variance_share,
+    )
+
+
+def _commit(
+    source_root: str | PurePath, measurement: NoiseMeasurement, principal: Principal
+) -> RecordedMeasurement:
+    """Write the record on the live vault, or raise what the operation refused with."""
+    result = record_noise(
+        LocalFSStore(Path(source_root)), source_root, measurement, principal=principal
+    )
+    if "error" in result:
+        refusal = cast(dict[str, Any], result["error"])
+        raise KnoticaError(ErrorCode(refusal["code"]), refusal["message"], fix=refusal["fix"])
+    return RecordedMeasurement(measurement.measurement_id, measurement.record_path)
 
 
 # --------------------------------------------------------------------------- #

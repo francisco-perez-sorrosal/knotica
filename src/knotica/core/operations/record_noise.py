@@ -10,9 +10,10 @@ path that already exists is refused rather than overwritten, so a record, once
 written, is never rewritten.
 
 The existence check runs inside the transaction, under the vault lock, so two
-writers of the same id cannot both pass it. A record is a record of what a run
-produced, not a decision: any principal the access decision lets operate may
-write one.
+writers of the same id cannot both pass it. A topic the vault does not hold is
+refused before the transaction opens, as the other writing operations refuse it.
+A record is a record of what a run produced, not a decision: any principal the
+access decision lets operate may write one.
 """
 
 from pathlib import PurePath
@@ -43,13 +44,19 @@ def record_noise(
 
     Returns:
         A success envelope with pointer ``{path, commit_sha, changed}`` (plus any
-        secret-scrub warnings), or an ``INVALID_ARGUMENT`` failure envelope when the
-        topic is not topic-shaped or a record already exists at the path.
+        secret-scrub warnings), a ``TOPIC_NOT_FOUND`` failure envelope when the vault
+        holds no such topic, or an ``INVALID_ARGUMENT`` one when the topic is not
+        topic-shaped or a record already exists at the path.
     """
     try:
-        validated_topic(measurement.topic)
+        topic = validated_topic(measurement.topic)
     except ValueError as invalid:
         return err(ErrorCode.INVALID_ARGUMENT, f"record_noise failed because {invalid}")
+    if not store.exists(topic):
+        return err(
+            ErrorCode.TOPIC_NOT_FOUND,
+            f"record_noise failed because no topic named '{topic}' exists.",
+        )
     path = measurement.record_path
     try:
         with VaultTransaction(

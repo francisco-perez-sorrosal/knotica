@@ -619,6 +619,7 @@ selectors:
       - tests/test_evals_harness.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py
+      - tests/test_repeat_run.py
       - tests/test_evals_pricing.py
       - tests/test_evals_judge.py
       - tests/test_judge_truncation_resilience.py

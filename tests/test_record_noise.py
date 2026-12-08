@@ -176,6 +176,21 @@ def test_a_topic_that_is_not_a_bare_folder_name_is_refused_before_anything_is_wr
     assert git_head_sha(template_vault) == head_before
 
 
+def test_a_topic_the_vault_does_not_hold_is_refused_as_not_found_before_anything_is_written(
+    template_vault,
+):
+    head_before = git_head_sha(template_vault)
+    record = measurement(topic="no-such-topic")
+
+    refused = write(template_vault, record)
+
+    assert refused["error"]["code"] == "TOPIC_NOT_FOUND"
+    assert "no-such-topic" in refused["error"]["message"]
+    assert git_head_sha(template_vault) == head_before
+    assert not (template_vault / record.record_path).exists()
+    assert not (template_vault / "no-such-topic").exists()
+
+
 def test_exactly_one_transaction_is_opened_per_record(template_vault, monkeypatch):
     opened: list[object] = []
 
