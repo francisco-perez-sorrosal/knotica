@@ -338,6 +338,7 @@ selectors:
       - tests/test_lint.py
       - tests/test_lint_citation_wikilinks.py
       - tests/test_lock.py
+      - tests/test_noise_stats.py
       - tests/test_op_create_topic.py
       - tests/test_op_curate_example.py
       - tests/test_op_store_source.py
@@ -381,6 +382,7 @@ file_dependencies:
   - "src/knotica/core/lint.py"
   - "src/knotica/core/lock.py"
   - "src/knotica/core/metrics.py"
+  - "src/knotica/core/noise_stats.py"
   - "src/knotica/core/operation_classes.py"
   - "src/knotica/core/page.py"
   - "src/knotica/core/principal.py"
