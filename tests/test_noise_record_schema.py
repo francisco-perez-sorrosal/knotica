@@ -7,6 +7,7 @@ summary, the path, the identity, and that the vault constitution lists every fie
 """
 
 import json
+import re
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -359,17 +360,22 @@ def test_the_records_package_exports_the_noise_family() -> None:
     assert exported <= set(records.__all__)
 
 
-def test_the_vault_constitution_lists_every_field_of_the_record() -> None:
+def documented_fields_by_table(section: str) -> list[set[str]]:
+    """The backticked first-column names of each table in the section, in document order."""
+    tables = [block for block in section.split("\n\n") if block.lstrip().startswith("| Field")]
+    return [set(re.findall(r"^\| `(\w+)` \|", table, re.MULTILINE)) for table in tables]
+
+
+def test_the_vault_constitution_lists_every_field_of_the_record_at_its_own_level() -> None:
     constitution = SCHEMA_PATH.read_text(encoding="utf-8")
     section = constitution.split("### 6. Noise measurement", 1)[1]
     payload = payload_of(build_measurement())
-    fields = {
-        *payload,
-        *payload["runs"][0],
-        *payload["per_question"][0],
-        *payload["per_question"][0]["scores"][0],
-    }
+    per_question = payload["per_question"][0]
+    record_levels = [
+        set(payload),
+        set(per_question),
+        set(payload["runs"][0]),
+        set(per_question["scores"][0]),
+    ]
 
-    missing = sorted(name for name in fields if f"`{name}`" not in section)
-
-    assert missing == [], f"fields the constitution's noise section never names: {missing}"
+    assert documented_fields_by_table(section)[:4] == record_levels

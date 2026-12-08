@@ -385,7 +385,7 @@ Each `per_question` entry:
 | `accuracy_flip_rate` | number | The same for `qa_accuracy`. |
 | `citation_flip_rate` | number | The same for `citation_validity`. |
 | `answer_change_rate` | number | Share of pairs whose `answer` texts differ. |
-| `regrade_flip_rate` | number | Share of pairs with identical `answer` texts whose `qa_accuracy` differs. |
+| `regrade_flip_rate` | number | Share of all pairs of repeats whose `answer` texts are identical and whose `qa_accuracy` differs. |
 | `variance_share` | number or `null` | The question's sample variance of `quality` as a share of the sum over all questions; `null` when that sum is zero. |
 
 Each `runs` entry:
