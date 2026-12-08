@@ -214,16 +214,22 @@ def test_a_repeat_run_leaves_no_clone_of_the_vault_behind(
     questions: list[str], template_vault: Path
 ) -> None:
     clones_before = _git_repositories_under(Path(tempfile.gettempdir()))
-    worktrees_before = run_git(template_vault, "worktree", "list", "--porcelain")
+    worktrees_before = _worktree_paths(template_vault)
 
     measure(ScriptedModels(wobbling(questions)), template_vault, REPEATS)
 
     assert _git_repositories_under(Path(tempfile.gettempdir())) - clones_before == set()
-    assert run_git(template_vault, "worktree", "list", "--porcelain") == worktrees_before
+    assert _worktree_paths(template_vault) == worktrees_before
 
 
 def _git_repositories_under(root: Path) -> set[Path]:
     return {head_file.parent.parent for head_file in root.glob("**/.git/HEAD")}
+
+
+def _worktree_paths(vault: Path) -> list[str]:
+    """Where the vault's worktrees are; each one's head is left out, since the record's commit moves it."""
+    listing = run_git(vault, "worktree", "list", "--porcelain")
+    return [line for line in listing.splitlines() if line.startswith("worktree ")]
 
 
 # ---------------------------------------------------------------------------
