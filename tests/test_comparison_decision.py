@@ -344,6 +344,75 @@ def test_a_member_that_passes_on_not_worse_refuses_a_worse_reading() -> None:
     assert passes(Member.SOURCE_CANDIDATE_GATE, WORSE) is False
 
 
+# --- a number that is not a finite number -----------------------------------------
+
+NOT_FINITE = pytest.mark.parametrize(
+    "not_finite", [math.nan, math.inf, -math.inf], ids=["nan", "plus-infinity", "minus-infinity"]
+)
+WITH_AND_WITHOUT_A_BAND = pytest.mark.parametrize(
+    "sigma", [SIGMA, None], ids=["with-a-band", "no-band"]
+)
+
+
+@NOT_FINITE
+@WITH_AND_WITHOUT_A_BAND
+def test_a_reading_that_is_not_a_finite_number_is_worse(
+    not_finite: float, sigma: float | None
+) -> None:
+    assert decide(_compare(not_finite, REFERENCE, sigma=sigma)) is WORSE
+
+
+@NOT_FINITE
+@WITH_AND_WITHOUT_A_BAND
+def test_a_reference_that_is_not_a_finite_number_is_worse(
+    not_finite: float, sigma: float | None
+) -> None:
+    assert decide(_compare(REFERENCE, not_finite, sigma=sigma)) is WORSE
+
+
+@NOT_FINITE
+def test_both_sides_not_finite_is_worse(not_finite: float) -> None:
+    assert decide(_compare(not_finite, not_finite)) is WORSE
+
+
+def test_a_not_finite_number_is_worse_whatever_the_multiples() -> None:
+    widest = _compare(math.inf, REFERENCE, worse_multiple=10.0, better_multiple=10.0)
+
+    assert decide(widest) is WORSE
+
+
+def test_a_comparison_holding_a_not_finite_number_can_be_built() -> None:
+    compared = _compare(math.nan, math.inf)
+
+    assert math.isnan(compared.reading) and math.isinf(compared.reference)
+
+
+@pytest.mark.parametrize("member", list(Member))
+def test_every_member_takes_on_a_not_finite_reading_the_outcome_its_row_gives_worse(
+    member: Member,
+) -> None:
+    on_nan = decide(_compare(math.nan, REFERENCE, sigma=None))
+
+    assert passes(member, on_nan) is passes(member, WORSE)
+
+
+@pytest.mark.parametrize(
+    ("member", "expected"),
+    [
+        (Member.SOURCE_CANDIDATE_GATE, False),
+        (Member.ARENA_CLEARANCE, False),
+        (Member.UNREACHABLE_BASELINE_FINDING, True),
+    ],
+    ids=["not-worse-row-refuses", "only-better-row-refuses", "only-worse-row-fires"],
+)
+def test_an_infinite_reading_above_its_reference_meets_each_kind_of_row_as_worse(
+    member: Member, expected: bool
+) -> None:
+    above = decide(_compare(math.inf, REFERENCE, sigma=None))
+
+    assert passes(member, above) is expected
+
+
 # --- the replay of a vault's recorded history -------------------------------------
 
 # The fifteen verdicts the loop recorded for the vault ``decision-making``, as pairs of

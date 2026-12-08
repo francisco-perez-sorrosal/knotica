@@ -7,7 +7,10 @@ one evaluation's scalar) and a and b are the runs the reading and the reference 
 average; it shrinks as either side averages more. A difference exactly on a threshold
 is not beyond it, so it is ``within_noise``. With no band the standard error is zero
 and the decision is the sign of the difference, which is how every member compared
-before a band existed.
+before a band existed. A reading or a reference that is not a finite number (a NaN or
+an infinity of either sign) is ``worse``, whatever the other side, the band and the
+multiples: such a number never passes a gate, raises a baseline or clears a variant.
+A comparison may still hold one, so a stored NaN is decided rather than crashing a read.
 
 The places that compare are a closed set of members, held here as data: which
 verdicts each passes (or fires, or flags) on, which named multiple sets each threshold
@@ -83,7 +86,10 @@ class Comparison:
 
 
 def decide(comparison: Comparison) -> Verdict:
-    """``better`` beyond the better margin, ``worse`` beyond the worse one, else noise."""
+    """``better`` beyond the better margin, ``worse`` beyond the worse one, else noise;
+    ``worse`` whenever either side is not a finite number."""
+    if not (math.isfinite(comparison.reading) and math.isfinite(comparison.reference)):
+        return Verdict.WORSE
     difference = comparison.reading - comparison.reference
     error = comparison.standard_error
     if difference > comparison.better_multiple * error:

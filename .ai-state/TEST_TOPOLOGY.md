@@ -320,6 +320,7 @@ selectors:
     arg:
       - tests/test_access_decision.py
       - tests/test_architecture_boundaries.py
+      - tests/test_band.py
       - tests/test_baseline_probe.py
       - tests/test_bound_helpers.py
       - tests/test_capability_classification.py
