@@ -77,7 +77,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
-| 1.3 | Noise floor of the scalar | — | yes | planned | | |
+| 1.3 | Noise floor of the scalar | — | yes | in progress | | |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
 | 1.6 | Control center: the cross-vault view | — | no | planned | | |
@@ -158,6 +158,9 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-07 | A refusal never tells a caller to name itself as a different principal. Its fix says whose act it is and to ask them. On a self-declared principal, any other wording coaches an honest agent to claim to be a person |
 | 2026-12-07 | A loop pass whose reading its caller supplies (`improve loop` with the hidden `--fake-scalar` flag) is an `instrument` act: the caller chooses the value, so it is a baseline set by hand. Verification found an agent able to re-freeze a person's baseline through it; the owner's decisions of 2026-12-06 on hand-set baselines and on a pass's own bookkeeping already covered the case |
 | 2026-12-07 | A record of the loop's own state changes a baseline only when it carries the reading the baseline was taken from. Without one the stored baseline is kept and the rest of the record is written; a reading that does not match is refused; and such a record never changes the baseline's policy, which only the hand-set act changes. A first version refused every unmeasured change, and was dropped before it was committed: it turned a baseline set by hand during a pass into a failed pass |
+| 2026-12-07 | Step 1.3 changes every comparison of a scalar with a baseline, 11 in 6 modules, and not only the loop's verdict. One decision gives a three-way verdict (better, worse, within noise) and each site states which verdicts pass. A topic with no band in use behaves as before. The owner chose the widest of three scopes. The reason is in the history of `decision-making`: the loop there recorded 15 verdicts, 11 of them regressions, one 0.0002 under its baseline with no file changed, and two of the arena races that followed promoted the same sentence into the query prompt |
+| 2026-12-07 | Putting a measured spread into use for a topic is an `instrument` act, a person's alone: thresholds are multiples of the spread, so whoever sets it sets how strict the gate is. Measuring is `operate`; a measurement an agent ran is recorded and waits |
+| 2026-12-07 | Step 1.3 also closes td-086 and corrects the eval's price table. It rewrites the decision td-086 sits in, and its repeat mode previews a cost that the table overstates 2.9 times: the table still holds the prices of the models pinned before |
 
 ### Open
 
@@ -172,6 +175,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
+| O-18 | Five billed actions bill in a single call while two guides call billed actions two-phase (td-084). Make them two-phase, or correct the guides? | Decide with the budgets: a preview for the four that start long work, and `query` described as the billed single call it is by nature. No billed unit added before then ships without a preview | 3.3 |
 
 ## 5. Where knotica stands
 
