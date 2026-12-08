@@ -1,10 +1,18 @@
 """Characterization: no merge the product performs brings in a topic's loop state or a noise record.
 
-Every merge into the default branch goes through ``VaultVcs.merge_branch``. This file
-builds, for each kind of merge the product performs today, the real incoming commits
-with the code that makes them in production (the eval clone's record commit, a real
-ingest session, a real compile run) and the fakes the neighbouring suites use for the
-model, then reads the paths those commits change just before the merge happens.
+Every merge into the default branch goes through ``VaultVcs.merge_branch``. For each
+kind of merge the product performs today, this file builds the incoming commits with the
+code that makes them in production and reads the paths they change just before the merge
+happens.
+
+What is real: the evaluation (``run_eval`` clones the vault, scores the golden set and
+commits its record, manifest and log in the clone), the observe and gate passes that
+fetch that clone home and merge it, a real ingest session for the source candidate, a
+real compile run, and the promote entry points. What is scripted: the model (a
+``FakeLLMClient`` answers and grades every question) and the compile run's optimizer and
+comparator. What is hand-built: the prompt candidate branch (nothing in the product
+creates one; its neighbours build it the same way) and the golden set, seeded by a
+shared test factory.
 
 What it pins is what the code does today, not what a guard would want: a topic's
 ``.knotica/loop-state.json`` and the paths under its ``.knotica/noise/`` are written on
@@ -17,7 +25,7 @@ brought in nothing at all cannot pass for one that brought in nothing it should 
 
 from __future__ import annotations
 
-import tempfile
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,16 +35,13 @@ import pytest
 from knotica.core import source_ingest
 from knotica.core.branch_namespaces import RESULT_BRANCH_PREFIX
 from knotica.core.loop import wrap_harness_result
-from knotica.core.metrics import metrics_path
-from knotica.core.operation_classes import MergeOperation, TransactionOperation
-from knotica.core.records import (
-    GapEvidence,
-    GapRecord,
-    MetricsComponents,
-    MetricsRecord,
-)
+from knotica.core.operation_classes import MergeOperation
+from knotica.core.records import GapEvidence, GapRecord
 from knotica.discovery.records import SourceCandidate
-from knotica.evals.harness import EvalRunResult
+from knotica.evals import judge
+from knotica.evals.cache import ResponseCache
+from knotica.evals.config import harness_version
+from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from knotica.mcp_server.tools_dispatch_branches import _dispatch_payload
 from knotica.programs.query import bootstrap_query_artifact
 from knotica.store import LocalFSStore
@@ -46,19 +51,30 @@ from support.bound import (
     RealVaultVcs,
     VaultTransaction,
     VaultVcs,
-    append_metrics_record,
     compile_promote,
     gapfill,
     loop_promote,
     run_compile,
+    run_eval,
 )
 from support.principal import TEST_OPERATION, TEST_PRINCIPAL
 from support.trainset import populate_query_trainset
 from support.vault import run_git
 
+# ``dspy`` lives in the eval-only dependency group; skip the module, not the collection.
+pytest.importorskip("dspy")
+
 TOPIC = "agentic-systems"
-HARNESS = "fake-merge-paths"
-BASELINE = 0.50
+INSTRUMENT = harness_version(judge.JUDGE_PROMPT_HASH)
+BASELINE = 0.01
+RESOLVING_CITATION = "wang2024awm"
+GOLDEN_SIZE = 3
+# What the harness commits in its clone: the record, the run's manifest and the frozen budget.
+EVALUATION_PATHS = (
+    f"{TOPIC}/.knotica/metrics.jsonl",
+    f"{TOPIC}/.knotica/eval-runs/gen-1/manifest.json",
+    f"{TOPIC}/.knotica/eval.toml",
+)
 CANDIDATE = "loop/c/wound"
 COMPILED_ARTIFACT = f"{TOPIC}/.knotica/compiled/query_v1.json"
 PROMPT_PAGE = ".knotica/prompts/query.md"
@@ -121,11 +137,12 @@ def _the_one_merge(merges: list[IncomingMerge], operation: MergeOperation) -> In
 
 
 def _assert_brings_in_its_content_and_no_machine_record(
-    merge: IncomingMerge, content_path: str
+    merge: IncomingMerge, *content_paths: str
 ) -> None:
-    assert content_path in merge.paths, (
+    missing = sorted(set(content_paths) - merge.paths)
+    assert not missing, (
         f"the {merge.operation.trailer} merge of {merge.branch} should bring in "
-        f"{content_path}; it changes {sorted(merge.paths)}"
+        f"{missing}; it changes {sorted(merge.paths)}"
     )
     machine_records = sorted(path for path in merge.paths if _is_loop_state_or_noise_record(path))
     assert not machine_records, (
@@ -145,49 +162,45 @@ def _commit_file(root: Path, relative: str, body: str, message: str) -> None:
     run_git(root, "commit", "-m", message)
 
 
-def _evaluation_clone(vault: Path, ref: str | None, scalar: float) -> VaultVcs:
-    """A clone of ``vault`` at ``ref`` holding the record commit an evaluation makes there."""
-    clone = VaultVcs(vault).clone_to(Path(tempfile.mkdtemp(prefix="merge-paths-")), ref)
-    record = MetricsRecord(
-        topic=TOPIC,
-        timestamp="2026-07-22T00:00:00Z",
-        generation=1,
-        harness_version=HARNESS,
-        scalar=scalar,
-        components=MetricsComponents(
-            qa_accuracy=scalar, citation_validity=1.0, lint_violations=0.0, token_cost=0.0
-        ),
-        n_examples=1,
-        corpus_ref=f"git:{clone.head_sha()}",
-        artifact_ref=None,
+def _scripted_client() -> FakeLLMClient:
+    """One canned payload serves the worker and the judge: the only thing faked is the model."""
+    payload = {
+        "answer": "Agentic memory distils reusable routines from past episodes.",
+        "citations": [RESOLVING_CITATION],
+        "reasoning": "the candidate matches the reference",
+        "score": 0.8,
+    }
+    return FakeLLMClient(
+        Completion(text=json.dumps(payload), usage=TokenUsage(input_tokens=120, output_tokens=60))
     )
-    append_metrics_record(
-        LocalFSStore(clone.root),
-        clone.root,
-        TOPIC,
-        record,
-        operation=TransactionOperation.EVAL_RECORD,
-        title="generation 1",
+
+
+def _evaluate_with_the_real_harness(topic: str, source_root: Path, ref: str | None):
+    """The product's own evaluation of ``ref``: clone, score, commit the record in the clone."""
+    result = run_eval(
+        topic,
+        source_root=source_root,
+        ref=ref,
+        llm_client=_scripted_client(),
+        cache=ResponseCache(),
     )
-    return clone
+    return wrap_harness_result(result)
 
 
-def _fake_evaluate(scalar: float):
-    """Clone at the evaluated ref and commit the evaluation's record there; no network."""
-
-    def _evaluate(topic: str, source_root: Path, ref: str | None):
-        clone = _evaluation_clone(source_root, ref, scalar)
-        record = MetricsRecord.from_json_line(
-            (clone.root / metrics_path(topic)).read_text(encoding="utf-8").splitlines()[-1]
-        )
-        return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
-
-    return _evaluate
+@pytest.fixture
+def evaluable_vault(template_vault: Path) -> Path:
+    """A vault whose topic has the frozen golden set an evaluation needs, committed."""
+    populate_query_trainset(
+        LocalFSStore(template_vault), template_vault, TOPIC, golden_n=GOLDEN_SIZE
+    )
+    return template_vault
 
 
-def _runner_over_a_frozen_baseline(vault: Path, scalar: float) -> LoopRunner:
-    set_by_hand(vault, BASELINE, harness_version=HARNESS)
-    return LoopRunner(vault, TOPIC, evaluate=_fake_evaluate(scalar), branch_prefix="loop/c/")
+def _runner_over_a_frozen_baseline(vault: Path) -> LoopRunner:
+    set_by_hand(vault, BASELINE, harness_version=INSTRUMENT)
+    return LoopRunner(
+        vault, TOPIC, evaluate=_evaluate_with_the_real_harness, branch_prefix="loop/c/"
+    )
 
 
 def _open_prompt_candidate(vault: Path) -> str:
@@ -204,9 +217,9 @@ def _open_prompt_candidate(vault: Path) -> str:
 
 def _fetch_result_branch(vault: Path, evaluated_sha: str) -> str:
     """Bring an evaluation clone's tip home as ``loop/r/*``, as a kept or promoted run does."""
-    clone = _evaluation_clone(vault, evaluated_sha, 0.60)
+    evaluated = _evaluate_with_the_real_harness(TOPIC, vault, evaluated_sha)
     branch = f"{RESULT_BRANCH_PREFIX}{evaluated_sha[:12]}"
-    VaultVcs(vault).fetch_ref_from(clone.root, "HEAD", branch)
+    VaultVcs(vault).fetch_ref_from(evaluated.clone_root, "HEAD", branch)
     return branch
 
 
@@ -287,55 +300,59 @@ def headless_trainset_grower(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_bringing_an_observation_home_merges_only_the_evaluations_own_record(
-    template_vault: Path, incoming_merges: list[IncomingMerge]
+    evaluable_vault: Path, incoming_merges: list[IncomingMerge]
 ) -> None:
-    runner = LoopRunner(template_vault, TOPIC, evaluate=_fake_evaluate(0.70), arena_enabled=False)
-    _commit_file(template_vault, f"{TOPIC}/observed-note.md", "# note\n", "test: content")
+    runner = LoopRunner(
+        evaluable_vault, TOPIC, evaluate=_evaluate_with_the_real_harness, arena_enabled=False
+    )
+    _commit_file(evaluable_vault, f"{TOPIC}/observed-note.md", "# note\n", "test: content")
 
     runner.observe_default()
 
     merge = _the_one_merge(incoming_merges, MergeOperation.OBSERVE_MERGE)
-    _assert_brings_in_its_content_and_no_machine_record(merge, metrics_path(TOPIC))
+    _assert_brings_in_its_content_and_no_machine_record(merge, *EVALUATION_PATHS)
 
 
 def test_keeping_a_source_candidate_merges_the_ingested_page_and_no_machine_record(
-    template_vault: Path,
+    evaluable_vault: Path,
     incoming_merges: list[IncomingMerge],
     headless_trainset_grower: None,
 ) -> None:
-    suggestion_id = _approved_suggestion(template_vault)
-    _publish_source_candidate(template_vault, suggestion_id)
-    runner = _runner_over_a_frozen_baseline(template_vault, 0.60)
+    suggestion_id = _approved_suggestion(evaluable_vault)
+    _publish_source_candidate(evaluable_vault, suggestion_id)
+    runner = _runner_over_a_frozen_baseline(evaluable_vault)
 
     runner.poll_once()
 
     merge = _the_one_merge(incoming_merges, MergeOperation.GATE_MERGE)
-    _assert_brings_in_its_content_and_no_machine_record(merge, SOURCE_PAGE)
+    _assert_brings_in_its_content_and_no_machine_record(merge, SOURCE_PAGE, *EVALUATION_PATHS)
 
 
 def test_keeping_a_prompt_candidate_merges_the_prompt_and_no_machine_record(
-    template_vault: Path, incoming_merges: list[IncomingMerge]
+    evaluable_vault: Path, incoming_merges: list[IncomingMerge]
 ) -> None:
-    runner = _runner_over_a_frozen_baseline(template_vault, 0.60)
-    _open_prompt_candidate(template_vault)
+    runner = _runner_over_a_frozen_baseline(evaluable_vault)
+    _open_prompt_candidate(evaluable_vault)
 
     runner.poll_once()
 
     merge = _the_one_merge(incoming_merges, MergeOperation.GATE_MERGE)
-    _assert_brings_in_its_content_and_no_machine_record(merge, PROMPT_PAGE)
+    _assert_brings_in_its_content_and_no_machine_record(merge, PROMPT_PAGE, *EVALUATION_PATHS)
 
 
 def test_a_loop_promote_of_a_result_branch_merges_only_the_evaluations_own_record(
-    template_vault: Path, incoming_merges: list[IncomingMerge]
+    evaluable_vault: Path, incoming_merges: list[IncomingMerge]
 ) -> None:
-    _commit_file(template_vault, f"{TOPIC}/evaluated-note.md", "# note\n", "test: content")
-    branch = _fetch_result_branch(template_vault, VaultVcs(template_vault).head_sha())
+    _commit_file(evaluable_vault, f"{TOPIC}/evaluated-note.md", "# note\n", "test: content")
+    branch = _fetch_result_branch(evaluable_vault, VaultVcs(evaluable_vault).head_sha())
 
-    promoted = loop_promote(LocalFSStore(template_vault), template_vault, TOPIC, branch, apply=True)
+    promoted = loop_promote(
+        LocalFSStore(evaluable_vault), evaluable_vault, TOPIC, branch, apply=True
+    )
 
     assert promoted["merged"] is True, promoted
     merge = _the_one_merge(incoming_merges, MergeOperation.LOOP_PROMOTE)
-    _assert_brings_in_its_content_and_no_machine_record(merge, metrics_path(TOPIC))
+    _assert_brings_in_its_content_and_no_machine_record(merge, *EVALUATION_PATHS)
 
 
 def test_a_compile_promote_merges_the_compiled_artifact_and_no_machine_record(
@@ -362,14 +379,14 @@ def test_a_compile_promote_merges_the_compiled_artifact_and_no_machine_record(
 
 
 def test_promoting_a_loop_candidate_through_the_branches_gate_merges_no_machine_record(
-    template_vault: Path, incoming_merges: list[IncomingMerge]
+    evaluable_vault: Path, incoming_merges: list[IncomingMerge]
 ) -> None:
-    candidate_tip = _open_prompt_candidate(template_vault)
-    _fetch_result_branch(template_vault, candidate_tip)
+    candidate_tip = _open_prompt_candidate(evaluable_vault)
+    _fetch_result_branch(evaluable_vault, candidate_tip)
 
     _dispatch_payload(
-        LocalFSStore(template_vault),
-        template_vault,
+        LocalFSStore(evaluable_vault),
+        evaluable_vault,
         action="promote",
         topic=TOPIC,
         branch=CANDIDATE,
@@ -379,4 +396,4 @@ def test_promoting_a_loop_candidate_through_the_branches_gate_merges_no_machine_
     )
 
     merge = _the_one_merge(incoming_merges, MergeOperation.LOOP_PROMOTE)
-    _assert_brings_in_its_content_and_no_machine_record(merge, PROMPT_PAGE)
+    _assert_brings_in_its_content_and_no_machine_record(merge, PROMPT_PAGE, *EVALUATION_PATHS)
