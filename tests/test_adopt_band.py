@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import statistics
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -246,6 +247,22 @@ def test_an_id_that_reaches_a_record_by_another_name_names_no_measurement(vault:
     assert git_head_sha(vault) == head
 
 
+def test_a_record_of_another_topic_under_this_topics_name_names_no_measurement(
+    vault: Path,
+) -> None:
+    stray = "20261210T000000Z-cccc0003"
+    of_another_topic = replace(
+        _measurement(stray, FIRST_SCALARS, FIRST_QUALITIES), topic="another-topic"
+    )
+    _commit_file(vault, f"{TOPIC}/.knotica/noise/{stray}.json", of_another_topic.to_json())
+    head = git_head_sha(vault)
+
+    message = _refusal(_adopt(vault, stray, SECOND_ID))
+
+    assert f"'{stray}' names no measurement of topic '{TOPIC}'" in message
+    assert git_head_sha(vault) == head
+
+
 def test_an_unreadable_record_is_refused_naming_it(vault: Path) -> None:
     broken = "20261210T000000Z-bbbb0003"
     _commit_file(vault, f"{TOPIC}/.knotica/noise/{broken}.json", "{not json")
@@ -421,6 +438,13 @@ def test_keeping_the_baseline_changes_no_other_field_but_the_time(vault: Path) -
     assert after.band is not None
     unchanged = {"band", "updated_at"}
     assert after.model_dump(exclude=unchanged) == stored.model_dump(exclude=unchanged)
+
+
+def test_keeping_a_mean_baseline_keeps_its_run_count_and_its_measurements(banded: Path) -> None:
+    _adopt(banded, FIRST_ID, SECOND_ID, baseline_from="keep")
+
+    after = _stored(banded)
+    assert (after.baseline_runs, after.baseline_measurements) == (7, (FIRST_ID, SECOND_ID))
 
 
 def test_a_mean_sets_the_baseline_its_run_count_and_its_measurements(vault: Path) -> None:
