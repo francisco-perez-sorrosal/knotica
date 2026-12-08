@@ -15,7 +15,14 @@ from pathlib import Path
 import pytest
 
 from drivers.access_calls import dispatch_outcomes, error_of
-from drivers.bands import adopt_from_cli, adopt_over_mcp, measured_topic, tracked_state
+from drivers.bands import (
+    adopt_from_cli,
+    adopt_over_mcp,
+    band_returned,
+    measured_topic,
+    take_band_out_of_use_over_mcp,
+    tracked_state,
+)
 from drivers.census import REFERENCE, census_entries
 from drivers.entry_points import Declaration, run_cli
 from drivers.scripted_models import ScriptedModels
@@ -187,3 +194,35 @@ def test_a_person_declared_explicitly_may_put_a_measurement_into_use(
     result = adopt_over_mcp([measurement_id], declaration=Declaration("human", "owner"))
 
     assert not result.is_error, result.payload
+
+
+@pytest.fixture
+def band_in_use(measurement_id: str) -> str:
+    band_returned(adopt_over_mcp([measurement_id]))
+    return measurement_id
+
+
+@pytest.mark.parametrize("declaration", NOT_A_PERSON)
+def test_taking_a_band_out_of_use_over_mcp_by_a_principal_that_is_not_a_person_is_refused(
+    declaration: Declaration, band_in_use: str, template_vault: Path
+) -> None:
+    before = tracked_state(template_vault)
+
+    error = error_of(take_band_out_of_use_over_mcp(declaration))
+
+    assert error.get("code") == "ACCESS_DENIED", error
+    assert error.get("retryable") is False, error
+    assert tracked_state(template_vault) == before
+
+
+@pytest.mark.parametrize("declaration", NOT_A_PERSON)
+def test_taking_a_band_out_of_use_on_the_command_line_by_a_principal_that_is_not_a_person_exits_6(
+    declaration: Declaration, band_in_use: str, template_vault: Path
+) -> None:
+    before = tracked_state(template_vault)
+
+    run = adopt_from_cli(ScriptedModels({}), template_vault, ["none"], declaration=declaration)
+
+    assert run.exit_code == REFUSED_EXIT_STATUS, run.stderr
+    assert run.stdout == ""
+    assert tracked_state(template_vault) == before

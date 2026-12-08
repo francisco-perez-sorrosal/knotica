@@ -26,7 +26,6 @@ from drivers.evaluations import (
     loop_pass,
     repeat_run,
     seed_golden_set,
-    set_baseline_over_mcp,
     summary,
 )
 from drivers.noise_records import read_record
@@ -183,18 +182,22 @@ def set_baseline_from_cli(models: ScriptedModels, vault: Path, scalar: float) ->
     return improve_loop(models, vault, "--set-baseline", repr(scalar))
 
 
-def baseline_moved_to_a_new_golden_set(
-    models: ScriptedModels, vault: Path, questions: Sequence[str]
-) -> list[str]:
-    """Replace the golden set, then let a person set the baseline, which records the new set.
+def golden_set_replaced(models: ScriptedModels, vault: Path, questions: Sequence[str]) -> list[str]:
+    """Replace the topic's frozen golden set and commit it; nothing else is done.
 
-    A loop pass never moves the baseline onto a new golden set by itself (it re-freezes
-    only when the instrument changes), so the person's act is what leaves a band measured
-    on the old set describing a baseline it no longer matches. The baseline is set just
-    below the newest reading, which no rule refuses. The script now grades the new set.
+    No pass re-freezes and nobody sets the baseline again: the golden set in force is
+    simply no longer the one a band was measured on. The script now grades the new set.
     """
     revised = [f"{question} (revised)" for question in questions]
     seed_golden_set(vault, revised, "replace the golden set")
     models.script = steady(revised, 0.9)
-    set_baseline_over_mcp(float(gate()["last_scalar"]) - 0.01)
     return revised
+
+
+def take_band_out_of_use_over_mcp(
+    declaration: Declaration | None = None, **extra: Any
+) -> McpResult:
+    """``adopt_band`` naming the single id ``none``, with any further arguments."""
+    result = loop_call({"loop_action": "adopt_band", "measurements": "none", **extra}, declaration)
+    assert isinstance(result, McpResult)
+    return result

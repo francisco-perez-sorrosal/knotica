@@ -17,7 +17,7 @@ import pytest
 from drivers.bands import (
     BandedTopic,
     banded_topic,
-    baseline_moved_to_a_new_golden_set,
+    golden_set_replaced,
     gate,
     gate_band,
     set_baseline_from_cli,
@@ -187,7 +187,9 @@ def test_with_a_band_a_reading_within_noise_above_a_best_baseline_does_not_raise
 ) -> None:
     topic = banded_topic(models, template_vault)
     assert improve_loop(models, template_vault, "--baseline-policy", "best").exit_code == 0
-    baseline = _baseline_at(topic, -1)
+    # Two and a half errors above the baseline is beyond the better multiple but within
+    # the alarm multiple, which is the one the raise uses.
+    baseline = _baseline_at(topic, -2.5)
     set_baseline_over_mcp(baseline)
     commit_unrelated_change(template_vault, "something-new")
 
@@ -284,11 +286,11 @@ def test_re_freezing_the_baseline_at_the_highest_reading_sets_a_one_run_baseline
 # ---------------------------------------------------------------------------
 
 
-def test_a_band_whose_golden_set_is_no_longer_the_baselines_is_stale_and_says_why(
+def test_a_band_measured_on_a_golden_set_since_replaced_is_stale_at_once_naming_the_golden_set(
     models: ScriptedModels, template_vault: Path
 ) -> None:
     topic = banded_topic(models, template_vault)
-    baseline_moved_to_a_new_golden_set(models, template_vault, topic.questions)
+    golden_set_replaced(models, template_vault, topic.questions)
 
     band = gate_band()
 

@@ -21,7 +21,7 @@ import pytest
 from drivers.bands import (
     BandedTopic,
     banded_topic,
-    baseline_moved_to_a_new_golden_set,
+    golden_set_replaced,
     measure,
     measured_topic,
 )
@@ -204,7 +204,7 @@ def test_the_eval_table_says_when_no_band_was_ever_put_into_use(
 def test_the_eval_table_says_when_the_band_put_into_use_is_stale(
     banded: BandedTopic, models: ScriptedModels, template_vault: Path
 ) -> None:
-    baseline_moved_to_a_new_golden_set(models, template_vault, banded.questions)
+    golden_set_replaced(models, template_vault, banded.questions)
 
     table = eval_table(models)
 

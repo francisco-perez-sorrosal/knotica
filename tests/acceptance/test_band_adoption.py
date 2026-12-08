@@ -21,7 +21,8 @@ from drivers.bands import (
     adopt_from_cli,
     adopt_over_mcp,
     band_returned,
-    baseline_moved_to_a_new_golden_set,
+    golden_set_replaced,
+    take_band_out_of_use_over_mcp,
     error_of,
     gate,
     gate_band,
@@ -229,10 +230,19 @@ def _no_baseline_to_keep(models: ScriptedModels, vault: Path) -> dict[str, Any]:
     return {"ids": [measurement.measurement_id], "words": ["baseline"]}
 
 
-def _baseline_on_another_golden_set(models: ScriptedModels, vault: Path) -> dict[str, Any]:
+def _measured_on_a_golden_set_no_longer_in_force(
+    models: ScriptedModels, vault: Path
+) -> dict[str, Any]:
     questions, _, measurement = measured_topic(models, vault)
-    baseline_moved_to_a_new_golden_set(models, vault, questions)
+    golden_set_replaced(models, vault, questions)
     return {"ids": [measurement.measurement_id], "words": ["golden"]}
+
+
+def _mean_measured_on_a_golden_set_no_longer_in_force(
+    models: ScriptedModels, vault: Path
+) -> dict[str, Any]:
+    case = _measured_on_a_golden_set_no_longer_in_force(models, vault)
+    return {**case, "baseline_from": "mean"}
 
 
 def _measured_at_two_commits(models: ScriptedModels, vault: Path) -> dict[str, Any]:
@@ -260,7 +270,14 @@ REFUSALS = [
     pytest.param(_multiple_above_ten, id="a-multiple-above-ten"),
     pytest.param(_negative_multiple, id="a-negative-multiple"),
     pytest.param(_no_baseline_to_keep, id="keeping-a-baseline-the-topic-does-not-have"),
-    pytest.param(_baseline_on_another_golden_set, id="keeping-a-baseline-on-another-golden-set"),
+    pytest.param(
+        _measured_on_a_golden_set_no_longer_in_force,
+        id="keeping-the-baseline-with-a-measurement-of-a-replaced-golden-set",
+    ),
+    pytest.param(
+        _mean_measured_on_a_golden_set_no_longer_in_force,
+        id="the-mean-of-a-measurement-of-a-replaced-golden-set",
+    ),
     pytest.param(_measured_at_two_commits, id="measurements-of-two-commits"),
     pytest.param(_unreachable_mean, id="a-mean-the-newest-reading-cannot-reach"),
 ]
@@ -364,3 +381,110 @@ def test_a_pass_that_finds_only_an_adoptions_commit_since_it_last_observed_evalu
 
     assert models.total_requests() == 0, models.ledgers
     assert tracked_tree(template_vault, METRICS_FILE) == metrics_before
+
+
+# ---------------------------------------------------------------------------
+# Taking a band out of use
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def band_on_a_mean_under_best(models: ScriptedModels, template_vault: Path) -> dict[str, Any]:
+    """A topic under the policy best whose baseline is the mean of a band put into use."""
+    _, _, measurement = measured_topic(models, template_vault)
+    assert improve_loop(models, template_vault, "--baseline-policy", "best").exit_code == 0
+    band_returned(adopt_over_mcp([measurement.measurement_id], baseline_from="mean"))
+    state = loop_state(template_vault)
+    return {key: value for key, value in state.items() if key.startswith("baseline")}
+
+
+def test_naming_none_over_mcp_takes_the_band_out_of_use_in_one_band_adopt_commit(
+    band_on_a_mean_under_best: dict[str, Any], template_vault: Path
+) -> None:
+    before = head(template_vault)
+
+    result = take_band_out_of_use_over_mcp()
+
+    assert not result.is_error, result.payload
+    (commit,) = default_branch_commits_since(template_vault, before)
+    assert principal_trailers(template_vault, commit) == principal(
+        "human", "owner", "mcp", "band-adopt"
+    )
+    assert gate_band() == {"state": "none"}
+
+
+def test_taking_the_band_out_of_use_leaves_the_baseline_its_run_count_and_its_policy(
+    band_on_a_mean_under_best: dict[str, Any], template_vault: Path
+) -> None:
+    runs_before = gate()["baseline_runs"]
+
+    take_band_out_of_use_over_mcp()
+
+    state = loop_state(template_vault)
+    kept = {key: value for key, value in state.items() if key.startswith("baseline")}
+    assert kept == band_on_a_mean_under_best
+    assert (gate()["baseline_runs"], state["baseline_policy"]) == (runs_before, "best")
+
+
+def test_naming_none_on_the_command_line_takes_the_band_out_of_use(
+    band_on_a_mean_under_best: dict[str, Any], models: ScriptedModels, template_vault: Path
+) -> None:
+    run = adopt_from_cli(models, template_vault, ["none"])
+
+    assert run.exit_code == 0, command_text(run)
+    assert gate_band() == {"state": "none"}
+
+
+OFF_FORM_MISUSE = [
+    pytest.param({"measurements": "none,another-measurement"}, id="none-with-another-id"),
+    pytest.param({"baseline_from": "mean"}, id="none-with-the-mean"),
+    pytest.param({"better_multiple": 2}, id="none-with-a-multiple"),
+]
+
+
+@pytest.mark.parametrize("extra", OFF_FORM_MISUSE)
+def test_taking_the_band_out_of_use_with_anything_else_is_refused_over_mcp_writing_nothing(
+    extra: dict[str, Any], band_on_a_mean_under_best: dict[str, Any], template_vault: Path
+) -> None:
+    before = tracked_state(template_vault)
+
+    error = error_of(take_band_out_of_use_over_mcp(**extra))
+
+    assert error.get("code") == "INVALID_ARGUMENT", error
+    assert tracked_state(template_vault) == before
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param(("none", "another-measurement"), id="none-with-another-id"),
+        pytest.param(("none", "--baseline-from", "mean"), id="none-with-the-mean"),
+        pytest.param(("none", "--alarm-multiple", "3"), id="none-with-a-multiple"),
+    ],
+)
+def test_taking_the_band_out_of_use_with_anything_else_exits_2_on_the_command_line(
+    flags: tuple[str, ...],
+    band_on_a_mean_under_best: dict[str, Any],
+    models: ScriptedModels,
+    template_vault: Path,
+) -> None:
+    before = tracked_state(template_vault)
+
+    run = improve_loop(models, template_vault, "--adopt-band", *flags)
+
+    assert run.exit_code == 2, command_text(run)
+    assert tracked_state(template_vault) == before
+
+
+def test_taking_a_band_out_of_use_when_there_is_none_is_refused_writing_nothing(
+    models: ScriptedModels, template_vault: Path
+) -> None:
+    measured_topic(models, template_vault)
+    before = tracked_state(template_vault)
+
+    error = error_of(take_band_out_of_use_over_mcp())
+    run = adopt_from_cli(models, template_vault, ["none"])
+
+    assert error.get("code") == "INVALID_ARGUMENT", error
+    assert run.exit_code == 1, command_text(run)
+    assert tracked_state(template_vault) == before
