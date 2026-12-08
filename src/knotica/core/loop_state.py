@@ -25,7 +25,7 @@ from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
-from knotica.core.transaction import VaultTransaction
+from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.store import VaultStore
 
 if TYPE_CHECKING:
@@ -33,10 +33,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LOOP_STATE_FILENAME",
+    "BaselineIdentity",
     "LoopDecision",
     "LoopStage",
     "LoopState",
     "Reading",
+    "baseline_identity",
     "compute_gate",
     "eval_records",
     "loop_state_path",
@@ -156,6 +158,27 @@ _BASELINE_FIELDS = (
 )
 
 
+#: What makes two baselines the same one: its value, instrument, corpus and golden set.
+type BaselineIdentity = tuple[float | None, str | None, str | None, str | None]
+
+
+def baseline_identity(state: LoopState | None) -> BaselineIdentity:
+    """The baseline ``state`` holds, as one comparable value; no state holds no baseline.
+
+    A caller that read the state before slow work compares this with a fresh read's to
+    learn whether a person set the baseline meanwhile; the policy and the runner's own
+    bookkeeping are not part of it.
+    """
+    if state is None:
+        return (None, None, None, None)
+    return (
+        state.baseline_scalar,
+        state.baseline_harness_version,
+        state.baseline_corpus_ref,
+        state.baseline_golden_manifest_sha,
+    )
+
+
 def loop_state_path(topic: str) -> str:
     """Vault-relative path of a topic's ``loop-state.json``."""
     cleaned = topic.strip().strip("/")
@@ -198,17 +221,20 @@ def write_loop_state(
     write keeps the policy as stored and the baseline too unless it carries its reading,
     and writes the rest, so a state the loop read minutes ago cannot put a stale baseline
     or policy over one a person set meanwhile. The state returned is the one written.
+
+    The stored state is read under the same vault flock the commit takes (the span is
+    re-entrant, so the transaction reuses it): a hand-set write that arrives between the
+    read and the commit waits and lands after, rather than being overwritten. A caller
+    must not hold the plain, non-re-entrant ``vault_lock`` around this call.
     """
-    state = _with_the_baseline_and_policy_this_write_may_set(
-        read_loop_state(store, state.topic), state, operation, measured
-    )
-    fresh = state.touch()
-    path = loop_state_path(fresh.topic)
-    payload = fresh.model_dump_json(indent=2) + "\n"
-    with VaultTransaction(
-        store, vault_root, operation, fresh.topic, title, principal=principal
-    ) as txn:
-        txn.write(path, payload)
+    with vault_mutation_span(vault_root):
+        fresh = _with_the_baseline_and_policy_this_write_may_set(
+            read_loop_state(store, state.topic), state, operation, measured
+        ).touch()
+        with VaultTransaction(
+            store, vault_root, operation, fresh.topic, title, principal=principal
+        ) as txn:
+            txn.write(loop_state_path(fresh.topic), fresh.model_dump_json(indent=2) + "\n")
     return fresh
 
 
