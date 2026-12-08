@@ -25,8 +25,10 @@ from typing import Any, Protocol
 from knotica.core import branch_namespaces
 from knotica.core.arena import ArenaState, ScoreFn, ScorerInfo, VariantSpec
 from knotica.core.arena_resolve import run_arena_and_resolve
+from knotica.core.band import band_status
 from knotica.core.best_effort import best_effort
 from knotica.core.loop_state import (
+    SINGLE_RUN,
     LoopDecision,
     LoopStage,
     LoopState,
@@ -210,14 +212,20 @@ class LoopRunner:
         from knotica.core.gate_inputs import current_harness_version
 
         instrument = harness_version if harness_version is not None else current_harness_version()
-        refuse_unreachable(float(scalar), newest_eval_scalar(self._store, self._topic, instrument))
         state = read_loop_state(self._store, self._topic) or empty_loop_state(self._topic)
+        golden = self._golden_manifest_sha()
+        refuse_unreachable(
+            float(scalar),
+            newest_eval_scalar(self._store, self._topic, instrument),
+            baseline_runs=SINGLE_RUN,
+            status=band_status(state.band, instrument, golden),
+        )
         state = state.model_copy(
             update={
                 "baseline_scalar": float(scalar),
                 "baseline_harness_version": instrument,
                 "baseline_corpus_ref": corpus_ref,
-                "baseline_golden_manifest_sha": self._golden_manifest_sha(),
+                "baseline_golden_manifest_sha": golden,
                 "stage": LoopStage.idle,
             }
         )
@@ -403,8 +411,12 @@ class LoopRunner:
         chosen = (
             max(comparable, key=lambda r: float(r.scalar)) if cleaned == "best" else comparable[-1]
         )
-        refuse_unreachable(float(chosen.scalar), float(comparable[-1].scalar))
         state = read_loop_state(self._store, self._topic) or empty_loop_state(self._topic)
+        golden = self._golden_manifest_sha()
+        status = band_status(state.band, chosen.harness_version, golden)
+        refuse_unreachable(
+            chosen.scalar, comparable[-1].scalar, baseline_runs=SINGLE_RUN, status=status
+        )
         return write_loop_state(
             self._store,
             self._root,
@@ -413,7 +425,7 @@ class LoopRunner:
                     "baseline_scalar": float(chosen.scalar),
                     "baseline_harness_version": chosen.harness_version,
                     "baseline_corpus_ref": chosen.corpus_ref,
-                    "baseline_golden_manifest_sha": self._golden_manifest_sha(),
+                    "baseline_golden_manifest_sha": golden,
                     "stage": LoopStage.idle,
                 }
             ),

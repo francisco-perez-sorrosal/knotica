@@ -21,8 +21,9 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from knotica.core.band import Band, parse_stored_band
+from knotica.core.band import Band, BandStatus, comparison_for, parse_stored_band
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
+from knotica.core.comparison import Member, decide, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LOOP_STATE_FILENAME",
+    "SINGLE_RUN",
     "BaselineIdentity",
     "LoopDecision",
     "LoopStage",
@@ -385,16 +387,30 @@ def newest_eval_scalar(store: VaultStore, topic: str, harness_version: str | Non
     return float(comparable[-1].scalar) if comparable else None
 
 
-def refuse_unreachable(scalar: float, newest: float | None) -> None:
+def refuse_unreachable(
+    scalar: float, newest: float | None, *, baseline_runs: int, status: BandStatus
+) -> None:
     """Refuse a baseline the corpus cannot currently reach.
 
     Shared by both freeze-time entry points (``LoopRunner.rebaseline`` and
-    ``LoopRunner.set_baseline``): a bar above the newest same-instrument
+    ``LoopRunner.set_baseline``): a bar beyond the noise above the newest same-instrument
     measurement fails every candidate and every arena variant by construction,
-    jamming the queue with no surface saying why. ``newest is None`` means there
-    is no comparable history, so nothing can be refused honestly.
+    jamming the queue with no surface saying why. The newest reading is decided
+    against the proposed baseline (averaging ``baseline_runs``) under the band that
+    ``status`` says would be in use with it; with none, any bar above it is refused.
+    ``newest is None`` means there is no comparable history, so nothing can be
+    refused honestly.
     """
-    if newest is None or scalar <= newest:
+    if newest is None:
+        return
+    comparison = comparison_for(
+        Member.UNREACHABLE_BASELINE_REFUSAL,
+        reading=newest,
+        reference=scalar,
+        reference_runs=baseline_runs,
+        status=status,
+    )
+    if not passes(Member.UNREACHABLE_BASELINE_REFUSAL, decide(comparison)):
         return
     raise KnoticaError(
         ErrorCode.INVALID_ARGUMENT,
