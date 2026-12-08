@@ -20,6 +20,7 @@ a fixture source vault for a fully offline, deterministic run.
 """
 
 import logging
+import shutil
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -50,7 +51,11 @@ from knotica.evals.harness.evaluate import (
     _run_evaluate,
     _with_example_progress,
 )
-from knotica.evals.harness.scoring import _compose_scalar, _per_example_breakdown
+from knotica.evals.harness.scoring import (
+    _compose_scalar,
+    _ExampleBreakdown,
+    _per_example_breakdown,
+)
 from knotica.evals.llm import AnthropicClient, LLMClient
 from knotica.evals.program import BaselineProgram
 from knotica.evals.runner import MessagesApiRunner
@@ -65,6 +70,17 @@ _CACHE_DIRNAME = "knotica-eval-cache"
 
 
 @dataclass(frozen=True, slots=True)
+class ExampleAnswer:
+    """One golden example's answer text beside the scores it earned, in memory only."""
+
+    id: str
+    answer: str
+    qa_accuracy: float
+    citation_validity: float
+    quality: float
+
+
+@dataclass(frozen=True, slots=True)
 class EvalRunResult:
     """One ``run_eval`` outcome: the appended record plus the clone it landed on.
 
@@ -74,10 +90,18 @@ class EvalRunResult:
     the manifest at ``clone_root / record.artifact_ref`` and (b) point a human at
     the clone to review the eval commit -- the frozen corpus and this run's manifest
     live only there. The live source vault is untouched.
+
+    ``answers`` holds each golden example's answer text beside its scores, in the
+    golden set's order; none of it is written to the manifest or the metrics line.
+    ``scratch_root`` is the directory ``run_eval`` itself made to hold the clone, so
+    :func:`discard_run_clone` can release it; ``None`` when the caller chose the clone
+    destination (or built this result by hand), in which case only the clone is released.
     """
 
     record: MetricsRecord
     clone_root: Path
+    answers: tuple[ExampleAnswer, ...] = ()
+    scratch_root: Path | None = None
 
 
 def run_eval(
@@ -166,7 +190,7 @@ def run_eval(
 
     run_config = config.with_overrides(**overrides) if overrides else config
     source = _resolve_source(source_root)
-    clone_dest = _clone_destination(work_root)
+    clone_dest, scratch_root = _clone_destination(work_root)
     _guard_not_live_vault(clone_dest, source)
     clone_vcs = VaultVcs(source).clone_to(clone_dest, ref)
     corpus_sha = clone_vcs.head_sha()
@@ -266,7 +290,33 @@ def run_eval(
     # run; without this its *result* reached only the vault and the UI, so a
     # terminal watching a minutes-long eval never learned what it scored.
     _LOGGER.info("eval done topic=%r gen=%d scalar=%.4f", topic, generation, record.scalar)
-    return EvalRunResult(record=record, clone_root=clone_vcs.root)
+    return EvalRunResult(
+        record=record,
+        clone_root=clone_vcs.root,
+        answers=tuple(_example_answer(item) for item in breakdown),
+        scratch_root=scratch_root,
+    )
+
+
+def discard_run_clone(result: EvalRunResult) -> None:
+    """Remove the clone ``run_eval`` made, and the temporary directory it made for it.
+
+    Releases only what the run itself created: the directory it chose for the clone
+    when no ``work_root`` was given, else just the clone it made inside the caller's
+    ``work_root`` -- never the caller's directory around it, and never the source
+    vault, which no result points at. Safe to call again once the clone is gone.
+    """
+    shutil.rmtree(result.scratch_root or result.clone_root, ignore_errors=True)
+
+
+def _example_answer(item: _ExampleBreakdown) -> ExampleAnswer:
+    return ExampleAnswer(
+        id=item.id,
+        answer=item.answer,
+        qa_accuracy=item.qa_accuracy,
+        citation_validity=item.citation_validity,
+        quality=item.quality,
+    )
 
 
 def _resolve_source(source_root: str | PurePath | None) -> Path:
@@ -283,15 +333,17 @@ def _resolve_source(source_root: str | PurePath | None) -> Path:
     return resolve().path
 
 
-def _clone_destination(work_root: str | Path | None) -> Path:
-    """The clone destination -- the given ``work_root``, or a fresh temp path.
+def _clone_destination(work_root: str | Path | None) -> tuple[Path, Path | None]:
+    """The clone destination, and the directory made for it (``None`` if the caller chose).
 
     ``git clone`` requires the destination not to pre-exist, so a ``None``
-    ``work_root`` resolves to a not-yet-created ``clone`` under a fresh temp dir.
+    ``work_root`` resolves to a not-yet-created ``clone`` under a fresh temp dir,
+    which is the directory a later discard releases.
     """
     if work_root is not None:
-        return Path(work_root)
-    return Path(tempfile.mkdtemp(prefix="knotica-eval-")) / "clone"
+        return Path(work_root), None
+    scratch_root = Path(tempfile.mkdtemp(prefix="knotica-eval-"))
+    return scratch_root / "clone", scratch_root
 
 
 def _guard_not_live_vault(clone_dest: Path, source_root: Path) -> None:
