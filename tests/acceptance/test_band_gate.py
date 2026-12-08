@@ -17,6 +17,7 @@ import pytest
 from drivers.bands import (
     BandedTopic,
     banded_topic,
+    baseline_moved_to_a_new_golden_set,
     gate,
     gate_band,
     set_baseline_from_cli,
@@ -287,11 +288,7 @@ def test_a_band_whose_golden_set_is_no_longer_the_baselines_is_stale_and_says_wh
     models: ScriptedModels, template_vault: Path
 ) -> None:
     topic = banded_topic(models, template_vault)
-    revised = [f"{question} (revised)" for question in topic.questions]
-    seed_golden_set(template_vault, revised, "replace the golden set")
-    models.script = steady(revised, 0.9)
-    refrozen = loop_pass(models, template_vault, "--no-arena")
-    assert refrozen.exit_code == 0, command_text(refrozen)
+    baseline_moved_to_a_new_golden_set(models, template_vault, topic.questions)
 
     band = gate_band()
 

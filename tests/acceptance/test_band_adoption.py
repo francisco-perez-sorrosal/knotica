@@ -21,6 +21,7 @@ from drivers.bands import (
     adopt_from_cli,
     adopt_over_mcp,
     band_returned,
+    baseline_moved_to_a_new_golden_set,
     error_of,
     gate,
     gate_band,
@@ -230,11 +231,7 @@ def _no_baseline_to_keep(models: ScriptedModels, vault: Path) -> dict[str, Any]:
 
 def _baseline_on_another_golden_set(models: ScriptedModels, vault: Path) -> dict[str, Any]:
     questions, _, measurement = measured_topic(models, vault)
-    other = [f"{question} (revised)" for question in questions]
-    seed_golden_set(vault, other, "replace the golden set")
-    models.script = steady(other, 0.9)
-    refrozen = loop_pass(models, vault, "--no-arena")
-    assert refrozen.exit_code == 0, command_text(refrozen)
+    baseline_moved_to_a_new_golden_set(models, vault, questions)
     return {"ids": [measurement.measurement_id], "words": ["golden"]}
 
 

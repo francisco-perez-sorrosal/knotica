@@ -30,11 +30,13 @@ INSTRUMENT_UNITS = {
     "loop.set_baseline",
     "loop.rebaseline",
     "loop.baseline_policy",
+    "loop.adopt_band",
     "cli: improve freeze",
     "cli: improve loop --set-baseline",
     "cli: improve loop --rebaseline",
     "cli: improve loop --baseline-policy",
     "cli: improve loop --fake-scalar",
+    "cli: improve loop --adopt-band",
 }
 
 CLASSES_FIXED_BY_NAME = [

@@ -26,6 +26,7 @@ from drivers.evaluations import (
     loop_pass,
     repeat_run,
     seed_golden_set,
+    set_baseline_over_mcp,
     summary,
 )
 from drivers.noise_records import read_record
@@ -180,3 +181,20 @@ def banded_topic(models: ScriptedModels, vault: Path, **multiples: float) -> Ban
 
 def set_baseline_from_cli(models: ScriptedModels, vault: Path, scalar: float) -> CliRun:
     return improve_loop(models, vault, "--set-baseline", repr(scalar))
+
+
+def baseline_moved_to_a_new_golden_set(
+    models: ScriptedModels, vault: Path, questions: Sequence[str]
+) -> list[str]:
+    """Replace the golden set, then let a person set the baseline, which records the new set.
+
+    A loop pass never moves the baseline onto a new golden set by itself (it re-freezes
+    only when the instrument changes), so the person's act is what leaves a band measured
+    on the old set describing a baseline it no longer matches. The baseline is set just
+    below the newest reading, which no rule refuses. The script now grades the new set.
+    """
+    revised = [f"{question} (revised)" for question in questions]
+    seed_golden_set(vault, revised, "replace the golden set")
+    models.script = steady(revised, 0.9)
+    set_baseline_over_mcp(float(gate()["last_scalar"]) - 0.01)
+    return revised

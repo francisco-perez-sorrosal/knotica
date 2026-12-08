@@ -18,7 +18,13 @@ from pathlib import Path
 
 import pytest
 
-from drivers.bands import BandedTopic, banded_topic, measure, measured_topic
+from drivers.bands import (
+    BandedTopic,
+    banded_topic,
+    baseline_moved_to_a_new_golden_set,
+    measure,
+    measured_topic,
+)
 from drivers.entry_points import TOPIC, McpClient, run_cli
 from drivers.evaluations import (
     LOOP_STATE_FILE,
@@ -198,10 +204,7 @@ def test_the_eval_table_says_when_no_band_was_ever_put_into_use(
 def test_the_eval_table_says_when_the_band_put_into_use_is_stale(
     banded: BandedTopic, models: ScriptedModels, template_vault: Path
 ) -> None:
-    revised = [f"{question} (revised)" for question in banded.questions]
-    seed_golden_set(template_vault, revised, "replace the golden set")
-    models.script = steady(revised, 0.9)
-    assert loop_pass(models, template_vault, "--no-arena").exit_code == 0
+    baseline_moved_to_a_new_golden_set(models, template_vault, banded.questions)
 
     table = eval_table(models)
 
