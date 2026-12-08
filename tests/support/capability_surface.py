@@ -42,6 +42,10 @@ DECLARATION_FLAGS = frozenset({"--principal-kind", "--principal-id"})
 #: The loop's hidden flag that supplies the pass's reading, spelled here rather than imported.
 _SUPPLIED_READING_FLAG = "--fake-scalar"
 
+#: The evaluation command, and the flag that makes a run of it a measurement of several.
+_EVAL_COMMAND = "improve eval"
+_REPEATS_FLAG = "--repeats"
+
 #: A lane tool is the router of the units it offers; ``home`` is a unit of its own.
 _LANE_TOOLS = frozenset(LANES) - {"home"}
 
@@ -156,14 +160,16 @@ def command_parsers(
 
 
 def live_commands(root: argparse.ArgumentParser | None = None) -> frozenset[CommandUnit]:
-    """Every unit the command line offers: each parser of the tree, the loop once per mode."""
+    """Every unit the command line offers: each parser of the tree, the loop once per mode, the evaluation once more when it offers repeats."""
     parsers = command_parsers(root)
     units: set[CommandUnit] = set()
     for path, parser in parsers.items():
         if path == LOOP_COMMAND:
             units.update(CommandUnit(path, mode) for mode in _mode_flags(parser) | {WATCH_MODE})
-        else:
-            units.add(CommandUnit(path))
+            continue
+        units.add(CommandUnit(path))
+        if path == _EVAL_COMMAND and _REPEATS_FLAG in _option_strings(parser):
+            units.add(CommandUnit(path, _REPEATS_FLAG))
     return frozenset(units)
 
 

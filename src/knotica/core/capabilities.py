@@ -195,6 +195,10 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
 }
 
 
+# A repeat run evaluates the topic several times: more spend than the command's one evaluation.
+_IMPROVE_EVAL_MODES: Mapping[str, CapabilityClass] = {"--repeats": "operate"}
+
+
 def census_name(unit: Unit) -> str:
     """The one spelling of a unit, shared by the census document and its readers."""
     match unit:
@@ -223,6 +227,9 @@ def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
         yield from ((CommandUnit(command), cls) for command in commands)
     yield from (
         (CommandUnit("improve loop", mode), cls) for mode, cls in _IMPROVE_LOOP_MODES.items()
+    )
+    yield from (
+        (CommandUnit("improve eval", mode), cls) for mode, cls in _IMPROVE_EVAL_MODES.items()
     )
     yield SCHEDULED_PASS, "operate"
 

@@ -15,6 +15,7 @@ import io
 import json
 import subprocess
 import sys
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from knotica.core.principal import Principal
 from knotica.core.vcs import GitError
 from knotica.evals.config import DEFAULT_CONFIG, HarnessConfig
 from knotica.evals.golden import GoldenSetMissingError
+from knotica.evals.llm import MeteredApiKeyFallbackWarning
 from knotica.evals.harness.repeat import (
     Completed,
     Confirmed,
@@ -372,6 +374,146 @@ def test_a_failure_renders_as_a_message_with_the_status_a_single_evaluation_give
     assert result.status == status
     assert shown in result.stderr
     assert result.stdout == ""
+
+
+# ---------------------------------------------------------------------------
+# Wired through ``improve eval``
+# ---------------------------------------------------------------------------
+
+METERED_FALLBACK = "metered ANTHROPIC_API_KEY fallback: the oauth token is unset"
+
+
+def _improve_eval(capsys: pytest.CaptureFixture[str], *flags: str) -> Result:
+    from knotica.cli import main
+
+    status = main(["improve", "eval", "--topic", TOPIC, *flags])
+    out, err = capsys.readouterr()
+    return Result(status, out, err)
+
+
+@dataclass
+class Flow:
+    """What ``improve eval`` handed to the repeat flow, and the status it answers with."""
+
+    calls: list[tuple[argparse.Namespace, HarnessConfig]] = field(default_factory=list)
+    status: int = EXIT_SUCCESS
+
+
+@pytest.fixture
+def flow(monkeypatch: pytest.MonkeyPatch) -> Flow:
+    seen = Flow()
+
+    def running(
+        console: object,
+        vault_path: Path,
+        args: argparse.Namespace,
+        principal: Principal,
+        config: HarnessConfig,
+    ) -> int:
+        seen.calls.append((args, config))
+        return seen.status
+
+    monkeypatch.setattr(eval_repeats, "run", running)
+    return seen
+
+
+def test_the_repeat_flags_reach_the_flow_with_the_overrides_of_the_command_applied(
+    vault_config: Path, flow: Flow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flow.status = EXIT_ERROR
+
+    result = _improve_eval(
+        capsys, "--repeats", "5", "--confirm-usd", "2.5", "--max-usd", "0.3", "--json"
+    )
+
+    [(args, config)] = flow.calls
+    assert result.status == EXIT_ERROR
+    assert (args.repeats, args.confirm_usd, args.json) == (5, 2.5, True)
+    assert config.max_usd == 0.3
+
+
+def test_a_confirmed_amount_alone_reaches_the_flow_which_refuses_it(
+    vault_config: Path, flow: Flow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _improve_eval(capsys, "--confirm-usd", "2.5")
+
+    [(args, _)] = flow.calls
+    assert (args.repeats, args.confirm_usd) == (None, 2.5)
+
+
+def test_repeats_with_bootstrap_is_refused_by_the_flow_and_the_bootstrap_is_not_run(
+    vault_config: Path,
+    reached: Reached,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def bootstrapped(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the bootstrap ran")
+
+    monkeypatch.setattr("knotica.cli.eval.bootstrap", bootstrapped)
+
+    result = _improve_eval(capsys, "--repeats", "5", "--bootstrap")
+
+    assert result.status == EXIT_MISUSE
+    assert "--bootstrap" in result.stderr
+    assert (reached.planned, reached.ran) == ([], [])
+
+
+def test_an_ordinary_evaluation_does_not_enter_the_repeat_flow(
+    vault_config: Path,
+    flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    evaluated: list[str] = []
+
+    def failing_run_eval(topic: str, **kwargs: object) -> None:
+        evaluated.append(topic)
+        raise KnoticaError(ErrorCode.INVALID_ARGUMENT, "stopped here", fix="nothing to do")
+
+    monkeypatch.setattr("knotica.cli.eval.run_eval", failing_run_eval)
+
+    result = _improve_eval(capsys)
+
+    assert (evaluated, flow.calls) == ([TOPIC], [])
+    assert result.status == EXIT_ERROR
+
+
+def test_a_bad_override_with_the_repeat_flags_exits_2_before_the_flow(
+    vault_config: Path, flow: Flow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = _improve_eval(capsys, "--repeats", "5", "--n-judge-samples", "2")
+
+    assert result.status == EXIT_MISUSE
+    assert flow.calls == []
+
+
+def test_a_repeat_run_billed_to_the_metered_key_says_so_on_stderr(
+    vault_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def billing(*args: object, **kwargs: object) -> int:
+        warnings.warn(METERED_FALLBACK, MeteredApiKeyFallbackWarning, stacklevel=2)
+        return EXIT_ERROR
+
+    monkeypatch.setattr(eval_repeats, "run", billing)
+
+    result = _improve_eval(capsys, "--repeats", "5", "--confirm-usd", "2.5")
+
+    assert result.status == EXIT_ERROR
+    assert f"WARNING: {METERED_FALLBACK}" in result.stderr
+
+
+def test_the_help_states_what_each_repeat_flag_does_when_it_is_not_given(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        _improve_eval(capsys, "--help")
+
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "(default: none, one evaluation)" in flat
+    assert "(default: none, preview only)" in flat
 
 
 # ---------------------------------------------------------------------------

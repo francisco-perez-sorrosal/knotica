@@ -62,6 +62,7 @@ INSTRUMENT_UNITS = {
 CLASS_BY_NAME = [
     ("datasets.bootstrap", "operate"),
     ("cli: improve eval", "operate"),
+    ("cli: improve eval --repeats", "operate"),
     ("curate_example", "write"),
     ("notes.promote", "write"),
     ("datasets.bootstrap_train", "operate"),
@@ -96,6 +97,7 @@ SPELLINGS = [
     (McpUnit("loop", "cadence", "read"), "loop.cadence (read)"),
     (McpUnit("loop", "cadence", "change"), "loop.cadence (change)"),
     (CommandUnit("improve freeze"), "cli: improve freeze"),
+    (CommandUnit("improve eval", "--repeats"), "cli: improve eval --repeats"),
     (CommandUnit("improve loop", "--once"), "cli: improve loop --once"),
     (CommandUnit("improve loop", "--fake-scalar"), "cli: improve loop --fake-scalar"),
     (CommandUnit("improve loop", "watch"), "cli: improve loop (watch)"),
@@ -167,6 +169,22 @@ def test_improve_loop_has_seven_modes_each_on_its_own():
     }
 
     assert modes == IMPROVE_LOOP_MODES
+
+
+def test_improve_eval_has_one_mode_of_its_own_the_repeat_run():
+    modes = {
+        u.mode for u in CLASSIFICATION if isinstance(u, CommandUnit) and u.command == "improve eval"
+    }
+
+    assert modes == {None, "--repeats"}
+
+
+def test_a_confirmed_amount_without_repeats_is_not_a_repeat_run_and_stays_the_plain_command():
+    root, _ = build_parser()
+
+    unit = command_unit(root.parse_args([*EVAL, "--confirm-usd", "2.5"]))
+
+    assert unit == CommandUnit("improve eval")
 
 
 def test_the_classification_lists_the_pass_once():
@@ -516,6 +534,7 @@ def test_a_bare_lane_or_group_is_a_command_that_only_reads(command: str):
 # --- the unit of a parsed invocation --------------------------------------------------
 
 LOOP = ["improve", "loop", "--topic", "t"]
+EVAL = ["improve", "eval", "--topic", "t"]
 
 INVOCATIONS = [
     (["status"], CommandUnit("status")),
@@ -529,6 +548,13 @@ INVOCATIONS = [
     (["desktop", "install"], CommandUnit("desktop install")),
     (["service", "status"], CommandUnit("service status")),
     (["improve", "freeze", "--topic", "t"], CommandUnit("improve freeze")),
+    (EVAL, CommandUnit("improve eval")),
+    ([*EVAL, "--bootstrap"], CommandUnit("improve eval")),
+    ([*EVAL, "--repeats", "5"], CommandUnit("improve eval", "--repeats")),
+    (
+        [*EVAL, "--repeats", "5", "--confirm-usd", "2.5"],
+        CommandUnit("improve eval", "--repeats"),
+    ),
     (LOOP, CommandUnit("improve loop", "watch")),
     ([*LOOP, "--interval", "1"], CommandUnit("improve loop", "watch")),
     ([*LOOP, "--once"], CommandUnit("improve loop", "--once")),

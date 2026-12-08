@@ -154,8 +154,32 @@ def configure(
         help="generate and stage golden-set candidates for human review (does not freeze)",
     )
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    _add_repeat_flags(parser)
     _add_override_flags(parser)
     return parser
+
+
+def _add_repeat_flags(parser: argparse.ArgumentParser) -> None:
+    """Add the two flags of the repeat mode; with neither, one evaluation runs as before."""
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        metavar="K",
+        help=(
+            "measure the scalar's run-to-run noise: evaluate K times cold at one commit and "
+            "record one measurement (default: none, one evaluation); without --confirm-usd "
+            "it previews the cost and bills nothing"
+        ),
+    )
+    parser.add_argument(
+        "--confirm-usd",
+        type=float,
+        metavar="USD",
+        help=(
+            "the most a --repeats run may spend; no repeat is started that would pass it "
+            "(default: none, preview only)"
+        ),
+    )
 
 
 def _add_override_flags(parser: argparse.ArgumentParser) -> None:
@@ -198,11 +222,18 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
 
 def run(args: argparse.Namespace) -> int:
     """Resolve the source vault, then evaluate the topic (or bootstrap its set)."""
+    # Imported here, not at the top: only an evaluation that reaches this command pays for it.
+    from knotica.cli import eval_repeats
+
     console = console_from_args(args)
     principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
+    # Before the bootstrap branch, so that ``--repeats`` with ``--bootstrap`` is refused
+    # by the repeat flow rather than quietly running the bootstrap.
+    if eval_repeats.requested(args):
+        return _run_repeats(console, diagnosis.vault, args, principal)
     if args.bootstrap:
         return _run_bootstrap(console, diagnosis.vault, args)
     return _run_eval(console, diagnosis.vault, args, principal)
@@ -216,6 +247,21 @@ def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
     if diagnosis.remediation:
         console.error(f"To fix: {diagnosis.remediation}")
     return EXIT_NOT_CONFIGURED
+
+
+def _run_repeats(
+    console: Console, vault: ResolvedVault, args: argparse.Namespace, principal: Principal
+) -> int:
+    """Hand a repeat run to its flow, surfacing a metered-key fallback it may bill to."""
+    from knotica.cli import eval_repeats
+
+    try:
+        run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
+    except ValueError as bad_override:
+        console.error(str(bad_override))
+        return EXIT_MISUSE
+    with _surfacing_metered_fallback(console):
+        return eval_repeats.run(console, vault.path, args, principal, run_config)
 
 
 def _run_eval(

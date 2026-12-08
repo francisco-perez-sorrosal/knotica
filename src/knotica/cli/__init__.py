@@ -100,6 +100,10 @@ LOOP_MODE_FLAGS: tuple[str, ...] = (
     "--rebaseline",
     "--mark-observed",
 )
+#: The command whose ``--repeats`` flag makes it a different act: a measurement that bills
+#: several evaluations, which is a unit of its own (``--confirm-usd`` alone is a misuse).
+EVAL_COMMAND = "improve eval"
+REPEATS_MODE_FLAG = "--repeats"
 #: The hidden flag that replaces a pass's evaluation with a reading the caller supplies. It
 #: names the unit whatever mode flag it travels with: it is checked before them.
 SUPPLIED_READING_FLAG = "--fake-scalar"
@@ -170,8 +174,10 @@ def walk_commands(
 
 
 def command_unit(args: argparse.Namespace) -> CommandUnit:
-    """The unit of work a parsed invocation asks for: its command, and for the loop its mode."""
+    """The unit of work a parsed invocation asks for: its command, and for the loop or a repeat run its mode."""
     command: str = getattr(args, COMMAND_PATH_DEST)
+    if command == EVAL_COMMAND and _mode_flag_given(args, REPEATS_MODE_FLAG):
+        return CommandUnit(command, REPEATS_MODE_FLAG)
     if command != LOOP_COMMAND:
         return CommandUnit(command)
     given = [

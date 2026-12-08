@@ -580,6 +580,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: improve bootstrap-train` | operate |
 | `cli: improve compile` | operate |
 | `cli: improve eval` | operate |
+| `cli: improve eval --repeats` | operate |
 | `cli: improve loop (watch)` | operate |
 | `cli: improve loop --once` | operate |
 | `compile.run` | operate |
