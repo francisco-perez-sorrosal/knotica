@@ -1,0 +1,102 @@
+{
+  "T": 180,
+  "T_target": 234.0,
+  "auth_mode": null,
+  "ceilings": {
+    "max_total_tokens": 5000000,
+    "max_usd": 10.0
+  },
+  "corpus_ref": "git:<corpus-sha>",
+  "cost_factor": 1.0,
+  "cost_usd": 0.008820000000000001,
+  "dataset_sha256": "69670096d072e31140a5d760a0096eafa8ba4541fa9a55e6912a734ccff7f920",
+  "deterministic": true,
+  "evaluate": {
+    "failure_score": 0.0,
+    "num_threads": 4
+  },
+  "generation": 1,
+  "harness_version": "6d9a19b55b55b897f9f95edda5445282ff9b80ed536b13851beb704f8443362d",
+  "held_out_delta": null,
+  "judge": {
+    "cache_hit_rate": 0.5,
+    "cache_hits": 3,
+    "cache_misses": 3,
+    "n_samples": 3,
+    "prompt_hash": "e1eb3c2838701dab5f2ec7c23bef5626cbd34474442d88c772aca2b76e441ad8",
+    "snapshot": "claude-sonnet-5"
+  },
+  "lambda": 0.3,
+  "manifest_schema_version": 2,
+  "n_examples": 3,
+  "per_example": [
+    {
+      "citation_validity": 1.0,
+      "id": "golden-0000",
+      "pages": [
+        "agent-workflow-memory",
+        "workflow-induction",
+        "agent-memory",
+        "sources/agentic-systems/wang2024awm",
+        "SCHEMA"
+      ],
+      "qa_accuracy": 0.8,
+      "quality": 0.8599999999999999,
+      "question": "What distinguishes an agentic workflow memory?",
+      "total_tokens": 180
+    },
+    {
+      "citation_validity": 1.0,
+      "id": "golden-0001",
+      "pages": [
+        "agent-workflow-memory",
+        "workflow-induction",
+        "agent-memory",
+        "sources/agentic-systems/wang2024awm"
+      ],
+      "qa_accuracy": 0.8,
+      "quality": 0.8599999999999999,
+      "question": "How are induced workflows reused across tasks?",
+      "total_tokens": 180
+    },
+    {
+      "citation_validity": 1.0,
+      "id": "golden-0002",
+      "pages": [
+        "SCHEMA"
+      ],
+      "qa_accuracy": 0.8,
+      "quality": 0.8599999999999999,
+      "question": "What grounds a cited answer in the wiki?",
+      "total_tokens": 180
+    }
+  ],
+  "scalar": 0.8809999999999999,
+  "scalar_formula_version": 2,
+  "tau": 1.3,
+  "token_usage": {
+    "by_snapshot": {
+      "claude-haiku-4-5-20251001": {
+        "input_tokens": 360,
+        "output_tokens": 180
+      },
+      "claude-sonnet-5": {
+        "input_tokens": 1080,
+        "output_tokens": 540
+      }
+    },
+    "total": 2160
+  },
+  "topic": "agentic-systems",
+  "weights": {
+    "w_cite": 0.3,
+    "w_lint": 0.15,
+    "w_qa": 0.7
+  },
+  "worker": {
+    "cache_hit_rate": 0.0,
+    "cache_hits": 0,
+    "cache_misses": 3,
+    "snapshot": "claude-haiku-4-5-20251001"
+  }
+}
