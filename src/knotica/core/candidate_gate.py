@@ -283,16 +283,24 @@ def process_candidate(
         if source_gate.classify_candidate(branch) == "source":
             return source_gate.gate_source_candidate(runner, state, branch, sha, outcome)
 
-        stale = _stale_baseline_instrument(state, outcome)
-        if stale is not None:
-            return _refuse_stale_baseline(runner, state, branch, sha, outcome, stale)
-
-        passed = float(outcome.scalar) >= float(state.baseline_scalar or 0.0)
-        if passed:
-            return runner._keep(state, branch, sha, outcome)
-        if runner._arena_enabled and runner._arena_score is not None:
-            return runner._race_then_resolve(state, branch, sha, outcome)
-        return discard(runner, state, branch, sha, outcome)
+        # Decide against the baseline stored now, under the lock, not the one read before
+        # the evaluation: a person may have set one meanwhile. The refusal, the keep and
+        # the discard record inside this span; a race holds no lock for minutes, so it runs
+        # after the span, held to the state captured in it.
+        with runner._mutation_span():
+            stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
+                runner._topic
+            )
+            # A reading under another instrument than the baseline's is not compared
+            # with it at all: cross-instrument scalars are incomparable.
+            stale = _stale_baseline_instrument(stored_now, outcome)
+            if stale is not None:
+                return _refuse_stale_baseline(runner, stored_now, branch, sha, outcome, stale)
+            if float(outcome.scalar) >= float(stored_now.baseline_scalar or 0.0):
+                return runner._keep(stored_now, branch, sha, outcome)
+            if not (runner._arena_enabled and runner._arena_score is not None):
+                return discard(runner, stored_now, branch, sha, outcome)
+        return runner._race_then_resolve(stored_now, branch, sha, outcome)
 
 
 def _stale_baseline_instrument(state: LoopState, outcome: "EvalOutcome") -> str | None:
