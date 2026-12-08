@@ -350,6 +350,7 @@ selectors:
       - tests/test_process_model.py
       - tests/test_process_model_predicates.py
       - tests/test_prompts.py
+      - tests/test_record_noise.py
       - tests/test_records.py
       - tests/test_schema.py
       - tests/test_scrub.py
