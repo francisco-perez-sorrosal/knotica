@@ -17,7 +17,7 @@ import pytest
 
 from knotica.cli import loop as loop_command
 from knotica.cli import main
-from knotica.cli.common import EXIT_ERROR, EXIT_MISUSE, EXIT_SUCCESS
+from knotica.cli.common import EXIT_ACCESS_DENIED, EXIT_ERROR, EXIT_MISUSE, EXIT_SUCCESS
 from knotica.core.errors import ErrorCode, err, ok
 
 TOPIC = "agentic-systems"
@@ -108,6 +108,24 @@ def test_the_off_form_with_the_baseline_kept_by_name_is_still_the_off_form(
 
     assert exit_code == EXIT_SUCCESS
     assert list(operation.calls[0]["ids"]) == ["none"]
+
+
+@pytest.mark.parametrize("adoption", [("--adopt-band", "none"), ("--adopt-band", "first")])
+@pytest.mark.parametrize("kind", ["agent", "gate", "policy"])
+def test_putting_a_band_into_use_or_out_of_use_is_refused_to_a_principal_that_is_not_a_person(
+    kind: str,
+    adoption: Sequence[str],
+    operation: RecordedOperation,
+    template_vault: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = _loop(template_vault, *adoption, "--principal-kind", kind, "--principal-id", "x")
+
+    captured = capsys.readouterr()
+    assert exit_code == EXIT_ACCESS_DENIED
+    assert operation.calls == []
+    assert captured.out == ""
+    assert kind in captured.err
 
 
 # --- a misuse of the arguments is exit 2, decided before the operation ----------------

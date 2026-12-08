@@ -229,17 +229,13 @@ def _add_adoption_flags(parser: argparse.ArgumentParser) -> None:
 
 def run(args: argparse.Namespace) -> int:
     """Execute the selected loop mode; returns the process exit code."""
-    misuse = _adoption_misuse(args)
-    if misuse is not None:
-        print(f"knotica loop: {misuse}", file=sys.stderr)
-        return EXIT_MISUSE
+    adoption = _adoption(args)
+    if adoption is not None:
+        return adoption
 
     vault = _resolve_vault(args.vault)
     if vault is None:
         return unconfigured(console_from_args(args))
-
-    if args.adopt_band is not None:
-        return _adopt_band(args, vault)
 
     runner = _build_runner(args, vault)
 
@@ -323,6 +319,23 @@ def _adoption_misuse(args: argparse.Namespace) -> str | None:
     if args.baseline_from == "mean" or _multiples_given(args):
         return f"'{OUT_OF_USE}' takes the band out of use, so it takes no 'mean' and no multiple"
     return None
+
+
+def _adoption(args: argparse.Namespace) -> int | None:
+    """The exit status of ``--adopt-band`` and of a flag left without it, or ``None`` when neither was given.
+
+    The two older modes need a runner and this one does not, so it is answered whole, ahead of them.
+    """
+    misuse = _adoption_misuse(args)
+    if misuse is not None:
+        print(f"knotica loop: {misuse}", file=sys.stderr)
+        return EXIT_MISUSE
+    if args.adopt_band is None:
+        return None
+    vault = _resolve_vault(args.vault)
+    if vault is None:
+        return unconfigured(console_from_args(args))
+    return _adopt_band(args, vault)
 
 
 def _adopt_band(args: argparse.Namespace, vault: Path) -> int:
