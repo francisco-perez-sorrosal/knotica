@@ -18,6 +18,7 @@ import pytest
 
 from drivers.bands import (
     DEFAULT_MULTIPLES,
+    Measurement,
     adopt_from_cli,
     adopt_over_mcp,
     band_returned,
@@ -142,12 +143,19 @@ def test_putting_the_mean_into_use_sets_the_baseline_to_the_mean_of_the_pooled_r
     assert status["baseline_runs"] == len(runs)
 
 
+def _commit_measured(measurement: Measurement) -> str:
+    """The commit a measurement was taken at, as its record names it."""
+    return str(measurement.record["corpus_ref"]).removeprefix("git:")
+
+
 def test_two_measurements_put_into_use_together_pool_their_repeats(
     models: ScriptedModels, template_vault: Path
 ) -> None:
     _, _, first = measured_topic(models, template_vault, repeats=3)
     models.script = wobbling(golden_questions())
-    second = measure(models, template_vault, 3)
+    # The first measurement's own record moved the vault's head, so the second names the
+    # commit the first was taken at: measurements pool only when taken at one commit.
+    second = measure(models, template_vault, 3, "--ref", _commit_measured(first))
 
     band = band_returned(adopt_over_mcp([first.measurement_id, second.measurement_id]))
 
