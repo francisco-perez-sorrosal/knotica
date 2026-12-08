@@ -4,7 +4,7 @@ Append-only, two tables written at two moments. **Single writer: the convener.**
 
 `## Sealed Priors` is written **and committed before the spawn** — the seal is the commit, not the working-tree write. `## Challenge Classification` is written at disposition time, alongside that consult's `CONSULT_LEDGER.md` rows.
 
-**Blind classification begins**: YYYY-MM-DDTHH:MM:SSZ
+**Blind classification begins**: 2026-12-08T04:16:46Z
 
 Challenge classification for consults at or after this instant is made by a blind second reader (a `general-purpose` agent, spawned at `opus`) rather than by the convener; the convener records the reader's `novel`/`matched` call verbatim, in the same `## Challenge Classification` table below, and never overrides it. The table's shape does not change — there is no per-row marker of which regime produced a given row, so no mechanical check can prove any individual row was blind-classified. This boundary and this paragraph are the contract. The convener records no view of its own: the reader's call is the record. The packet carries each challenge's full text with its `Disposition:` and `Rationale:` lines removed.
 
@@ -14,6 +14,15 @@ Challenge classification for consults at or after this instant is made by a blin
 
 | timestamp | task-slug | discipline | stage | prior-id | source | concern |
 |---|---|---|---|---|---|---|
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-01 | prior | Statistical design item 2, the independence check: at 5 to 10 repeats its power to detect a shock shared by all questions of a run is not stated, so a `passed` check is taken as licence to use the pooled spread when the true run-to-run spread may be wider |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-02 | prior | Statistical design item 8 with design choice D8: a band from 5 repeats goes into use with multiples that are not widened for the spread's own uncertainty, so the stated false-alarm rates do not hold for it |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-03 | prior | Spec limit and choice 13: a band stays in use as the topic's content and scalar level change, with staleness triggered only by an instrument or golden-set change, so the error model is applied outside the conditions it was measured in |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-04 | prior | Statistical design item 1, the estimator: it is built from per-question quality only, so noise from the cost factor switching near the token target is outside the error model and nothing checks for it at adoption |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-05 | lens | Statistical design item 5 with spec choice 3: the baseline-unreachable finding uses the multiple 2 on every evaluation, so its false-positive rate compounds over repeated evaluations while only the alarm was sized for repeated use |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-06 | prior | Statistical design item 7: the high-water raise under policy `best` fires on `better` at multiple 2 and `rebaseline` in mode `best` still picks the maximum reading, so selection biases the baseline upward and the design sizes neither |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-07 | lens | Statistical design item 9 and the falsifier's rule: its independent check uses six pairs of one vault's history chosen after looking at the data, and the 20-question figure is an extrapolation from 42 questions, so the verdict can rest on a post hoc selection |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-08 | prior | Statistical design item 4 and the minimum for use: a band from a single session can be put into use although comparisons span days, so the day-to-day component is outside the standard error it is used with |
+| 2026-12-08T04:16:46Z | noise-floor-scalar | statistician | architecture | P-09 | lens | Statistical design item 5, the default multiples: they are chosen from false-alarm rates alone and no smallest drop worth detecting is declared, so the run counts on each side of a comparison were never sized against an effect |
 
 ## Challenge Classification
 
