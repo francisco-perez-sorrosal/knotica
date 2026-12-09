@@ -577,6 +577,7 @@ selectors:
       - tests/test_cli_desktop.py
       - tests/test_cli_doctor.py
       - tests/test_cli_eval.py
+      - tests/test_cli_eval_band.py
       - tests/test_cli_eval_repeats.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
