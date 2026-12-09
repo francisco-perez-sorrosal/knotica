@@ -192,6 +192,14 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
 _LINK_IN_ROOT_MACHINE_FOLDER = "a link inside the vault's machine folder"
+#: Git's own control files, by name at any depth: each changes how git reads, writes and
+#: tracks the files around it (an attribute can re-encode the loop state on its next
+#: write, an ignore rule can keep a record from its first commit).
+_GIT_CONTROL_FILES = frozenset({".gitattributes", ".gitignore", ".gitmodules"})
+_GIT_CONTROL_FILE = (
+    "one of git's own control files, which change how git reads, writes and tracks "
+    "the vault's files"
+)
 #: The folders the records are read through, by their segments below a topic's
 #: machine folder: nothing but a folder may stand at any of them.
 _FOLDERS_READ_THROUGH = {
@@ -215,7 +223,11 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     writers nowhere to write. A link elsewhere in a topic's pages still merges, though it
     may point at a record: what keeps that safe is that the store never writes or deletes
     through a link (``store.local.LocalFSStore``), so writing the page cannot reach the
-    record. Names compare case-folded, as in :func:`is_protected_machine_record`.
+    record. Nor may a merge add, change or delete one of git's own control files
+    (``.gitattributes``, ``.gitignore``, ``.gitmodules``) anywhere in the vault: they change
+    how git reads, writes and tracks every other file, so one reaches the default branch
+    only by a person's own commit or the migration that installs the vault template's.
+    Names compare case-folded, as in :func:`is_protected_machine_record`.
 
     Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
     """
@@ -223,6 +235,8 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     if record is not None:
         return _RECORD_NAMES[record]
     parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
+    if parts[-1] in _GIT_CONTROL_FILES:
+        return _GIT_CONTROL_FILE
     if landing == "nothing":
         return None
     if len(parts) == 1:

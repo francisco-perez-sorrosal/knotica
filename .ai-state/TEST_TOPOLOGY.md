@@ -726,6 +726,7 @@ selectors:
       - tests/test_loop_merge_conflict_recovery.py
       - tests/test_merge_incoming_paths_characterization.py
       - tests/test_merge_guard.py
+      - tests/test_merge_guard_control_files.py
       - tests/test_merge_guard_golden_set.py
       - tests/test_merge_guard_history_shapes.py
       - tests/test_merge_guard_root_machine_folder.py

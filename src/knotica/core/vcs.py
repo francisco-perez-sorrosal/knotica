@@ -88,7 +88,7 @@ class GitError(Exception):
 
 
 class MachineRecordMergeError(GitError):
-    """A merge was refused, and no merge is left in progress: it would change records only knotica writes.
+    """A merge was refused, and no merge is left in progress: it would change a protected path.
 
     ``paths`` names each record the merge would have changed, and each link or file it
     would have stood in for a folder they are read through; ``refused`` says what each is.
@@ -101,10 +101,10 @@ class MachineRecordMergeError(GitError):
         named = "; ".join(f"{path} ({what})" for path, what in self.refused)
         super().__init__(
             f"refusing to merge {branch!r}: it brings in {named}. A topic's loop state, "
-            "its measurement records and its frozen golden set are written only on the "
-            "default branch, by knotica's own writers (the golden set by a person's "
-            "freeze), and read through folders no link may stand in for, so no merge may "
-            "bring one in; rebuild the branch without them"
+            "measurement records and frozen golden set are written only on the default "
+            "branch by knotica's own writers (the golden set by a person's freeze), git's "
+            "control files only by a person's commit there, and no link may stand in for "
+            "a folder they are read through; rebuild the branch without them"
         )
 
 
@@ -462,9 +462,9 @@ class VaultVcs(VaultHistoryQueries):
         merge makes no commit and needs none. A conflict raises :class:`GitError`
         and leaves the merge in progress for :meth:`continue_merge`.
 
-        No merge may change a topic's loop state, a measurement record or its frozen
-        golden set, nor leave a link at the vault's top level or at or under a topic's
-        machine folder, or a file where one of its folders belongs
+        No merge may change a topic's loop state, a measurement record, its frozen golden
+        set or one of git's control files, nor leave a link at the vault's top level or at
+        or under a machine folder, or a file where one of a topic's folders belongs
         (``vault_layout.merge_refusal``). The complete check judges the merge's own result:
         what is staged for the merge commit, conflicted entries included, against ``HEAD``;
         a refusal aborts the merge. A cheap check first refuses the common case before git

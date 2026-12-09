@@ -416,3 +416,46 @@ def test_a_link_at_the_vault_roots_machine_folder_is_refused_as_a_top_level_link
     assert merge_refusal(".knotica", "link") == (
         "a link at the vault's top level, where a topic's folder belongs"
     )
+
+
+# ---------------------------------------------------------------------------
+# Git's own control files: they change how git reads, writes and tracks every file of
+# the vault, so no merge may add, change or delete one, at any depth.
+# ---------------------------------------------------------------------------
+
+CONTROL_FILE_REFUSAL = (
+    "one of git's own control files, which change how git reads, writes and tracks "
+    "the vault's files"
+)
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".gitattributes", id="root-attributes"),
+        pytest.param(".gitignore", id="root-ignore"),
+        pytest.param(".gitmodules", id="root-modules"),
+        pytest.param("agentic-systems/.gitattributes", id="a-topics-attributes"),
+        pytest.param("agentic-systems/.knotica/.gitignore", id="in-a-machine-folder"),
+        pytest.param(".knotica/locks/.gitignore", id="in-the-roots-machine-folder"),
+        pytest.param("sources/agentic-systems/.GitAttributes", id="mixed-case"),
+        pytest.param(".GITIGNORE", id="upper-case"),
+    ),
+)
+def test_a_merge_may_not_add_change_or_delete_a_git_control_file(
+    rel_path: str, landing: Landing
+) -> None:
+    assert merge_refusal(rel_path, landing) == CONTROL_FILE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/gitattributes.md", id="a-page-named-after-one"),
+        pytest.param("agentic-systems/.gitattributes/page.md", id="a-folder-named-after-one"),
+        pytest.param("agentic-systems/.gitkeep", id="another-dot-git-name"),
+    ),
+)
+def test_a_name_that_only_resembles_a_git_control_file_still_merges(rel_path: str) -> None:
+    assert merge_refusal(rel_path, "file") is None
