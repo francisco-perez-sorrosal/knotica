@@ -794,6 +794,12 @@ Refusing to write <path>: <link> is a symbolic link inside the vault, and knotic
 `<path>` is the vault-relative path asked for, `<link>` is the link found on the way to it (the
 same path when the file itself is the link), and `delete` replaces `write` for a deletion.
 
+A write or a deletion is also refused, with the same error, when its path has a `..` segment
+(`topic/missing/../page.md`), wherever it leads: through a folder that does not exist, `..` could
+reach a link the check cannot see. knotica's tools take a page or source name rather than a path
+and refuse a name holding `..` themselves, so you are unlikely to meet this refusal; it guards code
+that calls knotica's library with a path of its own.
+
 ## Error envelope
 
 `ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a
