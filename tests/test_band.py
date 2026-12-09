@@ -282,6 +282,14 @@ def test_the_scoreboards_beats_baseline_takes_no_band_on_a_compiles_row(
     assert beats.sigma == sigma
 
 
+@pytest.mark.parametrize("member", sorted(set(Member) - {Member.SCOREBOARD_BEATS_BASELINE}))
+def test_a_member_whose_row_has_no_compile_case_refuses_the_compile_row_flag(
+    member: Member,
+) -> None:
+    with pytest.raises(ValueError, match=member.value):
+        _assembled(member, InUse(_band()), compile_row=True)
+
+
 @pytest.mark.parametrize(
     "status", [Stale(_band(), "instrument"), NoBand()], ids=["stale", "no-band"]
 )

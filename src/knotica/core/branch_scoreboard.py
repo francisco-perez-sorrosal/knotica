@@ -6,10 +6,12 @@ arena-history, and local git branch tips — no LLM, no mutation.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 from knotica.core.arena import read_arena_history, read_arena_state
+from knotica.core.band import BandStatus, band_status, comparison_for
 from knotica.core.compiled import load_compiled
 from knotica.core.compile_state import (
     CompileState,
@@ -17,8 +19,10 @@ from knotica.core.compile_state import (
     find_compile_history,
     read_compile_state,
 )
+from knotica.core.comparison import Member, decide, passes
+from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
-from knotica.core.loop_state import LoopState, loop_state_path, read_loop_state
+from knotica.core.loop_state import LoopState, empty_loop_state, loop_state_path, read_loop_state
 from knotica.core.metrics import read_last_metrics, read_metrics_window
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import _pending_loop_candidates
@@ -35,6 +39,31 @@ SCOREBOARD_SCHEMA_VERSION = 3
 
 EntryKind = Literal["default", "compile", "loop_candidate", "loop_result", "arena_variant"]
 CompileSlot = Literal["open", "history", "archived"]
+
+
+@dataclass(frozen=True)
+class _Baseline:
+    """The bar rows are compared with, the runs it averages and the band's status, read once."""
+
+    scalar: float | None
+    runs: int
+    band: BandStatus
+
+    def beaten_by(self, scalar: float | None, *, compile_row: bool) -> bool | None:
+        """Whether ``scalar`` beats the bar, None when either is missing; a compile's row
+        takes no band."""
+        if scalar is None or self.scalar is None:
+            return None
+        member = Member.SCOREBOARD_BEATS_BASELINE
+        comparison = comparison_for(
+            member,
+            reading=float(scalar),
+            reference=float(self.scalar),
+            reference_runs=self.runs,
+            status=self.band,
+            compile_row=compile_row,
+        )
+        return passes(member, decide(comparison))
 
 
 def gather_branch_scoreboard(
@@ -56,7 +85,7 @@ def gather_branch_scoreboard(
     last_metrics = read_last_metrics(store, cleaned)
     compiled = load_compiled(store, cleaned)
 
-    baseline = _baseline_scalar(loop_state, last_metrics.scalar if last_metrics else None)
+    baseline = _read_baseline(store, cleaned, loop_state, last_metrics)
     baseline_meta = _baseline_meta(cleaned, loop_state, last_metrics)
 
     vcs: VaultVcs | None = None
@@ -112,7 +141,7 @@ def gather_branch_scoreboard(
                 compile_state.stage.value,
                 scalar,
                 scalar_before,
-                baseline,
+                baseline.scalar,
                 slot=slot,
                 merged=merged,
             )
@@ -124,7 +153,7 @@ def gather_branch_scoreboard(
             if merged:
                 status = "promoted" if slot == "open" else "history"
 
-        beats = _beats_baseline(scalar, baseline)
+        beats = baseline.beaten_by(scalar, compile_row=True)
         promotable = (
             slot == "open" and status == "ready-to-promote" and beats is True and not merged
         )
@@ -212,7 +241,9 @@ def gather_branch_scoreboard(
                     name=f"{variant.id} ({variant.label})",
                     sha=None,
                     scalar=variant.scalar,
-                    baseline=arena_state.baseline_scalar or baseline,
+                    baseline=replace(
+                        baseline, scalar=arena_state.baseline_scalar or baseline.scalar
+                    ),
                     status=variant.status,
                     note=f"race {race_note}",
                     promotable=False,
@@ -234,7 +265,9 @@ def gather_branch_scoreboard(
                     name=f"{vid} ({variant.get('label', vid)})",
                     sha=None,
                     scalar=_maybe_float(variant.get("scalar")),
-                    baseline=_maybe_float(row.get("baseline_scalar")) or baseline,
+                    baseline=replace(
+                        baseline, scalar=_maybe_float(row.get("baseline_scalar")) or baseline.scalar
+                    ),
                     status=str(variant.get("status", "scored")),
                     created=str(row.get("finished_at", "")) or None,
                     note=f"history race {race_id}",
@@ -249,7 +282,7 @@ def gather_branch_scoreboard(
     return {
         "schema_version": SCOREBOARD_SCHEMA_VERSION,
         "topic": cleaned,
-        "baseline": baseline,
+        "baseline": baseline.scalar,
         "baseline_meta": baseline_meta,
         "default_branch": default_branch,
         "open_compile_branch": open_compile_branch,
@@ -263,7 +296,7 @@ def _entry(
     name: str,
     sha: str | None,
     scalar: float | None,
-    baseline: float | None,
+    baseline: _Baseline,
     status: str,
     created: str | None = None,
     note: str | None = None,
@@ -279,18 +312,18 @@ def _entry(
     branch_deleted: bool = False,
 ) -> dict[str, Any]:
     delta = None
-    if scalar is not None and baseline is not None:
-        delta = round(float(scalar) - float(baseline), 6)
+    if scalar is not None and baseline.scalar is not None:
+        delta = round(float(scalar) - float(baseline.scalar), 6)
     delta_before = None
     if scalar is not None and scalar_before is not None:
         delta_before = round(float(scalar) - float(scalar_before), 6)
-    beats = _beats_baseline(scalar, baseline)
+    beats = baseline.beaten_by(scalar, compile_row=kind == "compile")
     row: dict[str, Any] = {
         "kind": kind,
         "name": name,
         "sha": sha,
         "scalar": scalar,
-        "baseline": baseline,
+        "baseline": baseline.scalar,
         "delta": delta,
         "delta_before": delta_before,
         "beats_baseline": beats,
@@ -359,12 +392,6 @@ def _resolve_open_compile_branch(
     return ranked[0][0]
 
 
-def _beats_baseline(scalar: float | None, baseline: float | None) -> bool | None:
-    if scalar is None or baseline is None:
-        return None
-    return float(scalar) > float(baseline)
-
-
 def _sort_key(row: dict[str, Any]) -> tuple[int, float, str]:
     kind = row.get("kind")
     if kind == "default":
@@ -393,10 +420,18 @@ def _iso_sortable(value: str) -> float:
         return 0.0
 
 
-def _baseline_scalar(loop_state: LoopState | None, last_scalar: float | None) -> float | None:
-    if loop_state is not None and loop_state.baseline_scalar is not None:
-        return float(loop_state.baseline_scalar)
-    return last_scalar
+def _read_baseline(
+    store: VaultStore, topic: str, loop_state: LoopState | None, last_metrics: Any
+) -> _Baseline:
+    """The frozen baseline, else the last evaluation's scalar, with the band's status read
+    once against the golden set in force."""
+    stored = loop_state or empty_loop_state(topic)
+    frozen = stored.baseline_scalar
+    band = band_status(
+        stored.band, stored.baseline_harness_version, read_golden_manifest_sha(store, topic)
+    )
+    last = last_metrics.scalar if last_metrics is not None else None
+    return _Baseline(float(frozen) if frozen is not None else last, stored.baseline_runs, band)
 
 
 def _default_scalar(
@@ -542,7 +577,7 @@ def _append_metrics_history(
     entries: list[dict[str, Any]],
     store: VaultStore,
     topic: str,
-    baseline: float | None,
+    baseline: _Baseline,
     loop_state: LoopState | None,
 ) -> None:
     """Surface recent eval scalars when loop branches were already deleted."""
@@ -637,13 +672,11 @@ def _append_archived_compile_history(
     *,
     compile_state: CompileState | None,
     compile_tips: list[tuple[str, str]],
-    baseline: float | None,
+    baseline: _Baseline,
     vcs: VaultVcs | None,
     topic: str,
 ) -> None:
     """Surface deleted compile branches from compile-state history."""
-    if compile_state is None or not compile_state.history:
-        pass
     live_names = {branch for branch, _ in compile_tips}
     present = {row["name"] for row in entries if row.get("kind") == "compile"}
     if compile_state is not None:
@@ -701,7 +734,7 @@ def _append_archived_row(
     entries: list[dict[str, Any]],
     *,
     compile_state: CompileState | None,
-    baseline: float | None,
+    baseline: _Baseline,
     vcs: VaultVcs | None,
     branch: str,
     scalar: float | None,

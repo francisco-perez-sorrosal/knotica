@@ -33,6 +33,7 @@ __all__ = [
     "InUse",
     "Multiples",
     "NoBand",
+    "READING_RUNS",
     "Stale",
     "StaleReason",
     "band_status",
@@ -180,8 +181,13 @@ def comparison_for(
     """The comparison a member decides: the spread of the band in use only when its row
     lets a band apply, the multiples its row names (the band's, else the defaults), a
     one-run reading against a reference averaging ``reference_runs``. ``compile_row``
-    is read only by a row whose band applies except on a compile's row."""
+    is read only by a row whose band applies except on a compile's row; any other member
+    refuses it, since a flag no row reads would be ignored without a word."""
     rule = MEMBER_RULES[member]
+    if compile_row and rule.band != "except_compile_row":
+        raise ValueError(
+            f"{member.value} has no compile row to tell apart (its band use is {rule.band!r})"
+        )
     in_use = status.band if isinstance(status, InUse) else None
     multiples = in_use.multiples if in_use is not None else Multiples()
     applied = in_use if in_use is not None and _applies(rule.band, compile_row) else None
