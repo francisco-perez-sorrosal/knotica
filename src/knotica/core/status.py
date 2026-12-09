@@ -19,6 +19,7 @@ from knotica.core.arena import read_arena_state
 from knotica.core.compiled import load_compiled
 from knotica.core.compile_state import empty_compile_state, read_compile_state
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.lint import LOG_PATH, lint_vault, topic_of_violation
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX
 from knotica.core.loop_heartbeat import read_runner_liveness
@@ -578,7 +579,12 @@ def _gate_and_loop(
     last_scalar = _last_known_scalar(row, state, compile_state)
     last_harness = str(row.last_eval["harness_version"]) if row.last_eval else None
     gate = {
-        **compute_gate(state, last_scalar=last_scalar, last_harness_version=last_harness),
+        **compute_gate(
+            state,
+            last_scalar=last_scalar,
+            last_harness_version=last_harness,
+            golden_in_force=read_golden_manifest_sha(store, row.topic),
+        ),
         # Null in the healthy case; an object naming both scalars when the bar
         # outranks the corpus. A condition that refuses every future candidate
         # must not have to be inferred by comparing `baseline_scalar` against a

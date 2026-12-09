@@ -37,7 +37,7 @@ def test_loop_state_round_trip(template_vault: Path) -> None:
 
 
 def test_compute_gate_unknown_without_baseline() -> None:
-    gate = compute_gate(None, last_scalar=0.6)
+    gate = compute_gate(None, last_scalar=0.6, golden_in_force=None)
     assert gate == {"state": "unknown", "baseline": None, "last_scalar": 0.6}
 
 
@@ -47,9 +47,24 @@ def test_compute_gate_pass_fail_and_harness_mismatch() -> None:
         baseline_scalar=0.57,
         baseline_harness_version="h1",
     )
-    assert compute_gate(state, last_scalar=0.58, last_harness_version="h1")["state"] == "pass"
-    assert compute_gate(state, last_scalar=0.56, last_harness_version="h1")["state"] == "fail"
-    assert compute_gate(state, last_scalar=0.58, last_harness_version="h2")["state"] == "unknown"
+    assert (
+        compute_gate(state, last_scalar=0.58, last_harness_version="h1", golden_in_force=None)[
+            "state"
+        ]
+        == "pass"
+    )
+    assert (
+        compute_gate(state, last_scalar=0.56, last_harness_version="h1", golden_in_force=None)[
+            "state"
+        ]
+        == "fail"
+    )
+    assert (
+        compute_gate(state, last_scalar=0.58, last_harness_version="h2", golden_in_force=None)[
+            "state"
+        ]
+        == "unknown"
+    )
 
 
 def test_wiki_status_surfaces_gate_from_loop_state(template_vault: Path) -> None:

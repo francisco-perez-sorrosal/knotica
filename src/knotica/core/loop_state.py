@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from knotica.core.band import Band, BandStatus, comparison_for, parse_stored_band
+from knotica.core.band import Band, BandStatus, band_status, comparison_for, parse_stored_band
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.comparison import Member, decide, passes
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -338,13 +338,17 @@ def compute_gate(
     *,
     last_scalar: float | None,
     last_harness_version: str | None = None,
+    golden_in_force: str | None,
 ) -> dict[str, Any]:
     """Derive the ``wiki_status.gate`` object from persisted state + last eval.
 
     * No baseline → ``unknown`` (honest until the runner freezes one).
     * Harness mismatch vs baseline → ``unknown`` (incomparable scalars).
-    * Otherwise ``pass`` / ``fail`` by ``last_scalar >= baseline_scalar``.
-      Prefer the metrics.jsonl scalar; fall back to ``state.last_scalar``.
+    * Otherwise ``pass`` unless the last scalar is worse than the baseline, beyond the
+      alarm multiple of the comparison's standard error under the band in use (none
+      when the stored band is stale; ``golden_in_force`` None, an unreadable golden set,
+      counts as different). Prefer the metrics.jsonl scalar; fall back to
+      ``state.last_scalar``.
     """
     scalar = last_scalar
     if scalar is None and state is not None:
@@ -361,8 +365,15 @@ def compute_gate(
     if scalar is None:
         return {"state": "unknown", "baseline": baseline, "last_scalar": None}
 
+    comparison = comparison_for(
+        Member.STATUS_GATE,
+        reading=float(scalar),
+        reference=baseline,
+        reference_runs=state.baseline_runs,
+        status=band_status(state.band, state.baseline_harness_version, golden_in_force),
+    )
     return {
-        "state": "pass" if float(scalar) >= baseline else "fail",
+        "state": "pass" if passes(Member.STATUS_GATE, decide(comparison)) else "fail",
         "baseline": baseline,
         "last_scalar": float(scalar),
     }
