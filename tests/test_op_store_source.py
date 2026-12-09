@@ -29,6 +29,8 @@ succeeds while the paired implementer's work is still in flight.
 
 from pathlib import Path
 
+import pytest
+
 from knotica.core.records import body_sha256, parse_log_entries, parse_source_document
 from knotica.core.vcs import VaultVcs
 from support.vault import (
@@ -221,6 +223,50 @@ def test_identical_restore_makes_no_new_commit(template_vault):
     assert git_head_sha(template_vault) == head_after_first
     assert _error_code(result) is None
     assert result["changed"] is False
+
+
+# ---------------------------------------------------------------------------
+# 4b. The topic is a topic name -- a bare folder name, never a path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "not_a_topic_name",
+    ["", "   ", "..", "../escape", "a/b", "a\\b", ".knotica", ".git", f"{TOPIC}/.knotica"],
+)
+def test_a_topic_that_is_not_a_topic_name_is_refused_before_anything_is_written(
+    template_vault: Path, not_a_topic_name: str
+):
+    commits_before = git_commit_count(template_vault)
+
+    with pytest.raises(ValueError, match="^Topic must"):
+        _store_source(
+            template_vault,
+            topic=not_a_topic_name,
+            citation_key=CITATION_KEY,
+            title=TITLE,
+            content=SOURCE_BODY,
+            source_url=SOURCE_URL,
+        )
+
+    assert git_commit_count(template_vault) == commits_before, "a refused store makes no commit"
+    assert git_status_porcelain(template_vault) == "", "a refused store leaves a clean tree"
+
+
+def test_a_topic_name_with_no_pages_yet_still_gets_its_sources_folder(template_vault: Path):
+    new_topic = "a-topic-with-no-pages"
+
+    result = _store_source(
+        template_vault,
+        topic=new_topic,
+        citation_key=CITATION_KEY,
+        title=TITLE,
+        content=SOURCE_BODY,
+        source_url=SOURCE_URL,
+    )
+
+    assert _error_code(result) is None
+    assert (template_vault / f"sources/{new_topic}/{CITATION_KEY}.md").is_file()
 
 
 # ---------------------------------------------------------------------------

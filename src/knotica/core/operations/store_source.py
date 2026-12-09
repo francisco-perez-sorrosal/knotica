@@ -23,6 +23,7 @@ from knotica.core.records import (
     render_source_document,
 )
 from knotica.core.operations.candidate_scope import resolve_candidate_scope
+from knotica.core.schema import validated_topic
 from knotica.core.scrub import scrub
 from knotica.core.text_reflow import reflow_pdf_markdown
 from knotica.core.transaction import VaultTransaction
@@ -99,11 +100,15 @@ def _prepare_source_body(content: str, source_type: str) -> str:
 
 
 def _source_path(topic: str, citation_key: str) -> str:
-    """Build the vault-relative source path, rejecting empty or path-bearing keys."""
-    cleaned_topic = topic.strip()
+    """Build the vault-relative source path, rejecting a non-topic name or a bad key.
+
+    Only the topic name's shape is checked (a bare folder name): a topic with no pages
+    yet still gets its folder under ``sources/``.
+    """
+    cleaned_topic = validated_topic(topic)
     cleaned_key = citation_key.strip()
-    if not cleaned_topic or not cleaned_key:
-        raise ValueError("store_source requires a non-empty topic and citation_key.")
+    if not cleaned_key:
+        raise ValueError("store_source requires a non-empty citation_key.")
     if "/" in cleaned_key or "\\" in cleaned_key or cleaned_key.startswith("."):
         raise ValueError(f"citation_key must be a bare filename stem, got: {citation_key!r}")
     return f"{_SOURCES_DIR}/{cleaned_topic}/{cleaned_key}.md"
