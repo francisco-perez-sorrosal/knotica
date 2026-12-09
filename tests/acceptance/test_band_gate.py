@@ -268,10 +268,12 @@ def test_without_a_band_a_last_scalar_above_a_hand_set_baseline_is_better_agains
 def test_re_freezing_the_baseline_at_the_highest_reading_sets_a_one_run_baseline(
     observed: list[str], models: ScriptedModels, template_vault: Path
 ) -> None:
-    highest = float(gate()["last_scalar"])
-    models.script = steady(observed, 0.6)
+    # The highest reading is also the newest: a baseline above the newest reading is
+    # refused as unreachable, with a band or without one.
+    models.script = steady(observed, 1.0)
     commit_unrelated_change(template_vault, "something-new")
     loop_pass(models, template_vault, "--no-arena")
+    highest = float(gate()["last_scalar"])
     set_baseline_over_mcp(0.1)
 
     refrozen = improve_loop(models, template_vault, "--rebaseline", "best")
