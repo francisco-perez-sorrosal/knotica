@@ -327,81 +327,131 @@ def _decide(
     A pass that finds the baseline moved since it read it before evaluating takes no
     baseline of its own, whatever its reading (no first freeze, no re-freeze, no raise):
     the baseline a person set meanwhile is the one it is held to, by the same comparison.
+    The baseline's policy is the one ``stored`` holds, so a policy a person chose while
+    the pass was evaluating is the one it follows.
     """
     scalar = float(outcome.scalar)
     baseline = stored.baseline_scalar
     may_take_a_baseline = not baseline_moved
-
-    def taking_this_reading(message: str) -> _Verdict:
-        return _Verdict(
-            updates={
-                "baseline_scalar": scalar,
-                "baseline_harness_version": outcome.harness_version,
-                "baseline_corpus_ref": outcome.corpus_ref,
-                "baseline_golden_manifest_sha": golden_manifest_sha(),
-                **_PASSED,
-            },
-            message=message,
-            reading=Reading(scalar=scalar, harness_version=outcome.harness_version),
-            regressed_below=None,
-        )
-
     if baseline is None:
         if auto_baseline and may_take_a_baseline:
-            return taking_this_reading(f"first observation auto-froze baseline at {scalar:.4f}")
-        return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
-    # A baseline is only comparable under the instrument that produced it. When the
-    # harness fingerprint rotates (judge prompt edit, model rotation, dspy upgrade), the
-    # first observation on the new instrument re-freezes the reference. Cross-instrument
-    # scalars are incomparable, so such a reading is never a regression, even when a
-    # baseline a person set meanwhile keeps it from re-freezing.
-    instrument_changed = (
+            return _taking_this_reading(
+                outcome,
+                golden_manifest_sha,
+                f"first observation auto-froze baseline at {scalar:.4f}",
+            )
+        return _holds(scalar)
+    if auto_baseline and _instrument_changed(stored, outcome):
+        return _on_a_new_instrument(outcome, baseline, may_take_a_baseline, golden_manifest_sha)
+    if may_take_a_baseline and _raises_the_high_water(
+        stored, scalar, baseline, golden_manifest_sha
+    ):
+        return _taking_this_reading(
+            outcome,
+            golden_manifest_sha,
+            f"new high-water baseline {scalar:.4f} (was {baseline:.4f})",
+        )
+    if _passes_against(Member.LOOP_VERDICT, stored, scalar, baseline, golden_manifest_sha):
+        return _holds(scalar)
+    return _Verdict(
+        {}, f"observation {scalar:.4f} regressed below baseline {baseline:.4f}", None, baseline
+    )
+
+
+def _taking_this_reading(
+    outcome: "EvalOutcome", golden_manifest_sha: Callable[[], str | None], message: str
+) -> _Verdict:
+    """A pass verdict that takes ``outcome``'s reading as the baseline, with its four fields."""
+    scalar = float(outcome.scalar)
+    return _Verdict(
+        updates={
+            "baseline_scalar": scalar,
+            "baseline_harness_version": outcome.harness_version,
+            "baseline_corpus_ref": outcome.corpus_ref,
+            "baseline_golden_manifest_sha": golden_manifest_sha(),
+            **_PASSED,
+        },
+        message=message,
+        reading=Reading(scalar=scalar, harness_version=outcome.harness_version),
+        regressed_below=None,
+    )
+
+
+def _holds(scalar: float) -> _Verdict:
+    return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
+
+
+def _instrument_changed(stored: LoopState, outcome: "EvalOutcome") -> bool:
+    """Whether ``outcome`` was measured by another harness than the stored baseline.
+
+    A baseline is only comparable under the instrument that produced it. When the
+    harness fingerprint rotates (judge prompt edit, model rotation, dspy upgrade), the
+    first observation on the new instrument re-freezes the reference.
+    """
+    return (
         stored.baseline_harness_version is not None
         and stored.baseline_harness_version != outcome.harness_version
     )
-    if instrument_changed and auto_baseline:
-        if may_take_a_baseline:
-            return taking_this_reading(
-                f"instrument changed; baseline re-frozen at {scalar:.4f} "
-                f"(was {baseline:.4f} under a previous harness)"
-            )
-        return _Verdict(
-            _PASSED,
-            f"instrument changed; observation {scalar:.4f} not compared with baseline "
-            f"{baseline:.4f} set under another harness",
-            None,
-            None,
+
+
+def _on_a_new_instrument(
+    outcome: "EvalOutcome",
+    baseline: float,
+    may_take_a_baseline: bool,
+    golden_manifest_sha: Callable[[], str | None],
+) -> _Verdict:
+    """Re-freeze on the new instrument, or pass without comparing when the baseline moved.
+
+    Cross-instrument scalars are incomparable, so such a reading is never a regression,
+    even when a baseline a person set meanwhile keeps it from re-freezing.
+    """
+    scalar = float(outcome.scalar)
+    if may_take_a_baseline:
+        return _taking_this_reading(
+            outcome,
+            golden_manifest_sha,
+            f"instrument changed; baseline re-frozen at {scalar:.4f} "
+            f"(was {baseline:.4f} under a previous harness)",
         )
-    # High-water-mark policy: a reading better than the baseline, beyond the noise of the
-    # band in use, raises the bar itself.
-    if (
-        stored.baseline_policy == "best"
-        and may_take_a_baseline
-        and passes(
-            Member.HIGH_WATER_RAISE,
-            verdict_against(
-                Member.HIGH_WATER_RAISE,
-                stored,
-                reading=scalar,
-                reference=baseline,
-                golden_in_force=golden_manifest_sha(),
-            ),
-        )
-    ):
-        return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
-    if passes(
-        Member.LOOP_VERDICT,
+    return _Verdict(
+        _PASSED,
+        f"instrument changed; observation {scalar:.4f} not compared with baseline "
+        f"{baseline:.4f} set under another harness",
+        None,
+        None,
+    )
+
+
+def _raises_the_high_water(
+    stored: LoopState,
+    scalar: float,
+    baseline: float,
+    golden_manifest_sha: Callable[[], str | None],
+) -> bool:
+    """High-water-mark policy: a reading better than the baseline, beyond the noise of the
+    band in use, raises the bar itself."""
+    return stored.baseline_policy == "best" and _passes_against(
+        Member.HIGH_WATER_RAISE, stored, scalar, baseline, golden_manifest_sha
+    )
+
+
+def _passes_against(
+    member: Member,
+    stored: LoopState,
+    scalar: float,
+    baseline: float,
+    golden_manifest_sha: Callable[[], str | None],
+) -> bool:
+    """Whether ``scalar`` passes ``member``'s rule against ``baseline``, under ``stored``'s band."""
+    return passes(
+        member,
         verdict_against(
-            Member.LOOP_VERDICT,
+            member,
             stored,
             reading=scalar,
             reference=baseline,
             golden_in_force=golden_manifest_sha(),
         ),
-    ):
-        return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
-    return _Verdict(
-        {}, f"observation {scalar:.4f} regressed below baseline {baseline:.4f}", None, baseline
     )
 
 

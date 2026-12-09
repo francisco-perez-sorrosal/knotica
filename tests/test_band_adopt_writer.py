@@ -249,3 +249,43 @@ def test_no_other_operation_changes_the_band_even_for_a_person(
     written = _adopt(template_vault, _a_mean(stored), operation=operation)
 
     assert (_stored(template_vault).band, written.band) == (stored.band, stored.band)
+
+
+# --- only band-adopt writes a mean; a policy change leaves the baseline alone ----------
+
+
+def test_a_persons_policy_change_keeps_the_stored_baseline_whole(template_vault: Path) -> None:
+    stored = _store(template_vault)
+
+    written = _adopt(
+        template_vault,
+        _a_mean(stored, baseline_policy="latest"),
+        operation=TransactionOperation.BASELINE_POLICY,
+    )
+
+    assert baseline_identity(_stored(template_vault)) == baseline_identity(stored)
+    assert (written.baseline_policy, written.baseline_runs) == ("latest", stored.baseline_runs)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        TransactionOperation.REBASELINE,
+        TransactionOperation.GOLDEN_FREEZE,
+        TransactionOperation.GOLDEN_REVIEW,
+    ],
+    ids=lambda member: member.trailer,
+)
+def test_a_baseline_set_by_hand_carries_one_run_and_no_measurements(
+    template_vault: Path, operation: TransactionOperation
+) -> None:
+    stored = _store(template_vault)
+
+    _adopt(template_vault, _a_mean(stored), operation=operation)
+
+    after = _stored(template_vault)
+    assert (after.baseline_scalar, after.baseline_runs, after.baseline_measurements) == (
+        MEAN_SCALAR,
+        1,
+        (),
+    )

@@ -304,16 +304,18 @@ def _with_the_protected_fields_this_write_may_set(
     baseline value of one run, never a policy, a band or a mean.
 
     Putting measurements into use takes the band and the baseline from ``state`` and every
-    other field from what is stored: the act changes only what it is entitled to.
+    other field from what is stored: the act changes only what it is entitled to. A
+    person's policy change keeps the stored baseline whole, and any other hand-set
+    baseline is one run with no measurements: only ``band-adopt`` writes a mean.
     """
     before = stored or empty_loop_state(state.topic)
     if operation is TransactionOperation.BAND_ADOPT:
         return before.model_copy(update={"band": state.band, **baseline_identity(state)._asdict()})
     kept: dict[str, object] = {"band": before.band}
-    if operation is TransactionOperation.REBASELINE:
-        return state.model_copy(update={**kept, **_ONE_RUN})
+    if operation is TransactionOperation.BASELINE_POLICY:
+        return state.model_copy(update={**kept, **baseline_identity(before)._asdict()})
     if operation in INSTRUMENT_OPERATIONS:
-        return state.model_copy(update=kept)
+        return state.model_copy(update={**kept, **_ONE_RUN})
     kept["baseline_policy"] = before.baseline_policy
     if measured is None:
         return state.model_copy(update={**kept, **baseline_identity(before)._asdict()})

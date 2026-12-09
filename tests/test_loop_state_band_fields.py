@@ -331,11 +331,12 @@ def test_a_state_the_model_would_refuse_is_never_written(template_vault: Path) -
     before = git_head_sha(template_vault)
     unreadable = stored.model_copy(update={"baseline_measurements": ()})
 
+    # Only band-adopt writes a baseline of more than one run from its caller's state.
     with pytest.raises(ValidationError):
         _write(
             template_vault,
             unreadable,
-            operation=TransactionOperation.BASELINE_POLICY,
+            operation=TransactionOperation.BAND_ADOPT,
             principal=PERSON,
         )
 
