@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from knotica.core.arena import read_arena_history, read_arena_state
-from knotica.core.band import BandStatus, band_status, comparison_for
+from knotica.core.band import READING_RUNS, BandStatus, band_status, comparison_for
 from knotica.core.compiled import load_compiled
 from knotica.core.compile_state import (
     CompileState,
@@ -50,16 +50,28 @@ class _Baseline:
     band: BandStatus
 
     def beaten_by(self, scalar: float | None, *, compile_row: bool) -> bool | None:
-        """Whether ``scalar`` beats the bar, None when either is missing; a compile's row
-        takes no band."""
-        if scalar is None or self.scalar is None:
-            return None
+        """Whether ``scalar`` beats the bar; a compile's row takes no band."""
         member = Member.SCOREBOARD_BEATS_BASELINE
+        return self.ahead_of(member, scalar, self.scalar, self.runs, compile_row=compile_row)
+
+    def ahead_of(
+        self,
+        member: Member,
+        scalar: float | None,
+        reference: float | None,
+        runs: int,
+        *,
+        compile_row: bool = False,
+    ) -> bool | None:
+        """What ``member`` decides of ``scalar`` against a ``reference`` averaging ``runs``:
+        whether it is better, None when either is missing."""
+        if scalar is None or reference is None:
+            return None
         comparison = comparison_for(
             member,
             reading=float(scalar),
-            reference=float(self.scalar),
-            reference_runs=self.runs,
+            reference=float(reference),
+            reference_runs=runs,
             status=self.band,
             compile_row=compile_row,
         )
@@ -137,14 +149,7 @@ def gather_branch_scoreboard(
         if compile_state is not None and compile_state.branch == branch:
             scalar = compile_state.scalar_after
             scalar_before = compile_state.scalar_before
-            status = _compile_status(
-                compile_state.stage.value,
-                scalar,
-                scalar_before,
-                baseline.scalar,
-                slot=slot,
-                merged=merged,
-            )
+            status = _compile_status(compile_state, baseline, slot=slot, merged=merged)
             created = compile_state.updated_at or None
             if scalar_before is not None and scalar is not None:
                 note = f"compile {scalar_before:.4f} → {scalar:.4f}"
@@ -458,28 +463,21 @@ def _default_note(compiled: Any, loop_state: LoopState | None) -> str | None:
 
 
 def _compile_status(
-    stage: str,
-    scalar: float | None,
-    scalar_before: float | None,
-    baseline: float | None,
-    *,
-    slot: CompileSlot,
-    merged: bool = False,
+    state: CompileState, baseline: _Baseline, *, slot: CompileSlot, merged: bool = False
 ) -> str:
-    if stage in {"running", "optimizing", "evaluating"}:
-        return "running"
-    if stage == "failed":
-        return "failed"
+    stage = state.stage.value
     if stage != "completed":
-        return stage
+        return "running" if stage in {"running", "optimizing", "evaluating"} else stage
     if merged:
         return "promoted" if slot == "open" else "history"
     if slot == "history":
         return "history"
-    if scalar is not None and baseline is not None and float(scalar) <= float(baseline):
-        return "under-baseline"
-    if scalar is not None and scalar_before is not None and float(scalar) <= float(scalar_before):
-        return "under-baseline"
+    for member, reference, runs in (
+        (Member.SCOREBOARD_COMPILE_AGAINST_BASELINE, baseline.scalar, baseline.runs),
+        (Member.SCOREBOARD_COMPILE_AGAINST_BEFORE, state.scalar_before, READING_RUNS),
+    ):
+        if baseline.ahead_of(member, state.scalar_after, reference, runs) is False:
+            return "under-baseline"
     return "ready-to-promote"
 
 

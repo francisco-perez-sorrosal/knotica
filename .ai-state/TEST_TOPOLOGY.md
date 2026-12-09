@@ -734,6 +734,7 @@ selectors:
       - tests/test_equality_high_water_raise.py
       - tests/test_equality_loop_verdict.py
       - tests/test_equality_scoreboard_beats.py
+      - tests/test_equality_scoreboard_compile_row.py
       - tests/test_equality_status_gate.py
       - tests/test_equality_unreachable_finding.py
       - tests/test_equality_unreachable_refusal.py
