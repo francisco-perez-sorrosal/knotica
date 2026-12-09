@@ -168,6 +168,8 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-07 | A band can be taken out of use by the same person's act that puts one into use, with no new unit: what raises autonomy is switched on per topic and must be switchable off without a new billed measurement. A band also stops applying at once when the golden set in force differs from the one it was measured on; a topic with no band behaves as before |
 | 2026-12-07 | The evidence base is measured in two sessions of five repeats on different days, so that day-to-day drift is inside the band, with the stopping rule and the falsifier's rule fixed in the plan before the first billed run. Step 1.3 therefore lands no earlier than the day after its code is green. `decision-making` is not measured before the stage merge: each measurement commit there would trigger a billed observation by the installed daemon |
 | 2026-12-08 | The code of step 1.3 is complete: the measurement mode (`improve eval --repeats`), the noise record, the band and its adoption by a person (`band-adopt`, `improve loop --adopt-band`, `loop action=adopt_band`), the one comparison decision at its twelve members, the guards on the loop state and on a merge, td-086 closed, and the scalar reported with its band. The step is not landed: the second session of five repeats on a later day, the report `.ai-state/measurements/NOISE_FLOOR.md` and the falsifier's verdict are pending, and td-087 and td-088 stay open |
+| 2026-12-09 | Step 1.3's merge guard also protects a topic's frozen golden set. The step's final verification showed that a merged change to the golden set's manifest made a band stale, so a non-person took a band out of use. A merge that would change a topic's `golden.jsonl` or `MANIFEST.json` is now refused, and a golden set reaches the default branch only by a person's freeze. The review's staging files stay outside the guard (td-092). |
+| 2026-12-09 | Step 1.3's merge guard is a list, and the list is the limit. Three verification rounds each got something past it with a branch built by raw git outside knotica (a link standing in for a folder, a criss-cross history, a link under the vault's own machine folder, a `.gitattributes` line), and nothing with knotica's own tools. The step fixes each finding, states plainly that a hand-built branch can still disturb a vault in ways the list does not name, as a commit made by hand can, and leaves the complete answer to step 3.7, where branches from other machines arrive: there the gate admits a candidate by an allowlist of what knotica's own flows write (td-094). Two rules the rounds produced hold on every vault: the store never writes or deletes through a symbolic link, and the guard judges what a merge would commit, not a prediction of it. |
 
 ### Open
 
@@ -663,7 +665,9 @@ Still client-driven. No invariant changes.
   pushes that branch to the vault's remote under the candidate namespace, never the main line. The
   gate, on the worker plane, takes the candidate against the latest main line and merges or
   quarantines it; a candidate that conflicts returns to its author, and nothing is resolved
-  automatically except the append-only log. On a merge, derived data is rebuilt from the new head
+  automatically except the append-only log. The gate admits a candidate by an allowlist: a merge may
+  bring in only regular files at the paths knotica's own flows write, and everything else is
+  refused, which replaces the list of refused shapes that step 1.3 built for one machine (td-094). On a merge, derived data is rebuilt from the new head
   and stamped with the commit it was built from, and batched session notes are uploaded under
   unique ids, so a repeated upload changes nothing. The vault's `index.md` is regenerated at merge
   rather than edited page by page. Every edit takes this path, interactive ones included; the
