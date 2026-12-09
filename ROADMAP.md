@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1, 0.2, 1.1 and 1.2 landed; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1, 0.2, 1.1 and 1.2 landed; step 1.3's code is complete and its measurement report is pending; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -77,7 +77,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
-| 1.3 | Noise floor of the scalar | — | yes | in progress | | |
+| 1.3 | Noise floor of the scalar | — | yes | in progress | code complete; the measurement report is pending | 3 drafts, numbered on merge |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
 | 1.6 | Control center: the cross-vault view | — | no | planned | | |
@@ -167,6 +167,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-07 | Design review of step 1.3. Each margin is a multiple of the standard error of its comparison, which depends on the spread and on how many runs each side averages: 2 for a gate, 3 for a comparison made on every pass (the loop's verdict, the status gate and the raise under the `best` policy). "Multiples of the spread" would have hidden a factor of the square root of two. An independent statistics review raised four challenges; three changed the design and the fourth, a shift shared by a whole day, waits for the step's own measurement (td-088) |
 | 2026-12-07 | A band can be taken out of use by the same person's act that puts one into use, with no new unit: what raises autonomy is switched on per topic and must be switchable off without a new billed measurement. A band also stops applying at once when the golden set in force differs from the one it was measured on; a topic with no band behaves as before |
 | 2026-12-07 | The evidence base is measured in two sessions of five repeats on different days, so that day-to-day drift is inside the band, with the stopping rule and the falsifier's rule fixed in the plan before the first billed run. Step 1.3 therefore lands no earlier than the day after its code is green. `decision-making` is not measured before the stage merge: each measurement commit there would trigger a billed observation by the installed daemon |
+| 2026-12-08 | The code of step 1.3 is complete: the measurement mode (`improve eval --repeats`), the noise record, the band and its adoption by a person (`band-adopt`, `improve loop --adopt-band`, `loop action=adopt_band`), the one comparison decision at its twelve members, the guards on the loop state and on a merge, td-086 closed, and the scalar reported with its band. The step is not landed: the second session of five repeats on a later day, the report `.ai-state/measurements/NOISE_FLOOR.md` and the falsifier's verdict are pending, and td-087 and td-088 stay open |
 
 ### Open
 
