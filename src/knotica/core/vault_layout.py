@@ -207,10 +207,12 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     there, a deletion included), a merge may leave no stand-in for a folder they are read
     through: a link at the vault's top level (where a topic's folder belongs), at a
     topic's machine folder or anywhere in it, or a file where the machine folder, its
-    records folder or its datasets folder belongs. Through a link the store reads a forged state or record kept
-    under a name no guard protects; a file there leaves the writers nowhere to write.
-    A link elsewhere in a topic's pages carries no record. Names compare case-folded,
-    as in :func:`is_protected_machine_record`.
+    records folder or its datasets folder belongs. Through a link the store reads a
+    forged state or record kept under a name no guard protects; a file there leaves the
+    writers nowhere to write. A link elsewhere in a topic's pages still merges, though it
+    may point at a record: what keeps that safe is that the store never writes or deletes
+    through a link (``store.local.LocalFSStore``), so writing the page cannot reach the
+    record. Names compare case-folded, as in :func:`is_protected_machine_record`.
 
     Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
     """

@@ -8,8 +8,11 @@ Two invariants carry the whole module:
 
 * **Confinement** -- every public method funnels through :meth:`_resolve`,
   which rejects absolute paths outright and resolves the candidate (following
-  symlinks) to verify it stays inside the vault root. Nothing touches the
-  filesystem before that check passes.
+  symlinks) to verify it stays inside the vault root. A write or a delete is
+  further refused when its path, or a folder on the way to it below the root, is
+  a symbolic link (:meth:`_resolve_unlinked`): through a link a page's name would
+  alias any other file of the vault. Nothing touches the filesystem before these
+  checks pass.
 * **Atomicity** -- writes land in a ``tempfile.mkstemp`` file created in the
   target's own directory, are flushed and fsynced, then swapped into place
   with ``os.replace``. Same-directory placement guarantees the rename never
@@ -20,6 +23,7 @@ Two invariants carry the whole module:
 import os
 import tempfile
 from pathlib import Path, PurePath
+from typing import Literal
 
 from knotica.store import PathOutsideVaultError
 
@@ -58,7 +62,7 @@ class LocalFSStore:
         the target is left exactly as it was (prior content or prior absence)
         and the temporary file is removed.
         """
-        target = self._resolve(path)
+        target = self._resolve_unlinked(path, "write")
         target.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.tmp")
         try:
@@ -81,7 +85,7 @@ class LocalFSStore:
 
     def delete(self, path: str | PurePath) -> None:
         """Delete the vault file at ``path`` (files only; directories are refused)."""
-        target = self._resolve(path)
+        target = self._resolve_unlinked(path, "delete")
         if target.is_dir():
             raise IsADirectoryError(f"delete() removes files only, got a directory: {path}")
         target.unlink()
@@ -102,3 +106,24 @@ class LocalFSStore:
         if not resolved.is_relative_to(self._root):
             raise PathOutsideVaultError(f"Path escapes the vault root ({self._root}): {path}")
         return resolved
+
+    def _resolve_unlinked(self, path: str | PurePath, verb: Literal["write", "delete"]) -> Path:
+        """Resolve ``path`` as :meth:`_resolve` does, refusing one that passes through a link.
+
+        Each segment below the root is checked as written, before anything follows it:
+        the path itself and every folder on the way to it. The root was resolved at
+        construction, so a vault whose root is reached through a link is not refused.
+        Reads never come here.
+        """
+        target = self._resolve(path)
+        walked = self._root
+        for part in PurePath(path).parts:
+            walked = walked / part
+            if walked.is_symlink():
+                link = walked.relative_to(self._root).as_posix()
+                raise PathOutsideVaultError(
+                    f"Refusing to {verb} {PurePath(path).as_posix()}: {link} is a symbolic "
+                    "link inside the vault, and knotica never writes or deletes through a "
+                    "link. Replace the link with a real file or folder."
+                )
+        return target

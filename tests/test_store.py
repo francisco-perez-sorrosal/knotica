@@ -299,3 +299,112 @@ def test_read_escaping_the_vault_root_is_rejected(store, vault_root: Path):
 
     with pytest.raises(Exception):
         store.read_text("../secret.md")
+
+
+# ---------------------------------------------------------------------------
+# Links: nothing is written or deleted through a symbolic link below the root
+# ---------------------------------------------------------------------------
+#
+# A path the store writes or deletes is refused when it, or a folder on the way to it
+# below the vault's root, is a symbolic link: through a link a page's name would alias
+# any other file of the vault. Reads are unchanged. The root itself may be reached
+# through a link.
+
+RECORD_BODY = '{"band": "in use"}\n'
+
+
+def _a_record_and_a_link_to_it(vault_root: Path) -> Path:
+    record = vault_root / "topic" / ".knotica" / "loop-state.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(RECORD_BODY, encoding="utf-8")
+    (vault_root / "topic" / "handy.md").symlink_to(".knotica/loop-state.json")
+    return record
+
+
+def _entries_under(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
+
+
+def test_a_write_to_a_link_is_refused_and_the_linked_file_is_unchanged(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+    before = _entries_under(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"topic/handy\.md.*symbolic link"):
+        store.write_text_atomic("topic/handy.md", "# a page\n")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+    assert _entries_under(vault_root) == before, "a refused write left a file behind"
+
+
+def test_a_write_through_a_linked_folder_is_refused(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+    (vault_root / "alias").symlink_to("topic/.knotica")
+    before = _entries_under(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"alias.*symbolic link"):
+        store.write_text_atomic("alias/loop-state.json", "{}\n")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+    assert _entries_under(vault_root) == before
+
+
+def test_a_write_to_a_dangling_link_is_refused_and_creates_nothing(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    (vault_root / "dangling.md").symlink_to("nowhere/page.md")
+
+    with pytest.raises(PathOutsideVaultError, match="symbolic link"):
+        store.write_text_atomic("dangling.md", "# a page\n")
+
+    assert not (vault_root / "nowhere").exists()
+    assert _entries_under(vault_root) == ["dangling.md"]
+
+
+def test_a_delete_of_a_link_is_refused_and_both_link_and_file_remain(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"topic/handy\.md.*symbolic link"):
+        store.delete("topic/handy.md")
+
+    assert (vault_root / "topic" / "handy.md").is_symlink()
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+def test_a_delete_through_a_linked_folder_is_refused(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+    (vault_root / "alias").symlink_to("topic/.knotica")
+
+    with pytest.raises(PathOutsideVaultError, match=r"alias.*symbolic link"):
+        store.delete("alias/loop-state.json")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+def test_a_read_through_a_link_is_unchanged(store, vault_root: Path):
+    _a_record_and_a_link_to_it(vault_root)
+
+    assert store.read_text("topic/handy.md") == RECORD_BODY
+
+
+def test_a_vault_whose_root_is_reached_through_a_link_is_written_and_deleted(tmp_path: Path):
+    from knotica.store.local import LocalFSStore
+
+    real = tmp_path / "real-vault"
+    real.mkdir()
+    (tmp_path / "linked-vault").symlink_to(real)
+    store = LocalFSStore(tmp_path / "linked-vault")
+
+    store.write_text_atomic("topic/page.md", "# a page\n")
+    written = (real / "topic" / "page.md").read_text(encoding="utf-8")
+    store.delete("topic/page.md")
+
+    assert written == "# a page\n"
+    assert not (real / "topic" / "page.md").exists()
