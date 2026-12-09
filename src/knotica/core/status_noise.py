@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from knotica.core.band import band_status, comparison_for
+from knotica.core.comparison import Member, decide, passes
 from knotica.core.compile_state import CompileState
 from knotica.core.loop_state import LoopState
 
@@ -18,7 +20,10 @@ if TYPE_CHECKING:
 
 
 def _baseline_unreachable(
-    topic: str, last_eval: dict[str, Any] | None, state: LoopState | None
+    topic: str,
+    last_eval: dict[str, Any] | None,
+    state: LoopState | None,
+    golden_in_force: str | None,
 ) -> dict[str, Any] | None:
     """A bar the default branch's own corpus cannot clear -- always a misconfiguration.
 
@@ -34,6 +39,12 @@ def _baseline_unreachable(
     ``source_gate._record_refusal_state``), so the fallback chain
     :func:`_last_known_scalar` walks would report a perfectly healthy topic as
     unreachable for as long as its last candidate happened to score low.
+
+    The newest reading is worse than the baseline when it falls below it by more than the
+    worse multiple of the comparison's standard error under the band in use: with no band
+    that margin is zero, so an equal baseline stays silent. A band applies only when it was
+    measured on ``golden_in_force`` (read by the caller, never taken from the band) and on
+    the baseline's instrument; a stale band, or an unreadable golden set, applies none.
 
     Two conditions withhold the finding rather than assert it:
 
@@ -52,7 +63,14 @@ def _baseline_unreachable(
         return None
     baseline = float(state.baseline_scalar)
     measured = float(last_eval["scalar"])
-    if baseline <= measured:
+    comparison = comparison_for(
+        Member.UNREACHABLE_BASELINE_FINDING,
+        reading=measured,
+        reference=baseline,
+        reference_runs=state.baseline_runs,
+        status=band_status(state.band, state.baseline_harness_version, golden_in_force),
+    )
+    if not passes(Member.UNREACHABLE_BASELINE_FINDING, decide(comparison)):
         return None
     return {
         "baseline": baseline,

@@ -13,11 +13,13 @@ whichever way the comparison is made; the second reads the refusal's decision di
 from __future__ import annotations
 
 import json
+from functools import partial
 import math
 from pathlib import Path
 from typing import Any
 
 import pytest
+from support.bands import band as build_band
 from support.bound import LoopRunner
 from support.vault import git_head_sha, run_git
 
@@ -42,6 +44,9 @@ WITHIN_THE_MARGIN = NEWEST + 0.05
 BEYOND_THE_MARGIN = NEWEST + 0.07
 RUNNER = Principal("agent", "runner-under-test", "loop")
 
+# This file's bands are measured on its own instrument, not the support default.
+_band = partial(build_band, harness_version=HARNESS)
+
 
 def _seed_metrics_history(vault: Path, scalars: list[float], harness: str = HARNESS) -> None:
     path = vault / TOPIC / ".knotica" / "metrics.jsonl"
@@ -65,22 +70,6 @@ def _seed_metrics_history(vault: Path, scalars: list[float], harness: str = HARN
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
     run_git(vault, "add", "-A")
     run_git(vault, "commit", "-m", "test: seed metrics history")
-
-
-def _band(**overrides: Any) -> Band:
-    return Band(
-        **{
-            "spread": SPREAD,
-            "repeats": 5,
-            "questions": 20,
-            "measurement_ids": ("20261208T100000Z-aaaaaaaa",),
-            "harness_version": HARNESS,
-            "golden_manifest_sha": GOLDEN,
-            "adopted_at": "2026-12-08T10:30:00Z",
-            "multiples": {},
-            **overrides,
-        }
-    )
 
 
 def _put_the_band_in_use(vault: Path, band: Band) -> None:

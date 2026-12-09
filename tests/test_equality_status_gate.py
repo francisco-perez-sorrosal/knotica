@@ -11,8 +11,10 @@ unknown), changes nothing. No baseline, or another instrument under it, is ``unk
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 
+from support.bands import band as build_band
 from support.bound import append_metrics_record, write_loop_state
 from support.principal import TEST_PRINCIPAL
 
@@ -35,18 +37,8 @@ SPREAD = 0.02
 WITHIN_THE_MARGIN = BASELINE - 0.05
 BEYOND_THE_MARGIN = BASELINE - 0.12
 
-
-def _band() -> Band:
-    return Band(
-        spread=SPREAD,
-        repeats=5,
-        questions=20,
-        measurement_ids=("20261208T100000Z-aaaaaaaa",),
-        harness_version=HARNESS,
-        golden_manifest_sha=GOLDEN,
-        adopted_at="2026-12-08T10:30:00Z",
-        multiples={},
-    )
+# This file's bands are measured on its own instrument, not the support default.
+_band = partial(build_band, harness_version=HARNESS)
 
 
 def _state(*, band: Band | None = None, harness: str | None = HARNESS) -> LoopState:

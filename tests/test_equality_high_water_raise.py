@@ -10,26 +10,17 @@ Under ``latest`` nothing raises. A band that is stale changes nothing.
 
 from __future__ import annotations
 
-import json
-import tempfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
 import pytest
-from support.baseline_moved import HARNESS, TOPIC, set_by_hand, stored_baseline
-from support.bound import LoopRunner, seed_baseline_policy, wrap_harness_result
-from support.principal import TEST_PRINCIPAL
+from support.bands import evaluating as _evaluating
+from support.bands import put_a_band_in_use as _put_a_band_in_use
+from support.baseline_moved import TOPIC, set_by_hand, stored_baseline
+from support.bound import LoopRunner, seed_baseline_policy
 from support.vault import run_git
 
-from knotica.core.band import Band
-from knotica.core.loop_state import read_loop_state, write_loop_state
-from knotica.core.operation_classes import TransactionOperation
-from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
-from knotica.evals.golden import golden_manifest_path
-from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 
 BASELINE = 0.60
@@ -41,75 +32,6 @@ WITHIN_THE_MARGIN = BASELINE + 0.05
 BEYOND_THE_MARGIN = BASELINE + 0.12
 
 Policy = Literal["latest", "best"]
-
-
-def _evaluating(scalar: float) -> Callable[..., object]:
-    """An evaluation that commits its metrics on a clone and returns ``scalar``."""
-
-    def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
-        clone = VaultVcs(source_root).clone_to(
-            Path(tempfile.mkdtemp(prefix="knotica-high-water-")), ref
-        )
-        marker = clone.root / TOPIC / ".knotica" / "loop-eval-marker.txt"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"scalar={scalar}\n", encoding="utf-8")
-        run_git(clone.root, "add", "-A")
-        run_git(clone.root, "commit", "-m", f"eval: record scalar {scalar}")
-        record = MetricsRecord(
-            topic=topic,
-            timestamp="2026-12-08T00:00:00Z",
-            generation=1,
-            harness_version=HARNESS,
-            scalar=float(scalar),
-            components=MetricsComponents(
-                qa_accuracy=float(scalar),
-                citation_validity=1.0,
-                lint_violations=0.0,
-                token_cost=0.0,
-            ),
-            n_examples=1,
-            corpus_ref=f"git:{clone.head_sha()}",
-            artifact_ref=None,
-        )
-        return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
-
-    return _evaluate
-
-
-def _band(golden: str = GOLDEN) -> Band:
-    return Band(
-        spread=SPREAD,
-        repeats=5,
-        questions=20,
-        measurement_ids=("20261208T100000Z-aaaaaaaa",),
-        harness_version=HARNESS,
-        golden_manifest_sha=golden,
-        adopted_at="2026-12-08T10:30:00Z",
-        multiples={},
-    )
-
-
-def _put_a_band_in_use(vault: Path, *, golden_in_force: str = GOLDEN) -> None:
-    """Freeze a golden set with the digest ``golden_in_force`` and adopt a band measured on ``GOLDEN``."""
-    store = LocalFSStore(vault)
-    with VaultTransaction(
-        store,
-        vault,
-        TransactionOperation.LOOP_STATE,
-        TOPIC,
-        "freeze the golden set",
-        principal=TEST_PRINCIPAL,
-    ) as txn:
-        txn.write(golden_manifest_path(TOPIC), json.dumps({"sha256": golden_in_force}))
-    stored = read_loop_state(store, TOPIC)
-    assert stored is not None
-    write_loop_state(
-        store,
-        vault,
-        stored.model_copy(update={"band": _band()}),
-        operation=TransactionOperation.BAND_ADOPT,
-        principal=TEST_PRINCIPAL,
-    )
 
 
 def _observe(vault: Path, reading: float) -> None:

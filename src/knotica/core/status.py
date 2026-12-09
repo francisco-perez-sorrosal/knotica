@@ -326,8 +326,9 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
     """One topic's attention row -- small file reads only, no git, no lint.
 
     ``gaps`` and ``arena`` add **one small file read each** (``gaps.jsonl`` and
-    the arena state file), and ``gate`` two more (loop state + the metrics
-    tail), taking the row from four reads to eight. All stay inside the
+    the arena state file), and ``gate`` three more (loop state, the metrics
+    tail and the golden manifest the band's margin is read against), taking the
+    row from four reads to nine. All stay inside the
     dec-092 budget: no git subprocess, no lint walk, no note-anchor
     resolution, and cost still linear in topic count.
 
@@ -368,6 +369,7 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
                 topic,
                 last_eval_summary(read_last_metrics(store, topic)),
                 read_loop_state(store, topic),
+                read_golden_manifest_sha(store, topic),
             )
         },
     }
@@ -578,19 +580,22 @@ def _gate_and_loop(
     compile_state = read_compile_state(store, row.topic)
     last_scalar = _last_known_scalar(row, state, compile_state)
     last_harness = str(row.last_eval["harness_version"]) if row.last_eval else None
+    golden_in_force = read_golden_manifest_sha(store, row.topic)
     gate = {
         **compute_gate(
             state,
             last_scalar=last_scalar,
             last_harness_version=last_harness,
-            golden_in_force=read_golden_manifest_sha(store, row.topic),
+            golden_in_force=golden_in_force,
         ),
         # Null in the healthy case; an object naming both scalars when the bar
         # outranks the corpus. A condition that refuses every future candidate
         # must not have to be inferred by comparing `baseline_scalar` against a
         # metrics record on another surface. It hangs off `gate` because it is a
         # gate finding -- the parent `view="attention"` has always used.
-        "baseline_unreachable": _baseline_unreachable(row.topic, row.last_eval, state),
+        "baseline_unreachable": _baseline_unreachable(
+            row.topic, row.last_eval, state, golden_in_force
+        ),
     }
     arena = read_arena_state(store, row.topic)
     pending = _pending_loop_candidates(vault_path, state)
