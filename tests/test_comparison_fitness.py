@@ -8,8 +8,10 @@ syntax tree, so it fails the build, naming the file and line, when:
 * a module outside :data:`MEMBER_MODULES` reaches ``decide``, ``comparison_for`` or
   ``verdict_against`` (the three ways to get a verdict), however it imported them; or
 * anywhere, an operand that carries a scalar meets one that carries a baseline: ordered
-  with ``<``, ``<=``, ``>`` or ``>=``; passed to one of the ``operator`` module's
-  comparisons or ``sub``; or selected between by ``max``, ``min`` or ``sorted``. Each is a
+  with ``<``, ``<=``, ``>`` or ``>=``, or compared with ``==`` or ``!=``; passed to one of
+  the ``operator`` module's comparisons or ``sub``; selected between by ``max``, ``min`` or
+  ``sorted``; or subtracted one from the other, with the difference (bare or inside a call
+  such as ``abs``) compared with a number (``scalar - baseline > 0``). Each is a
   thirteenth member in all but name; or
 * outside :data:`MEMBER_MODULES`, a stored baseline (``baseline_scalar``) is an operand of
   a value comparison (an ordering, ``==`` or ``!=``; ``is None`` is a presence check) or
@@ -22,14 +24,10 @@ way this codebase names things, not a proof; the members' own tests pin the outc
 Stated limits, which no reliable scan of the syntax closes: two values named without the
 words (``reading < reference``) are not seen, nor a baseline read under another name
 first and compared later, nor the decision reached by a name built at run time
-(``getattr(__import__(...), "decide")``). Equality of a scalar with a baseline
-(``scalar == baseline``) and a difference of the two compared with a constant
-(``scalar - baseline > 0``) are not reported either: each would flag a live site that is
-not a quality decision (the writer checking a baseline is its own reading, and the
-rebaseline tool checking whether the value changed), and this scan exempts no site
-without the owner's decision.
+(``getattr(__import__(...), "decide")``), nor a difference of a scalar and a baseline
+compared with anything but a number (``scalar - baseline > margin``).
 
-Five places compare or select without the decision on purpose, each named in
+Seven places compare or select without the decision on purpose, each named in
 :data:`EXEMPT_SITES` with its reason; they are keyed by module and function so an
 exemption never silences the rest of its module.
 """
@@ -95,6 +93,14 @@ EXEMPT_SITES: dict[tuple[str, str], str] = {
         "core/arena.py",
         "race_variants",
     ): "picks the best of the scored variants of one race: a selection among readings; whether that best clears the baseline is member arena_clearance, decided through the decision",
+    (
+        "core/loop_state.py",
+        "_refuse_a_baseline_that_is_not_its_reading",
+    ): "an identity check, not a better-or-worse decision: a baseline written with a reading must be that very reading, and the write is refused when it is not",
+    (
+        "mcp_server/tools_vault.py",
+        "_loop_rebaseline_payload",
+    ): "an identity check, not a better-or-worse decision: tells the caller whether a re-freeze moved the baseline, by comparing the new baseline with the previous one",
 }
 
 _ORDERINGS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
@@ -207,6 +213,32 @@ def _any_scalar_against_baseline(values: list[ast.expr]) -> bool:
     )
 
 
+def _is_a_number(node: ast.expr) -> bool:
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        node = node.operand
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, int | float)
+        and not isinstance(node.value, bool)
+    )
+
+
+def _a_difference_of_scalar_and_baseline(node: ast.expr) -> bool:
+    """Whether ``node`` holds ``scalar - baseline`` (either way round), bare or inside a call."""
+    return any(
+        isinstance(part, ast.BinOp)
+        and isinstance(part.op, ast.Sub)
+        and _scalar_against_baseline(part.left, part.right)
+        for part in ast.walk(node)
+    )
+
+
+def _difference_against_a_number(left: ast.expr, right: ast.expr) -> bool:
+    return (_a_difference_of_scalar_and_baseline(left) and _is_a_number(right)) or (
+        _a_difference_of_scalar_and_baseline(right) and _is_a_number(left)
+    )
+
+
 def _names_a_stored_baseline(operand: ast.expr) -> bool:
     """Whether ``operand`` itself reads ``baseline_scalar`` (a name, an attribute or a key)."""
     if isinstance(operand, ast.Attribute):
@@ -256,8 +288,14 @@ class _Scan(ast.NodeVisitor):
     def visit_Compare(self, node: ast.Compare) -> None:
         operands = [node.left, *node.comparators]
         for operator, left, right in zip(node.ops, operands, operands[1:], strict=False):
-            if isinstance(operator, _ORDERINGS) and _scalar_against_baseline(left, right):
-                self._report(node, f"a scalar is ordered against a baseline: `{ast.unparse(node)}`")
+            if not isinstance(operator, _VALUE_COMPARISONS):
+                continue
+            if _scalar_against_baseline(left, right):
+                self._report(node, f"a scalar is compared with a baseline: `{ast.unparse(node)}`")
+            elif _difference_against_a_number(left, right):
+                self._report(
+                    node, f"a scalar's difference from a baseline is weighed: `{ast.unparse(node)}`"
+                )
         if any(isinstance(operator, _VALUE_COMPARISONS) for operator in node.ops):
             self._check_stored_baseline(node, operands)
         self.generic_visit(node)
@@ -439,7 +477,7 @@ def test_ordering_a_scalar_against_a_baseline_is_reported_with_its_line_in_any_m
 @pytest.mark.parametrize(
     "comparison",
     [
-        "scalar == baseline",
+        "baseline_runs == 1",
         "scalar < limit",
         "baseline_runs < 5",
         "scalar.value > 0.5",
@@ -509,6 +547,15 @@ _EVASIONS = {
     ),
     "stored baseline compared for equality": (
         "def judge(state, reading):\n    return reading == state.baseline_scalar\n",
+        2,
+    ),
+    "a scalar equal to a baseline": (
+        "def judge(measured, baseline):\n    return (baseline, 1) != (measured.scalar, 1)\n",
+        2,
+    ),
+    "a difference compared with a number": (
+        "def judge(previous_scalar, baseline):\n"
+        "    return abs(float(previous_scalar) - float(baseline)) > 1e-12\n",
         2,
     ),
 }
