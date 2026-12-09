@@ -51,8 +51,10 @@ from knotica.core.branch_namespaces import (
     quarantine_branch_name,
     suggestion_id_from_branch,
 )
+from knotica.core.band import band_status, comparison_for
 from knotica.core.best_effort import best_effort
 from knotica.core.candidate_gate import gate_principal
+from knotica.core.comparison import Member, decide, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import INPUTS_KEY, capture as capture_gate_inputs
 from knotica.core.loop import LoopCycleResult
@@ -104,7 +106,6 @@ _SCHEMA_OVERLAY_FILENAME = "SCHEMA.md"
 
 def gate_source_candidate(
     runner: "LoopRunner",
-    state: "LoopState",
     branch: str,
     sha: str,
     outcome: "EvalOutcome",
@@ -115,28 +116,43 @@ def gate_source_candidate(
     source candidate is **never** routed through the arena on either outcome --
     that is the load-bearing reward-hacking guard.
 
-    ``state`` is the poller's read from before the evaluation. A person may set the
-    baseline by hand meanwhile, so the gate reads the stored state again under the
-    lock and decides against that; the merge or the quarantine records inside the
-    same span. The trainset grower may call a model for minutes and runs after it.
+    A person may set the baseline by hand while the candidate evaluates, so the gate
+    reads the stored state under the lock and decides against that; the merge or the
+    quarantine records inside the same span. The trainset grower may call a model for
+    minutes and runs after it.
     """
-    del state
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
         stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
             runner._topic
         )
-        # Any reading is compared with the stored baseline, whatever its instrument:
-        # unlike the prompt candidate's gate, this one has never exempted a reading
-        # taken under another instrument than the baseline's.
-        passed = float(outcome.scalar) >= float(stored_now.baseline_scalar or 0.0)
-        if not passed:
+        if not _holds_the_baseline(runner, stored_now, outcome):
             return handle_source_refuse(runner, stored_now, branch, sha, outcome)
         # The default branch's tip before the merge: what the grower diffs from.
         merge_base = runner._vcs.ref_sha(runner._vcs.default_branch())
         result = handle_source_pass(runner, stored_now, branch, sha, outcome)
     _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result
+
+
+def _holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
+    """Whether the source's reading is not worse than the stored baseline.
+
+    Any reading is compared, whatever its instrument: unlike the prompt candidate's gate,
+    this one has never exempted a reading taken under another instrument than the
+    baseline's. The golden set in force is read here, inside the span that decides, so the
+    band's applicability is judged on it; a baseline that is cleared compares as zero.
+    """
+    comparison = comparison_for(
+        Member.SOURCE_CANDIDATE_GATE,
+        reading=float(outcome.scalar),
+        reference=float(stored.baseline_scalar or 0.0),
+        reference_runs=stored.baseline_runs,
+        status=band_status(
+            stored.band, stored.baseline_harness_version, runner._golden_manifest_sha()
+        ),
+    )
+    return passes(Member.SOURCE_CANDIDATE_GATE, decide(comparison))
 
 
 def handle_source_pass(

@@ -306,7 +306,7 @@ def process_candidate(
         from knotica.core import source_gate
 
         if source_gate.classify_candidate(branch) == "source":
-            return source_gate.gate_source_candidate(runner, state, branch, sha, outcome)
+            return source_gate.gate_source_candidate(runner, branch, sha, outcome)
 
         # Decide against the baseline stored now, under the lock, not the one read before
         # the evaluation: a person may have set one meanwhile. The refusal, the keep and

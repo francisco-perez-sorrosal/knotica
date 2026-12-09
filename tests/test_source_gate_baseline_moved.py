@@ -27,25 +27,21 @@ from support.baseline_moved import (
     set_by_hand,
     stored_baseline,
 )
+from support.source_candidate import approved_suggestion, publish_source_candidate
 from support.bound import (
     LoopDecision,
     LoopRunner,
-    VaultTransaction,
     VaultVcs,
     gapfill,
     wrap_harness_result,
 )
 
-from knotica.core import source_ingest
 from knotica.core.records import (
-    GapEvidence,
-    GapRecord,
     MetricsComponents,
     MetricsRecord,
     SuggestionRecord,
     parse_suggestions_jsonl,
 )
-from knotica.discovery.records import SourceCandidate
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 
@@ -70,63 +66,11 @@ def grower_lock_probes(template_vault: Path, monkeypatch: pytest.MonkeyPatch) ->
 def _published_source_candidate(vault: Path) -> str:
     """An approved suggestion whose ingested page is published as a source candidate."""
     store = LocalFSStore(vault)
-    records = gapfill.build_suggestion_records(
-        _gap(), [_source()], proposer_version=1, clock=lambda: "2026-12-08T00:00:00Z"
+    suggestion_id = approved_suggestion(
+        vault, store, qa_id="golden-baseline-moved", gap_id="gap-baseline-moved"
     )
-    with VaultTransaction(store, vault, "test_seed", TOPIC, "seed suggestions") as txn:
-        txn.write(
-            gapfill.suggestions_path(TOPIC),
-            "\n".join(record.to_json_line() for record in records) + "\n",
-        )
-    suggestion_id = records[0].suggestion_id
-    gapfill.apply_decision(store, vault, TOPIC, suggestion_id, decision="approve")
-    handle = source_ingest.open_ingest(store, vault, TOPIC, suggestion_id)
-    worktree = next(
-        Path(entry["path"])
-        for entry in VaultVcs(vault).list_worktrees()
-        if entry.get("branch") == handle.candidate
-    )
-    (worktree / SOURCE_PAGE).write_text("# Agent Workflow Memory\n\ningested body\n")
-    VaultVcs(worktree).commit_paths([SOURCE_PAGE], f"knotica(write_page): {TOPIC} — ingest")
-    source_ingest.publish_ingest(handle)
+    publish_source_candidate(vault, store, suggestion_id, page=SOURCE_PAGE)
     return suggestion_id
-
-
-def _gap() -> GapRecord:
-    return GapRecord(
-        gap_id="gap-baseline-moved",
-        topic=TOPIC,
-        qa_id="golden-baseline-moved",
-        fault_class="genuine_gap",
-        status="open",
-        classifier_version=1,
-        detected_generation=5,
-        detected_at="2026-12-08T00:00:00Z",
-        scalar_at_detection=0.45,
-        baseline_scalar=0.50,
-        question="What does agent workflow memory induce?",
-        reference_pages=("agent-workflow-memory",),
-        reference_pages_exist=False,
-        evidence=GapEvidence(
-            quality_delta=-0.5,
-            qa_accuracy_delta=-0.5,
-            citation_validity_delta=0.0,
-            retrieval_trace=(),
-            pages_added=(),
-            pages_removed=(),
-            prior_generation=4,
-        ),
-        manifest_ref=f"{TOPIC}/.knotica/eval-runs/gen-5/manifest.json",
-    )
-
-
-def _source() -> SourceCandidate:
-    return SourceCandidate(
-        url="https://arxiv.org/abs/2409.07429",
-        title="Agent Workflow Memory",
-        snippet="We propose inducing reusable workflows from past experience.",
-        source_provider="fake",
-    )
 
 
 def _evaluating(scalar: float, *, during: Callable[[], None] = lambda: None):

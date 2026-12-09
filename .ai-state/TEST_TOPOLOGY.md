@@ -822,6 +822,7 @@ selectors:
       - tests/test_gapfill.py
       - tests/test_gapfill_topic_guard.py
       - tests/test_gapfill_discovery_default.py
+      - tests/test_equality_source_gate.py
       - tests/test_gapfill_integration.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_gapfill_hook.py
