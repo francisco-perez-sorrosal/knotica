@@ -98,16 +98,26 @@ class Finding:
         return f"{self.path}:{self.line}: {self.why}"
 
 
-def _import_aliases(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
+def _imported_module(node: ast.ImportFrom, path: str) -> str:
+    """The absolute module a ``from`` import names, a relative one resolved against ``path``."""
+    if node.level == 0:
+        return node.module or ""
+    package = ["knotica", *Path(path).parent.parts]
+    anchor = package[: len(package) - (node.level - 1)]
+    return ".".join([*anchor, *([node.module] if node.module else [])])
+
+
+def _import_aliases(tree: ast.Module, path: str) -> tuple[dict[str, str], dict[str, str]]:
     """What each imported name stands for: bare entry points, and dotted module spellings."""
     entry_aliases: dict[str, str] = {}
     module_aliases: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
+        if isinstance(node, ast.ImportFrom):
+            module = _imported_module(node, path)
             for alias in node.names:
-                if ENTRY_POINTS.get(alias.name) == node.module:
+                if ENTRY_POINTS.get(alias.name) == module:
                     entry_aliases[alias.asname or alias.name] = alias.name
-                module_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+                module_aliases[alias.asname or alias.name] = f"{module}.{alias.name}"
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 module_aliases[alias.asname or alias.name] = alias.name
@@ -155,7 +165,7 @@ def _scalar_against_baseline(left: ast.expr, right: ast.expr) -> bool:
 class _Scan(ast.NodeVisitor):
     def __init__(self, path: str, tree: ast.Module) -> None:
         self._path = path
-        self._entry_aliases, self._module_aliases = _import_aliases(tree)
+        self._entry_aliases, self._module_aliases = _import_aliases(tree, path)
         self._may_reach_decision = path in MEMBER_MODULES
         self._scope = [_ROOT_SCOPE]
         self.findings: list[Finding] = []
@@ -224,7 +234,7 @@ def test_no_module_reaches_the_decision_or_orders_a_scalar_against_a_baseline_ou
     assert not findings, "\n".join(str(finding) for finding in findings)
 
 
-def test_every_member_is_decided_in_a_member_module() -> None:
+def test_every_member_is_spelled_in_a_member_module() -> None:
     spelled = {
         Member[node.attr]
         for path in MEMBER_MODULES - {"core/comparison.py"}
@@ -232,7 +242,7 @@ def test_every_member_is_decided_in_a_member_module() -> None:
         if isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
         and node.value.id == "Member"
-        and node.attr.upper() in Member.__members__
+        and node.attr in Member.__members__
     }
 
     assert spelled == set(Member)
@@ -280,6 +290,21 @@ _REACHES = {
         "import knotica.core.loop_state\n\n\ndef judge():\n    return knotica.core.loop_state.verdict_against()\n",
         5,
         "verdict_against",
+    ),
+    "relative import": (
+        "from .comparison import decide\n\n\ndef judge(c):\n    return decide(c)\n",
+        5,
+        "decide",
+    ),
+    "relative import of the module": (
+        "from . import comparison\n\n\ndef judge(c):\n    return comparison.decide(c)\n",
+        5,
+        "decide",
+    ),
+    "relative import climbing a package": (
+        "from ..core.band import comparison_for\n\n\ndef judge():\n    return comparison_for()\n",
+        5,
+        "comparison_for",
     ),
     "handed on, not called": (
         "from knotica.core.comparison import decide\n\nVERDICTS = list(map(decide, []))\n",
