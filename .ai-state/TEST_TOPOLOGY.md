@@ -750,6 +750,7 @@ selectors:
       - tests/test_loop_state_band_fields.py
       - tests/test_loop_state_locked_read.py
       - tests/test_status_baseline_unreachable.py
+      - tests/test_status_band_report.py
       - tests/test_td011_eval_rearm.py
 file_dependencies:
   - "src/knotica/core/loop.py"

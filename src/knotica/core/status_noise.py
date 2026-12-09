@@ -1,21 +1,186 @@
 """How ``wiki_status`` reads a topic's measured scalar against its gate baseline.
 
-Two pure readers pulled out of :mod:`knotica.core.status`, which both of its
-per-topic views call: the best-effort scalar the gate readout compares against,
-and the finding that names a bar the default branch's own corpus cannot clear.
-Neither reads a file, a clock or a lock; they take what the caller already read.
+Pulled out of :mod:`knotica.core.status`, which both of its per-topic views call: the
+best-effort scalar the gate readout compares against, the finding that names a bar the
+default branch's own corpus cannot clear, and what the summary adds beside the gate and
+the loop -- the band in use, the gate's verdict, the baseline's run count and the
+topic's recorded measurements. Only :func:`recorded_measurements` reads a file; the rest
+take what the caller already read.
 """
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from knotica.core.band import band_status, render_band
 from knotica.core.comparison import Member, passes
 from knotica.core.compile_state import CompileState
-from knotica.core.loop_state import LoopState, verdict_against
+from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.loop_state import LoopState, read_loop_state, verdict_against
+from knotica.core.records.noise import _NOISE_FOLDER, NoiseMeasurement
 
 if TYPE_CHECKING:
     from knotica.core.status import TopicStatus
+    from knotica.store import VaultStore
+
+__all__ = ["band_of", "banded_readouts"]
+
+_LOGGER = logging.getLogger(__name__)
+
+#: How many of a topic's newest measurements the summary lists.
+RECORDED_MEASUREMENTS_LIMIT = 10
+_RECORD_SUFFIX = ".json"
+
+
+def band_of(state: LoopState | None, golden_in_force: str | None) -> dict[str, object]:
+    """The ``band`` object of a topic's report: its band as the golden set in force and the
+    baseline's instrument leave it (``{"state": "none"}`` when it has no loop state)."""
+    if state is None:
+        return render_band(band_status(None, None, golden_in_force))
+    return render_band(band_status(state.band, state.baseline_harness_version, golden_in_force))
+
+
+def banded_readouts(
+    store: VaultStore,
+    vault_path: Path,
+    topics: list[TopicStatus],
+    gate: dict[str, Any],
+    loop: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The summary's ``gate`` and ``loop`` with the band, the baseline's run count, the
+    gate's verdict and the recorded measurements added.
+
+    A summary of several topics has no single band, baseline or measurements to show: the
+    band is null, the verdict and the run count null, and no measurement is listed.
+    """
+    if len(topics) != 1:
+        return (
+            _gate_report(gate, None, band=None, golden_in_force=None),
+            _loop_report(loop, None, band=None, measurements=[]),
+        )
+    row = topics[0]
+    state = read_loop_state(store, row.topic)
+    return (
+        _gate_report(
+            gate, state, band=row.band, golden_in_force=read_golden_manifest_sha(store, row.topic)
+        ),
+        _loop_report(
+            loop,
+            state,
+            band=row.band,
+            measurements=_recorded_measurements(store, vault_path, row.topic),
+        ),
+    )
+
+
+def _gate_report(
+    gate: dict[str, Any],
+    state: LoopState | None,
+    *,
+    band: dict[str, object] | None,
+    golden_in_force: str | None,
+) -> dict[str, Any]:
+    """``gate`` with the status gate's verdict, the baseline's run count and the band.
+
+    The verdict is the decision the gate's state came from, shown whole: ``better`` when
+    the last scalar is beyond the better multiple above the baseline. It is null while the
+    gate is ``unknown``, which compared nothing. ``band`` is null for a summary of several
+    topics, which has no single band to show.
+    """
+    return {
+        **gate,
+        "verdict": _gate_verdict(gate, state, golden_in_force),
+        "baseline_runs": _baseline_runs(state),
+        "band": band,
+    }
+
+
+def _loop_report(
+    loop: dict[str, Any],
+    state: LoopState | None,
+    *,
+    band: dict[str, object] | None,
+    measurements: list[dict[str, object]],
+) -> dict[str, Any]:
+    """``loop`` with the baseline's run count, the band and the recorded measurements."""
+    return {
+        **loop,
+        "baseline_runs": _baseline_runs(state),
+        "band": band,
+        "recorded_measurements": measurements,
+    }
+
+
+def _recorded_measurements(
+    store: VaultStore, vault_path: Path, topic: str
+) -> list[dict[str, object]]:
+    """The summaries of ``topic``'s newest recorded measurements, newest first.
+
+    A record's id begins with the UTC instant, to the second, it was recorded; two records
+    of one second (only a scripted run makes them) are told apart by when their files were
+    written. A file that is not a readable record of this topic is skipped with a warning: a
+    summary of the whole vault does not fail on one bad record.
+    """
+    folder = f"{topic}/{_NOISE_FOLDER}"
+    if not store.exists(folder):
+        return []
+    names = sorted(
+        (name for name in store.list_dir(folder) if name.endswith(_RECORD_SUFFIX)),
+        key=lambda name: _recorded_order(vault_path / folder / name),
+        reverse=True,
+    )
+    listed: list[dict[str, object]] = []
+    for name in names:
+        record = _read_record(store, topic, f"{folder}/{name}")
+        if record is not None:
+            listed.append(record.summary())
+        if len(listed) == RECORDED_MEASUREMENTS_LIMIT:
+            break
+    return listed
+
+
+def _recorded_order(path: Path) -> tuple[str, int]:
+    """The instant in the id, then the time the file was written (0 when it cannot be read)."""
+    try:
+        written = path.stat().st_mtime_ns
+    except OSError:
+        written = 0
+    return path.name.split("-", 1)[0], written
+
+
+def _read_record(store: VaultStore, topic: str, path: str) -> NoiseMeasurement | None:
+    try:
+        record = NoiseMeasurement.from_json(store.read_text(path))
+    except (ValueError, OSError) as unreadable:
+        _LOGGER.warning("measurement record %s is unreadable: %s", path, unreadable)
+        return None
+    if record.topic != topic or not path.endswith(f"/{record.measurement_id}{_RECORD_SUFFIX}"):
+        _LOGGER.warning("%s is not the record of a measurement of topic %s", path, topic)
+        return None
+    return record
+
+
+def _gate_verdict(
+    gate: dict[str, Any], state: LoopState | None, golden_in_force: str | None
+) -> str | None:
+    if state is None or gate["state"] == "unknown":
+        return None
+    return verdict_against(
+        Member.STATUS_GATE,
+        state,
+        reading=float(gate["last_scalar"]),
+        reference=float(gate["baseline"]),
+        golden_in_force=golden_in_force,
+    ).value
+
+
+def _baseline_runs(state: LoopState | None) -> int | None:
+    """The runs the baseline averages; null while there is no baseline to count them of."""
+    if state is None or state.baseline_scalar is None:
+        return None
+    return state.baseline_runs
 
 
 def _baseline_unreachable(

@@ -246,3 +246,45 @@ def test_unpushed_counts_commits_the_remote_has_not_seen(
     _add_content_page(template_vault, SEED_TOPIC, "unpushed-page.md")
 
     assert json.loads(_run("status", "--json").stdout)["unpushed"] == 1
+
+
+# ---------------------------------------------------------------------------
+# The gate, the loop and each topic's band: in --json, never in the table
+# ---------------------------------------------------------------------------
+
+NO_BAND = {"state": "none"}
+
+
+def test_json_prints_the_gate_with_its_verdict_run_count_and_band(
+    vault_config: Path, template_vault: Path
+):
+    gate = json.loads(_run("status", "--json").stdout)["gate"]
+
+    assert {"verdict", "baseline_runs", "band"} <= gate.keys()
+    assert gate["verdict"] is None, "a gate whose state is unknown has no verdict"
+    assert gate["band"] == NO_BAND
+
+
+def test_json_prints_the_loop_with_its_band_and_an_empty_measurement_list(
+    vault_config: Path, template_vault: Path
+):
+    loop = json.loads(_run("status", "--json").stdout)["loop"]
+
+    assert loop["band"] == NO_BAND
+    assert loop["baseline_runs"] is None
+    assert loop["recorded_measurements"] == []
+
+
+def test_json_prints_each_topic_row_with_its_band(vault_config: Path, template_vault: Path):
+    topics = json.loads(_run("status", "--json").stdout)["topics"]
+
+    assert [row["band"] for row in topics] == [NO_BAND] * len(topics)
+
+
+def test_the_table_shows_no_band_no_verdict_and_no_scalar(vault_config: Path, template_vault: Path):
+    header, _, rows = _run("status").stdout.lower().partition("\n")
+    assert header.startswith("knotica status"), "the vault path in the header is not under test"
+    table = rows
+
+    for word in ("band", "verdict", "scalar", "baseline"):
+        assert word not in table, f"the table must not mention {word!r}: {table!r}"

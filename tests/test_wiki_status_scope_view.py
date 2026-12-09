@@ -72,6 +72,11 @@ LOOP_SUBOBJECT_KEYS = frozenset(
         "baseline_unreachable",
         "pending_candidates",
         "metrics_hint",
+        # Additive: the baseline's run count, the band in use and the topic's
+        # recorded measurements, beside the scalar and the gate they qualify.
+        "baseline_runs",
+        "band",
+        "recorded_measurements",
     }
 )
 

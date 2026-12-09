@@ -35,7 +35,12 @@ from knotica.core.records import (
 )
 from knotica.core.status_counts import gap_block, golden_count, page_count, suggestion_block
 from knotica.core.status_lanes import lanes_block
-from knotica.core.status_noise import _baseline_unreachable, _last_known_scalar
+from knotica.core.status_noise import (
+    _baseline_unreachable,
+    _last_known_scalar,
+    band_of,
+    banded_readouts,
+)
 from knotica.core.topics import is_topic, topic_directories
 from knotica.core.touch_metric import read_touch_metric, touch_metric_payload
 from knotica.core.trainset import count_query_train_examples
@@ -101,6 +106,7 @@ class TopicStatus:
     gaps: dict[str, Any]
     notes: dict[str, int]
     lanes: dict[str, tuple[dict[str, Any], ...]]
+    band: dict[str, object]
 
     @property
     def to_compile_ready(self) -> int:
@@ -124,6 +130,7 @@ class TopicStatus:
             "gaps": self.gaps,
             "notes": self.notes,
             "lanes": self.lanes,
+            "band": self.band,
         }
 
 
@@ -179,7 +186,9 @@ def gather_wiki_status(
     topics, vault_lint = _topic_statuses(store, vcs, vault_path, scope=scope or None)
     last_lint = _last_lint(store)
     unpushed = _unpushed(vault_path)
-    gate, loop = _gate_and_loop(store, vault_path, topics)
+    gate, loop = banded_readouts(
+        store, vault_path, topics, *_gate_and_loop(store, vault_path, topics)
+    )
     compile_info = _compile_info(store, topics)
     path = str(vault_path)
     return {
@@ -450,6 +459,7 @@ def _topic_status(
     last_eval = last_eval_summary(read_last_metrics(store, name))
     return TopicStatus(
         topic=name,
+        band=band_of(read_loop_state(store, name), read_golden_manifest_sha(store, name)),
         pages=page_count(store, name),
         # ``curated`` is the legacy status column; it now means query-train count
         # (ingest-style qa lines are excluded — same as ``trainset_n``).

@@ -119,7 +119,7 @@ def _report_unconfigured(
 
 
 def _cli_json(payload: dict[str, Any]) -> str:
-    """CLI ``--json`` keeps the status-v1 field set (no gate/loop extras required)."""
+    """CLI ``--json``: the status-v1 field set, plus the gate and the loop with their band."""
     cli_payload = {
         "schema_version": payload["schema_version"],
         "vault": payload["vault"],
@@ -130,6 +130,7 @@ def _cli_json(payload: dict[str, Any]) -> str:
                 "pages": t["pages"],
                 "curated": t["curated"],
                 "to_compile_ready": t["to_compile_ready"],
+                "band": t["band"],
             }
             for t in payload["topics"]
         ],
@@ -141,6 +142,8 @@ def _cli_json(payload: dict[str, Any]) -> str:
         "last_lint": payload["last_lint"],
         "unpushed": payload["unpushed"],
         "human_touch": payload["human_touch"],
+        "gate": payload["gate"],
+        "loop": payload["loop"],
     }
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
