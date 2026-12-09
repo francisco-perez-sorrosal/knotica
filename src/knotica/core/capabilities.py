@@ -143,7 +143,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
     "instrument": {
         "datasets": ("freeze",),
         "golden": ("save",),
-        "loop": ("set_baseline", "rebaseline", "baseline_policy"),
+        "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band"),
     },
 }
 

@@ -227,8 +227,26 @@ def _one_measurement_of_one_vault(measurements: list[NoiseMeasurement]) -> Noise
     for field in _SHARED_FIELDS:
         values = sorted({getattr(measurement, field) for measurement in measurements})
         if len(values) > 1:
-            _refuse(f"the measurements differ in {field} ({', '.join(values)})")
+            _refuse(
+                _taken_at_different_commits(first, values)
+                if field == "corpus_ref"
+                else f"the measurements differ in {field} ({', '.join(values)})"
+            )
     return first
+
+
+def _taken_at_different_commits(first: NoiseMeasurement, commits: list[str]) -> str:
+    """The refusal for measurements of a vault at two commits: both named, and the way out.
+
+    A measurement's own record moves the vault's head, so two measurements taken one after
+    the other sit at different commits unless the later one is told which commit to read.
+    """
+    commit = first.corpus_ref.removeprefix("git:")
+    return (
+        f"the measurements differ in corpus_ref ({', '.join(commits)}): they were taken at "
+        f"different commits of the vault. Take the later measurement at the first's commit "
+        f"with `improve eval --repeats K --ref {commit}`, then put both into use"
+    )
 
 
 def _repeat_scores(measurement: NoiseMeasurement) -> RepeatScores:

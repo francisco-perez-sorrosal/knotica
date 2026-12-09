@@ -52,6 +52,7 @@ INSTRUMENT_UNITS = {
     "loop.set_baseline",
     "loop.rebaseline",
     "loop.baseline_policy",
+    "loop.adopt_band",
     "cli: improve freeze",
     "cli: improve loop --set-baseline",
     "cli: improve loop --rebaseline",

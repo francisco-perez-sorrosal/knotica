@@ -23,7 +23,7 @@ from support.dispatch import (
     rendered_error_text,
 )
 
-VALID_ACTIONS = {"run_once", "set_baseline", "baseline_policy", "rebaseline"}
+VALID_ACTIONS = {"run_once", "set_baseline", "baseline_policy", "rebaseline", "adopt_band"}
 
 
 def _dispatch_server() -> object:

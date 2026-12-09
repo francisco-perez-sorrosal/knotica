@@ -273,8 +273,19 @@ def write_loop_state(
         with VaultTransaction(
             store, vault_root, operation, fresh.topic, title, principal=principal
         ) as txn:
-            txn.write(loop_state_path(fresh.topic), fresh.model_dump_json(indent=2) + "\n")
+            txn.write(loop_state_path(fresh.topic), _document(fresh))
     return fresh
+
+
+def _document(state: LoopState) -> str:
+    """The bytes stored for ``state``: no ``band`` key while the topic has no band.
+
+    A topic with no band is stored as it was before bands existed, so putting measurements
+    into use or taking them out changes no field but the ones the act names. A stored
+    ``"band": null`` and a missing key both still read as no band.
+    """
+    without = None if state.band is not None else {"band"}
+    return state.model_dump_json(indent=2, exclude=without) + "\n"
 
 
 def _with_the_protected_fields_this_write_may_set(

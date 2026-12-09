@@ -10,13 +10,17 @@ the governing two-tier tool-surface ADRs live in ``.ai-state/decisions/``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
+from knotica.core.band import MultipleName
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operations.adopt_band import BaselineFrom, adopt_band
 from knotica.core.principal import Principal
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.tools_vault import (
@@ -46,10 +50,12 @@ _ACTIONS = (
     "rebaseline",
     "cadence",
     "run_eval",
+    "adopt_band",
 )
 
 _BASELINE_POLICIES: tuple[str, ...] = ("latest", "best")
 _DEFAULT_REBASELINE_MODE = "best"
+_DEFAULT_BASELINE_FROM = "keep"
 
 _LoopAction = Annotated[
     str,
@@ -143,6 +149,12 @@ _LOOP_DISPATCH_DESCRIPTION = (
     "bills one golden-set eval per variant on every future race, so switching "
     "TO 'eval' is two-phase like the billed actions below (switching back to "
     "'heuristic' is free and applies in one call). "
+    "`loop_action=adopt_band` puts the noise measurements named by `measurements` "
+    "(ids separated by commas) into use as the topic's band, or takes the band out of "
+    "use when `measurements` is `none`; `baseline_from` ('keep'|'mean', default "
+    "'keep') says which baseline stays, and `better_multiple`, `worse_multiple` and "
+    "`alarm_multiple` set the band's multiples. It is a person's act: it is refused "
+    "to a declared agent, gate or policy. "
     "Does NOT: compile a new prompt when the gate refuses (`improve "
     "action=compile` does), and does NOT touch the live vault — the cycle works "
     "on a clone and returns branches for review. "
@@ -171,6 +183,11 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
         scalar: _Scalar = None,
         policy: _Policy = "",
         mode: _RebaselineMode = _DEFAULT_REBASELINE_MODE,
+        measurements: tool_params.Measurements = "",
+        baseline_from: tool_params.BaselineFrom = _DEFAULT_BASELINE_FROM,
+        better_multiple: tool_params.BetterMultiple = None,
+        worse_multiple: tool_params.WorseMultiple = None,
+        alarm_multiple: tool_params.AlarmMultiple = None,
         eval_min_interval_hours: _EvalMinIntervalHours = None,
         eval_window: _EvalWindow = None,
         eval_num_threads: _EvalNumThreads = None,
@@ -192,6 +209,15 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
                 scalar=scalar,
                 policy=policy,
                 mode=mode,
+                adoption=_Adoption(
+                    measurements,
+                    baseline_from,
+                    {
+                        "better": better_multiple,
+                        "worse": worse_multiple,
+                        "alarm": alarm_multiple,
+                    },
+                ),
                 eval_min_interval_hours=eval_min_interval_hours,
                 eval_window=eval_window,
                 eval_num_threads=eval_num_threads,
@@ -212,6 +238,7 @@ def _dispatch_payload(
     scalar: float | None,
     policy: str,
     mode: str,
+    adoption: _Adoption,
     eval_min_interval_hours: float | None,
     eval_window: str | None,
     eval_num_threads: int | None,
@@ -243,6 +270,8 @@ def _dispatch_payload(
             arena_scorer=arena_scorer,
             confirm=confirm,
         )
+    if cleaned_action == "adopt_band":
+        return _adopt_band_payload(store, vault_path, topic, adoption, principal=principal)
     return _loop_run_eval_payload(
         store, vault_path, topic, confirm=confirm, num_threads=num_threads, principal=principal
     )
@@ -278,3 +307,76 @@ def _require_policy(policy: str) -> str:
             fix=f"Pass policy as one of: {', '.join(_BASELINE_POLICIES)}.",
         )
     return policy
+
+
+@dataclass(frozen=True)
+class _Adoption:
+    """What ``loop_action=adopt_band`` was given, as the caller wrote it."""
+
+    measurements: str
+    baseline_from: str
+    multiples: dict[MultipleName, float | None]
+
+
+def _adopt_band_payload(
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    adoption: _Adoption,
+    *,
+    principal: Principal,
+) -> dict[str, Any]:
+    ids = _require_measurements(adoption.measurements)
+    baseline_from = _require_baseline_from(adoption.baseline_from)
+    result = adopt_band(
+        store,
+        vault_path,
+        topic=topic,
+        ids=ids,
+        baseline_from=baseline_from,
+        multiples={name: value for name, value in adoption.multiples.items() if value is not None},
+        principal=principal,
+        now=datetime.now(UTC),
+    )
+    _raise_if_error(result)
+    return result
+
+
+def _require_measurements(measurements: str) -> tuple[str, ...]:
+    ids = tuple(part.strip() for part in measurements.split(",") if part.strip())
+    if not ids:
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT,
+            "loop action=adopt_band requires `measurements`",
+            fix="Pass measurements as measurement ids separated by commas, or 'none'.",
+        )
+    return ids
+
+
+def _require_baseline_from(baseline_from: str) -> BaselineFrom:
+    cleaned = baseline_from.strip()
+    if cleaned not in tool_params.BASELINE_FROM_VALUES:
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"loop action=adopt_band baseline_from must be one of "
+            f"{'|'.join(tool_params.BASELINE_FROM_VALUES)}, got {baseline_from!r}",
+            fix=f"Pass baseline_from as one of: {', '.join(tool_params.BASELINE_FROM_VALUES)}.",
+        )
+    return cast(BaselineFrom, cleaned)
+
+
+def _raise_if_error(result: dict[str, Any]) -> None:
+    """Re-raise a returned failure envelope so the adapter renders ``isError=True``.
+
+    ``adopt_band`` returns its refusals as envelopes rather than raising, which would
+    otherwise ride back as a success result.
+    """
+    error = result.get("error")
+    if not isinstance(error, dict):
+        return
+    raise KnoticaError(
+        ErrorCode(error["code"]),
+        str(error["message"]),
+        fix=str(error["fix"]),
+        retryable=bool(error["retryable"]),
+    )

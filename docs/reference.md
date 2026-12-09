@@ -638,6 +638,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: improve loop --set-baseline` | instrument |
 | `datasets.freeze` | instrument |
 | `golden.save` | instrument |
+| `loop.adopt_band` | instrument |
 | `loop.baseline_policy` | instrument |
 | `loop.rebaseline` | instrument |
 | `loop.set_baseline` | instrument |

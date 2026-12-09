@@ -140,7 +140,8 @@ def test_a_document_written_before_the_band_keeps_its_baseline_through_a_write_a
     assert baseline_identity(after) == baseline_identity(before)
     written = json.loads((template_vault / loop_state_path(TOPIC)).read_text(encoding="utf-8"))
     assert (written["schema_version"], written["baseline_runs"]) == (1, 1)
-    assert (written["baseline_measurements"], written["band"]) == ([], None)
+    assert written["baseline_measurements"] == []
+    assert "band" not in written, "a topic with no band stores no band key"
 
 
 @pytest.mark.parametrize(
@@ -338,3 +339,51 @@ def test_a_state_the_model_would_refuse_is_never_written(template_vault: Path) -
 
     assert git_head_sha(template_vault) == before
     assert baseline_identity(_stored(template_vault)) == baseline_identity(stored)
+
+
+# --- the written document ---------------------------------------------------------
+
+
+def _written_document(vault: Path) -> dict[str, Any]:
+    return json.loads((vault / loop_state_path(TOPIC)).read_text(encoding="utf-8"))
+
+
+def test_a_state_with_no_band_is_written_without_a_band_key(template_vault: Path) -> None:
+    _write(template_vault, LoopState(topic=TOPIC))
+
+    assert "band" not in _written_document(template_vault)
+
+
+def test_a_state_with_a_band_is_written_with_it(template_vault: Path) -> None:
+    _store_document(template_vault, _mean_document())
+    stored = _stored(template_vault)
+
+    _write(template_vault, stored.model_copy(update={"last_error": "seen"}))
+
+    assert _written_document(template_vault)["band"]["spread"] == BAND["spread"]
+
+
+def test_taking_the_band_out_of_use_removes_the_key_from_the_document(
+    template_vault: Path,
+) -> None:
+    _store_document(template_vault, _mean_document())
+    stored = _stored(template_vault)
+
+    _write(
+        template_vault,
+        stored.model_copy(update={"band": None}),
+        operation=TransactionOperation.BAND_ADOPT,
+        principal=PERSON,
+    )
+
+    assert "band" not in _written_document(template_vault)
+
+
+def test_a_stored_null_band_and_a_missing_band_key_both_read_as_no_band(
+    template_vault: Path,
+) -> None:
+    _store_document(template_vault, _mean_document(band=None))
+    with_null = _stored(template_vault).band
+    _store_document(template_vault, {k: v for k, v in _mean_document().items() if k != "band"})
+
+    assert (with_null, _stored(template_vault).band) == (None, None)

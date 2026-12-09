@@ -313,6 +313,20 @@ def test_measurements_that_differ_in_how_they_were_taken_are_refused(
     assert git_head_sha(vault) == head
 
 
+def test_measurements_at_different_commits_are_refused_naming_both_commits_and_the_way_out(
+    vault: Path,
+) -> None:
+    later = "20261210T100000Z-aaaa0003"
+    other = "git:" + "2" * 40
+    _record(vault, _measurement(later, SECOND_SCALARS, SECOND_QUALITIES, corpus_ref=other))
+
+    message = _refusal(_adopt(vault, FIRST_ID, later))
+
+    assert (CORPUS in message, other in message) == (True, True)
+    assert "corpus" in message
+    assert f"improve eval --repeats K --ref {CORPUS.removeprefix('git:')}" in message
+
+
 def test_fewer_than_five_repeats_in_all_are_refused(vault: Path) -> None:
     third = "20261210T100000Z-aaaa0003"
     _record(vault, _measurement(third, SECOND_SCALARS, SECOND_QUALITIES))
