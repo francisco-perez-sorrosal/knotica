@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from support.bands import GOLDEN
 from support.bands import evaluating as _evaluating
 from support.bands import put_a_band_in_use as _put_a_band_in_use
 from support.baseline_moved import TOPIC, set_by_hand
@@ -26,8 +27,6 @@ from knotica.core.loop import LoopCycleResult
 from knotica.store import LocalFSStore
 
 BASELINE = 0.60
-GOLDEN = "a" * 64
-SPREAD = 0.02
 # One run on each side: the standard error is SPREAD * sqrt(2), about 0.0283, and the default
 # worse multiple of two puts the margin at about 0.0566 below the baseline.
 WITHIN_THE_MARGIN = BASELINE - 0.04

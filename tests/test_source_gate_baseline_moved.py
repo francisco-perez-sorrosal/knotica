@@ -12,11 +12,10 @@ the lock is released.
 
 from __future__ import annotations
 
-import tempfile
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from support.bands import evaluating as _evaluating
 from support.baseline_moved import (
     HARNESS,
     TOPIC,
@@ -31,18 +30,13 @@ from support.source_candidate import approved_suggestion, publish_source_candida
 from support.bound import (
     LoopDecision,
     LoopRunner,
-    VaultVcs,
     gapfill,
-    wrap_harness_result,
 )
 
 from knotica.core.records import (
-    MetricsComponents,
-    MetricsRecord,
     SuggestionRecord,
     parse_suggestions_jsonl,
 )
-from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 
 #: A page the template vault lacks, so the default branch holds it only once the source merges.
@@ -71,35 +65,6 @@ def _published_source_candidate(vault: Path) -> str:
     )
     publish_source_candidate(vault, store, suggestion_id, page=SOURCE_PAGE)
     return suggestion_id
-
-
-def _evaluating(scalar: float, *, during: Callable[[], None] = lambda: None):
-    """An evaluation of the source on a clone, running ``during`` before it returns."""
-
-    def _evaluate(topic: str, source_root: Path, ref: str | None):
-        clone = VaultVcs(source_root).clone_to(
-            Path(tempfile.mkdtemp(prefix="knotica-source-baseline-moved-")), ref
-        )
-        record = MetricsRecord(
-            topic=topic,
-            timestamp="2026-12-08T00:00:00Z",
-            generation=1,
-            harness_version=HARNESS,
-            scalar=float(scalar),
-            components=MetricsComponents(
-                qa_accuracy=float(scalar),
-                citation_validity=1.0,
-                lint_violations=0.0,
-                token_cost=0.0,
-            ),
-            n_examples=1,
-            corpus_ref=f"git:{clone.head_sha()}",
-            artifact_ref=None,
-        )
-        during()
-        return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
-
-    return _evaluate
 
 
 def _gate(vault: Path, evaluate, **runner_options) -> LoopRunner:

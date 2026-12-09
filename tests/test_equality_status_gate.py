@@ -14,6 +14,7 @@ import json
 from functools import partial
 from pathlib import Path
 
+from support.bands import GOLDEN
 from support.bands import band as build_band
 from support.bound import append_metrics_record, write_loop_state
 from support.principal import TEST_PRINCIPAL
@@ -29,9 +30,7 @@ from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
 HARNESS = "fake-instrument"
-GOLDEN = "a" * 64
 BASELINE = 0.60
-SPREAD = 0.02
 # One run on each side: the standard error is SPREAD * sqrt(2), about 0.0283, and the default
 # alarm multiple of three puts the margin at about 0.0849 below the baseline.
 WITHIN_THE_MARGIN = BASELINE - 0.05

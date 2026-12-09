@@ -11,60 +11,21 @@ baseline is the one left stored.
 
 from __future__ import annotations
 
-import tempfile
-from collections.abc import Callable
 from pathlib import Path
 
+from support.bands import evaluating as _evaluating
 from support.baseline_moved import HARNESS, TOPIC
 from support.baseline_moved import OnNextLoopStateRead as _OnNextLoopStateRead
 from support.baseline_moved import PersonWaitingOnTheLock as _PersonWaitingOnTheLock
 from support.baseline_moved import clear_by_hand as _clear_by_hand
 from support.baseline_moved import set_by_hand as _set_by_hand
 from support.baseline_moved import stored_baseline as _stored_baseline
-from support.bound import LoopDecision, LoopRunner, seed_baseline_policy, wrap_harness_result
+from support.bound import LoopDecision, LoopRunner, seed_baseline_policy
 from support.vault import run_git
 
 from knotica.core.loop_state import LoopStage, read_loop_state
-from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs
-from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
-
-
-def _evaluating(
-    scalar: float, *, harness_version: str = HARNESS, during: Callable[[], None] = lambda: None
-):
-    """An evaluation that commits its metrics on a clone, running ``during`` before it returns."""
-
-    def _evaluate(topic: str, source_root: Path, ref: str | None):
-        clone = VaultVcs(source_root).clone_to(
-            Path(tempfile.mkdtemp(prefix="knotica-baseline-moved-")), ref
-        )
-        marker = clone.root / TOPIC / ".knotica" / "loop-eval-marker.txt"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"scalar={scalar}\n", encoding="utf-8")
-        run_git(clone.root, "add", "-A")
-        run_git(clone.root, "commit", "-m", f"eval: record scalar {scalar}")
-        record = MetricsRecord(
-            topic=topic,
-            timestamp="2026-12-08T00:00:00Z",
-            generation=1,
-            harness_version=harness_version,
-            scalar=float(scalar),
-            components=MetricsComponents(
-                qa_accuracy=float(scalar),
-                citation_validity=1.0,
-                lint_violations=0.0,
-                token_cost=0.0,
-            ),
-            n_examples=1,
-            corpus_ref=f"git:{clone.head_sha()}",
-            artifact_ref=None,
-        )
-        during()
-        return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
-
-    return _evaluate
 
 
 def _commit_content_change(vault: Path) -> None:

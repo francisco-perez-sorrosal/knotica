@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.bands import GOLDEN
 from support.bands import band as build_band
 from support.bound import LoopRunner
 from support.vault import git_head_sha, run_git
@@ -35,9 +36,7 @@ from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
 HARNESS = "fake-instrument"
-GOLDEN = "a" * 64
 NEWEST = 0.80
-SPREAD = 0.02
 # One run on each side: the standard error is SPREAD * sqrt(2), about 0.0283, and the default
 # worse multiple of two puts the margin at about 0.0566 below the baseline.
 WITHIN_THE_MARGIN = NEWEST + 0.05

@@ -32,12 +32,9 @@ from typing import Any
 
 import pytest
 
-from knotica.core import source_ingest
 from knotica.core.branch_namespaces import RESULT_BRANCH_PREFIX
 from knotica.core.loop import wrap_harness_result
 from knotica.core.operation_classes import MergeOperation
-from knotica.core.records import GapEvidence, GapRecord
-from knotica.discovery.records import SourceCandidate
 from knotica.evals import judge
 from knotica.evals.cache import ResponseCache
 from knotica.evals.config import harness_version
@@ -49,20 +46,16 @@ from support.baseline_moved import set_by_hand
 from support.bound import (
     LoopRunner,
     RealVaultVcs,
-    VaultTransaction,
     VaultVcs,
     compile_promote,
-    gapfill,
     loop_promote,
     run_compile,
     run_eval,
 )
-from support.principal import TEST_OPERATION, TEST_PRINCIPAL
+from support.source_candidate import approved_suggestion, publish_source_candidate
+from support.principal import TEST_PRINCIPAL
 from support.trainset import populate_query_trainset
 from support.vault import run_git
-
-# ``dspy`` lives in the eval-only dependency group; skip the module, not the collection.
-pytest.importorskip("dspy")
 
 TOPIC = "agentic-systems"
 INSTRUMENT = harness_version(judge.JUDGE_PROMPT_HASH)
@@ -190,6 +183,8 @@ def _evaluate_with_the_real_harness(topic: str, source_root: Path, ref: str | No
 @pytest.fixture
 def evaluable_vault(template_vault: Path) -> Path:
     """A vault whose topic has the frozen golden set an evaluation needs, committed."""
+    # ``dspy`` lives in the eval-only dependency group: only a real evaluation needs it.
+    pytest.importorskip("dspy")
     populate_query_trainset(
         LocalFSStore(template_vault), template_vault, TOPIC, golden_n=GOLDEN_SIZE
     )
@@ -227,66 +222,13 @@ def _fetch_result_branch(vault: Path, evaluated_sha: str) -> str:
 
 
 def _approved_suggestion(vault: Path) -> str:
-    """Build one suggestion and approve it through the real decision state machine."""
-    store = LocalFSStore(vault)
-    gap = GapRecord(
-        gap_id="gap-merge-paths",
-        topic=TOPIC,
-        qa_id="golden-merge-paths",
-        fault_class="genuine_gap",
-        status="open",
-        classifier_version=1,
-        detected_generation=5,
-        detected_at="2026-07-18T23:01:00Z",
-        scalar_at_detection=0.9493,
-        baseline_scalar=0.96,
-        question="What is the retrieval augmentation story?",
-        reference_pages=("agent-workflow-memory",),
-        reference_pages_exist=False,
-        evidence=GapEvidence(
-            quality_delta=-0.5,
-            qa_accuracy_delta=-0.5,
-            citation_validity_delta=0.0,
-            retrieval_trace=(),
-            pages_added=(),
-            pages_removed=(),
-            prior_generation=4,
-        ),
-        manifest_ref=f"{TOPIC}/.knotica/eval-runs/gen-5/manifest.json",
+    return approved_suggestion(
+        vault, LocalFSStore(vault), qa_id="golden-merge-paths", gap_id="gap-merge-paths"
     )
-    source = SourceCandidate(
-        url="https://arxiv.org/abs/2409.07429",
-        title="Agent Workflow Memory",
-        snippet="Inducing reusable workflows from past experience.",
-        source_provider="fake",
-        doi="10.48550/arXiv.2409.07429",
-        citation_count=12,
-    )
-    records = gapfill.build_suggestion_records(
-        gap, [source], proposer_version=1, clock=lambda: "2026-07-19T00:00:00Z"
-    )
-    body = "\n".join(record.to_json_line() for record in records) + "\n"
-    with VaultTransaction(store, vault, TEST_OPERATION, TOPIC, "seed suggestions") as txn:
-        txn.write(gapfill.suggestions_path(TOPIC), body)
-    suggestion_id = records[0].suggestion_id
-    gapfill.apply_decision(store, vault, TOPIC, suggestion_id, decision="approve")
-    return suggestion_id
 
 
 def _publish_source_candidate(vault: Path, suggestion_id: str) -> None:
-    """Ingest one page in a real session and publish it onto ``loop/c/*``."""
-    handle = source_ingest.open_ingest(LocalFSStore(vault), vault, TOPIC, suggestion_id)
-    worktree = next(
-        Path(entry["path"])
-        for entry in VaultVcs(vault).list_worktrees()
-        if entry.get("branch") == handle.candidate
-    )
-    (worktree / SOURCE_PAGE).parent.mkdir(parents=True, exist_ok=True)
-    (worktree / SOURCE_PAGE).write_text(
-        "# Agent Workflow Memory\n\ningested body\n", encoding="utf-8"
-    )
-    VaultVcs(worktree).commit_paths([SOURCE_PAGE], f"knotica(write_page): {TOPIC} — ingest page")
-    source_ingest.publish_ingest(handle)
+    publish_source_candidate(vault, LocalFSStore(vault), suggestion_id, page=SOURCE_PAGE)
 
 
 @pytest.fixture
