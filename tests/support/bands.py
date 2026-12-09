@@ -3,8 +3,9 @@
 Every test of a member's comparison needs the same three things: a band measured on the golden
 set and the instrument the topic's baseline was taken on, a vault in which that band is in use
 (the golden set frozen, the band adopted), and a pass whose evaluation returns a chosen scalar.
-The defaults agree with a baseline set by hand through ``support.baseline_moved``, so a band
-built here is in use against it until a test overrides the golden set or the instrument.
+A prompt candidate to gate is opened with ``open_prompt_candidate``. The defaults agree with a
+baseline set by hand through ``support.baseline_moved``, so a band built here is in use against
+it until a test overrides the golden set or the instrument.
 """
 
 from __future__ import annotations
@@ -74,8 +75,28 @@ def put_a_band_in_use(vault: Path, *, golden_in_force: str = GOLDEN) -> None:
     )
 
 
-def evaluating(scalar: float, *, harness_version: str = HARNESS) -> Callable[..., object]:
-    """An evaluation that commits its metrics on a clone and returns ``scalar``."""
+def open_prompt_candidate(vault: Path, branch: str) -> None:
+    """Land a plain prompt candidate on ``branch``, the path the gate decides by scalar."""
+    vcs = VaultVcs(vault)
+    default = vcs.default_branch()
+    vcs.checkout_branch(default)
+    vcs.create_branch(branch, default)
+    vcs.checkout_branch(branch)
+    prompt = vault / ".knotica" / "prompts" / "query.md"
+    prompt.parent.mkdir(parents=True, exist_ok=True)
+    prompt.write_text("# candidate query\n", encoding="utf-8")
+    run_git(vault, "add", "-A")
+    run_git(vault, "commit", "-m", "test: candidate query.md")
+    vcs.checkout_branch(default)
+
+
+def evaluating(
+    scalar: float,
+    *,
+    harness_version: str = HARNESS,
+    during: Callable[[], None] = lambda: None,
+) -> Callable[..., object]:
+    """An evaluation that commits its metrics on a clone, runs ``during``, returns ``scalar``."""
 
     def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
         clone = VaultVcs(source_root).clone_to(
@@ -102,6 +123,7 @@ def evaluating(scalar: float, *, harness_version: str = HARNESS) -> Callable[...
             corpus_ref=f"git:{clone.head_sha()}",
             artifact_ref=None,
         )
+        during()
         return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
 
     return _evaluate
