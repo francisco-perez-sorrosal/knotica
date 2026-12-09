@@ -729,6 +729,7 @@ selectors:
       - tests/test_loop_progress.py
       - tests/test_loop_rebaseline.py
       - tests/test_equality_high_water_raise.py
+      - tests/test_equality_loop_verdict.py
       - tests/test_equality_status_gate.py
       - tests/test_equality_unreachable_refusal.py
       - tests/test_loop_runner.py

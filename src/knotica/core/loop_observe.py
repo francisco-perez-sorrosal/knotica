@@ -36,7 +36,7 @@ from knotica.core.arena import ArenaState
 from knotica.core.arena_resolve import run_arena_and_resolve
 from knotica.core.band import band_status, comparison_for
 from knotica.core.branch_namespaces import RESULT_BRANCH_PREFIX
-from knotica.core.comparison import Member, decide, passes
+from knotica.core.comparison import Member, Verdict, decide, passes
 from knotica.core.loop_attempt import (
     is_same_content_retry,
     note_attempt,
@@ -372,23 +372,47 @@ def _decide(
             None,
             None,
         )
-    if stored.baseline_policy == "best" and may_take_a_baseline:
-        # High-water-mark policy: a reading better than the baseline, beyond the noise of
-        # the band in use, raises the bar itself. The golden set in force is read here,
-        # inside the span that decides, so the band's applicability is judged on it.
-        raise_comparison = comparison_for(
+    # High-water-mark policy: a reading better than the baseline, beyond the noise of the
+    # band in use, raises the bar itself.
+    if (
+        stored.baseline_policy == "best"
+        and may_take_a_baseline
+        and passes(
             Member.HIGH_WATER_RAISE,
+            _verdict_of(Member.HIGH_WATER_RAISE, stored, scalar, baseline, golden_manifest_sha),
+        )
+    ):
+        return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
+    if passes(
+        Member.LOOP_VERDICT,
+        _verdict_of(Member.LOOP_VERDICT, stored, scalar, baseline, golden_manifest_sha),
+    ):
+        return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
+    return _Verdict(
+        {}, f"observation {scalar:.4f} regressed below baseline {baseline:.4f}", None, baseline
+    )
+
+
+def _verdict_of(
+    member: Member,
+    stored: LoopState,
+    scalar: float,
+    baseline: float,
+    golden_manifest_sha: Callable[[], str | None],
+) -> Verdict:
+    """How ``scalar`` stands against ``baseline`` for ``member``, under the band ``stored`` holds.
+
+    The golden set in force is read here, inside the span that decides, so the band's
+    applicability is judged on it.
+    """
+    return decide(
+        comparison_for(
+            member,
             reading=scalar,
             reference=baseline,
             reference_runs=stored.baseline_runs,
             status=band_status(stored.band, stored.baseline_harness_version, golden_manifest_sha()),
         )
-        if passes(Member.HIGH_WATER_RAISE, decide(raise_comparison)):
-            return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
-    if scalar >= baseline:
-        return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
-    return _Verdict(
-        {}, f"observation {scalar:.4f} regressed below baseline {baseline:.4f}", None, baseline
     )
 
 
