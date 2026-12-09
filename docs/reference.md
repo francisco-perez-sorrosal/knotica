@@ -769,6 +769,31 @@ Not shipped in the template — populated by tool usage:
 | `noise/<measurement_id>.json` | `improve eval --repeats` | One immutable record of K cold repeats: every question's grades and answers in every repeat. Written once, never rewritten. |
 | `compiled/query_v1.json` + `MANIFEST.json` | `compile promote` | Compiled DSPy artifact, live only after a merge. |
 
+### Symbolic links inside a vault
+
+knotica refuses to write or delete a file when the file itself, or a folder on the way to it below
+the vault's root, is a symbolic link. Through a link, a page's name could stand for any other file
+of the vault, a topic's loop state included, so no write or deletion ever follows one. The rule
+holds for every caller and every vault, and nothing is written: a transaction that holds such a
+write commits none of its writes. Three things are unchanged:
+
+- **The vault's root may itself be reached through a link.** A vault kept behind a link, or under a
+  linked system folder such as macOS's `/var`, is written as before.
+- **Reading is unchanged.** A read follows a link as before, as long as it leads to a file inside
+  the vault.
+- **A merge may still bring in a link among a topic's pages.** It cannot then be written through.
+
+So a vault whose subfolder is a symbolic link cannot be written there. The remedy is to keep real
+folders and files inside the vault. A refused call answers `INVALID_ARGUMENT` over MCP, with this
+message:
+
+```text
+Refusing to write <path>: <link> is a symbolic link inside the vault, and knotica never writes or deletes through a link. Replace the link with a real file or folder.
+```
+
+`<path>` is the vault-relative path asked for, `<link>` is the link found on the way to it (the
+same path when the file itself is the link), and `delete` replaces `write` for a deletion.
+
 ## Error envelope
 
 `ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a

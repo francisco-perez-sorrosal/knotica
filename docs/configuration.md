@@ -95,6 +95,11 @@ wrong.
 
 Several vaults may be configured under `[vaults.<name>]`; exactly one is active per call.
 
+A vault's `path` may itself be a symbolic link, or sit under one. Inside the vault, keep real
+folders: knotica refuses to write or delete a file when the file, or a folder on the way to it
+below the vault's root, is a symbolic link (reading is unchanged). See
+[symbolic links inside a vault](reference.md#symbolic-links-inside-a-vault).
+
 A vault name accepts **letters, digits, `-` and `_`** and nothing else. The name is written verbatim
 as a TOML table header and typed back as a CLI flag (`--vault NAME`) and a tool argument, so a space
 would make the file unparseable and a dot would silently nest it into a phantom vault. Anything else
