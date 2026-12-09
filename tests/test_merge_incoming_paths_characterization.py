@@ -1,4 +1,4 @@
-"""Characterization: no merge the product performs brings in a topic's loop state or a noise record.
+"""Characterization: no merge the product performs brings in a loop state, a noise record or a golden set.
 
 Every merge into the default branch goes through ``VaultVcs.merge_branch``. For each
 kind of merge the product performs today, this file builds the incoming commits with the
@@ -15,9 +15,13 @@ creates one; its neighbours build it the same way) and the golden set, seeded by
 shared test factory.
 
 What it pins is what the code does today, not what a guard would want: a topic's
-``.knotica/loop-state.json`` and the paths under its ``.knotica/noise/`` are written on
-the default branch by their own writers, so a merge brings neither in. A merge that is
-about to do so is a change of behaviour these tests are there to flag.
+``.knotica/loop-state.json``, the paths under its ``.knotica/noise/`` and its frozen golden
+set (``golden.jsonl`` and ``MANIFEST.json`` in ``.knotica/datasets/``) are written on the
+default branch by their own writers, so a merge brings none of them in. A merge that is
+about to do so is a change of behaviour these tests are there to flag. The training set
+(``qa.jsonl``) is not among them: a kept source candidate grows it on the default branch,
+after its merge, by the grower's own commit. Nor does an observation bring home a
+person's freeze of a new golden set, made on the default branch while it evaluated.
 
 Each test also asserts the incoming commits carry the kind's own content, so a merge that
 brought in nothing at all cannot pass for one that brought in nothing it should not.
@@ -36,8 +40,11 @@ from knotica.core.branch_namespaces import RESULT_BRANCH_PREFIX
 from knotica.core.loop import wrap_harness_result
 from knotica.core.operation_classes import MergeOperation
 from knotica.evals import judge
+from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.evals.cache import ResponseCache
 from knotica.evals.config import harness_version
+from knotica.evals.golden import freeze
+from knotica.evals.golden.contract import golden_dataset_path, golden_manifest_path
 from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from knotica.mcp_server.tools_dispatch_branches import _dispatch_payload
 from knotica.programs.query import bootstrap_query_artifact
@@ -70,6 +77,11 @@ EVALUATION_PATHS = (
 )
 CANDIDATE = "loop/c/wound"
 COMPILED_ARTIFACT = f"{TOPIC}/.knotica/compiled/query_v1.json"
+COMPILED_MANIFEST = f"{TOPIC}/.knotica/compiled/MANIFEST.json"
+FROZEN_GOLDEN_SET = frozenset(
+    path.casefold() for path in (golden_dataset_path(TOPIC), golden_manifest_path(TOPIC))
+)
+TRAINING_SET = qa_dataset_path(TOPIC)
 PROMPT_PAGE = ".knotica/prompts/query.md"
 SOURCE_PAGE = f"{TOPIC}/agent-workflow-memory.md"
 
@@ -103,6 +115,11 @@ def _is_loop_state_or_noise_record(path: str) -> bool:
     if len(segments) < 3 or segments[1] != ".knotica":
         return False
     return segments[2:] == ["loop-state.json"] or (segments[2] == "noise" and len(segments) > 3)
+
+
+def _is_a_frozen_golden_set_file(path: str) -> bool:
+    # Case-folded: on a case-insensitive filesystem another spelling lands on the real file.
+    return path.casefold() in FROZEN_GOLDEN_SET
 
 
 @pytest.fixture
@@ -141,6 +158,11 @@ def _assert_brings_in_its_content_and_no_machine_record(
     assert not machine_records, (
         f"the {merge.operation.trailer} merge of {merge.branch} brings in a loop state or "
         f"a noise record: {machine_records}"
+    )
+    golden_set = sorted(path for path in merge.paths if _is_a_frozen_golden_set_file(path))
+    assert not golden_set, (
+        f"the {merge.operation.trailer} merge of {merge.branch} brings in a frozen golden "
+        f"set: {golden_set}"
     )
 
 
@@ -270,6 +292,65 @@ def test_keeping_a_source_candidate_merges_the_ingested_page_and_no_machine_reco
     _assert_brings_in_its_content_and_no_machine_record(merge, SOURCE_PAGE, *EVALUATION_PATHS)
 
 
+def _synthesizing_client() -> FakeLLMClient:
+    """The grower's model, scripted: two grounded pairs per page, the only thing faked."""
+    pairs = [
+        {"question": "What does agent workflow memory store?", "answer": "Reusable routines."},
+        {"question": "Where do those routines come from?", "answer": "Past episodes."},
+    ]
+    return FakeLLMClient(
+        Completion(text=json.dumps(pairs), usage=TokenUsage(input_tokens=90, output_tokens=40))
+    )
+
+
+def test_a_kept_source_candidate_grows_the_training_set_after_its_merge_not_by_it(
+    evaluable_vault: Path,
+    incoming_merges: list[IncomingMerge],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("knotica.evals.llm.AnthropicClient", _synthesizing_client)
+    suggestion_id = _approved_suggestion(evaluable_vault)
+    _publish_source_candidate(evaluable_vault, suggestion_id)
+    runner = _runner_over_a_frozen_baseline(evaluable_vault)
+
+    runner.poll_once()
+
+    merge = _the_one_merge(incoming_merges, MergeOperation.GATE_MERGE)
+    _assert_brings_in_its_content_and_no_machine_record(merge, SOURCE_PAGE, *EVALUATION_PATHS)
+    assert TRAINING_SET not in merge.paths, sorted(merge.paths)
+    grown = (evaluable_vault / TRAINING_SET).read_text(encoding="utf-8")
+    assert "What does agent workflow memory store?" in grown, "the grower ran, unstubbed"
+    grown_by = run_git(evaluable_vault, "log", "-1", "--format=%P", "--", TRAINING_SET).split()
+    assert len(grown_by) == 1, "the grower's own commit on the default branch, not a merge"
+
+
+def _evaluate_while_a_person_freezes_a_golden_set(topic: str, source_root: Path, ref: str | None):
+    evaluated = _evaluate_with_the_real_harness(topic, source_root, ref)
+    accepted = [{"question": "Which golden question did the person add?", "reference_answer": "x"}]
+    freeze(LocalFSStore(source_root), source_root, topic, accepted, TEST_PRINCIPAL)
+    return evaluated
+
+
+@pytest.mark.filterwarnings("ignore::knotica.evals.golden.GoldenSetFloorWarning")
+def test_an_observation_does_not_bring_home_a_golden_set_a_person_froze_while_it_evaluated(
+    evaluable_vault: Path, incoming_merges: list[IncomingMerge]
+) -> None:
+    runner = LoopRunner(
+        evaluable_vault,
+        TOPIC,
+        evaluate=_evaluate_while_a_person_freezes_a_golden_set,
+        arena_enabled=False,
+    )
+    _commit_file(evaluable_vault, f"{TOPIC}/observed-note.md", "# note\n", "test: content")
+
+    runner.observe_default()
+
+    merge = _the_one_merge(incoming_merges, MergeOperation.OBSERVE_MERGE)
+    _assert_brings_in_its_content_and_no_machine_record(merge, *EVALUATION_PATHS)
+    frozen = (evaluable_vault / golden_dataset_path(TOPIC)).read_text(encoding="utf-8")
+    assert "Which golden question did the person add?" in frozen, "the person's freeze stands"
+
+
 def test_keeping_a_prompt_candidate_merges_the_prompt_and_no_machine_record(
     evaluable_vault: Path, incoming_merges: list[IncomingMerge]
 ) -> None:
@@ -317,7 +398,7 @@ def test_a_compile_promote_merges_the_compiled_artifact_and_no_machine_record(
 
     assert "error" not in promoted, promoted
     merge = _the_one_merge(incoming_merges, MergeOperation.COMPILE_PROMOTE)
-    _assert_brings_in_its_content_and_no_machine_record(merge, COMPILED_ARTIFACT)
+    _assert_brings_in_its_content_and_no_machine_record(merge, COMPILED_ARTIFACT, COMPILED_MANIFEST)
 
 
 def test_promoting_a_loop_candidate_through_the_branches_gate_merges_no_machine_record(
