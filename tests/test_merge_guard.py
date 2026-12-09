@@ -479,12 +479,12 @@ def test_a_compile_promote_of_a_branch_that_links_a_topic_folder_is_refused(
 # --- the loop's own merges: a hermetic evaluation over a real clone ---------------------
 
 
-def _metrics(topic: str, scalar: float, corpus_ref: str) -> MetricsRecord:
+def _metrics(topic: str, scalar: float, corpus_ref: str, harness: str) -> MetricsRecord:
     return MetricsRecord(
         topic=topic,
         timestamp="2026-12-08T00:00:00Z",
         generation=1,
-        harness_version=HARNESS,
+        harness_version=harness,
         scalar=scalar,
         components=MetricsComponents(
             qa_accuracy=scalar, citation_validity=1.0, lint_violations=0.0, token_cost=0.0
@@ -500,11 +500,12 @@ def _evaluate(
     *,
     forge_in_clone: bool = False,
     stand_in: Callable[[Path], None] | None = None,
+    harness: str = HARNESS,
 ):
     """Clone at the evaluated ref and report ``scalar``; optionally forge the clone first.
 
     ``forge_in_clone`` commits a forged loop state; ``stand_in`` stages a stand-in for a
-    machine folder and commits it.
+    machine folder (or a change to the golden set) and commits it.
     """
 
     def evaluate(topic: str, source_root: Path, ref: str | None):
@@ -514,7 +515,7 @@ def _evaluate(
         if stand_in is not None:
             stand_in(clone.root)
             run_git(clone.root, "commit", "-m", "outside: stand-in")
-        record = _metrics(topic, scalar, f"git:{clone.head_sha()}")
+        record = _metrics(topic, scalar, f"git:{clone.head_sha()}", harness)
         return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
 
     return evaluate

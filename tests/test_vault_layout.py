@@ -313,3 +313,72 @@ def test_a_refusal_says_a_link_stands_where_the_machine_folder_belongs() -> None
     assert merge_refusal("agentic-systems/.knotica", "link") == (
         "a link where a topic's machine folder belongs"
     )
+
+
+# ---------------------------------------------------------------------------
+# A topic's frozen golden set: only a person's freeze writes it, so no merge may
+# change it -- and nothing else in its datasets folder is held back.
+# ---------------------------------------------------------------------------
+
+GOLDEN_SET_REFUSAL = "a topic's frozen golden set"
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing"),
+    (
+        pytest.param("agentic-systems/.knotica/datasets/golden.jsonl", "file", id="the-questions"),
+        pytest.param("agentic-systems/.knotica/datasets/MANIFEST.json", "file", id="the-manifest"),
+        pytest.param("agentic-systems/.knotica/datasets/golden.jsonl", "nothing", id="deleted"),
+        pytest.param("agentic-systems/.knotica/datasets/MANIFEST.json", "link", id="a-link"),
+        pytest.param("agentic-systems/.knotica/datasets/manifest.json", "file", id="lower-case"),
+        pytest.param("agentic-systems/.KNOTICA/Datasets/GOLDEN.JSONL", "file", id="upper-case"),
+        pytest.param("new-topic/.knotica/datasets/golden.jsonl", "file", id="a-topic-with-none"),
+    ),
+)
+def test_a_merge_may_not_change_a_topics_frozen_golden_set(rel_path: str, landing: Landing) -> None:
+    assert merge_refusal(rel_path, landing) == GOLDEN_SET_REFUSAL
+
+
+def test_the_golden_set_the_freeze_writes_is_the_one_a_merge_may_not_change() -> None:
+    from knotica.evals.golden.contract import golden_dataset_path, golden_manifest_path
+
+    refusals = {
+        merge_refusal(path("agentic-systems"), "file")
+        for path in (
+            golden_dataset_path,
+            golden_manifest_path,
+        )
+    }
+
+    assert refusals == {GOLDEN_SET_REFUSAL}
+
+
+@pytest.mark.parametrize(
+    ("landing", "refusal"),
+    (
+        pytest.param("link", "a link where a topic's datasets folder belongs", id="a-link"),
+        pytest.param("file", "a file where a topic's datasets folder belongs", id="a-file"),
+    ),
+)
+def test_nothing_but_a_folder_may_stand_where_a_topics_datasets_folder_belongs(
+    landing: Landing, refusal: str
+) -> None:
+    assert merge_refusal("agentic-systems/.knotica/DATASETS", landing) == refusal
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/.knotica/datasets/golden.staging.jsonl", id="staging"),
+        pytest.param(
+            "agentic-systems/.knotica/datasets/golden.staging.reviewed.jsonl", id="reviewed"
+        ),
+        pytest.param("agentic-systems/.knotica/datasets/qa.jsonl", id="the-training-set"),
+        pytest.param("agentic-systems/.knotica/compiled/MANIFEST.json", id="a-compiles-manifest"),
+        pytest.param("agentic-systems/datasets/golden.jsonl", id="a-page-folder-named-datasets"),
+        pytest.param(".knotica/datasets/golden.jsonl", id="vault-root-machine-folder"),
+        pytest.param("agentic-systems/sub/.knotica/datasets/golden.jsonl", id="nested"),
+    ),
+)
+def test_every_other_file_beside_or_named_like_the_golden_set_may_merge(rel_path: str) -> None:
+    assert merge_refusal(rel_path, "file") is None

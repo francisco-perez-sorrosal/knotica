@@ -125,21 +125,32 @@ def topic_of(rel_path: str) -> str:
 _MACHINE_DIR = ".knotica"
 _LOOP_STATE_FILENAME = "loop-state.json"
 _NOISE_DIR = "noise"
+#: The topic's frozen golden set: its questions and its manifest, in the datasets folder,
+#: written only by a person's freeze. If a name moves, ``evals.golden.contract`` moves
+#: with it (``tests/test_vault_layout.py`` pins the two against each other). Case-folded,
+#: as every name here is compared.
+_DATASETS_DIR = "datasets"
+_GOLDEN_SET_FILENAMES = frozenset({"golden.jsonl", "manifest.json"})
 
 #: Where a topic's measurement records live, relative to the topic's folder.
 NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
 
-#: Which record only knotica writes a path is: a topic's loop state or a measurement record.
-MachineRecord = Literal["loop-state", "measurement"]
+#: Which record only knotica writes a path is: a topic's loop state, a measurement record,
+#: or one of the two files of its frozen golden set.
+MachineRecord = Literal["loop-state", "measurement", "golden-set"]
 
 
 def is_protected_machine_record(rel_path: str) -> bool:
-    """Return whether ``rel_path`` is a topic's loop state or a measurement record.
+    """Return whether ``rel_path`` is a topic's loop state, a measurement record or golden set.
 
-    ``<topic>/.knotica/loop-state.json`` and any path under ``<topic>/.knotica/noise/``.
-    No merge may bring one in: a branch built outside knotica could otherwise carry a
-    baseline, a band or a measurement past every writer's guard.
+    ``<topic>/.knotica/loop-state.json``, any path under ``<topic>/.knotica/noise/``, and
+    ``golden.jsonl`` and ``MANIFEST.json`` in ``<topic>/.knotica/datasets/``. No merge may
+    bring one in: a branch built outside knotica could otherwise carry a baseline, a band
+    or a measurement past every writer's guard, or replace the golden set a band in use
+    was measured on, which takes that band out of use with no person's act. The other
+    files of the datasets folder (the review's staging files, the training set) are not
+    protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -160,6 +171,10 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
             return "loop-state"
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
             return "measurement"
+        case (_, folder, subfolder, name) if (
+            folder == _MACHINE_DIR and subfolder == _DATASETS_DIR and name in _GOLDEN_SET_FILENAMES
+        ):
+            return "golden-set"
         case _:
             return None
 
@@ -172,12 +187,17 @@ Landing = Literal["nothing", "file", "link"]
 _RECORD_NAMES: dict[MachineRecord, str] = {
     "loop-state": "a topic's loop state",
     "measurement": "a measurement record",
+    "golden-set": "a topic's frozen golden set",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
 #: The folders the records are read through, by their segments below a topic's
-#: machine folder: nothing but a folder may stand at either.
-_FOLDERS_READ_THROUGH = {(): "machine folder", (_NOISE_DIR,): "records folder"}
+#: machine folder: nothing but a folder may stand at any of them.
+_FOLDERS_READ_THROUGH = {
+    (): "machine folder",
+    (_NOISE_DIR,): "records folder",
+    (_DATASETS_DIR,): "datasets folder",
+}
 
 
 def merge_refusal(rel_path: str, landing: Landing) -> str | None:
@@ -186,8 +206,8 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     Beyond the records themselves (:func:`is_protected_machine_record`, whatever lands
     there, a deletion included), a merge may leave no stand-in for a folder they are read
     through: a link at the vault's top level (where a topic's folder belongs), at a
-    topic's machine folder or anywhere in it, or a file where the machine folder or its
-    records folder belongs. Through a link the store reads a forged state or record kept
+    topic's machine folder or anywhere in it, or a file where the machine folder, its
+    records folder or its datasets folder belongs. Through a link the store reads a forged state or record kept
     under a name no guard protects; a file there leaves the writers nowhere to write.
     A link elsewhere in a topic's pages carries no record. Names compare case-folded,
     as in :func:`is_protected_machine_record`.

@@ -90,10 +90,11 @@ class GitError(Exception):
 class MachineRecordMergeError(GitError):
     """A merge was refused before it began: the branch changes records only knotica writes.
 
-    A topic's loop state and its measurement records are written on the default branch
-    by their own writers and read through the topic's machine folder; ``paths`` names
-    each record the branch would have brought in, and each link or file it would have
-    stood in for a folder they are read through, and ``refused`` says what each one is.
+    A topic's loop state, its measurement records and its frozen golden set are written on
+    the default branch by their own writers (the golden set by a person's freeze) and read
+    through the topic's machine folder; ``paths`` names each record the branch would have
+    brought in, and each link or file it would have stood in for a folder they are read
+    through, and ``refused`` says what each one is.
     """
 
     def __init__(self, branch: str, refused: Sequence[tuple[str, str]]) -> None:
@@ -102,10 +103,11 @@ class MachineRecordMergeError(GitError):
         self.paths = tuple(path for path, _ in self.refused)
         named = "; ".join(f"{path} ({what})" for path, what in self.refused)
         super().__init__(
-            f"refusing to merge {branch!r}: it brings in {named}. A topic's loop state and "
-            "its measurement records are written only on the default branch, by knotica's "
-            "own writers, and read through folders no link may stand in for, so no merge "
-            "may bring one in; rebuild the branch without them"
+            f"refusing to merge {branch!r}: it brings in {named}. A topic's loop state, "
+            "its measurement records and its frozen golden set are written only on the "
+            "default branch, by knotica's own writers (the golden set by a person's "
+            "freeze), and read through folders no link may stand in for, so no merge may "
+            "bring one in; rebuild the branch without them"
         )
 
 
@@ -463,13 +465,15 @@ class VaultVcs(VaultHistoryQueries):
         merge makes no commit and needs none. A conflict raises :class:`GitError`
         and leaves the merge in progress for :meth:`continue_merge`.
 
-        A branch that changes a topic's loop state or a measurement record since it
+        A branch that changes a topic's loop state, a measurement record or its frozen
+        golden set (``golden.jsonl`` or ``MANIFEST.json`` in its datasets folder) since it
         forked is refused before git merges anything: only their own writers, on the
         default branch, may change them. So is one that leaves a link (symbolic or a
         gitlink) at the vault's top level or at or under a topic's machine folder, or a
-        file where the machine folder or its records folder belongs: the store reads
-        through a link, so either would carry a record past the writers. What the
-        default branch itself wrote after the fork never counts against the branch.
+        file where the machine folder, its records folder or its datasets folder belongs:
+        the store reads through a link, so either would carry a record past the writers.
+        What the default branch itself wrote after the fork never counts against the
+        branch.
 
         Raises:
             MachineRecordMergeError: If the branch carries one of those records.

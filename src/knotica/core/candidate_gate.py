@@ -172,7 +172,8 @@ def _merge_or_leave_clean(
 #: The way out of a guard refusal, recorded in the loop state and raised alike.
 _REFUSAL_WAY_OUT = (
     "Rebuild the candidate from the default branch without changing a topic's loop "
-    "state or its measurement records, or putting a link where they are read, and re-submit."
+    "state, its measurement records or its frozen golden set, or putting a link where "
+    "they are read, and re-submit."
 )
 
 
