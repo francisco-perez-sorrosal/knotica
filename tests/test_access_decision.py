@@ -28,6 +28,7 @@ from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError
 from knotica.core.golden_review import save_golden_review
 from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.loop import LoopRunner
+from knotica.core.loop_state import LoopState, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal, PrincipalKind
 from knotica.core.records import MetricsComponents, MetricsRecord
@@ -430,6 +431,17 @@ def _set_baseline_policy(vault: Path) -> None:
     _runner(vault).set_baseline_policy("best")
 
 
+def _adopt_band(vault: Path) -> None:
+    # The act's own writer: the commit it makes is what the class stands for.
+    write_loop_state(
+        LocalFSStore(vault),
+        vault,
+        LoopState(topic=TOPIC),
+        operation=TransactionOperation.BAND_ADOPT,
+        principal=OWNER,
+    )
+
+
 def _mark_observed(vault: Path) -> None:
     _runner(vault).mark_observed()
 
@@ -440,6 +452,7 @@ INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("loop", "set_baseline"): _set_baseline,
     McpUnit("loop", "rebaseline"): _rebaseline,
     McpUnit("loop", "baseline_policy"): _set_baseline_policy,
+    McpUnit("loop", "adopt_band"): _adopt_band,
 }
 
 
