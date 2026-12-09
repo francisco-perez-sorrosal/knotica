@@ -34,7 +34,9 @@ from typing import TYPE_CHECKING
 
 from knotica.core.arena import ArenaState
 from knotica.core.arena_resolve import run_arena_and_resolve
+from knotica.core.band import band_status, comparison_for
 from knotica.core.branch_namespaces import RESULT_BRANCH_PREFIX
+from knotica.core.comparison import Member, decide, passes
 from knotica.core.loop_attempt import (
     is_same_content_retry,
     note_attempt,
@@ -370,9 +372,19 @@ def _decide(
             None,
             None,
         )
-    if scalar > baseline and stored.baseline_policy == "best" and may_take_a_baseline:
-        # High-water-mark policy: a better reading raises the bar itself.
-        return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
+    if stored.baseline_policy == "best" and may_take_a_baseline:
+        # High-water-mark policy: a reading better than the baseline, beyond the noise of
+        # the band in use, raises the bar itself. The golden set in force is read here,
+        # inside the span that decides, so the band's applicability is judged on it.
+        raise_comparison = comparison_for(
+            Member.HIGH_WATER_RAISE,
+            reading=scalar,
+            reference=baseline,
+            reference_runs=stored.baseline_runs,
+            status=band_status(stored.band, stored.baseline_harness_version, golden_manifest_sha()),
+        )
+        if passes(Member.HIGH_WATER_RAISE, decide(raise_comparison)):
+            return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
     if scalar >= baseline:
         return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
     return _Verdict(
