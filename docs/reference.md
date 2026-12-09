@@ -800,6 +800,32 @@ reach a link the check cannot see. knotica's tools take a page or source name ra
 and refuse a name holding `..` themselves, so you are unlikely to meet this refusal; it guards code
 that calls knotica's library with a path of its own.
 
+### Merges knotica refuses
+
+A merge into the default branch that knotica makes (`improve promote`, the branches promote, `compile promote`
+and the loop's own gate) is refused when the branch would bring in any of these, whether it
+adds, changes or deletes them:
+
+- **A topic's loop state, its measurement records or its frozen golden set**: `<topic>/.knotica/loop-state.json`,
+  anything under `<topic>/.knotica/noise/`, and `golden.jsonl` and `MANIFEST.json` in
+  `<topic>/.knotica/datasets/`. Each has its own writer on the default branch (the golden set, a person's freeze).
+- **A link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
+  `.knotica` folder, or at or under the vault's own `.knotica` folder.
+- **A file where one of the guarded folders belongs**: at `<topic>/.knotica`, `<topic>/.knotica/noise` or
+  `<topic>/.knotica/datasets`.
+- **A change to `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute could
+  re-encode a loop state and leave it unreadable.
+
+Names compare without regard to case. The refusal names each path and what it is, for example
+`refusing to merge 'compile/<topic>/<sha>': it brings in <topic>/.knotica/loop-state.json (a topic's loop state)`,
+merges nothing and leaves the branch untouched; a promote answers `GIT_ERROR` with that message, and the
+loop's gate records the cycle as failed with it. To get out, rebuild the branch from the default branch
+without the change; a person who means to make such a change makes it on the default branch directly.
+
+This is a list of what knotica's merges refuse, not a check of everything a branch built with raw git can
+do to a vault. Such a branch can still disturb a vault in ways the list does not name, as a commit made by
+hand can.
+
 ## Error envelope
 
 `ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a
