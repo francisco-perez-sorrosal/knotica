@@ -709,6 +709,7 @@ selectors:
       - tests/test_branch_scoreboard.py
       - tests/test_candidate_gate_baseline_moved.py
       - tests/test_candidate_gate_characterization.py
+      - tests/test_equality_candidate_gate.py
       - tests/test_file_size_ratchet.py
       - tests/test_loop_attempt.py
       - tests/test_loop_billed_reporting.py

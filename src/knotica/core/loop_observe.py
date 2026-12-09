@@ -34,9 +34,8 @@ from typing import TYPE_CHECKING
 
 from knotica.core.arena import ArenaState
 from knotica.core.arena_resolve import run_arena_and_resolve
-from knotica.core.band import band_status, comparison_for
 from knotica.core.branch_namespaces import RESULT_BRANCH_PREFIX
-from knotica.core.comparison import Member, Verdict, decide, passes
+from knotica.core.comparison import Member, passes
 from knotica.core.loop_attempt import (
     is_same_content_retry,
     note_attempt,
@@ -51,6 +50,7 @@ from knotica.core.loop_state import (
     empty_loop_state,
     read_loop_state,
     Reading,
+    verdict_against,
     write_loop_state,
 )
 from knotica.core.operation_classes import MergeOperation
@@ -379,40 +379,29 @@ def _decide(
         and may_take_a_baseline
         and passes(
             Member.HIGH_WATER_RAISE,
-            _verdict_of(Member.HIGH_WATER_RAISE, stored, scalar, baseline, golden_manifest_sha),
+            verdict_against(
+                Member.HIGH_WATER_RAISE,
+                stored,
+                reading=scalar,
+                reference=baseline,
+                golden_in_force=golden_manifest_sha(),
+            ),
         )
     ):
         return taking_this_reading(f"new high-water baseline {scalar:.4f} (was {baseline:.4f})")
     if passes(
         Member.LOOP_VERDICT,
-        _verdict_of(Member.LOOP_VERDICT, stored, scalar, baseline, golden_manifest_sha),
+        verdict_against(
+            Member.LOOP_VERDICT,
+            stored,
+            reading=scalar,
+            reference=baseline,
+            golden_in_force=golden_manifest_sha(),
+        ),
     ):
         return _Verdict(_PASSED, f"observation {scalar:.4f} holds baseline", None, None)
     return _Verdict(
         {}, f"observation {scalar:.4f} regressed below baseline {baseline:.4f}", None, baseline
-    )
-
-
-def _verdict_of(
-    member: Member,
-    stored: LoopState,
-    scalar: float,
-    baseline: float,
-    golden_manifest_sha: Callable[[], str | None],
-) -> Verdict:
-    """How ``scalar`` stands against ``baseline`` for ``member``, under the band ``stored`` holds.
-
-    The golden set in force is read here, inside the span that decides, so the band's
-    applicability is judged on it.
-    """
-    return decide(
-        comparison_for(
-            member,
-            reading=scalar,
-            reference=baseline,
-            reference_runs=stored.baseline_runs,
-            status=band_status(stored.band, stored.baseline_harness_version, golden_manifest_sha()),
-        )
     )
 
 

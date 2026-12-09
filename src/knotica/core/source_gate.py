@@ -51,10 +51,9 @@ from knotica.core.branch_namespaces import (
     quarantine_branch_name,
     suggestion_id_from_branch,
 )
-from knotica.core.band import band_status, comparison_for
 from knotica.core.best_effort import best_effort
 from knotica.core.candidate_gate import gate_principal
-from knotica.core.comparison import Member, decide, passes
+from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import INPUTS_KEY, capture as capture_gate_inputs
 from knotica.core.loop import LoopCycleResult
@@ -63,6 +62,7 @@ from knotica.core.loop_state import (
     LoopStage,
     empty_loop_state,
     read_loop_state,
+    verdict_against,
     write_loop_state,
 )
 from knotica.core.operation_classes import TransactionOperation
@@ -143,16 +143,14 @@ def _holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "Eva
     baseline's. The golden set in force is read here, inside the span that decides, so the
     band's applicability is judged on it; a baseline that is cleared compares as zero.
     """
-    comparison = comparison_for(
+    verdict = verdict_against(
         Member.SOURCE_CANDIDATE_GATE,
+        stored,
         reading=float(outcome.scalar),
         reference=float(stored.baseline_scalar or 0.0),
-        reference_runs=stored.baseline_runs,
-        status=band_status(
-            stored.band, stored.baseline_harness_version, runner._golden_manifest_sha()
-        ),
+        golden_in_force=runner._golden_manifest_sha(),
     )
-    return passes(Member.SOURCE_CANDIDATE_GATE, decide(comparison))
+    return passes(Member.SOURCE_CANDIDATE_GATE, verdict)
 
 
 def handle_source_pass(

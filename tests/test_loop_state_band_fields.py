@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from support.vault import git_head_sha
 
 from knotica.core.band import Band
+from knotica.core.comparison import Member, Verdict
 from knotica.core.loop_state import (
     BaselineIdentity,
     LoopState,
@@ -27,6 +28,7 @@ from knotica.core.loop_state import (
     baseline_identity,
     loop_state_path,
     read_loop_state,
+    verdict_against,
     write_loop_state,
 )
 from knotica.core.operation_classes import TransactionOperation
@@ -387,3 +389,68 @@ def test_a_stored_null_band_and_a_missing_band_key_both_read_as_no_band(
     _store_document(template_vault, {k: v for k, v in _mean_document().items() if k != "band"})
 
     assert (with_null, _stored(template_vault).band) == (None, None)
+
+
+# --- a member's verdict against what the stored state holds ---------------------------
+
+GOLDEN = BAND["golden_manifest_sha"]
+# Five runs in the baseline and one in the reading: the standard error is 0.012 * sqrt(1 + 1/5),
+# about 0.0131, and the worse multiple of two puts the margin at about 0.0263 below the reference.
+WITHIN_THE_MARGIN = MEAN_SCALAR - 0.02
+BEYOND_THE_MARGIN = MEAN_SCALAR - 0.05
+
+
+def _verdict(
+    reading: float, *, stored: dict[str, Any] | None = None, golden: str | None = GOLDEN
+) -> Verdict:
+    return verdict_against(
+        Member.SOURCE_CANDIDATE_GATE,
+        LoopState.model_validate(stored or _mean_document()),
+        reading=reading,
+        reference=MEAN_SCALAR,
+        golden_in_force=golden,
+    )
+
+
+def test_a_verdict_under_the_band_in_use_judges_a_reading_within_its_margin_as_noise() -> None:
+    assert _verdict(WITHIN_THE_MARGIN) is Verdict.WITHIN_NOISE
+
+
+def test_a_verdict_under_the_band_in_use_judges_a_reading_beyond_its_margin_as_worse() -> None:
+    assert _verdict(BEYOND_THE_MARGIN) is Verdict.WORSE
+
+
+def test_a_verdict_takes_the_baselines_run_count_from_the_stored_state() -> None:
+    # One run in the baseline widens the standard error to 0.012 * sqrt(2) and the margin to
+    # about 0.034, so a reading that is worse against five runs is only noise against one.
+    one_run = _mean_document(baseline_runs=1, baseline_measurements=[])
+
+    assert (_verdict(MEAN_SCALAR - 0.03), _verdict(MEAN_SCALAR - 0.03, stored=one_run)) == (
+        Verdict.WORSE,
+        Verdict.WITHIN_NOISE,
+    )
+
+
+def test_a_verdict_applies_no_margin_when_no_band_is_stored() -> None:
+    no_band = _mean_document(band=None)
+
+    assert (_verdict(MEAN_SCALAR, stored=no_band), _verdict(WITHIN_THE_MARGIN, stored=no_band)) == (
+        Verdict.WITHIN_NOISE,
+        Verdict.WORSE,
+    )
+
+
+def test_a_verdict_applies_no_margin_when_the_golden_set_in_force_is_not_the_bands() -> None:
+    assert (
+        _verdict(WITHIN_THE_MARGIN, golden="b" * 64),
+        _verdict(WITHIN_THE_MARGIN, golden=None),
+    ) == (
+        Verdict.WORSE,
+        Verdict.WORSE,
+    )
+
+
+def test_a_verdict_applies_no_margin_when_the_baseline_is_on_another_instrument() -> None:
+    other_instrument = _mean_document(baseline_harness_version="another-instrument")
+
+    assert _verdict(WITHIN_THE_MARGIN, stored=other_instrument) is Verdict.WORSE

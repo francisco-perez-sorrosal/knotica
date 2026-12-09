@@ -10,10 +10,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from knotica.core.band import band_status, comparison_for
-from knotica.core.comparison import Member, decide, passes
+from knotica.core.comparison import Member, passes
 from knotica.core.compile_state import CompileState
-from knotica.core.loop_state import LoopState
+from knotica.core.loop_state import LoopState, verdict_against
 
 if TYPE_CHECKING:
     from knotica.core.status import TopicStatus
@@ -63,14 +62,14 @@ def _baseline_unreachable(
         return None
     baseline = float(state.baseline_scalar)
     measured = float(last_eval["scalar"])
-    comparison = comparison_for(
+    verdict = verdict_against(
         Member.UNREACHABLE_BASELINE_FINDING,
+        state,
         reading=measured,
         reference=baseline,
-        reference_runs=state.baseline_runs,
-        status=band_status(state.band, state.baseline_harness_version, golden_in_force),
+        golden_in_force=golden_in_force,
     )
-    if not passes(Member.UNREACHABLE_BASELINE_FINDING, decide(comparison)):
+    if not passes(Member.UNREACHABLE_BASELINE_FINDING, verdict):
         return None
     return {
         "baseline": baseline,

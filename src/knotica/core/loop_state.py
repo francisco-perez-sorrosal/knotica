@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from knotica.core.band import Band, BandStatus, band_status, comparison_for, parse_stored_band
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
-from knotica.core.comparison import Member, decide, passes
+from knotica.core.comparison import Member, Verdict, decide, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
@@ -333,6 +333,33 @@ def _refuse_a_baseline_that_is_not_its_reading(state: LoopState, measured: Readi
         )
 
 
+def verdict_against(
+    member: Member,
+    stored: LoopState,
+    *,
+    reading: float,
+    reference: float,
+    golden_in_force: str | None,
+) -> Verdict:
+    """How ``reading`` stands against ``reference`` for ``member``, under what ``stored`` holds.
+
+    The reference is the stored baseline, or what the caller compares with in its place;
+    its run count and the band's status come from the stored state (the band applies only
+    on the baseline's instrument and on ``golden_in_force``, read by the caller, never
+    taken from the band). A reference that is not the stored baseline (a proposed one) is
+    not this function's to judge.
+    """
+    return decide(
+        comparison_for(
+            member,
+            reading=reading,
+            reference=reference,
+            reference_runs=stored.baseline_runs,
+            status=band_status(stored.band, stored.baseline_harness_version, golden_in_force),
+        )
+    )
+
+
 def compute_gate(
     state: LoopState | None,
     *,
@@ -365,15 +392,15 @@ def compute_gate(
     if scalar is None:
         return {"state": "unknown", "baseline": baseline, "last_scalar": None}
 
-    comparison = comparison_for(
+    verdict = verdict_against(
         Member.STATUS_GATE,
+        state,
         reading=float(scalar),
         reference=baseline,
-        reference_runs=state.baseline_runs,
-        status=band_status(state.band, state.baseline_harness_version, golden_in_force),
+        golden_in_force=golden_in_force,
     )
     return {
-        "state": "pass" if passes(Member.STATUS_GATE, decide(comparison)) else "fail",
+        "state": "pass" if passes(Member.STATUS_GATE, verdict) else "fail",
         "baseline": baseline,
         "last_scalar": float(scalar),
     }

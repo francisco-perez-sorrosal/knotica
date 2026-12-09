@@ -29,6 +29,7 @@ from knotica.core.branch_namespaces import (
     WIP_BRANCH_PREFIX,
 )
 from knotica.core.best_effort import best_effort
+from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
@@ -37,6 +38,7 @@ from knotica.core.loop_state import (
     LoopState,
     empty_loop_state,
     read_loop_state,
+    verdict_against,
     write_loop_state,
 )
 from knotica.core.operation_classes import MergeOperation
@@ -321,11 +323,27 @@ def process_candidate(
             stale = _stale_baseline_instrument(stored_now, outcome)
             if stale is not None:
                 return _refuse_stale_baseline(runner, stored_now, branch, sha, outcome, stale)
-            if float(outcome.scalar) >= float(stored_now.baseline_scalar or 0.0):
+            if _holds_the_baseline(runner, stored_now, outcome):
                 return runner._keep(stored_now, branch, sha, outcome)
             if not (runner._arena_enabled and runner._arena_score is not None):
                 return discard(runner, stored_now, branch, sha, outcome)
         return runner._race_then_resolve(stored_now, branch, sha, outcome)
+
+
+def _holds_the_baseline(runner: "LoopRunner", stored: LoopState, outcome: "EvalOutcome") -> bool:
+    """Whether the candidate's reading is not worse than the stored baseline.
+
+    The golden set in force is read here, inside the span that decides, so the band's
+    applicability is judged on it; a baseline that is cleared compares as zero.
+    """
+    verdict = verdict_against(
+        Member.PROMPT_CANDIDATE_GATE,
+        stored,
+        reading=float(outcome.scalar),
+        reference=float(stored.baseline_scalar or 0.0),
+        golden_in_force=runner._golden_manifest_sha(),
+    )
+    return passes(Member.PROMPT_CANDIDATE_GATE, verdict)
 
 
 def _record_eval_failure(
