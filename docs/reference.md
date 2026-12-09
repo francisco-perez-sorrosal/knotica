@@ -802,19 +802,21 @@ that calls knotica's library with a path of its own.
 
 ### Merges knotica refuses
 
-A merge into the default branch that knotica makes (`improve promote`, the branches promote, `compile promote`
-and the loop's own gate) is refused when the branch would bring in any of these, whether it
-adds, changes or deletes them:
+A merge into the default branch that knotica makes (`improve promote`, the branches promote, `compile promote`,
+the loop's own gate and the loop's merge of an observation's result) is refused when it would do any of these:
 
-- **A topic's loop state, its measurement records or its frozen golden set**: `<topic>/.knotica/loop-state.json`,
-  anything under `<topic>/.knotica/noise/`, and `golden.jsonl` and `MANIFEST.json` in
-  `<topic>/.knotica/datasets/`. Each has its own writer on the default branch (the golden set, a person's freeze).
-- **A link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
+- **Add, change or delete a topic's loop state, a measurement record or its frozen golden set**:
+  `<topic>/.knotica/loop-state.json`, anything under `<topic>/.knotica/noise/`, and `golden.jsonl` and
+  `MANIFEST.json` in `<topic>/.knotica/datasets/`. Each has its own writer on the default branch (the golden
+  set, a person's freeze).
+- **Leave a link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
   `.knotica` folder, or at or under the vault's own `.knotica` folder.
-- **A file where one of the guarded folders belongs**: at `<topic>/.knotica`, `<topic>/.knotica/noise` or
+- **Leave a file where one of the guarded folders belongs**: at `<topic>/.knotica`, `<topic>/.knotica/noise` or
   `<topic>/.knotica/datasets`.
-- **A change to `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute could
-  re-encode a loop state and leave it unreadable.
+- **Add, change or delete `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute
+  could re-encode a loop state and leave it unreadable.
+
+A merge that only removes such a link or such a file is not refused.
 
 Names compare without regard to case. The refusal names each path and what it is, for example
 `refusing to merge 'compile/<topic>/<sha>': it brings in <topic>/.knotica/loop-state.json (a topic's loop state)`,
