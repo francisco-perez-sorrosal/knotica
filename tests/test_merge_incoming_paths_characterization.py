@@ -21,7 +21,9 @@ default branch by their own writers, so a merge brings none of them in. A merge 
 about to do so is a change of behaviour these tests are there to flag. The training set
 (``qa.jsonl``) is not among them: a kept source candidate grows it on the default branch,
 after its merge, by the grower's own commit. Nor does an observation bring home a
-person's freeze of a new golden set, made on the default branch while it evaluated.
+person's freeze of a new golden set, made on the default branch while it evaluated. Nor
+does any of them bring in one of git's own control files (``.gitattributes``,
+``.gitignore``, ``.gitmodules``, at any depth).
 
 Each test also asserts the incoming commits carry the kind's own content, so a merge that
 brought in nothing at all cannot pass for one that brought in nothing it should not.
@@ -82,6 +84,7 @@ FROZEN_GOLDEN_SET = frozenset(
     path.casefold() for path in (golden_dataset_path(TOPIC), golden_manifest_path(TOPIC))
 )
 TRAINING_SET = qa_dataset_path(TOPIC)
+GIT_CONTROL_FILES = frozenset({".gitattributes", ".gitignore", ".gitmodules"})
 PROMPT_PAGE = ".knotica/prompts/query.md"
 SOURCE_PAGE = f"{TOPIC}/agent-workflow-memory.md"
 
@@ -120,6 +123,11 @@ def _is_loop_state_or_noise_record(path: str) -> bool:
 def _is_a_frozen_golden_set_file(path: str) -> bool:
     # Case-folded: on a case-insensitive filesystem another spelling lands on the real file.
     return path.casefold() in FROZEN_GOLDEN_SET
+
+
+def _is_a_git_control_file(path: str) -> bool:
+    # At any depth, case-folded: each one changes how git reads, writes or tracks the vault.
+    return path.rsplit("/", 1)[-1].casefold() in GIT_CONTROL_FILES
 
 
 @pytest.fixture
@@ -163,6 +171,11 @@ def _assert_brings_in_its_content_and_no_machine_record(
     assert not golden_set, (
         f"the {merge.operation.trailer} merge of {merge.branch} brings in a frozen golden "
         f"set: {golden_set}"
+    )
+    control_files = sorted(path for path in merge.paths if _is_a_git_control_file(path))
+    assert not control_files, (
+        f"the {merge.operation.trailer} merge of {merge.branch} brings in one of git's own "
+        f"control files: {control_files}"
     )
 
 
