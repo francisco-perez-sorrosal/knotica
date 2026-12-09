@@ -7,12 +7,27 @@ syntax tree, so it fails the build, naming the file and line, when:
 
 * a module outside :data:`MEMBER_MODULES` reaches ``decide``, ``comparison_for`` or
   ``verdict_against`` (the three ways to get a verdict), however it imported them; or
-* anywhere, an operand that carries a scalar is ordered against one that carries a
-  baseline with ``<``, ``<=``, ``>`` or ``>=``, which is a thirteenth member in all but name.
+* anywhere, an operand that carries a scalar meets one that carries a baseline: ordered
+  with ``<``, ``<=``, ``>`` or ``>=``; passed to one of the ``operator`` module's
+  comparisons or ``sub``; or selected between by ``max``, ``min`` or ``sorted``. Each is a
+  thirteenth member in all but name; or
+* outside :data:`MEMBER_MODULES`, a stored baseline (``baseline_scalar``) is an operand of
+  a value comparison (an ordering, ``==`` or ``!=``; ``is None`` is a presence check) or
+  of arithmetic.
 
 A name is matched by its words, not resolved: an operand "carries" a scalar or a baseline
 when an identifier, attribute or string subscript in it says so. That is a lint for the
 way this codebase names things, not a proof; the members' own tests pin the outcomes.
+
+Stated limits, which no reliable scan of the syntax closes: two values named without the
+words (``reading < reference``) are not seen, nor a baseline read under another name
+first and compared later, nor the decision reached by a name built at run time
+(``getattr(__import__(...), "decide")``). Equality of a scalar with a baseline
+(``scalar == baseline``) and a difference of the two compared with a constant
+(``scalar - baseline > 0``) are not reported either: each would flag a live site that is
+not a quality decision (the writer checking a baseline is its own reading, and the
+rebaseline tool checking whether the value changed), and this scan exempts no site
+without the owner's decision.
 
 Five places compare or select without the decision on purpose, each named in
 :data:`EXEMPT_SITES` with its reason; they are keyed by module and function so an
@@ -83,6 +98,11 @@ EXEMPT_SITES: dict[tuple[str, str], str] = {
 }
 
 _ORDERINGS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
+_VALUE_COMPARISONS = (*_ORDERINGS, ast.Eq, ast.NotEq)
+#: The ``operator`` module's functions that compare or subtract two values.
+_OPERATOR_FUNCTIONS = frozenset({"lt", "le", "gt", "ge", "eq", "ne", "sub"})
+_SELECTIONS = frozenset({"max", "min", "sorted"})
+_STORED_BASELINE = "baseline_scalar"
 _SCALAR_WORD = "scalar"
 _BASELINE_WORD = "baseline"
 _ROOT_SCOPE = "<module>"
@@ -162,6 +182,42 @@ def _scalar_against_baseline(left: ast.expr, right: ast.expr) -> bool:
     )
 
 
+def _operator_function(func: ast.expr, module_aliases: dict[str, str]) -> str | None:
+    """The ``operator`` comparison a call target names, resolved through the imports."""
+    if isinstance(func, ast.Attribute) and func.attr in _OPERATOR_FUNCTIONS:
+        return func.attr if module_aliases.get(ast.unparse(func.value)) == "operator" else None
+    if isinstance(func, ast.Name) and module_aliases.get(func.id) == f"operator.{func.id}":
+        return func.id if func.id in _OPERATOR_FUNCTIONS else None
+    return None
+
+
+def _selected_among(call: ast.Call) -> list[ast.expr]:
+    """What ``max``/``min``/``sorted`` choose among: one literal collection's items, or the arguments."""
+    only = call.args[0] if len(call.args) == 1 else None
+    if isinstance(only, ast.Tuple | ast.List | ast.Set):
+        return list(only.elts)
+    return list(call.args)
+
+
+def _any_scalar_against_baseline(values: list[ast.expr]) -> bool:
+    return any(
+        _scalar_against_baseline(left, right)
+        for index, left in enumerate(values)
+        for right in values[index + 1 :]
+    )
+
+
+def _names_a_stored_baseline(operand: ast.expr) -> bool:
+    """Whether ``operand`` itself reads ``baseline_scalar`` (a name, an attribute or a key)."""
+    if isinstance(operand, ast.Attribute):
+        return operand.attr == _STORED_BASELINE
+    if isinstance(operand, ast.Name):
+        return operand.id == _STORED_BASELINE
+    if isinstance(operand, ast.Subscript) and isinstance(operand.slice, ast.Constant):
+        return operand.slice.value == _STORED_BASELINE
+    return False
+
+
 class _Scan(ast.NodeVisitor):
     def __init__(self, path: str, tree: ast.Module) -> None:
         self._path = path
@@ -202,7 +258,29 @@ class _Scan(ast.NodeVisitor):
         for operator, left, right in zip(node.ops, operands, operands[1:], strict=False):
             if isinstance(operator, _ORDERINGS) and _scalar_against_baseline(left, right):
                 self._report(node, f"a scalar is ordered against a baseline: `{ast.unparse(node)}`")
+        if any(isinstance(operator, _VALUE_COMPARISONS) for operator in node.ops):
+            self._check_stored_baseline(node, operands)
         self.generic_visit(node)
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        self._check_stored_baseline(node, [node.left, node.right])
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        among: list[ast.expr] = []
+        named = _operator_function(node.func, self._module_aliases)
+        if named is not None:
+            among = list(node.args)
+        elif isinstance(node.func, ast.Name) and node.func.id in _SELECTIONS:
+            named, among = node.func.id, _selected_among(node)
+        if named is not None and _any_scalar_against_baseline(among):
+            self._report(node, f"`{named}` meets a scalar with a baseline: `{ast.unparse(node)}`")
+        self.generic_visit(node)
+
+    def _check_stored_baseline(self, node: ast.AST, operands: list[ast.expr]) -> None:
+        if self._may_reach_decision or not any(map(_names_a_stored_baseline, operands)):
+            return
+        self._report(node, f"a stored baseline is an operand: `{ast.unparse(node)}`")
 
 
 def scan_source(source: str, path: str) -> list[Finding]:
@@ -405,3 +483,49 @@ def test_a_probe_written_into_a_scratch_copy_of_the_tree_is_reported_where_it_wa
     findings = scan_tree(scratch)
 
     assert [(f.path, f.line) for f in findings] == [("core/status.py", original_lines + 4)]
+
+
+_EVASIONS = {
+    "operator module, attribute": (
+        "import operator\n\n\ndef judge(scalar, baseline):\n    return operator.lt(scalar, baseline)\n",
+        5,
+    ),
+    "operator module, imported name": (
+        "from operator import gt\n\n\ndef judge(scalar, baseline):\n    return gt(scalar, baseline)\n",
+        5,
+    ),
+    "max then identity": (
+        "def judge(last_scalar, baseline_scalar):\n"
+        "    return max(last_scalar, baseline_scalar) is last_scalar\n",
+        2,
+    ),
+    "sorted over a literal pair": (
+        "def judge(scalar, baseline):\n    return sorted([scalar, baseline])[0]\n",
+        2,
+    ),
+    "stored baseline in arithmetic": (
+        "def judge(state, margin):\n    return state.baseline_scalar + margin\n",
+        2,
+    ),
+    "stored baseline compared for equality": (
+        "def judge(state, reading):\n    return reading == state.baseline_scalar\n",
+        2,
+    ),
+}
+
+
+@pytest.mark.parametrize(("source", "line"), list(_EVASIONS.values()), ids=list(_EVASIONS))
+def test_a_scalar_meeting_a_baseline_by_another_spelling_is_reported_at_its_line(
+    source: str, line: int
+) -> None:
+    findings = scan_source(source, _STRANGER)
+
+    assert [(f.path, f.line) for f in findings] == [(_STRANGER, line)]
+
+
+def test_a_stored_baseline_checked_for_presence_or_used_in_a_member_is_left_alone() -> None:
+    presence = "def judge(state):\n    return state.baseline_scalar is None\n"
+    arithmetic = "def judge(state, margin):\n    return state.baseline_scalar + margin\n"
+
+    assert scan_source(presence, _STRANGER) == []
+    assert scan_source(arithmetic, "core/band.py") == []

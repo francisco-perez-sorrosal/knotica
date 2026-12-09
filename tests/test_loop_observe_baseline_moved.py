@@ -12,6 +12,7 @@ baseline is the one left stored.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from support.bands import evaluating as _evaluating
 from support.baseline_moved import HARNESS, TOPIC
@@ -207,3 +208,56 @@ def test_a_baseline_set_by_hand_while_the_pass_decides_lands_after_the_pass_and_
     assert person.started_while_the_lock_was_held is True
     assert result.message == "first observation auto-froze baseline at 0.4200"
     assert _stored_baseline(template_vault) == (0.90, HARNESS)
+
+
+def _policy_by_hand(vault: Path, policy: Literal["latest", "best"]) -> None:
+    seed_baseline_policy(LocalFSStore(vault), vault, TOPIC, policy)
+
+
+def _stored_policy(vault: Path) -> str | None:
+    state = read_loop_state(LocalFSStore(vault), TOPIC)
+    return None if state is None else state.baseline_policy
+
+
+def test_a_pass_does_not_raise_the_baseline_when_a_person_switched_to_latest_meanwhile(
+    template_vault: Path,
+) -> None:
+    _set_by_hand(template_vault, 0.50)
+    _policy_by_hand(template_vault, "best")
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluating(0.70, during=lambda: _policy_by_hand(template_vault, "latest")),
+        arena_enabled=False,
+    )
+    _commit_content_change(template_vault)
+
+    result = runner.observe_default()
+
+    assert (_stored_baseline(template_vault), _stored_policy(template_vault)) == (
+        (0.50, HARNESS),
+        "latest",
+    )
+    assert result.decision is LoopDecision.pass_
+
+
+def test_a_pass_raises_the_baseline_when_a_person_switched_to_best_meanwhile(
+    template_vault: Path,
+) -> None:
+    _set_by_hand(template_vault, 0.50)
+    _policy_by_hand(template_vault, "latest")
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluating(0.70, during=lambda: _policy_by_hand(template_vault, "best")),
+        arena_enabled=False,
+    )
+    _commit_content_change(template_vault)
+
+    result = runner.observe_default()
+
+    assert (_stored_baseline(template_vault), _stored_policy(template_vault)) == (
+        (0.70, HARNESS),
+        "best",
+    )
+    assert result.message == "new high-water baseline 0.7000 (was 0.5000)"
