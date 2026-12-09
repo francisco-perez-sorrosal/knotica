@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from knotica.core.band import READING_RUNS, NoBand, comparison_for
+from knotica.core.comparison import Member, decide, passes
 from knotica.core.compiled import (
     CompiledArtifact,
     artifact_write_bodies,
@@ -77,6 +79,27 @@ CompareFn = Callable[
     [VaultStore, str, BaselineRunner, BaselineRunner, list[Any]],
     tuple[float, float],
 ]
+
+
+def _compiled_beats_baseline(compiled: float, baseline: float) -> bool:
+    """Whether the compiled score is accepted over the baseline's.
+
+    Both are word-overlap scores of a few questions, not the evaluation scalar a band was
+    measured on, so no band applies (``NoBand``) and only a strictly higher score passes; a
+    score that is not a finite number never does.
+    """
+    return passes(
+        Member.COMPILE_ACCEPTANCE,
+        decide(
+            comparison_for(
+                Member.COMPILE_ACCEPTANCE,
+                reading=compiled,
+                reference=baseline,
+                reference_runs=READING_RUNS,
+                status=NoBand(),
+            )
+        ),
+    )
 
 
 def compile_status_payload(store: VaultStore, topic: str) -> dict[str, Any]:
@@ -241,7 +264,7 @@ def run_compile(
             worker_snapshot=worker_snapshot,
             compare_fn=compare_fn,
         )
-        if compiled_scalar <= baseline_scalar:
+        if not _compiled_beats_baseline(compiled_scalar, baseline_scalar):
             write_compile_state(
                 store,
                 root,

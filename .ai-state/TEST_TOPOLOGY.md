@@ -661,6 +661,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_equality_compile_acceptance.py
       - tests/test_file_size_ratchet.py
       - tests/test_models_config.py
       - tests/test_phase3a_compile.py
