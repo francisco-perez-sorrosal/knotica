@@ -277,6 +277,18 @@ def _stopped(recorded: RecordedMeasurement | None, kept: int) -> Stopped:
         repeats_kept=kept,
         spent_usd=0.4,
         recorded=recorded,
+        dropped=True,
+    )
+
+
+def _stopped_by_the_confirmed_amount(recorded: RecordedMeasurement | None, kept: int) -> Stopped:
+    return Stopped(
+        plan=_plan(),
+        reason="repeat 3 was not started: $0.4 spent plus one repeat's estimate would pass $0.5",
+        repeats_kept=kept,
+        spent_usd=0.4,
+        recorded=recorded,
+        dropped=False,
     )
 
 
@@ -292,6 +304,30 @@ def test_a_run_stopped_with_a_record_exits_1_naming_the_record_and_that_the_spen
     assert "dropped" in table.stdout and "kept only" in table.stdout
     assert "Stopped: repeat 3 breached a per-run ceiling" in table.stderr
     assert "kept only" in table.stderr
+
+
+def test_a_run_stopped_by_the_confirmed_amount_does_not_say_a_repeat_was_dropped(
+    monkeypatch: pytest.MonkeyPatch, reached: Reached
+) -> None:
+    _run_ends_with(monkeypatch, _stopped_by_the_confirmed_amount(RECORDED, kept=2))
+
+    table = _invoke(_args(confirm_usd=1.0))
+    as_json = _invoke(_args(confirm_usd=1.0, json=True))
+
+    assert table.status == EXIT_ERROR
+    assert "Stopped: repeat 3 was not started" in table.stderr
+    assert "kept only" not in table.stdout + table.stderr + as_json.stdout + as_json.stderr
+
+
+def test_a_run_stopped_in_json_by_a_dropped_repeat_still_says_the_spend_leaves_it_out(
+    monkeypatch: pytest.MonkeyPatch, reached: Reached
+) -> None:
+    _run_ends_with(monkeypatch, _stopped(RECORDED, kept=2))
+
+    as_json = _invoke(_args(confirm_usd=1.0, json=True))
+
+    assert "kept only" in as_json.stderr
+    assert "kept only" not in as_json.stdout
 
 
 def test_a_run_stopped_in_json_keeps_the_specs_fields_and_adds_none(

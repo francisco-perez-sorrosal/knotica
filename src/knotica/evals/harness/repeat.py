@@ -37,7 +37,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
 from knotica.core import noise_stats
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -157,7 +157,9 @@ class Stopped:
     """The run ended before its last repeat; ``reason`` is the words the record carries.
 
     ``recorded`` is ``None`` when fewer than two repeats were kept, because a single
-    repeat has no spread to record.
+    repeat has no spread to record. ``dropped`` says a repeat was started and thrown away
+    (it breached a ceiling or failed), so its cost is not in ``spent_usd``; a run stopped
+    before starting a repeat dropped none.
     """
 
     plan: RepeatPlan
@@ -165,6 +167,7 @@ class Stopped:
     repeats_kept: int
     spent_usd: float
     recorded: RecordedMeasurement | None
+    dropped: bool
 
 
 RepeatOutcome = Previewed | Refused | Completed | Stopped
@@ -254,18 +257,22 @@ def run_repeats(
         KnoticaError: The record could not be committed, after the repeats were paid for.
     """
     plan = confirmed.plan
-    kept, stop_reason = _keep_repeats(
+    kept, stop = _keep_repeats(
         confirmed,
         lambda: _evaluate_once(plan, source_root, config, principal, llm_client),
     )
     spent_usd = math.fsum(repeat.cost_usd for repeat in kept)
+    stop_reason = stop.reason if stop is not None else None
     recorded = None
     if len(kept) >= MIN_REPEATS:
         measurement = _measurement(plan, kept, stop_reason, new_measurement_id(clock, random_bytes))
         recorded = _commit(source_root, measurement, principal)
     if stop_reason is None and recorded is not None:
         return Completed(plan, spent_usd, recorded)
-    return Stopped(plan, stop_reason or "no repeat was kept", len(kept), spent_usd, recorded)
+    dropped = stop is not None and stop.dropped
+    return Stopped(
+        plan, stop_reason or "no repeat was kept", len(kept), spent_usd, recorded, dropped
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,9 +286,16 @@ class _KeptRepeat:
     golden_dataset_sha: str
 
 
+class _Stop(NamedTuple):
+    """Why a run ended before its last repeat, and whether a repeat was thrown away."""
+
+    reason: str
+    dropped: bool
+
+
 def _keep_repeats(
     confirmed: Confirmed, evaluate_once: Callable[[], _KeptRepeat]
-) -> tuple[list[_KeptRepeat], str | None]:
+) -> tuple[list[_KeptRepeat], _Stop | None]:
     """The repeats kept, and why the run ended before its last one (``None``: it did not).
 
     A repeat that breached a per-run ceiling or failed is dropped, never kept, and ends the
@@ -292,20 +306,23 @@ def _keep_repeats(
         spent = math.fsum(repeat.cost_usd for repeat in kept)
         number = len(kept) + 1
         if not confirmed.allows_another_repeat(spent):
-            return kept, (
+            return kept, _Stop(
                 f"repeat {number} was not started: {_usd(spent)} spent plus one repeat's "
                 f"estimate {_usd(confirmed.plan.per_repeat_usd)} would pass the confirmed "
-                f"amount {_usd(confirmed.confirmed_usd)}"
+                f"amount {_usd(confirmed.confirmed_usd)}",
+                dropped=False,
             )
         try:
             kept.append(evaluate_once())
         except SpendCeilingExceededError as breach:
-            return (
-                kept,
+            return kept, _Stop(
                 f"repeat {number} breached a per-run ceiling and was dropped: {breach.message}",
+                dropped=True,
             )
         except EvalRunError as failed:
-            return kept, f"repeat {number} failed and was dropped: {failed.message}"
+            return kept, _Stop(
+                f"repeat {number} failed and was dropped: {failed.message}", dropped=True
+            )
     return kept, None
 
 

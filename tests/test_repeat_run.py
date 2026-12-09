@@ -343,6 +343,7 @@ def test_a_run_stopped_by_the_confirmed_amount_records_the_two_repeats_it_kept(
     assert (record.repeats, record.repeats_asked) == (2, 4)
     assert record.stopped_reason == outcome.reason
     assert "confirmed amount" in outcome.reason
+    assert outcome.dropped is False
     assert outcome.spent_usd == pytest.approx(2 * repeat_usd)
     assert [path.name for path in scratch_tempdir.iterdir()] == []
 
@@ -378,6 +379,7 @@ def test_a_repeat_that_breaches_a_ceiling_is_dropped_and_the_earlier_ones_are_re
     assert isinstance(outcome, Stopped)
     assert outcome.repeats_kept == 2
     assert "ceiling" in outcome.reason
+    assert outcome.dropped is True
     record = _recorded(vault)
     assert (record.repeats, record.stopped_reason) == (2, outcome.reason)
 
@@ -408,6 +410,7 @@ def test_a_failed_request_ends_the_run_and_the_repeats_before_it_are_kept(vault:
     assert isinstance(outcome, Stopped)
     assert outcome.repeats_kept == 2
     assert "failed" in outcome.reason
+    assert outcome.dropped is True
     assert _recorded(vault).stopped_reason == outcome.reason
 
 

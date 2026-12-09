@@ -73,7 +73,7 @@ REPEATS_JSON_SCHEMA_VERSION = 1
 _CONFIRMABLE_DECIMALS = 6
 
 #: A breach or a failed request ends a repeat without a cost figure, so the spend a
-#: stopped run reports counts the repeats it kept and nothing it dropped.
+#: run that dropped one reports counts the repeats it kept and nothing it dropped.
 _SPEND_LEAVES_OUT_DROPPED = (
     "The spend shown counts the repeats that were kept only: a repeat dropped for "
     "breaching a ceiling or failing carries no cost figure, so it is not in it."
@@ -153,11 +153,17 @@ def _report(console: Console, as_json: bool, outcome: RepeatOutcome) -> int:
             _emit_run(console, as_json, plan, plan.repeats, spent_usd, None, recorded)
             return EXIT_SUCCESS
         case Stopped(
-            plan=plan, reason=reason, repeats_kept=kept, spent_usd=spent_usd, recorded=recorded
+            plan=plan,
+            reason=reason,
+            repeats_kept=kept,
+            spent_usd=spent_usd,
+            recorded=recorded,
+            dropped=dropped,
         ):
-            _emit_run(console, as_json, plan, kept, spent_usd, reason, recorded)
+            _emit_run(console, as_json, plan, kept, spent_usd, reason, recorded, dropped)
             console.error(f"Stopped: {reason}")
-            console.error(_SPEND_LEAVES_OUT_DROPPED)
+            if dropped:
+                console.error(_SPEND_LEAVES_OUT_DROPPED)
             return EXIT_ERROR
         case _:
             assert_never(outcome)
@@ -269,6 +275,7 @@ def _emit_run(
     spent_usd: float,
     stopped_reason: str | None,
     recorded: RecordedMeasurement | None,
+    dropped: bool = False,
 ) -> None:
     payload: dict[str, object] = {
         "schema_version": REPEATS_JSON_SCHEMA_VERSION,
@@ -291,7 +298,9 @@ def _emit_run(
         *_recorded_lines(recorded),
     ]
     if stopped_reason is not None:
-        lines += ["", f"  stopped            {stopped_reason}", f"  {_SPEND_LEAVES_OUT_DROPPED}"]
+        lines += ["", f"  stopped            {stopped_reason}"]
+        if dropped:
+            lines.append(f"  {_SPEND_LEAVES_OUT_DROPPED}")
     _emit(console, as_json, payload, lines)
 
 
