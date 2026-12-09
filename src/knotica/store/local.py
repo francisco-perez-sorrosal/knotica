@@ -10,8 +10,8 @@ Two invariants carry the whole module:
   which rejects absolute paths outright and resolves the candidate (following
   symlinks) to verify it stays inside the vault root. A write or a delete is
   further refused when its path, or a folder on the way to it below the root, is
-  a symbolic link (:meth:`_resolve_unlinked`): through a link a page's name would
-  alias any other file of the vault. Nothing touches the filesystem before these
+  a symbolic link, or when it has a ``..`` segment (:meth:`_resolve_unlinked`):
+  through a link a page's name would alias any other file of the vault. Nothing touches the filesystem before these
   checks pass.
 * **Atomicity** -- writes land in a ``tempfile.mkstemp`` file created in the
   target's own directory, are flushed and fsynced, then swapped into place
@@ -26,6 +26,8 @@ from pathlib import Path, PurePath
 from typing import Literal
 
 from knotica.store import PathOutsideVaultError
+
+_PARENT_SEGMENT = ".."
 
 
 class LocalFSStore:
@@ -111,13 +113,23 @@ class LocalFSStore:
         """Resolve ``path`` as :meth:`_resolve` does, refusing one that passes through a link.
 
         Each segment below the root is checked as written, before anything follows it:
-        the path itself and every folder on the way to it. The root was resolved at
-        construction, so a vault whose root is reached through a link is not refused.
-        Reads never come here.
+        the path itself and every folder on the way to it. A ``..`` segment is refused
+        outright: through a folder that does not exist, ``missing/..`` is no location the
+        check can see, while the resolution folds it away and follows the link beyond.
+        With no ``..`` (``PurePath`` drops ``.`` and doubled separators) every prefix
+        walked is a real location. The root was resolved at construction, so a vault
+        whose root is reached through a link is not refused. Reads never come here.
         """
+        parts = PurePath(path).parts
+        if _PARENT_SEGMENT in parts:
+            raise PathOutsideVaultError(
+                f"Refusing to {verb} {PurePath(path).as_posix()}: the path has a '..' "
+                "segment, and knotica writes and deletes only at a path spelled without "
+                "one. Name the file by its own path inside the vault."
+            )
         target = self._resolve(path)
         walked = self._root
-        for part in PurePath(path).parts:
+        for part in parts:
             walked = walked / part
             if walked.is_symlink():
                 link = walked.relative_to(self._root).as_posix()
