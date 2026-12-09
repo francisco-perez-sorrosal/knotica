@@ -43,8 +43,12 @@ __all__ = [
     "SOURCES_DIR",
     "TOP_LEVEL_FAMILY_DIRS",
     "Family",
+    "Landing",
+    "MachineRecord",
     "family_of",
     "is_protected_machine_record",
+    "machine_record_kind",
+    "merge_refusal",
     "topic_of",
 ]
 
@@ -126,6 +130,10 @@ _NOISE_DIR = "noise"
 NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
 
+#: Which record only knotica writes a path is: a topic's loop state or a measurement record.
+MachineRecord = Literal["loop-state", "measurement"]
+
+
 def is_protected_machine_record(rel_path: str) -> bool:
     """Return whether ``rel_path`` is a topic's loop state or a measurement record.
 
@@ -138,14 +146,68 @@ def is_protected_machine_record(rel_path: str) -> bool:
 
     Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
     """
+    return machine_record_kind(rel_path) is not None
+
+
+def machine_record_kind(rel_path: str) -> MachineRecord | None:
+    """Return which protected record ``rel_path`` is (see :func:`is_protected_machine_record`).
+
+    Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
+    """
     parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
     match parts:
-        case (_, folder, name) if folder == _MACHINE_DIR:
-            return name == _LOOP_STATE_FILENAME
-        case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR:
-            return subfolder == _NOISE_DIR
+        case (_, folder, name) if folder == _MACHINE_DIR and name == _LOOP_STATE_FILENAME:
+            return "loop-state"
+        case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
+            return "measurement"
         case _:
-            return False
+            return None
+
+
+#: What a merge leaves at a path: nothing (the branch deletes the entry), a regular
+#: file, or a link -- a symbolic link or a gitlink, which the store reads through to
+#: wherever it points rather than as the path it stands at.
+Landing = Literal["nothing", "file", "link"]
+
+_RECORD_NAMES: dict[MachineRecord, str] = {
+    "loop-state": "a topic's loop state",
+    "measurement": "a measurement record",
+}
+_TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
+_LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
+#: The folders the records are read through, by their segments below a topic's
+#: machine folder: nothing but a folder may stand at either.
+_FOLDERS_READ_THROUGH = {(): "machine folder", (_NOISE_DIR,): "records folder"}
+
+
+def merge_refusal(rel_path: str, landing: Landing) -> str | None:
+    """Return what no merge may leave at ``rel_path``, or ``None`` when ``landing`` may land.
+
+    Beyond the records themselves (:func:`is_protected_machine_record`, whatever lands
+    there, a deletion included), a merge may leave no stand-in for a folder they are read
+    through: a link at the vault's top level (where a topic's folder belongs), at a
+    topic's machine folder or anywhere in it, or a file where the machine folder or its
+    records folder belongs. Through a link the store reads a forged state or record kept
+    under a name no guard protects; a file there leaves the writers nowhere to write.
+    A link elsewhere in a topic's pages carries no record. Names compare case-folded,
+    as in :func:`is_protected_machine_record`.
+
+    Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
+    """
+    record = machine_record_kind(rel_path)
+    if record is not None:
+        return _RECORD_NAMES[record]
+    parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
+    if landing == "nothing":
+        return None
+    if len(parts) == 1:
+        return _TOP_LEVEL_LINK if landing == "link" else None
+    if parts[1] != _MACHINE_DIR:
+        return None
+    folder = _FOLDERS_READ_THROUGH.get(parts[2:])
+    if folder is not None:
+        return f"a {landing} where a topic's {folder} belongs"
+    return _LINK_IN_MACHINE_FOLDER if landing == "link" else None
 
 
 def _classify(rel_path: str) -> tuple[Family, str]:

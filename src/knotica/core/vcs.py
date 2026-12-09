@@ -37,7 +37,7 @@ from knotica.core.operation_classes import (
     render_trailer_block,
 )
 from knotica.core.principal import Principal
-from knotica.core.vault_layout import is_protected_machine_record
+from knotica.core.vault_layout import merge_refusal
 from knotica.core.vcs_history import VaultHistoryQueries
 
 #: Seconds to wait before retrying a git command that lost a transient race
@@ -91,17 +91,21 @@ class MachineRecordMergeError(GitError):
     """A merge was refused before it began: the branch changes records only knotica writes.
 
     A topic's loop state and its measurement records are written on the default branch
-    by their own writers; ``paths`` names each one the branch would have brought in.
+    by their own writers and read through the topic's machine folder; ``paths`` names
+    each record the branch would have brought in, and each link or file it would have
+    stood in for a folder they are read through, and ``refused`` says what each one is.
     """
 
-    def __init__(self, branch: str, paths: Sequence[str]) -> None:
+    def __init__(self, branch: str, refused: Sequence[tuple[str, str]]) -> None:
         self.branch = branch
-        self.paths = tuple(paths)
+        self.refused = tuple(refused)
+        self.paths = tuple(path for path, _ in self.refused)
+        named = "; ".join(f"{path} ({what})" for path, what in self.refused)
         super().__init__(
-            f"refusing to merge {branch!r}: it changes {', '.join(self.paths)}. A topic's "
-            "loop state and its measurement records are written only on the default branch, "
-            "by knotica's own writers, so no merge may bring one in; rebuild the branch "
-            "without them"
+            f"refusing to merge {branch!r}: it brings in {named}. A topic's loop state and "
+            "its measurement records are written only on the default branch, by knotica's "
+            "own writers, and read through folders no link may stand in for, so no merge "
+            "may bring one in; rebuild the branch without them"
         )
 
 
@@ -155,23 +159,15 @@ class VaultVcs(VaultHistoryQueries):
         return int(result.stdout.strip() or "0")
 
     def changed_paths(
-        self, base: str, head: str = "HEAD", *, triple_dot: bool = False, exact: bool = False
+        self, base: str, head: str = "HEAD", *, triple_dot: bool = False
     ) -> list[str]:
         """Repo-relative paths that differ between ``base`` and ``head`` (read-only).
 
         ``triple_dot=True`` reads only what ``head`` changed since it forked from ``base``.
-        ``exact=True`` lists both sides of a rename (git otherwise names only where a
-        file went) and every path as stored, never quoted for a non-ASCII byte.
         """
         sep = "..." if triple_dot else ".."
-        if not exact:
-            result = self._run(["diff", "--name-only", f"{base}{sep}{head}"], optional_locks=False)
-            return [line.strip() for line in result.stdout.splitlines() if line.strip()]
-        result = self._run(
-            ["diff", "--name-only", "--no-renames", "-z", f"{base}{sep}{head}"],
-            optional_locks=False,
-        )
-        return [path for path in result.stdout.split("\0") if path]
+        result = self._run(["diff", "--name-only", f"{base}{sep}{head}"], optional_locks=False)
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
     def commit_timestamp(self, commit: str) -> int:
         """The commit's committer timestamp (unix seconds; read-only)."""
@@ -469,8 +465,11 @@ class VaultVcs(VaultHistoryQueries):
 
         A branch that changes a topic's loop state or a measurement record since it
         forked is refused before git merges anything: only their own writers, on the
-        default branch, may change them. What the default branch itself wrote after
-        the fork never counts against the branch.
+        default branch, may change them. So is one that leaves a link (symbolic or a
+        gitlink) at the vault's top level or at or under a topic's machine folder, or a
+        file where the machine folder or its records folder belongs: the store reads
+        through a link, so either would carry a record past the writers. What the
+        default branch itself wrote after the fork never counts against the branch.
 
         Raises:
             MachineRecordMergeError: If the branch carries one of those records.
@@ -489,10 +488,13 @@ class VaultVcs(VaultHistoryQueries):
         return self.head_sha()
 
     def _refuse_machine_records(self, branch: str) -> None:
-        incoming = self.changed_paths("HEAD", branch, triple_dot=True, exact=True)
-        protected = [path for path in incoming if is_protected_machine_record(path)]
-        if protected:
-            raise MachineRecordMergeError(branch, protected)
+        refused = [
+            (entry.path, what)
+            for entry in self.incoming_entries("HEAD", branch)
+            if (what := merge_refusal(entry.path, entry.landing)) is not None
+        ]
+        if refused:
+            raise MachineRecordMergeError(branch, refused)
 
     def is_merge_in_progress(self) -> bool:
         """Return whether a merge is in progress (``MERGE_HEAD`` exists)."""

@@ -8,6 +8,8 @@ repository -- a different reason to change from the write surface in
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from knotica.core.vault_layout import Landing
+
 if TYPE_CHECKING:
     import subprocess
     from collections.abc import Sequence
@@ -19,6 +21,13 @@ _FIELD_SEPARATOR = "\x1f"
 _RECORD_SEPARATOR = "\x1e"
 _ROW_FORMAT = "%H%x1f%P%x1f%(trailers:only,unfold)%x1e"
 _ROW_FIELD_COUNT = 3
+
+#: What ``git diff --raw`` reports a path's new mode as, read as what the branch leaves
+#: there: a removed entry has the null mode; a symbolic link (120000) and a gitlink
+#: (160000) are both read through to somewhere else; every other mode is a file.
+_NULL_MODE = "000000"
+_LINK_MODES = frozenset({"120000", "160000"})
+_RAW_MODE_FIELDS = 2
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,14 @@ class CommitRow:
     sha: str
     parents: tuple[str, ...]
     trailers: str
+
+
+@dataclass(frozen=True)
+class IncomingEntry:
+    """One path a branch changed since it forked, and what it leaves there."""
+
+    path: str
+    landing: Landing
 
 
 class VaultHistoryQueries:
@@ -61,6 +78,24 @@ class VaultHistoryQueries:
             optional_locks=False,
         )
         return [_parse_row(record) for record in _records(result.stdout)]
+
+    def incoming_entries(self, base: str, head: str) -> list[IncomingEntry]:
+        """Return each path ``head`` changed since it forked from ``base``, in one git call.
+
+        Both sides of a rename are listed (``--no-renames``), and every path is read as
+        stored, never quoted for a non-ASCII byte (``-z``). Raises ``GitError`` when the
+        range cannot be read and ``ValueError`` when git's output does not split into
+        entries.
+        """
+        result = self._run(
+            ["diff", "--raw", "--no-renames", "-z", f"{base}...{head}"], optional_locks=False
+        )
+        fields = result.stdout.split("\0")
+        if fields[-1] == "":
+            fields.pop()
+        if len(fields) % 2:
+            raise ValueError(f"malformed raw diff: {result.stdout[:80]!r}")
+        return [_parse_entry(meta, path) for meta, path in zip(fields[::2], fields[1::2])]
 
     def file_exists_at(self, ref: str, path: str) -> bool:
         """Return whether ``path`` exists as a blob at ``ref`` (read-only)."""
@@ -186,3 +221,14 @@ def _parse_row(record: str) -> CommitRow:
         raise ValueError(f"malformed history record: {record[:80]!r}")
     sha, parents, trailers = fields
     return CommitRow(sha, tuple(parents.split()), trailers)
+
+
+def _parse_entry(meta: str, path: str) -> IncomingEntry:
+    """Read ``:<old mode> <new mode> <old sha> <new sha> <status>`` for ``path``."""
+    modes = meta.removeprefix(":").split()[:_RAW_MODE_FIELDS]
+    if not meta.startswith(":") or len(modes) != _RAW_MODE_FIELDS or not path:
+        raise ValueError(f"malformed raw diff entry: {meta!r} {path!r}")
+    new_mode = modes[1]
+    if new_mode == _NULL_MODE:
+        return IncomingEntry(path, "nothing")
+    return IncomingEntry(path, "link" if new_mode in _LINK_MODES else "file")

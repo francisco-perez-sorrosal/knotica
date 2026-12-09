@@ -45,8 +45,10 @@ from knotica.core.vault_layout import (
     SCORED_FAMILIES,
     SOURCES_DIR,
     TOP_LEVEL_FAMILY_DIRS,
+    Landing,
     family_of,
     is_protected_machine_record,
+    merge_refusal,
     topic_of,
 )
 
@@ -257,3 +259,57 @@ def test_is_protected_machine_record_raises_on_a_path_that_is_not_vault_relative
 ) -> None:
     with pytest.raises(ValueError):
         is_protected_machine_record(rel_path)
+
+
+# ---------------------------------------------------------------------------
+# What a merge may not leave behind: the records, and anything standing in for
+# the folders they are read through.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing"),
+    (
+        pytest.param("agentic-systems", "link", id="a-link-for-an-existing-topic"),
+        pytest.param("new-topic", "link", id="a-link-for-a-new-topic"),
+        pytest.param(".knotica", "link", id="a-link-for-the-vaults-machine-folder"),
+        pytest.param("agentic-systems/.knotica", "link", id="a-link-for-the-machine-folder"),
+        pytest.param("agentic-systems/.knotica", "file", id="a-file-for-the-machine-folder"),
+        pytest.param("agentic-systems/.knotica/noise", "link", id="a-link-for-the-records"),
+        pytest.param("agentic-systems/.knotica/noise", "file", id="a-file-for-the-records"),
+        pytest.param("agentic-systems/.knotica/metrics.jsonl", "link", id="a-link-in-the-folder"),
+        pytest.param("agentic-systems/.knotica/datasets", "link", id="a-link-for-a-subfolder"),
+        pytest.param("agentic-systems/.KNOTICA", "link", id="upper-case-machine-folder"),
+        pytest.param("agentic-systems/.Knotica/NOISE", "link", id="mixed-case-records-folder"),
+        pytest.param(f"agentic-systems/.{KELVIN_SIGN}notica", "link", id="kelvin-sign-for-k"),
+        pytest.param("agentic-systems/.knotica/loop-state.json", "nothing", id="a-deleted-state"),
+        pytest.param("agentic-systems/.knotica/loop-state.json", "link", id="a-linked-state"),
+        pytest.param("agentic-systems/.knotica/noise/n1.json", "file", id="a-record"),
+    ),
+)
+def test_a_merge_may_not_leave_a_record_or_a_stand_in_for_the_folders_it_is_read_through(
+    rel_path: str, landing: Landing
+) -> None:
+    assert merge_refusal(rel_path, landing) is not None
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing"),
+    (
+        pytest.param("agentic-systems/figures/plot.png", "link", id="a-link-among-pages"),
+        pytest.param("sources/agentic-systems", "link", id="a-link-for-a-sources-folder"),
+        pytest.param("index.md", "file", id="a-file-at-the-top-level"),
+        pytest.param("agentic-systems/.knotica/metrics.jsonl", "file", id="an-evaluations-record"),
+        pytest.param("agentic-systems/.knotica", "nothing", id="a-removed-stand-in"),
+        pytest.param("agentic-systems/.knotica/noise", "nothing", id="a-removed-records-stand-in"),
+        pytest.param("agentic-systems/sub/.knotica", "link", id="a-link-below-a-pages-folder"),
+    ),
+)
+def test_a_merge_may_leave_anything_else(rel_path: str, landing: Landing) -> None:
+    assert merge_refusal(rel_path, landing) is None
+
+
+def test_a_refusal_says_a_link_stands_where_the_machine_folder_belongs() -> None:
+    assert merge_refusal("agentic-systems/.knotica", "link") == (
+        "a link where a topic's machine folder belongs"
+    )

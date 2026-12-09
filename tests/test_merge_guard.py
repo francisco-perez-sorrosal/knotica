@@ -10,12 +10,19 @@ dispatcher) and a compile promote.
 
 What the incoming side changes is read from the fork point, so a loop state the default
 branch itself wrote after a branch forked never counts against that branch.
+
+The store reads through a link, so a link (or a gitlink) standing where a topic's folder,
+its machine folder or anything in it belongs would carry a forged state or record under
+an unprotected name; so would a file where the machine folder or its records folder
+belongs block their writers. Those tests start from a topic with no loop state and no
+record yet, where no protected file has to be deleted for the stand-in to land.
 """
 
 from __future__ import annotations
 
 import json
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -70,6 +77,18 @@ def _branch_carrying(vault: Path, branch: str, relative: str, body: str) -> None
     vcs.checkout_branch(branch)
     _commit_file(vault, CONTENT_PAGE, "# a page\n", "outside: page")
     _commit_file(vault, relative, body, "outside: forged")
+    vcs.checkout_branch(default)
+
+
+def _branch_doing(vault: Path, branch: str, act: Callable[[Path], None]) -> None:
+    """Fork ``branch``, commit a page and then whatever ``act`` stages, come back."""
+    vcs = VaultVcs(vault)
+    default = vcs.default_branch()
+    vcs.create_branch(branch, default)
+    vcs.checkout_branch(branch)
+    _commit_file(vault, CONTENT_PAGE, "# a page\n", "outside: page")
+    act(vault)
+    run_git(vault, "commit", "-m", "outside: stand-in")
     vcs.checkout_branch(default)
 
 
@@ -182,6 +201,140 @@ def test_a_loop_state_the_default_branch_wrote_after_the_fork_does_not_count_aga
     assert (template_vault / CONTENT_PAGE).exists()
 
 
+# --- a link or a file standing in for the folders the records are read through --------
+
+MACHINE_FOLDER = f"{TOPIC}/.knotica"
+NOISE_FOLDER = f"{MACHINE_FOLDER}/noise"
+FORGED_RECORD = "20261210T000000Z-feedf00d.json"
+
+
+def _stage(root: Path, relative: str, body: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    run_git(root, "add", "--", relative)
+
+
+def _link(root: Path, relative: str, target: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(target)
+    run_git(root, "add", "--", relative)
+
+
+def _machine_folder_linked_to_a_forged_state(root: Path) -> None:
+    run_git(root, "mv", MACHINE_FOLDER, f"{TOPIC}/stash")
+    _stage(root, f"{TOPIC}/stash/loop-state.json", FORGED_LOOP_STATE)
+    _link(root, MACHINE_FOLDER, "stash")
+
+
+def _new_topics_machine_folder_linked(root: Path) -> None:
+    _stage(root, "outside/stash/loop-state.json", FORGED_LOOP_STATE)
+    _link(root, "new-topic/.knotica", "../outside/stash")
+
+
+def _records_folder_linked_to_forged_records(root: Path) -> None:
+    _stage(root, f"{TOPIC}/forged-records/{FORGED_RECORD}", "{}\n")
+    _link(root, NOISE_FOLDER, "../forged-records")
+
+
+def _topic_linked_to_a_forged_topic(root: Path) -> None:
+    _stage(root, "outside/deep/.knotica/loop-state.json", FORGED_LOOP_STATE)
+    _link(root, "forged-topic", "outside/deep")
+
+
+def _upper_case_machine_folder_linked(root: Path) -> None:
+    _stage(root, "outside/stash/loop-state.json", FORGED_LOOP_STATE)
+    _link(root, "new-topic/.KNOTICA", "../outside/stash")
+
+
+def _link_elsewhere_in_the_machine_folder(root: Path) -> None:
+    _link(root, f"{MACHINE_FOLDER}/metrics.jsonl", "../agent-memory.md")
+
+
+def _gitlink_for_the_records_folder(root: Path) -> None:
+    commit = VaultVcs(root).head_sha()
+    run_git(root, "update-index", "--add", "--cacheinfo", f"160000,{commit},{NOISE_FOLDER}")
+
+
+def _file_for_the_records_folder(root: Path) -> None:
+    _stage(root, NOISE_FOLDER, "not a folder\n")
+
+
+STAND_INS = (
+    pytest.param(_machine_folder_linked_to_a_forged_state, MACHINE_FOLDER, id="machine-folder"),
+    pytest.param(_new_topics_machine_folder_linked, "new-topic/.knotica", id="new-topic"),
+    pytest.param(_records_folder_linked_to_forged_records, NOISE_FOLDER, id="records-folder"),
+    pytest.param(_topic_linked_to_a_forged_topic, "forged-topic", id="topic-folder"),
+    pytest.param(_upper_case_machine_folder_linked, "new-topic/.KNOTICA", id="upper-case"),
+    pytest.param(
+        _link_elsewhere_in_the_machine_folder, f"{MACHINE_FOLDER}/metrics.jsonl", id="elsewhere"
+    ),
+    pytest.param(_gitlink_for_the_records_folder, NOISE_FOLDER, id="gitlink"),
+    pytest.param(_file_for_the_records_folder, NOISE_FOLDER, id="file-for-records-folder"),
+)
+
+
+@pytest.mark.parametrize(("stand_in", "refused_path"), STAND_INS)
+def test_a_branch_standing_something_in_for_a_machine_folder_is_refused_naming_it(
+    template_vault: Path, stand_in: Callable[[Path], None], refused_path: str
+) -> None:
+    _branch_doing(template_vault, SIDE, stand_in)
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.paths == (refused_path,)
+    assert (vcs.head_sha(), vcs.is_merge_in_progress()) == (before, False)
+    assert not (template_vault / CONTENT_PAGE).exists()
+
+
+def test_a_refused_link_is_named_as_a_link_where_a_machine_folder_belongs(
+    template_vault: Path,
+) -> None:
+    _branch_doing(template_vault, SIDE, _machine_folder_linked_to_a_forged_state)
+
+    with pytest.raises(MachineRecordMergeError, match="a link where a topic's machine folder"):
+        VaultVcs(template_vault).merge_branch(
+            SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE
+        )
+
+
+def test_a_content_branch_with_a_link_among_a_topics_pages_still_merges(
+    template_vault: Path,
+) -> None:
+    _branch_doing(
+        template_vault,
+        SIDE,
+        lambda root: _link(root, f"{TOPIC}/figures/memory.md", "../agent-memory.md"),
+    )
+    vcs = VaultVcs(template_vault)
+
+    tip = vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
+
+    assert tip == vcs.ref_sha(SIDE)
+    assert (template_vault / f"{TOPIC}/figures/memory.md").is_symlink()
+
+
+def test_a_link_a_branch_added_and_later_removed_does_not_count_against_it(
+    template_vault: Path,
+) -> None:
+    def add_then_remove(root: Path) -> None:
+        _link(root, NOISE_FOLDER, "../forged-records")
+        run_git(root, "commit", "-m", "outside: link")
+        run_git(root, "rm", "-q", "--", NOISE_FOLDER)
+
+    _branch_doing(template_vault, SIDE, add_then_remove)
+    vcs = VaultVcs(template_vault)
+
+    vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
+
+    assert (template_vault / CONTENT_PAGE).exists()
+    assert not (template_vault / NOISE_FOLDER).exists()
+
+
 # --- every caller that merges -----------------------------------------------------------
 
 
@@ -263,6 +416,66 @@ def test_a_compile_promote_of_a_branch_that_carries_a_noise_record_is_refused(
     assert _head_and_file(template_vault, NOISE_RECORD) == (before, False)
 
 
+def test_a_person_promoting_a_result_branch_that_links_the_machine_folder_is_refused(
+    template_vault: Path,
+) -> None:
+    _branch_doing(template_vault, RESULT_BRANCH, _machine_folder_linked_to_a_forged_state)
+    before = VaultVcs(template_vault).head_sha()
+
+    result = loop_promote(
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        RESULT_BRANCH,
+        apply=True,
+        principal=TEST_PRINCIPAL,
+    )
+
+    assert MACHINE_FOLDER in result["error"]["message"], result
+    assert VaultVcs(template_vault).head_sha() == before
+    assert not (template_vault / MACHINE_FOLDER).is_symlink()
+
+
+def test_the_branches_dispatcher_refuses_a_loop_promote_that_links_the_records_folder(
+    template_vault: Path,
+) -> None:
+    _branch_doing(template_vault, RESULT_BRANCH, _records_folder_linked_to_forged_records)
+    before = VaultVcs(template_vault).head_sha()
+
+    with pytest.raises(KnoticaError, match=NOISE_FOLDER):
+        _dispatch_payload(
+            LocalFSStore(template_vault),
+            template_vault,
+            action="promote_loop",
+            topic=TOPIC,
+            branch=RESULT_BRANCH,
+            kind="",
+            mode="apply",
+            principal=AN_AGENT,
+        )
+
+    assert VaultVcs(template_vault).head_sha() == before
+
+
+def test_a_compile_promote_of_a_branch_that_links_a_topic_folder_is_refused(
+    template_vault: Path,
+) -> None:
+    _branch_doing(template_vault, COMPILE_BRANCH, _topic_linked_to_a_forged_topic)
+    before = VaultVcs(template_vault).head_sha()
+
+    result = compile_promote(
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        COMPILE_BRANCH,
+        apply=True,
+        principal=TEST_PRINCIPAL,
+    )
+
+    assert "forged-topic" in result["error"]["message"], result
+    assert VaultVcs(template_vault).head_sha() == before
+
+
 # --- the loop's own merges: a hermetic evaluation over a real clone ---------------------
 
 
@@ -282,13 +495,25 @@ def _metrics(topic: str, scalar: float, corpus_ref: str) -> MetricsRecord:
     )
 
 
-def _evaluate(scalar: float, *, forge_in_clone: bool = False):
-    """Clone at the evaluated ref and report ``scalar``; optionally forge a loop state there."""
+def _evaluate(
+    scalar: float,
+    *,
+    forge_in_clone: bool = False,
+    stand_in: Callable[[Path], None] | None = None,
+):
+    """Clone at the evaluated ref and report ``scalar``; optionally forge the clone first.
+
+    ``forge_in_clone`` commits a forged loop state; ``stand_in`` stages a stand-in for a
+    machine folder and commits it.
+    """
 
     def evaluate(topic: str, source_root: Path, ref: str | None):
         clone = VaultVcs(source_root).clone_to(Path(tempfile.mkdtemp(prefix="guard-")), ref)
         if forge_in_clone:
             _commit_file(clone.root, LOOP_STATE, FORGED_LOOP_STATE, "outside: forged")
+        if stand_in is not None:
+            stand_in(clone.root)
+            run_git(clone.root, "commit", "-m", "outside: stand-in")
         record = _metrics(topic, scalar, f"git:{clone.head_sha()}")
         return wrap_harness_result(EvalRunResult(record=record, clone_root=clone.root))
 
@@ -357,3 +582,42 @@ def test_the_gate_reports_a_refused_merge_by_the_paths_it_refused_and_the_guards
     assert recorded is not None and recorded.last_error is not None
     assert "refused" in recorded.last_error and LOOP_STATE in recorded.last_error
     assert refused.value.fix in recorded.last_error, recorded.last_error
+
+
+def test_the_observe_merge_refuses_an_evaluation_that_links_the_records_folder(
+    template_vault: Path,
+) -> None:
+    runner = LoopRunner(
+        template_vault,
+        TOPIC,
+        evaluate=_evaluate(0.70, stand_in=_records_folder_linked_to_forged_records),
+        principal=AN_AGENT,
+    )
+    _commit_file(template_vault, CONTENT_PAGE, "# observed\n", "test: content")
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        runner.observe_default()
+
+    assert refused.value.paths == (NOISE_FOLDER,)
+    assert not VaultVcs(template_vault).is_merge_in_progress()
+    assert not (template_vault / NOISE_FOLDER).exists()
+
+
+def test_the_gate_refuses_a_candidate_that_links_the_records_folder_of_a_topic_with_none(
+    template_vault: Path,
+) -> None:
+    LoopRunner(
+        template_vault, TOPIC, evaluate=_evaluate(0.60), principal=TEST_PRINCIPAL
+    ).set_baseline(BASELINE, harness_version=HARNESS)
+    _branch_doing(template_vault, CANDIDATE, _records_folder_linked_to_forged_records)
+    runner = LoopRunner(
+        template_vault, TOPIC, evaluate=_evaluate(0.60), branch_prefix="loop/c/", principal=AN_AGENT
+    )
+
+    with pytest.raises(KnoticaError) as refused:
+        runner.poll_once()
+
+    assert isinstance(refused.value.__cause__, MachineRecordMergeError), refused.value
+    assert NOISE_FOLDER in refused.value.message
+    assert not (template_vault / NOISE_FOLDER).exists()
+    assert _stored_baseline(template_vault) == BASELINE

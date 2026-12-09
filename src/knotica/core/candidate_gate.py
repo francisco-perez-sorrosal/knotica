@@ -172,7 +172,7 @@ def _merge_or_leave_clean(
 #: The way out of a guard refusal, recorded in the loop state and raised alike.
 _REFUSAL_WAY_OUT = (
     "Rebuild the candidate from the default branch without changing a topic's loop "
-    "state or its measurement records, and re-submit."
+    "state or its measurement records, or putting a link where they are read, and re-submit."
 )
 
 
@@ -188,7 +188,7 @@ def _record_refusal(
 
     The guard refuses before git merges anything, so there is no merge to abort.
     """
-    refused = ", ".join(refusal.paths)
+    refused = "; ".join(f"{path} ({what})" for path, what in refusal.refused)
     write_loop_state(
         runner._store,
         runner._root,
@@ -196,7 +196,7 @@ def _record_refusal(
             update={
                 "stage": LoopStage.failed,
                 "last_decision": LoopDecision.fail,
-                "last_error": f"merge of {refusal.branch} refused: it changes {refused}. "
+                "last_error": f"merge of {refusal.branch} refused: it brings in {refused}. "
                 + _REFUSAL_WAY_OUT,
             }
         ),
@@ -205,7 +205,7 @@ def _record_refusal(
     )
     return KnoticaError(
         ErrorCode.GIT_ERROR,
-        f"refused to merge {refusal.branch!r} onto the default branch: it changes {refused}, "
+        f"refused to merge {refusal.branch!r} onto the default branch: it brings in {refused}, "
         "which only knotica's own writers change, on the default branch. Nothing was merged; "
         "the candidate branch is untouched and still pending.",
         fix=_REFUSAL_WAY_OUT,
