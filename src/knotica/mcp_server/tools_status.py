@@ -24,7 +24,8 @@ Result shapes (the observable contract; feed TS type generation in M3):
   compile_ready, runner}`` -- every topic in the vault, no lint walk, no
   note-anchor resolution.
 * ``metrics_read`` -> ``{topic, records, has_more, next_before_generation,
-  skipped_malformed}``
+  skipped_malformed, band}`` where ``band`` is the topic's band in use
+  (``{"state": "none"}`` alone when it has none)
 * ``baseline_probe`` -> ``{topic, scalar, harness_version, runner_mode, …}``
   after appending one naive zero cold-start line to ``metrics.jsonl``.
 """
@@ -38,6 +39,8 @@ from mcp.types import CallToolResult
 from knotica.core.baseline_probe import run_baseline_probe
 from knotica.core.config import list_vaults
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.loop_state import read_loop_state
 from knotica.core.metrics import (
     DEFAULT_METRICS_LIMIT,
     MAX_METRICS_LIMIT,
@@ -45,6 +48,7 @@ from knotica.core.metrics import (
 )
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import VALID_STATUS_VIEWS, gather_wiki_status
+from knotica.core.status_noise import band_of
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
@@ -226,9 +230,11 @@ def _metrics_payload(
             ),
             fix="Pass a non-negative before_generation, or omit it to read the newest window.",
         )
-    return render_metrics_window(
+    window = render_metrics_window(
         store,
         cleaned,
         limit=limit,
         before_generation=before_generation,
     )
+    band = band_of(read_loop_state(store, cleaned), read_golden_manifest_sha(store, cleaned))
+    return {**window, "band": band}
