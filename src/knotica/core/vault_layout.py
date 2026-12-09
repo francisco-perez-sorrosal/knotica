@@ -191,6 +191,7 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
+_LINK_IN_ROOT_MACHINE_FOLDER = "a link inside the vault's machine folder"
 #: The folders the records are read through, by their segments below a topic's
 #: machine folder: nothing but a folder may stand at any of them.
 _FOLDERS_READ_THROUGH = {
@@ -207,7 +208,9 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     there, a deletion included), a merge may leave no stand-in for a folder they are read
     through: a link at the vault's top level (where a topic's folder belongs), at a
     topic's machine folder or anywhere in it, or a file where the machine folder, its
-    records folder or its datasets folder belongs. Through a link the store reads a
+    records folder or its datasets folder belongs. Nor a link anywhere under the vault
+    root's own machine folder: the ingest journal, the loop's markers and the nonces are
+    written there directly, not through the store, and such a write follows a link. Through a link the store reads a
     forged state or record kept under a name no guard protects; a file there leaves the
     writers nowhere to write. A link elsewhere in a topic's pages still merges, though it
     may point at a record: what keeps that safe is that the store never writes or deletes
@@ -224,6 +227,8 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
         return None
     if len(parts) == 1:
         return _TOP_LEVEL_LINK if landing == "link" else None
+    if parts[0] == _MACHINE_DIR:
+        return _LINK_IN_ROOT_MACHINE_FOLDER if landing == "link" else None
     if parts[1] != _MACHINE_DIR:
         return None
     folder = _FOLDERS_READ_THROUGH.get(parts[2:])

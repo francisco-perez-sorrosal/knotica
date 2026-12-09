@@ -382,3 +382,37 @@ def test_nothing_but_a_folder_may_stand_where_a_topics_datasets_folder_belongs(
 )
 def test_every_other_file_beside_or_named_like_the_golden_set_may_merge(rel_path: str) -> None:
     assert merge_refusal(rel_path, "file") is None
+
+
+# ---------------------------------------------------------------------------
+# The vault root's own machine folder: the ingest journal, the loop's markers and the
+# nonces are written there directly, following a link, so no merge may leave one there.
+# ---------------------------------------------------------------------------
+
+ROOT_MACHINE_FOLDER_LINK = "a link inside the vault's machine folder"
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/ingest-activity.jsonl", id="the-journal"),
+        pytest.param(".knotica/locks", id="the-markers-folder"),
+        pytest.param(".knotica/locks/run_once-nonce-agentic-systems.json", id="a-nonce"),
+        pytest.param(".knotica/prompts", id="the-root-prompts-folder"),
+        pytest.param(".knotica/prompts/query.md", id="a-root-prompt"),
+        pytest.param(".KNOTICA/Ingest-Activity.JSONL", id="upper-case"),
+    ),
+)
+def test_a_merge_may_not_leave_a_link_under_the_vault_roots_machine_folder(rel_path: str) -> None:
+    assert merge_refusal(rel_path, "link") == ROOT_MACHINE_FOLDER_LINK
+
+
+@pytest.mark.parametrize("landing", ("file", "nothing"))
+def test_a_merge_may_change_a_root_prompt(landing: Landing) -> None:
+    assert merge_refusal(".knotica/prompts/query.md", landing) is None
+
+
+def test_a_link_at_the_vault_roots_machine_folder_is_refused_as_a_top_level_link() -> None:
+    assert merge_refusal(".knotica", "link") == (
+        "a link at the vault's top level, where a topic's folder belongs"
+    )
