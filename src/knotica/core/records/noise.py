@@ -28,6 +28,7 @@ from knotica.core.records.fields import (
     _required_str,
     _validate_schema_version,
 )
+from knotica.core.vault_layout import NOISE_RECORDS_FOLDER
 
 __all__ = [
     "NOISE_SCHEMA_VERSION",
@@ -46,7 +47,6 @@ _ID_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
 _ID_RANDOM_BYTES = 4
 _MEASUREMENT_ID_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
 _RECORDED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-_NOISE_FOLDER = ".knotica/noise"
 
 
 def new_measurement_id(clock: Callable[[], datetime], random_bytes: Callable[[int], bytes]) -> str:
@@ -157,7 +157,7 @@ class NoiseMeasurement:
     @property
     def record_path(self) -> str:
         """Where the record lives, relative to the vault root."""
-        return f"{self.topic}/{_NOISE_FOLDER}/{self.measurement_id}.json"
+        return f"{self.topic}/{NOISE_RECORDS_FOLDER}/{self.measurement_id}.json"
 
     @property
     def recorded_at(self) -> str:

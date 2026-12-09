@@ -19,7 +19,8 @@ from knotica.core.comparison import Member, passes
 from knotica.core.compile_state import CompileState
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import LoopState, read_loop_state, verdict_against
-from knotica.core.records.noise import _NOISE_FOLDER, NoiseMeasurement
+from knotica.core.records.noise import NoiseMeasurement
+from knotica.core.vault_layout import NOISE_RECORDS_FOLDER
 
 if TYPE_CHECKING:
     from knotica.core.status import TopicStatus
@@ -123,7 +124,7 @@ def _recorded_measurements(
     written. A file that is not a readable record of this topic is skipped with a warning: a
     summary of the whole vault does not fail on one bad record.
     """
-    folder = f"{topic}/{_NOISE_FOLDER}"
+    folder = f"{topic}/{NOISE_RECORDS_FOLDER}"
     if not store.exists(folder):
         return []
     names = sorted(

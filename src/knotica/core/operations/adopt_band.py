@@ -50,6 +50,7 @@ from knotica.core.principal import Principal
 from knotica.core.records import NoiseMeasurement
 from knotica.core.schema import validated_topic
 from knotica.core.transaction import vault_mutation_span
+from knotica.core.vault_layout import NOISE_RECORDS_FOLDER
 from knotica.store import VaultStore
 
 __all__ = ["OUT_OF_USE", "BaselineFrom", "adopt_band"]
@@ -58,8 +59,6 @@ __all__ = ["OUT_OF_USE", "BaselineFrom", "adopt_band"]
 OUT_OF_USE = "none"
 BaselineFrom = Literal["keep", "mean"]
 
-# If the records' folder moves, ``core.records.noise`` and ``core.vault_layout`` move with it.
-_NOISE_FOLDER = ".knotica/noise"
 _NONE_GIVEN: Mapping[MultipleName, float] = MappingProxyType({})
 #: The fields every measurement pooled into one band must share.
 _SHARED_FIELDS = ("corpus_ref", "harness_version", "golden_manifest_sha")
@@ -209,7 +208,7 @@ def _load(store: VaultStore, topic: str, ids: Sequence[str]) -> list[NoiseMeasur
 
 
 def _load_one(store: VaultStore, topic: str, measurement_id: str) -> NoiseMeasurement:
-    path = f"{topic}/{_NOISE_FOLDER}/{measurement_id}.json"
+    path = f"{topic}/{NOISE_RECORDS_FOLDER}/{measurement_id}.json"
     try:
         found = store.exists(path)
         record = NoiseMeasurement.from_json(store.read_text(path)) if found else None

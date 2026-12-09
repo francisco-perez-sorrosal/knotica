@@ -36,6 +36,7 @@ from pathlib import PurePosixPath
 from typing import Literal
 
 __all__ = [
+    "NOISE_RECORDS_FOLDER",
     "NOTES_DIR",
     "RESERVED_TOP_LEVEL_NAMES",
     "SCORED_FAMILIES",
@@ -115,10 +116,14 @@ def topic_of(rel_path: str) -> str:
 
 #: A topic's machine folder, and the records in it that only knotica writes on the
 #: default branch -- each by its own writer, under the vault lock. If either name
-#: moves, ``core.loop_state`` and ``core.records.noise`` move with it.
+#: moves, ``core.loop_state`` moves with it; every reader of the measurement records
+#: reads :data:`NOISE_RECORDS_FOLDER`.
 _MACHINE_DIR = ".knotica"
 _LOOP_STATE_FILENAME = "loop-state.json"
 _NOISE_DIR = "noise"
+
+#: Where a topic's measurement records live, relative to the topic's folder.
+NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
 
 def is_protected_machine_record(rel_path: str) -> bool:
