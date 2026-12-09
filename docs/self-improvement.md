@@ -306,6 +306,55 @@ The scalar of one run is a reading with noise: two runs of the same topic at the
 
 **What it costs.** Each repeat is one full evaluation, billed at the packaged list prices of [What bills money](#what-bills-money). The preview prices the run before it starts, and the run starts no repeat that would take its spend past the amount confirmed; a confirmed run bills the credential in use.
 
+## The band and the one decision
+
+A measurement tells you how much the scalar moves; the **band** is that movement put to work. A person puts one or more [recorded measurements](reference.md#putting-the-measurements-into-use-improve-loop---adopt-band) into use as the topic's band (`improve loop --adopt-band ID [ID ...]`, or `loop_action=adopt_band` over MCP), and from then on every comparison of that topic's scalar with a baseline asks how far apart the two are **in standard errors**, not whether one number is bigger.
+
+**Putting a band into use, and out of use.** The act pools the named measurements as one (the spread is recomputed from the kept repeats, never read from a record's summary), needs at least `5` repeats in all and a spread above zero, and refuses measurements taken at different commits, under different instruments or against another golden set than the one in force. It stores the band with its three multiples in `loop-state.json` in one commit, the operation `band-adopt`. It is a person's act (class `instrument`): an agent, a gate or the loop can measure the noise but never decide how strict the gate is. With `--baseline-from mean` it also sets the baseline to the mean of the pooled repeats (`baseline_runs` becomes the number of repeats); with the default `keep` the baseline stays as it is. Naming the single id `none` takes the band and its multiples out of use in the same way, leaving the baseline and its policy as stored. The fields a report shows, and what "±" means, are in the [reference](reference.md#the-scalar-with-its-band).
+
+**The one decision.** Every comparison goes through `core/comparison.py::decide`, which answers `better`, `worse` or `within_noise`. The standard error of a comparison is `SE = σ × √(1/a + 1/b)`, where σ is the band and `a` and `b` are the runs the reading and the reference each average (a reading is one run; a baseline set by hand is one run, a mean put into use is the number of pooled repeats). A reading is `better` when it exceeds the reference by more than the better multiple times SE, `worse` when it falls short by more than the worse multiple times SE, and `within_noise` otherwise; a difference exactly on a threshold is `within_noise`. A reading or reference that is not a finite number is always `worse`. With no band in use the SE is zero and the answer is the sign of the difference, so a topic nobody put a band into use for behaves as it did before.
+
+A band is **in use** only while it rests on the topic's golden set and instrument: when the golden set in force differs from the band's, or the baseline is re-frozen under another instrument, the band reads `stale`, is not applied, and every comparison is decided as with no band.
+
+The decision has twelve members, a closed set declared as data in `core/comparison.py` (`Member`, `MEMBER_RULES`); a test fails the build when knotica's own source compares a scalar with a baseline anywhere else.
+
+| Member | What it decides | Passes, fires or flags on | Multiple |
+|---|---|---|---|
+| `loop_verdict` | the loop's observation: the pass holds, or regressed | holds on `better` or `within_noise` | alarm |
+| `high_water_raise` | the raise of the baseline under the policy `best` | raises on `better` | alarm |
+| `status_gate` | the `state` of `gate` | `pass` on `better` or `within_noise` | alarm for `worse`, better for `better` |
+| `unreachable_baseline_finding` | the `baseline_unreachable` finding | fires on `worse` | worse |
+| `unreachable_baseline_refusal` | the refusal to freeze a baseline above the newest reading | refuses on `worse` | worse |
+| `source_candidate_gate` | a source candidate merged, or refused and quarantined | passes on `better` or `within_noise` | worse |
+| `prompt_candidate_gate` | a prompt candidate kept, or raced or discarded | passes on `better` or `within_noise` | worse |
+| `compile_acceptance` | `compiled_not_better` | accepted on `better` | better; never a band |
+| `arena_clearance` | the arena's best variant becoming `winner` | clears on `better` | better |
+| `scoreboard_beats_baseline` | a scoreboard row's `beats_baseline` and the `promotable` that needs it | true on `better` | better; never a band on a compile row |
+| `scoreboard_compile_against_baseline` | a compile row against the baseline | `ready-to-promote` only on `better` | better; never a band |
+| `scoreboard_compile_against_before` | a compile row against its score before | `ready-to-promote` only on `better` | better; never a band |
+
+A compile's scores are a word-overlap score on at most 20 golden questions, not the topic's evaluation scalar, so no band applies to them. The one outcome that differs with no band is the arena: `arena_clearance` now passes only `better`, so a best variant exactly equal to its baseline no longer clears.
+
+**The multiples, and what they cost in false alarms.** Each is a number from `0` to `10`, stored with the band and changed only by the act that puts a band into use: `better` `2`, `worse` `2`, `alarm` `3`. The alarm is the margin of the comparisons made on every pass, where false alarms add up, so it is the wider one. Under the policy `latest` and a normal approximation, on an unchanged topic:
+
+| Multiple | A false `worse` (or `better`) in one comparison | At least one false alarm over 15 evaluations | Over 50 |
+|---|---|---|---|
+| `2` | 2.28% | 29% | — |
+| `3` | 0.135% | 2.0% | 6.5% |
+
+Under the policy `best` the raise installs a selected one-run reading, so a false raise followed by false alarms is more likely: over 50 passes a false `worse` reaches 5.8% from a one-run baseline and 11.2% from a mean of 10 (simulated). That is a stated limit, and `latest` is the default policy. A wider multiple buys fewer false alarms and misses more real drops: with σ = 0.0041 on 21 questions and a one-run baseline, a true drop of 0.01 passes as not worse 61% of the time at multiple 2 and 90% at multiple 3, and a drop of 0.02 passes 7.4% and 33% of the time (an illustration, not a measurement of any topic).
+
+**td-086 is closed.** A pass reads its state, evaluates for minutes and writes the outcome; a baseline a person set meanwhile used to be replaceable by that stale pass. Now the pass, and a candidate's gate, re-read the stored baseline inside the vault's lock after evaluating and decide against it; when the stored baseline (value, instrument, golden set or `baseline_runs`) is not the one read before evaluating, the pass writes no baseline of its own, whatever its reading, and whatever follows a verdict (the gap redirect, the arena race, a failed stage) uses the baseline the verdict was decided against. A write of the loop's own state that carries no reading keeps the baseline stored at the moment it commits, and none changes the baseline's policy, the band or its multiples. A merge into the default branch of a branch whose own commits change a topic's `loop-state.json` or a measurement record is refused, naming the file, so those reach the default branch only by their own writers.
+
+**What the band does not cover.**
+
+- **A band measured cold is applied to warm comparisons.** The repeats are cold; the loop's evaluations share a cache and move less, so the band is cautious at the members that need `better` and lenient at the ones that pass on `within_noise`.
+- **Selection in the arena.** The best of several variants is the maximum of noisy readings, with an upward bias of about one σ for the best of four. At multiple 2 the best of four equal variants clears the baseline in 7.2% of races (simulated), against 80% under today's zero margin. The same bias is in `rebaseline mode=best`, which still picks the highest reading; the remedy is a mean put into use. A confirming run is a later step of the roadmap.
+- **Per-question comparisons stay at zero margin** (`td-087`). Whether one question's score changed uses no band; its research gives a sound rule for the scalar and none for a single question.
+- **A band reads stale when the golden set changes**, and from then on nothing is applied until a person measures again and puts the new measurement into use. It never carries a margin to new questions.
+- **What a band is not.** It says nothing about other questions than the golden set's, about a scalar far from the level measured (the variance shrinks near the ceiling of `1.0`), or about a day-to-day component when the band comes from one session.
+- **An older knotica drops the band.** The loop state's schema version stays `1`, so an older knotica on another machine that rewrites `loop-state.json` ignores and loses the band; the topic then behaves as with no band, and one act puts the band back into use.
+
 ## Cadence, throttling, and threads
 
 The `[loop]` table in `config.toml` carries three keys. See [configuration](configuration.md).

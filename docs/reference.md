@@ -166,6 +166,44 @@ The records are treated as one measurement: their repeats are pooled and the spr
 
 **A reading that is not a number.** A reading or a baseline that is not a finite number (a NaN or an infinity of either sign) is always decided worse, whatever the other side, the band and the multiples: it never passes a gate, raises a baseline or clears a variant.
 
+### The scalar with its band
+
+Wherever knotica reports a scalar or the gate, it reports the topic's band beside it. **What "±" means:** in "x ± y", y is the topic's band in use, the standard deviation of one evaluation's scalar from run to run on the topic's golden set and an unchanged vault, measured by repeats and put into use by a person; it is neither a confidence interval nor a measure of how the scalar would differ on other questions.
+
+**The `band` object.** Its `state` is `in_use`, `stale` or `none`. With `none` (no band was ever put into use, or the last act took it out) the object is `{"state": "none"}` and nothing else, so a topic that was never measured never shows a spread of zero. Otherwise it also holds:
+
+| Field | Meaning |
+|---|---|
+| `spread` | The band: the standard deviation of one run's scalar, above zero. |
+| `repeats` | The repeats pooled to compute it, at least `5`. |
+| `questions` | The questions each repeat scored. |
+| `measurements` | The ids of the pooled measurements, sorted. |
+| `harness_version` | The instrument the repeats were measured under. |
+| `golden_manifest_sha` | The golden set they were measured against. |
+| `adopted_at` | When a person put them into use (UTC). |
+| `multiples` | `{better, worse, alarm}`, each from `0` to `10`; defaults `2`, `2`, `3`. |
+| `reason` | Only when `state` is `stale`: `golden set` when the golden set in force is no longer the band's (named first, whether or not the baseline was set again), else `instrument` when the stored baseline's instrument differs. |
+
+A `stale` band is shown but **not applied**: every comparison is then decided as with no band. The band is stale at once when the topic's golden set changes or the baseline is re-frozen under another instrument; it never silently carries over to new questions or another judge.
+
+**Where it appears.**
+
+| Surface | Field | Value |
+|---|---|---|
+| `wiki_status` summary of one topic (and `knotica status --json`) | `gate.band`, `loop.band`, each `topics[].band` | The `band` object. |
+| `wiki_status` summary of several topics | `gate.band`, `loop.band` | `null`; each row of `topics` carries its own `band`. |
+| `metrics_read` | `band` at the top level, beside the window | The `band` object. |
+| `improve eval --json` | `band` | The `band` object. |
+| `improve eval` (table) | the `scalar` line | `x ± y` with both to four decimals when a band is in use; `x (no band in use)` when none was put into use; `x (no band in use: the adopted band is stale)` when it is stale. |
+
+The table of `knotica status` and the tool `home` report no scalar and are unchanged.
+
+**`verdict`.** `gate.verdict` is the answer the decision gave when it decided the gate's `state`: `better`, `worse` or `within_noise` of the baseline, `better` at the band's `better` multiple and `worse` at its `alarm` multiple. `gate.state` is `pass` on `better` or `within_noise` and `fail` on `worse`. It is `null` when the gate's `state` is `unknown` (no baseline, no evaluation, or an evaluation under another instrument), which compared nothing. With no band in use it is the sign of the difference.
+
+**`baseline_runs`.** `gate.baseline_runs` and `loop.baseline_runs` are the number of runs the stored baseline averages: `1` for a baseline set or re-frozen by hand, set from a pass's reading, or stored before the band existed, and the number of pooled repeats for a baseline put into use with `--baseline-from mean`. It is `null` while no baseline is stored, and `null` in a summary of several topics.
+
+**`recorded_measurements`.** `loop.recorded_measurements` lists the topic's [recorded measurements](#measuring-the-noise-improve-eval---repeats), newest first and at most `10`, so a caller with tools alone can find an id to put into use. Each entry holds `measurement_id`, `recorded_at`, `corpus_ref`, `harness_version`, `golden_manifest_sha`, `questions`, `repeats_asked`, `repeats`, `stopped_reason`, `spread`, `mean_scalar` and `cost_usd`; the per-question detail stays in the record. The list is empty when the topic has no measurement, and in a summary of several topics. A record that cannot be read is skipped with a warning.
+
 ## MCP tools
 
 21 tools are registered on the server: 7 action-parameterized **dispatchers** and 14 flat,
