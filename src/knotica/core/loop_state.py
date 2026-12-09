@@ -37,12 +37,14 @@ __all__ = [
     "LOOP_STATE_FILENAME",
     "SINGLE_RUN",
     "BaselineIdentity",
+    "GateDecision",
     "LoopDecision",
     "LoopStage",
     "LoopState",
     "Reading",
     "baseline_identity",
     "compute_gate",
+    "decide_gate",
     "eval_records",
     "loop_state_path",
     "newest_eval_scalar",
@@ -360,6 +362,13 @@ def verdict_against(
     )
 
 
+class GateDecision(NamedTuple):
+    """The status gate's object and the verdict it was decided from (``None`` while unknown)."""
+
+    gate: dict[str, Any]
+    verdict: Verdict | None
+
+
 def compute_gate(
     state: LoopState | None,
     *,
@@ -367,7 +376,23 @@ def compute_gate(
     last_harness_version: str | None = None,
     golden_in_force: str | None,
 ) -> dict[str, Any]:
-    """Derive the ``wiki_status.gate`` object from persisted state + last eval.
+    """The ``wiki_status.gate`` object alone; see :func:`decide_gate` for how it is derived."""
+    return decide_gate(
+        state,
+        last_scalar=last_scalar,
+        last_harness_version=last_harness_version,
+        golden_in_force=golden_in_force,
+    ).gate
+
+
+def decide_gate(
+    state: LoopState | None,
+    *,
+    last_scalar: float | None,
+    last_harness_version: str | None = None,
+    golden_in_force: str | None,
+) -> GateDecision:
+    """Derive the ``wiki_status.gate`` object from persisted state + last eval, with its verdict.
 
     * No baseline → ``unknown`` (honest until the runner freezes one).
     * Harness mismatch vs baseline → ``unknown`` (incomparable scalars).
@@ -376,21 +401,24 @@ def compute_gate(
       when the stored band is stale; ``golden_in_force`` None, an unreadable golden set,
       counts as different). Prefer the metrics.jsonl scalar; fall back to
       ``state.last_scalar``.
+
+    The verdict is the decision the gate's ``state`` came from, made once here; it is
+    ``None`` whenever the gate is ``unknown``, which compared nothing.
     """
     scalar = last_scalar
     if scalar is None and state is not None:
         scalar = state.last_scalar
 
     if state is None or state.baseline_scalar is None:
-        return {"state": "unknown", "baseline": None, "last_scalar": scalar}
+        return GateDecision({"state": "unknown", "baseline": None, "last_scalar": scalar}, None)
 
     baseline = float(state.baseline_scalar)
     harness = last_harness_version or (state.last_harness_version if state else None)
     if state.baseline_harness_version and harness and harness != state.baseline_harness_version:
-        return {"state": "unknown", "baseline": baseline, "last_scalar": scalar}
+        return GateDecision({"state": "unknown", "baseline": baseline, "last_scalar": scalar}, None)
 
     if scalar is None:
-        return {"state": "unknown", "baseline": baseline, "last_scalar": None}
+        return GateDecision({"state": "unknown", "baseline": baseline, "last_scalar": None}, None)
 
     verdict = verdict_against(
         Member.STATUS_GATE,
@@ -399,11 +427,12 @@ def compute_gate(
         reference=baseline,
         golden_in_force=golden_in_force,
     )
-    return {
+    gate = {
         "state": "pass" if passes(Member.STATUS_GATE, verdict) else "fail",
         "baseline": baseline,
         "last_scalar": float(scalar),
     }
+    return GateDecision(gate, verdict)
 
 
 def eval_records(store: VaultStore, topic: str) -> list["MetricsRecord"]:

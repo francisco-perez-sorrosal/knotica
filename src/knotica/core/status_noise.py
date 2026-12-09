@@ -14,10 +14,9 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from knotica.core.band import band_status, render_band
+from knotica.core.band import BandStatus, band_status, render_band
 from knotica.core.comparison import Member, passes
 from knotica.core.compile_state import CompileState
-from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import LoopState, read_loop_state, verdict_against
 from knotica.core.records.noise import NoiseMeasurement
 from knotica.core.vault_layout import NOISE_RECORDS_FOLDER
@@ -26,7 +25,7 @@ if TYPE_CHECKING:
     from knotica.core.status import TopicStatus
     from knotica.store import VaultStore
 
-__all__ = ["band_of", "banded_readouts"]
+__all__ = ["band_of", "band_status_of", "banded_readouts"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,12 +34,17 @@ RECORDED_MEASUREMENTS_LIMIT = 10
 _RECORD_SUFFIX = ".json"
 
 
-def band_of(state: LoopState | None, golden_in_force: str | None) -> dict[str, object]:
-    """The ``band`` object of a topic's report: its band as the golden set in force and the
-    baseline's instrument leave it (``{"state": "none"}`` when it has no loop state)."""
+def band_status_of(state: LoopState | None, golden_in_force: str | None) -> BandStatus:
+    """A topic's band as the golden set in force and the baseline's instrument leave it
+    (none in use when it has no loop state)."""
     if state is None:
-        return render_band(band_status(None, None, golden_in_force))
-    return render_band(band_status(state.band, state.baseline_harness_version, golden_in_force))
+        return band_status(None, None, golden_in_force)
+    return band_status(state.band, state.baseline_harness_version, golden_in_force)
+
+
+def band_of(state: LoopState | None, golden_in_force: str | None) -> dict[str, object]:
+    """The ``band`` object of a topic's report (``{"state": "none"}`` when it has no loop state)."""
+    return render_band(band_status_of(state, golden_in_force))
 
 
 def banded_readouts(
@@ -50,23 +54,21 @@ def banded_readouts(
     gate: dict[str, Any],
     loop: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The summary's ``gate`` and ``loop`` with the band, the baseline's run count, the
-    gate's verdict and the recorded measurements added.
+    """The summary's ``gate`` and ``loop`` with the band, the baseline's run count and the
+    recorded measurements added (the gate already carries its verdict).
 
     A summary of several topics has no single band, baseline or measurements to show: the
-    band is null, the verdict and the run count null, and no measurement is listed.
+    band is null, the run count null, and no measurement is listed.
     """
     if len(topics) != 1:
         return (
-            _gate_report(gate, None, band=None, golden_in_force=None),
+            _gate_report(gate, None, band=None),
             _loop_report(loop, None, band=None, measurements=[]),
         )
     row = topics[0]
     state = read_loop_state(store, row.topic)
     return (
-        _gate_report(
-            gate, state, band=row.band, golden_in_force=read_golden_manifest_sha(store, row.topic)
-        ),
+        _gate_report(gate, state, band=row.band),
         _loop_report(
             loop,
             state,
@@ -77,25 +79,14 @@ def banded_readouts(
 
 
 def _gate_report(
-    gate: dict[str, Any],
-    state: LoopState | None,
-    *,
-    band: dict[str, object] | None,
-    golden_in_force: str | None,
+    gate: dict[str, Any], state: LoopState | None, *, band: dict[str, object] | None
 ) -> dict[str, Any]:
-    """``gate`` with the status gate's verdict, the baseline's run count and the band.
+    """``gate`` with the baseline's run count and the band.
 
-    The verdict is the decision the gate's state came from, shown whole: ``better`` when
-    the last scalar is beyond the better multiple above the baseline. It is null while the
-    gate is ``unknown``, which compared nothing. ``band`` is null for a summary of several
-    topics, which has no single band to show.
+    ``gate`` already carries its verdict, decided with its state (``loop_state.decide_gate``).
+    ``band`` is null for a summary of several topics, which has no single band to show.
     """
-    return {
-        **gate,
-        "verdict": _gate_verdict(gate, state, golden_in_force),
-        "baseline_runs": _baseline_runs(state),
-        "band": band,
-    }
+    return {**gate, "baseline_runs": _baseline_runs(state), "band": band}
 
 
 def _loop_report(
@@ -161,20 +152,6 @@ def _read_record(store: VaultStore, topic: str, path: str) -> NoiseMeasurement |
         _LOGGER.warning("%s is not the record of a measurement of topic %s", path, topic)
         return None
     return record
-
-
-def _gate_verdict(
-    gate: dict[str, Any], state: LoopState | None, golden_in_force: str | None
-) -> str | None:
-    if state is None or gate["state"] == "unknown":
-        return None
-    return verdict_against(
-        Member.STATUS_GATE,
-        state,
-        reading=float(gate["last_scalar"]),
-        reference=float(gate["baseline"]),
-        golden_in_force=golden_in_force,
-    ).value
 
 
 def _baseline_runs(state: LoopState | None) -> int | None:

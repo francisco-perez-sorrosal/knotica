@@ -228,7 +228,7 @@ def gather_branch_scoreboard(
                 kind="loop_result",
                 name=branch,
                 sha=sha[:12],
-                scalar=_loop_result_scalar(sha, loop_state),
+                scalar=loop_state.last_scalar if loop_state is not None else None,
                 baseline=baseline,
                 status="ready-to-promote",
                 note="eval clone tip — merge with loop_promote",
@@ -561,14 +561,6 @@ def _loop_candidate_promotable(
     return any(
         tip_sha.startswith(short) or branch.endswith(short) for _, tip_sha in loop_result_tips
     )
-
-
-def _loop_result_scalar(sha: str, loop_state: LoopState | None) -> float | None:
-    if loop_state is None:
-        return None
-    if loop_state.candidate_sha and loop_state.candidate_sha.startswith(sha[:12]):
-        return loop_state.last_scalar
-    return loop_state.last_scalar
 
 
 def _append_metrics_history(

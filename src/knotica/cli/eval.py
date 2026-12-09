@@ -66,7 +66,7 @@ from knotica.cli.common import (
     principal_from_args,
     unconfigured,
 )
-from knotica.core.band import BandStatus, InUse, Stale, band_status, render_band
+from knotica.core.band import BandStatus, InUse, Stale, render_band
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import read_golden_manifest_sha
@@ -74,6 +74,7 @@ from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, RecordParseError
+from knotica.core.status_noise import band_status_of
 from knotica.evals.config import HarnessConfig
 from knotica.evals.golden import (
     GoldenCandidateError,
@@ -241,10 +242,8 @@ def run(args: argparse.Namespace) -> int:
     # Before the bootstrap branch, so that ``--repeats`` with ``--bootstrap`` is refused
     # by the repeat flow rather than quietly running the bootstrap.
     if eval_repeats.requested(args):
-        try:
-            run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
-        except ValueError as bad_override:
-            console.error(str(bad_override))
+        run_config = _config_or_report_misuse(console, args)
+        if run_config is None:
             return EXIT_MISUSE
         # A repeat run bills like any evaluation, so it surfaces a metered fallback too.
         with _surfacing_metered_fallback(console):
@@ -268,10 +267,8 @@ def _run_eval(
     console: Console, vault: ResolvedVault, args: argparse.Namespace, principal: Principal
 ) -> int:
     """Build the config, run the harness, and render the record (or a clean error)."""
-    try:
-        run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
-    except ValueError as bad_override:
-        console.error(str(bad_override))
+    run_config = _config_or_report_misuse(console, args)
+    if run_config is None:
         return EXIT_MISUSE
 
     previous_version = _previous_harness_version(vault.path, args.topic)
@@ -324,10 +321,8 @@ def _run_bootstrap(console: Console, vault: ResolvedVault, args: argparse.Namesp
     eval-not-configured envelope as the metrics path (exit 3), never a stack trace;
     the key value is never echoed.
     """
-    try:
-        run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
-    except ValueError as bad_override:
-        console.error(str(bad_override))
+    run_config = _config_or_report_misuse(console, args)
+    if run_config is None:
         return EXIT_MISUSE
 
     try:
@@ -368,6 +363,18 @@ def _resolve_config(base: HarnessConfig, args: argparse.Namespace) -> HarnessCon
         if getattr(args, field, None) is not None
     }
     return base.with_overrides(**overrides) if overrides else base
+
+
+def _config_or_report_misuse(console: Console, args: argparse.Namespace) -> HarnessConfig | None:
+    """The models config with the override flags applied, or ``None`` after reporting why not.
+
+    ``None`` is a misuse (an unsafe override), which every caller answers with ``EXIT_MISUSE``.
+    """
+    try:
+        return _resolve_config(resolve_models_config().to_harness_base(), args)
+    except ValueError as bad_override:
+        console.error(str(bad_override))
+        return None
 
 
 def _previous_harness_version(vault_path: Path, topic: str) -> str | None:
@@ -495,11 +502,7 @@ def _emit_record(
 def _band_in_use(vault_path: Path, topic: str) -> BandStatus:
     """The topic's band as the live vault's loop state and golden set in force leave it."""
     store = LocalFSStore(vault_path)
-    state = read_loop_state(store, topic)
-    golden_in_force = read_golden_manifest_sha(store, topic)
-    if state is None:
-        return band_status(None, None, golden_in_force)
-    return band_status(state.band, state.baseline_harness_version, golden_in_force)
+    return band_status_of(read_loop_state(store, topic), read_golden_manifest_sha(store, topic))
 
 
 def _scalar_with_band(scalar: float, band: BandStatus) -> str:

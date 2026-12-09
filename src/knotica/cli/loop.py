@@ -322,9 +322,10 @@ def _adoption_misuse(args: argparse.Namespace) -> str | None:
 
 
 def _adoption(args: argparse.Namespace) -> int | None:
-    """The exit status of ``--adopt-band`` and of a flag left without it, or ``None`` when neither was given.
+    """The exit status of ``--adopt-band`` and of a flag left without it, else ``None``.
 
-    The two older modes need a runner and this one does not, so it is answered whole, ahead of them.
+    ``None`` means neither was given. The loop's other modes need a runner and this one
+    does not, so it is answered whole, ahead of them.
     """
     misuse = _adoption_misuse(args)
     if misuse is not None:
@@ -339,7 +340,10 @@ def _adoption(args: argparse.Namespace) -> int | None:
 
 
 def _adopt_band(args: argparse.Namespace, vault: Path) -> int:
-    """Put the named measurements into use as the topic's band, or take it out; exit 1 on a refusal."""
+    """Put the named measurements into use as the topic's band, or take it out.
+
+    A refusal by the operation is exit 1 with its message and fix on stderr.
+    """
     result = adopt_band(
         LocalFSStore(vault),
         vault,

@@ -24,7 +24,7 @@ from knotica.core.lint import LOG_PATH, lint_vault, topic_of_violation
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX
 from knotica.core.loop_heartbeat import read_runner_liveness
 from knotica.core.loop_progress import read_progress
-from knotica.core.loop_state import LoopState, compute_gate, read_loop_state
+from knotica.core.loop_state import LoopState, decide_gate, read_loop_state
 from knotica.core.metrics import last_eval_summary, read_last_metrics
 from knotica.core.notes.store import ResolvedNote, list_notes
 from knotica.core.notes_config import resolve_notes_config
@@ -566,6 +566,7 @@ def _gate_and_loop(
                 "baseline": None,
                 "last_scalar": None,
                 "baseline_unreachable": None,
+                "verdict": None,
             },
             {
                 "runner": {
@@ -591,13 +592,14 @@ def _gate_and_loop(
     last_scalar = _last_known_scalar(row, state, compile_state)
     last_harness = str(row.last_eval["harness_version"]) if row.last_eval else None
     golden_in_force = read_golden_manifest_sha(store, row.topic)
+    decision = decide_gate(
+        state,
+        last_scalar=last_scalar,
+        last_harness_version=last_harness,
+        golden_in_force=golden_in_force,
+    )
     gate = {
-        **compute_gate(
-            state,
-            last_scalar=last_scalar,
-            last_harness_version=last_harness,
-            golden_in_force=golden_in_force,
-        ),
+        **decision.gate,
         # Null in the healthy case; an object naming both scalars when the bar
         # outranks the corpus. A condition that refuses every future candidate
         # must not have to be inferred by comparing `baseline_scalar` against a
@@ -606,6 +608,7 @@ def _gate_and_loop(
         "baseline_unreachable": _baseline_unreachable(
             row.topic, row.last_eval, state, golden_in_force
         ),
+        "verdict": decision.verdict.value if decision.verdict is not None else None,
     }
     arena = read_arena_state(store, row.topic)
     pending = _pending_loop_candidates(vault_path, state)

@@ -10,6 +10,7 @@ the governing two-tier tool-surface ADRs live in ``.ai-state/decisions/``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,9 +21,11 @@ from mcp.types import CallToolResult
 
 from knotica.core.band import MultipleName
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.operations.adopt_band import BaselineFrom, adopt_band
+from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
+from knotica.core.operations.adopt_band import adopt_band
 from knotica.core.principal import Principal
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
+from knotica.mcp_server.envelope import raise_if_error
 from knotica.mcp_server.tools_vault import (
     _loop_cadence_payload,
     _loop_once_payload,
@@ -315,7 +318,7 @@ class _Adoption:
 
     measurements: str
     baseline_from: str
-    multiples: dict[MultipleName, float | None]
+    multiples: Mapping[MultipleName, float | None]
 
 
 def _adopt_band_payload(
@@ -338,7 +341,7 @@ def _adopt_band_payload(
         principal=principal,
         now=datetime.now(UTC),
     )
-    _raise_if_error(result)
+    raise_if_error(result)
     return result
 
 
@@ -353,7 +356,7 @@ def _require_measurements(measurements: str) -> tuple[str, ...]:
     return ids
 
 
-def _require_baseline_from(baseline_from: str) -> BaselineFrom:
+def _require_baseline_from(baseline_from: str) -> BaselineFromType:
     cleaned = baseline_from.strip()
     if cleaned not in tool_params.BASELINE_FROM_VALUES:
         raise KnoticaError(
@@ -362,21 +365,4 @@ def _require_baseline_from(baseline_from: str) -> BaselineFrom:
             f"{'|'.join(tool_params.BASELINE_FROM_VALUES)}, got {baseline_from!r}",
             fix=f"Pass baseline_from as one of: {', '.join(tool_params.BASELINE_FROM_VALUES)}.",
         )
-    return cast(BaselineFrom, cleaned)
-
-
-def _raise_if_error(result: dict[str, Any]) -> None:
-    """Re-raise a returned failure envelope so the adapter renders ``isError=True``.
-
-    ``adopt_band`` returns its refusals as envelopes rather than raising, which would
-    otherwise ride back as a success result.
-    """
-    error = result.get("error")
-    if not isinstance(error, dict):
-        return
-    raise KnoticaError(
-        ErrorCode(error["code"]),
-        str(error["message"]),
-        fix=str(error["fix"]),
-        retryable=bool(error["retryable"]),
-    )
+    return cast(BaselineFromType, cleaned)

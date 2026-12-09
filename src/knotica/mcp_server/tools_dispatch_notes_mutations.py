@@ -46,6 +46,7 @@ from knotica.core.operations.promote_note import (
 from knotica.core.operations.reanchor_note import archive, detach, reanchor
 from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
+from knotica.mcp_server.envelope import raise_if_error
 from knotica.mcp_server.tools_dispatch_notes_common import _drift_live_quote, _validate_mode
 from knotica.store import VaultStore
 
@@ -390,7 +391,7 @@ def _apply_action(
     commit on success and carry no such flag.
     """
     result = dict(mutate())
-    _raise_if_error(result)
+    raise_if_error(result)
     return {
         "mode": "apply",
         "topic": topic,
@@ -588,20 +589,3 @@ def _validate_verdict(verdict: str) -> str:
             fix=f"Pass verdict as one of: {', '.join(_PROMOTE_VERDICTS)}.",
         )
     return cleaned
-
-
-def _raise_if_error(result: dict[str, Any]) -> None:
-    """Re-raise a returned failure envelope so the adapter renders ``isError=True``.
-    ``reanchor``/``detach``/``promote``/``archive`` return typed failures as
-    envelopes rather than raising -- mirrors ``tools_notes._raise_if_error``
-    exactly (kept local, not imported: that one is private to its own
-    module)."""
-    error = result.get("error")
-    if not isinstance(error, dict):
-        return
-    raise KnoticaError(
-        ErrorCode(error["code"]),
-        str(error["message"]),
-        fix=str(error["fix"]),
-        retryable=bool(error["retryable"]),
-    )

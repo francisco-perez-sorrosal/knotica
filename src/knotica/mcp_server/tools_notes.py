@@ -32,13 +32,13 @@ from typing import Annotated, Any
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
-from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.notes.store import ResolvedNote, read_note
 from knotica.core.notes_config import resolve_notes_config
 from knotica.core.operations.capture_note import capture_note
 from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.mcp_server import tool_params
+from knotica.mcp_server.envelope import raise_if_error
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
@@ -183,7 +183,7 @@ def _capture_payload(
             principal=principal,
         )
     )
-    _raise_if_error(result)
+    raise_if_error(result)
 
     warnings = result.pop("warnings", [])
     path = str(result["path"])
@@ -267,21 +267,3 @@ def _placement(resolved: ResolvedNote | None, fallback_intent: str) -> str:
 def _page_label(page: str) -> str:
     """The page's bare stem -- what a person would call it out loud."""
     return PurePath(page).stem if page else ""
-
-
-def _raise_if_error(result: dict[str, Any]) -> None:
-    """Re-raise a returned failure envelope so the adapter renders isError=True.
-
-    ``capture_note`` returns its typed failures as envelopes rather than
-    raising, which would otherwise ride back on an ``isError=False`` result and
-    let a client mistake a ``TOPIC_NOT_FOUND`` for a saved note.
-    """
-    error = result.get("error")
-    if not isinstance(error, dict):
-        return
-    raise KnoticaError(
-        ErrorCode(error["code"]),
-        str(error["message"]),
-        fix=str(error["fix"]),
-        retryable=bool(error["retryable"]),
-    )
