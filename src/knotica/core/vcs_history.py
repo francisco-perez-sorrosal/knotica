@@ -1,7 +1,7 @@
 """Read-only history queries over the vault repository, as a mixin for ``VaultVcs``.
 
-Everything here reads git history or a blob at a ref and never mutates the
-repository -- a different reason to change from the write surface in
+Everything here reads git history, a blob at a ref or the index, and never mutates
+the repository -- a different reason to change from the write surface in
 ``core.vcs``. ``VaultVcs`` inherits the mixin, so callers see one class.
 """
 
@@ -28,6 +28,12 @@ _ROW_FIELD_COUNT = 3
 _NULL_MODE = "000000"
 _LINK_MODES = frozenset({"120000", "160000"})
 _RAW_MODE_FIELDS = 2
+#: ``git diff --raw``'s status for a path still in conflict.
+_UNMERGED_STATUS = "U"
+#: ``git ls-files -u`` gives ``<mode> <object> <stage>`` per side of a conflict; stage 3 is
+#: the side being merged in.
+_STAGE_FIELDS = 3
+_INCOMING_STAGE = "3"
 
 
 @dataclass(frozen=True)
@@ -83,19 +89,57 @@ class VaultHistoryQueries:
         """Return each path ``head`` changed since it forked from ``base``, in one git call.
 
         Both sides of a rename are listed (``--no-renames``), and every path is read as
-        stored, never quoted for a non-ASCII byte (``-z``). Raises ``GitError`` when the
-        range cannot be read and ``ValueError`` when git's output does not split into
+        stored, never quoted for a non-ASCII byte (``-z``). With more than one merge base
+        git diffs against one of them (see :meth:`merge_bases`). Raises ``GitError`` when
+        the range cannot be read and ``ValueError`` when git's output does not split into
         entries.
         """
-        result = self._run(
-            ["diff", "--raw", "--no-renames", "-z", f"{base}...{head}"], optional_locks=False
-        )
+        rows = self._raw_rows(["diff", "--raw", "--no-renames", "-z", f"{base}...{head}"])
+        return [_parse_entry(meta, path) for meta, path in rows]
+
+    def staged_entries(self) -> list[IncomingEntry]:
+        """Return each path where the index differs from ``HEAD``, in two git calls at most.
+
+        The index is what a merge in progress would commit. A path still in conflict is read as what its incoming side (stage 3) would leave
+        there, or as nothing when that side deleted it: a caller resolving the conflict to
+        the branch would commit that. Raises as :meth:`incoming_entries` does.
+        """
+        rows = self._raw_rows(["diff", "--cached", "--raw", "--no-renames", "-z", "HEAD"])
+        settled = [_parse_entry(meta, path) for meta, path in rows if not _is_unmerged(meta)]
+        if len(settled) == len(rows):
+            return settled
+        return settled + self._unmerged_entries()
+
+    def merge_bases(self, one: str, other: str) -> list[str]:
+        """Return every merge base of ``one`` and ``other`` (none for unrelated histories)."""
+        result = self._run(["merge-base", "--all", one, other], check=False, optional_locks=False)
+        return result.stdout.split()
+
+    def _raw_rows(self, arguments: "Sequence[str]") -> list[tuple[str, str]]:
+        """Run a ``--raw -z`` diff and pair each entry's metadata with its path."""
+        result = self._run(arguments, optional_locks=False)
         fields = result.stdout.split("\0")
         if fields[-1] == "":
             fields.pop()
         if len(fields) % 2:
             raise ValueError(f"malformed raw diff: {result.stdout[:80]!r}")
-        return [_parse_entry(meta, path) for meta, path in zip(fields[::2], fields[1::2])]
+        return list(zip(fields[::2], fields[1::2], strict=True))
+
+    def _unmerged_entries(self) -> list[IncomingEntry]:
+        """Read each conflicted path as its incoming side, from ``git ls-files -u``."""
+        result = self._run(["ls-files", "-u", "-z"], optional_locks=False)
+        incoming: dict[str, Landing] = {}
+        for record in filter(None, result.stdout.split("\0")):
+            meta, tab, path = record.partition("\t")
+            fields = meta.split()
+            if not tab or len(fields) != _STAGE_FIELDS or not path:
+                raise ValueError(f"malformed unmerged entry: {record[:80]!r}")
+            mode, _, stage = fields
+            if stage == _INCOMING_STAGE:
+                incoming[path] = _landing(mode)
+            else:
+                incoming.setdefault(path, "nothing")
+        return [IncomingEntry(path, landing) for path, landing in incoming.items()]
 
     def file_exists_at(self, ref: str, path: str) -> bool:
         """Return whether ``path`` exists as a blob at ``ref`` (read-only)."""
@@ -228,7 +272,15 @@ def _parse_entry(meta: str, path: str) -> IncomingEntry:
     modes = meta.removeprefix(":").split()[:_RAW_MODE_FIELDS]
     if not meta.startswith(":") or len(modes) != _RAW_MODE_FIELDS or not path:
         raise ValueError(f"malformed raw diff entry: {meta!r} {path!r}")
-    new_mode = modes[1]
-    if new_mode == _NULL_MODE:
-        return IncomingEntry(path, "nothing")
-    return IncomingEntry(path, "link" if new_mode in _LINK_MODES else "file")
+    return IncomingEntry(path, _landing(modes[1]))
+
+
+def _landing(mode: str) -> Landing:
+    """What an entry of ``mode`` leaves at its path."""
+    if mode == _NULL_MODE:
+        return "nothing"
+    return "link" if mode in _LINK_MODES else "file"
+
+
+def _is_unmerged(meta: str) -> bool:
+    return meta.split()[-1:] == [_UNMERGED_STATUS]

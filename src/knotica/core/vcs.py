@@ -38,7 +38,7 @@ from knotica.core.operation_classes import (
 )
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import merge_refusal
-from knotica.core.vcs_history import VaultHistoryQueries
+from knotica.core.vcs_history import IncomingEntry, VaultHistoryQueries
 
 #: Seconds to wait before retrying a git command that lost a transient race
 #: against another concurrent git process on the same working tree.
@@ -88,13 +88,10 @@ class GitError(Exception):
 
 
 class MachineRecordMergeError(GitError):
-    """A merge was refused before it began: the branch changes records only knotica writes.
+    """A merge was refused, and no merge is left in progress: it would change records only knotica writes.
 
-    A topic's loop state, its measurement records and its frozen golden set are written on
-    the default branch by their own writers (the golden set by a person's freeze) and read
-    through the topic's machine folder; ``paths`` names each record the branch would have
-    brought in, and each link or file it would have stood in for a folder they are read
-    through, and ``refused`` says what each one is.
+    ``paths`` names each record the merge would have changed, and each link or file it
+    would have stood in for a folder they are read through; ``refused`` says what each is.
     """
 
     def __init__(self, branch: str, refused: Sequence[tuple[str, str]]) -> None:
@@ -465,40 +462,61 @@ class VaultVcs(VaultHistoryQueries):
         merge makes no commit and needs none. A conflict raises :class:`GitError`
         and leaves the merge in progress for :meth:`continue_merge`.
 
-        A branch that changes a topic's loop state, a measurement record or its frozen
-        golden set (``golden.jsonl`` or ``MANIFEST.json`` in its datasets folder) since it
-        forked is refused before git merges anything: only their own writers, on the
-        default branch, may change them. So is one that leaves a link (symbolic or a
-        gitlink) at the vault's top level or at or under a topic's machine folder, or a
-        file where the machine folder, its records folder or its datasets folder belongs:
-        the store reads through a link, so either would carry a record past the writers.
-        What the default branch itself wrote after the fork never counts against the
-        branch.
+        No merge may change a topic's loop state, a measurement record or its frozen
+        golden set, nor leave a link at the vault's top level or at or under a topic's
+        machine folder, or a file where one of its folders belongs
+        (``vault_layout.merge_refusal``). The complete check judges the merge's own result:
+        what is staged for the merge commit, conflicted entries included, against ``HEAD``;
+        a refusal aborts the merge. A cheap check first refuses the common case before git
+        touches the working tree (:meth:`_refuse_predicted`); for a fast-forward, which
+        makes no commit, it is the comparison of the branch's tree with ``HEAD``. What the
+        default branch wrote after the fork never counts against the branch.
 
         Raises:
-            MachineRecordMergeError: If the branch carries one of those records.
+            MachineRecordMergeError: If the merge would change a protected location; no
+                merge is then in progress.
             GitError: If the merge fails or conflicts.
         """
-        self._refuse_machine_records(branch)
+        self._refuse_predicted(branch)
         args = ["merge", "--no-commit"]
         if ff_only:
             args.append("--ff-only")
         elif no_ff:
             args.append("--no-ff")
         args.append(branch)
-        self._run(args, retry_index_lock=True)
+        try:
+            self._run(args, retry_index_lock=True)
+        except GitError:
+            self._refuse_staged_merge(branch)
+            raise
         if self.is_merge_in_progress():
+            self._refuse_staged_merge(branch)
             self._commit_prepared_merge(render_trailer_block(principal, operation))
         return self.head_sha()
 
-    def _refuse_machine_records(self, branch: str) -> None:
-        refused = [
-            (entry.path, what)
-            for entry in self.incoming_entries("HEAD", branch)
-            if (what := merge_refusal(entry.path, entry.landing)) is not None
-        ]
+    def _refuse_predicted(self, branch: str) -> None:
+        """Refuse, before git merges anything, a branch whose change since its fork is refused.
+
+        Exact when the branch and ``HEAD`` share one merge base, and so for a fast-forward,
+        whose one base is ``HEAD``. With several bases (each side merged the other) git
+        diffs against one of them while the merge starts from all of them, so the
+        prediction both misses and over-counts: it stands aside and the staged result is
+        judged alone.
+        """
+        if len(self.merge_bases("HEAD", branch)) == 1:
+            refused = _refusals(self.incoming_entries("HEAD", branch))
+            if refused:
+                raise MachineRecordMergeError(branch, refused)
+
+    def _refuse_staged_merge(self, branch: str | None = None) -> None:
+        """Abort the merge in progress and raise when what it would commit is refused."""
+        if not self.is_merge_in_progress():
+            return
+        refused = _refusals(self.staged_entries())
         if refused:
-            raise MachineRecordMergeError(branch, refused)
+            merging = branch or self.ref_sha("MERGE_HEAD")
+            self.abort_merge()
+            raise MachineRecordMergeError(merging, refused)
 
     def is_merge_in_progress(self) -> bool:
         """Return whether a merge is in progress (``MERGE_HEAD`` exists)."""
@@ -534,7 +552,13 @@ class VaultVcs(VaultHistoryQueries):
         """Complete an in-progress merge with git's prepared merge message.
 
         The trailer block naming ``principal`` and ``operation`` follows that message.
+        What the caller's resolution staged is judged as :meth:`merge_branch` judges a merge.
+
+        Raises:
+            MachineRecordMergeError: If the merge would change a protected location; the
+                merge is then aborted.
         """
+        self._refuse_staged_merge()
         self._commit_prepared_merge(render_trailer_block(principal, operation))
         return self.head_sha()
 
@@ -751,6 +775,15 @@ def discarded_clone(clone_root: Path) -> Iterator[None]:
         yield
     finally:
         shutil.rmtree(clone_root, ignore_errors=True)
+
+
+def _refusals(entries: Sequence[IncomingEntry]) -> list[tuple[str, str]]:
+    """Each entry no merge may leave, with what it is (``vault_layout.merge_refusal``)."""
+    return [
+        (entry.path, what)
+        for entry in entries
+        if (what := merge_refusal(entry.path, entry.landing)) is not None
+    ]
 
 
 def _normalize_paths(paths: Sequence[str | PurePath]) -> list[str]:

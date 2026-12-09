@@ -293,6 +293,7 @@ selectors:
       - tests/test_query_retrieval.py
       - tests/test_search.py
       - tests/test_store.py
+      - tests/test_store_links.py
       - tests/test_vault_layout.py
 file_dependencies:
   - "src/knotica/store/**"
@@ -726,6 +727,7 @@ selectors:
       - tests/test_merge_incoming_paths_characterization.py
       - tests/test_merge_guard.py
       - tests/test_merge_guard_golden_set.py
+      - tests/test_merge_guard_history_shapes.py
       - tests/test_machine_record_writers.py
       - tests/test_loop_eval_error_visibility.py
       - tests/test_loop_factory_cadence_wiring.py

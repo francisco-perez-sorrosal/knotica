@@ -187,7 +187,8 @@ def _record_refusal(
 ) -> KnoticaError:
     """Record the guard's refusal as a failed cycle; return the error naming what it refused.
 
-    The guard refuses before git merges anything, so there is no merge to abort.
+    A refused merge is never left in progress (the guard aborts any merge it began), so
+    there is nothing to abort here.
     """
     refused = "; ".join(f"{path} ({what})" for path, what in refusal.refused)
     write_loop_state(
