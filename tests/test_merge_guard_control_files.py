@@ -7,9 +7,11 @@ next ordinary write of the loop state fails at ``git add``, and the rollback che
 file out again re-encoded: from then on the loop state reads as absent, the band and the
 baseline with it, for every reader, and every later write fails the same way. So
 ``merge_refusal`` refuses any of the three, at any depth, case-folded, whether the branch
-adds, changes or deletes it; they reach the default branch only by a person's own commit
-or by the migration that installs the vault template's. A person's commit of one on the
-default branch never counts against a branch forked before it.
+adds, changes or deletes it. They are written on the default branch directly, never by a
+merge: by a person's own commit, by the scaffold and the migration that install the vault
+template's, and by the loop's own repair of the log's ``merge=union`` rule in
+``.gitattributes``. What the default branch wrote of one after a branch forked never
+counts against that branch.
 """
 
 from __future__ import annotations

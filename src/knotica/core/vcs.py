@@ -101,10 +101,12 @@ class MachineRecordMergeError(GitError):
         named = "; ".join(f"{path} ({what})" for path, what in self.refused)
         super().__init__(
             f"refusing to merge {branch!r}: it brings in {named}. A topic's loop state, "
-            "measurement records and frozen golden set are written only on the default "
-            "branch by knotica's own writers (the golden set by a person's freeze), git's "
-            "control files only by a person's commit there, and no link may stand in for "
-            "a folder they are read through; rebuild the branch without them"
+            "measurement records and frozen golden set are written on the default branch "
+            "by knotica's own writers (the golden set by a person's freeze); git's control "
+            "files are written there directly (a person's commit, the vault template's "
+            "install, the loop's repair of the log's merge rule), never by a merge; no "
+            "link may stand in for a folder they are read through. Rebuild the branch "
+            "without them"
         )
 
 

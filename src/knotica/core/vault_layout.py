@@ -225,8 +225,10 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     through a link (``store.local.LocalFSStore``), so writing the page cannot reach the
     record. Nor may a merge add, change or delete one of git's own control files
     (``.gitattributes``, ``.gitignore``, ``.gitmodules``) anywhere in the vault: they change
-    how git reads, writes and tracks every other file, so one reaches the default branch
-    only by a person's own commit or the migration that installs the vault template's.
+    how git reads, writes and tracks every other file. They are written on the default
+    branch directly, never by a merge: by a person's own commit, by the scaffold and the
+    migration that install the vault template's, and by the loop's own repair of the log's
+    ``merge=union`` rule in ``.gitattributes`` (``LoopRunner._ensure_union_log_merge``).
     Names compare case-folded, as in :func:`is_protected_machine_record`.
 
     Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
