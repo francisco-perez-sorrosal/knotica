@@ -37,7 +37,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.loop_state import empty_loop_state, read_loop_state, verdict_against
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.prompts import PROMPTS_DIR, resolve_prompt
@@ -392,7 +395,7 @@ def race_variants(
         )
 
     best = max(scored, key=lambda row: float(row.scalar or 0.0))
-    cleared = float(best.scalar or 0.0) >= float(baseline_scalar)
+    cleared = _clears_the_baseline(store, cleaned, float(best.scalar or 0.0), baseline_scalar)
     final_variants: list[ArenaVariant] = []
     for row in scored:
         if cleared and row.id == best.id:
@@ -458,6 +461,26 @@ def race_variants(
         principal=principal,
     )
     return state
+
+
+def _clears_the_baseline(
+    store: VaultStore, topic: str, best_scalar: float, baseline_scalar: float
+) -> bool:
+    """Whether the best variant is better than the baseline the race ran against.
+
+    The band the topic holds and the golden set in force are read here, at the decision,
+    so the band's applicability is judged on both; with no band in use only a variant
+    strictly above the baseline clears, and a scalar that is not a finite number never does.
+    """
+    stored = read_loop_state(store, topic) or empty_loop_state(topic)
+    verdict = verdict_against(
+        Member.ARENA_CLEARANCE,
+        stored,
+        reading=best_scalar,
+        reference=float(baseline_scalar),
+        golden_in_force=read_golden_manifest_sha(store, topic),
+    )
+    return passes(Member.ARENA_CLEARANCE, verdict)
 
 
 def incomparable_reason(scorer: ScorerInfo, baseline_golden_manifest_sha: str | None) -> str | None:
