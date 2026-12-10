@@ -1,29 +1,153 @@
-"""``knotica improve diagnose``: the two tables a person reads the diagnostic through.
+"""``knotica improve diagnose``: why each golden question lost marks, read-only.
+
+The command reads what ``improve action=diagnostics_read`` answers for the same
+topic, vault, generation and limit, and prints it as ``--json`` or as one of two
+tables. Exit statuses: ``0`` answered (a skipped generation included), ``1`` a
+topic the vault does not hold or a generation with no folder, ``2`` a flag out of
+its range or ``--generation`` with ``--limit``, ``3`` no vault configured.
 
 Both tables are pure functions over the answer ``retrieval_diagnostics.render``
 produces -- the very object ``--json`` prints -- so a table cannot say what the
-JSON does not. They read no vault, run no process and consult no environment:
-the terminal's width is the caller's to resolve and pass in.
-
-Output is plain text whatever the terminal: the words carry every meaning, and
-nothing here ever writes an escape sequence, including one that arrives inside a
-manifest's question or id.
+JSON does not; the terminal's width is resolved by ``run`` and passed in. Output is
+plain text whatever the terminal: nothing here ever writes an escape sequence,
+including one that arrives inside a manifest's question or id.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
-from knotica.cli.common import truncate
-from knotica.core.retrieval_diagnostics import CAUSES, OUTCOMES, SkipReason
+from knotica.cli import common
+from knotica.core.config import ConfigState, diagnose
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.page import TopicNotFoundError
+from knotica.core.retrieval_diagnostics import CAUSES, OUTCOMES, SkipReason, render
+from knotica.core.retrieval_diagnostics_read import (
+    DEFAULT_DIAGNOSTICS_LIMIT,
+    MAX_DIAGNOSTICS_LIMIT,
+    RefusedArgument,
+    read_diagnostics,
+    refused_argument,
+)
+from knotica.core.vcs import VaultVcs
+from knotica.store import LocalFSStore
 
-__all__ = [
-    "SKIP_GLOSS",
-    "render_detail_table",
-    "render_window_table",
-]
+__all__ = ["SKIP_GLOSS", "configure", "render_detail_table", "render_window_table", "run"]
+
+_PROG = "knotica improve diagnose"
+_DESCRIPTION = """\
+Say why each golden question of a recorded evaluation lost marks: the knowledge was absent
+at the evaluated commit, the cited page was not retrieved, or it was retrieved and the
+answer was still wrong. Read-only: no commit, no file written, no model called, nothing billed."""
+_EXAMPLES = """\
+examples:
+  knotica improve diagnose --topic decision-making
+  knotica improve diagnose --topic decision-making --generation 23
+  knotica improve diagnose --topic decision-making --limit 10 --json"""
+
+#: Each misuse in the command's own words, naming its flags; ``run`` fills the values in.
+_MISUSE: Mapping[RefusedArgument, str] = MappingProxyType(
+    {
+        "limit": f"--limit must be a whole number from 1 to {MAX_DIAGNOSTICS_LIMIT}, got {{limit}}",
+        "generation": "--generation must be a whole number of 1 or more, got {generation}",
+        "generation_and_limit": "--generation and --limit cannot be used together: "
+        "--generation reads one generation, --limit sizes a window",
+    }
+)
+_UNKNOWN_TOPIC_FIX = "pass a topic the vault holds; knotica status lists them."
+_NO_GENERATION_FIX = (
+    "run knotica improve diagnose --topic {topic} without --generation "
+    "to list the recorded generations."
+)
+
+
+def configure(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> argparse.ArgumentParser:
+    """Register ``diagnose``; ``--generation`` and ``--limit`` stay ``None`` when not passed."""
+    parser = subparsers.add_parser(
+        "diagnose",
+        parents=[common.common_parent(nested=True)],
+        help="say why each golden question lost marks, generation by generation (read-only)",
+        description=_DESCRIPTION,
+        epilog=_EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--topic", metavar="NAME", required=True, help="the topic to diagnose")
+    parser.add_argument(
+        "--vault",
+        metavar="NAME",
+        help="a configured vault's name (default: the configured default vault)",
+    )
+    parser.add_argument(
+        "--generation",
+        type=int,
+        metavar="N",
+        help="one recorded generation in detail, one line per question "
+        "(default: none, a window of generations)",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        metavar="N",
+        help=f"how many of the newest generations to list, 1 to {MAX_DIAGNOSTICS_LIMIT} "
+        f"(default: {DEFAULT_DIAGNOSTICS_LIMIT}); not with --generation",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the answer as one JSON object on standard output (default: off, a table)",
+    )
+    return parser
+
+
+def run(args: argparse.Namespace) -> int:
+    """Refuse a misuse, resolve the vault, then print the answer or say why there is none."""
+    console = common.console_from_args(args)
+    refused = refused_argument(args.generation, args.limit)
+    if refused is not None:
+        text = _MISUSE[refused].format(limit=args.limit, generation=args.generation)
+        console.error(f"{_PROG}: error: {text}")
+        return common.EXIT_MISUSE
+    diagnosis = diagnose(vault=args.vault)
+    if diagnosis.vault is None:
+        if diagnosis.state == ConfigState.UNCONFIGURED:
+            return common.unconfigured(console)
+        return _fail(console, diagnosis.detail, diagnosis.remediation, common.EXIT_NOT_CONFIGURED)
+    path = diagnosis.vault.path
+    limit = DEFAULT_DIAGNOSTICS_LIMIT if args.limit is None else args.limit
+    try:
+        answer = read_diagnostics(
+            LocalFSStore(path), VaultVcs(path), args.topic, generation=args.generation, limit=limit
+        )
+    except TopicNotFoundError as error:
+        return _fail(console, str(error), _UNKNOWN_TOPIC_FIX, common.EXIT_ERROR)
+    except KnoticaError as error:
+        # The reader's one documented refusal is a generation with no folder.
+        no_folder = error.code is ErrorCode.INVALID_ARGUMENT
+        fix = _NO_GENERATION_FIX.format(topic=args.topic) if no_folder else error.fix
+        return _fail(console, error.message, fix, common.EXIT_ERROR)
+    rendered = render(answer)
+    if args.json:
+        console.data(json.dumps(rendered, ensure_ascii=False, indent=2))
+    elif args.generation is None:
+        console.data(render_window_table(rendered))
+    else:
+        console.data(render_detail_table(rendered, common.columns(False)))
+    return common.EXIT_SUCCESS
+
+
+def _fail(console: common.Console, message: str, fix: str, exit_code: int) -> int:
+    """A failure on standard error, as the house writes one: the message, then its fix."""
+    console.error(message)
+    if fix:
+        console.error(f"To fix: {fix}")
+    return exit_code
+
 
 #: What each skip reason means in a reader's words; one text for both tables.
 SKIP_GLOSS: Mapping[SkipReason, str] = MappingProxyType(
@@ -171,7 +295,7 @@ def _question_lines(rows: Sequence[Mapping[str, Any]], width: int) -> list[str]:
     for row, row_id in zip(rows, ids, strict=True):
         line = _detail_line(_detail_cells(row, row_id), id_width)
         if with_question:
-            line = f"{line}  {truncate(_plain(row['question']), room)}"
+            line = f"{line}  {common.truncate(_plain(row['question']), room)}"
         lines.append(line.rstrip())
     return lines
 

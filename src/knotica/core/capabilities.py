@@ -156,6 +156,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
     "read": (
         "desktop",
         "improve",
+        "improve diagnose",
         "tend",
         "fill",
         "service",

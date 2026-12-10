@@ -104,6 +104,7 @@ silently discarded.
 | `improve promote` | Yes on `--apply` | `--topic NAME` required<br>`--branch NAME` required<br>`--json` off<br>`--dry-run` / `--apply` mutually exclusive, required | Human gate: merges `compile/<topic>/<sha>` into the default branch with `--no-ff`, vault-lock guarded. Refuses arbitrary branch names and dirty trees. |
 | `improve bootstrap-train` | Yes | `--topic NAME` required<br>`--target N` `30`<br>`--json` off | LLM-synthesizes seeded QA pairs from the topic's own pages, appends to `qa.jsonl`. |
 | `improve freeze` | Yes | `--topic NAME` required<br>`--json` off | Promotes reviewed candidates into `golden.jsonl` + `MANIFEST.json`, one commit. Refuses questions overlapping the trainset. |
+| `improve diagnose` | No | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--generation N` none = a window of generations<br>`--limit N` `100`, from 1 to 100; not with `--generation`<br>`--json` off | Read-only, no model, nothing billed: why each golden question of a recorded evaluation lost marks, as `improve action=diagnostics_read` answers for the same arguments. A table of the newest generations (one line each, means to three decimals, `skipped` with its reason), one line per question with `--generation`, or with `--json` that answer as one JSON object and nothing else on stdout. Plain text whatever the terminal. Exit `0` answered, a skipped generation included; `1` a topic the vault does not hold or a generation with no folder; `2` `--limit` outside 1 to 100, `--generation` below 1, or the two together; `3` no vault configured or `--vault` naming none. |
 | `fill discover` | Yes (clean no-op without a search provider) | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--max-gaps N` none = all | Drains open `genuine_gap` records through the configured search provider + OpenAlex, stages ranked candidates in `suggestions.jsonl`. When no `KNOTICA_YOUCOM_API_KEY` resolves — process environment first, then `./.env`, then `~/.config/knotica/.env` — prints a no-op notice and exits `0`. |
 | `tend doctor` | No | `--quick` off<br>`--json` off<br>`--fix` off (read-only guidance) | Deterministic mechanical checks — never invokes an LLM. Exit `1` on any FAIL row. |
 | `tend doctor repair` | Yes | `--dry-run` / `--apply` mutually exclusive, required<br>`--paths PATH...` required with `--apply` unless `--all-tracked`<br>`--all-tracked` off<br>`--delete-untracked` off<br>`--json` off | Path-scoped restore to HEAD, vault-lock guarded. Never `git restore .`. |
@@ -593,6 +594,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: fill` | read |
 | `cli: home` | read |
 | `cli: improve` | read |
+| `cli: improve diagnose` | read |
 | `cli: learn` | read |
 | `cli: mcp` | read |
 | `cli: prompt` | read |

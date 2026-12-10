@@ -1,16 +1,24 @@
-"""The two tables of ``knotica improve diagnose``, as pure functions over the answer.
+"""``knotica improve diagnose``: its two tables, then the command around them.
 
-Every case builds a real answer with the diagnostic's own ``render`` (the object
-``--json`` prints), then reads the table back as plain text: the tables take that
-dict and a width, so no vault, process or terminal is involved, and a table cannot
-disagree with the JSON by construction.
+The tables are pure functions over the answer: every table case builds a real answer
+with the diagnostic's own ``render`` (the object ``--json`` prints), then reads the
+table back as plain text, so no vault, process or terminal is involved, and a table
+cannot disagree with the JSON by construction.
+
+The command's cases run ``main`` in process against a configured scratch vault with
+real git history, and read its exit status and both streams.
 """
 
+import io
+import json
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from knotica.cli import build_parser, main
+from knotica.cli.common import UNCONFIGURED_MESSAGE, columns
 from knotica.cli.diagnose import SKIP_GLOSS, render_detail_table, render_window_table
 from knotica.core.retrieval_diagnostics import (
     SKIP_REASONS,
@@ -27,6 +35,11 @@ from knotica.core.retrieval_diagnostics import (
     diagnose_question,
     render,
 )
+from knotica.core.retrieval_diagnostics_read import read_diagnostics
+from knotica.core.vcs import VaultVcs
+from knotica.store import LocalFSStore
+from test_retrieval_diagnostics_read import TOPIC as RECORDED_TOPIC
+from test_retrieval_diagnostics_read import commit_corpus, entry, manifest, record
 
 TOPIC = "decision-making"
 MAX_WINDOW_LINE = 79
@@ -392,3 +405,259 @@ def test_no_table_holds_an_escape_sequence_even_when_the_manifest_carries_one() 
     )
 
     assert _escaped(*tables) == []
+
+
+# --- the command --------------------------------------------------------------
+
+DIAGNOSE = ("improve", "diagnose")
+PROG = "knotica improve diagnose"
+
+
+@pytest.fixture
+def recorded(template_vault: Path, vault_config: Path) -> Path:
+    """The configured default vault: generation 1 diagnosed (one loss), generation 2 unreadable."""
+    corpus = commit_corpus(template_vault, {"q1": ["alpha"], "q2": ["beta"]}, pages=["alpha"])
+    entries = [entry("q1", ["alpha"]), entry("q2", ["x"], qa=0.5)]
+    record(template_vault, 1, manifest(corpus, entries))
+    record(template_vault, 2, "not a manifest")
+    return template_vault
+
+
+def _run(capsys: pytest.CaptureFixture[str], *flags: str) -> tuple[int, str, str]:
+    """The command's exit status, standard output and standard error."""
+    exit_code = main([*DIAGNOSE, *flags])
+    captured = capsys.readouterr()
+    return exit_code, captured.out, captured.err
+
+
+def _answer(vault: Path, **arguments: Any) -> dict[str, Any]:
+    """What the read unit answers over the same vault, rendered as ``--json`` prints it."""
+    return dict(
+        render(read_diagnostics(LocalFSStore(vault), VaultVcs(vault), RECORDED_TOPIC, **arguments))
+    )
+
+
+@pytest.fixture
+def help_text(
+    isolated_home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> str:
+    """The command's help, in a terminal wide enough that no option entry wraps."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as raised:
+        main([*DIAGNOSE, "--help"])
+    assert raised.value.code == 0
+    return capsys.readouterr().out
+
+
+def _option_line(help_text: str, flag: str) -> str:
+    return next(line for line in help_text.split("\n") if line.lstrip().startswith(f"{flag} "))
+
+
+def test_the_help_lists_every_flag_of_the_command(help_text: str) -> None:
+    flags = ("--topic NAME", "--vault NAME", "--generation N", "--limit N", "--json")
+
+    assert [flag for flag in flags if f"  {flag}" not in help_text] == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "default"),
+    [
+        ("--vault", "(default: the configured default vault)"),
+        ("--generation", "(default: none, a window of generations)"),
+        ("--limit", "1 to 100 (default: 100); not with --generation"),
+        ("--json", "(default: off, a table)"),
+    ],
+)
+def test_each_optional_flags_help_states_its_default(
+    flag: str, default: str, help_text: str
+) -> None:
+    assert default in _option_line(help_text, flag)
+
+
+def test_the_help_ends_with_three_examples_each_on_its_own_line(help_text: str) -> None:
+    assert help_text.rstrip("\n").split("\n")[-4:] == [
+        "examples:",
+        "  knotica improve diagnose --topic decision-making",
+        "  knotica improve diagnose --topic decision-making --generation 23",
+        "  knotica improve diagnose --topic decision-making --limit 10 --json",
+    ]
+
+
+def test_generation_and_limit_are_unset_when_not_passed_so_both_together_can_be_told_apart() -> (
+    None
+):
+    parser, _ = build_parser()
+
+    args = parser.parse_args([*DIAGNOSE, "--topic", "t"])
+
+    assert (args.generation, args.limit, args.vault, args.json) == (None, None, None, False)
+
+
+def test_the_help_says_the_command_is_read_only(help_text: str) -> None:
+    assert "Read-only: no commit, no file written, no model called" in help_text
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        pytest.param(
+            ("--limit", "0"), "--limit must be a whole number from 1 to 100, got 0", id="limit-0"
+        ),
+        pytest.param(
+            ("--limit", "101"),
+            "--limit must be a whole number from 1 to 100, got 101",
+            id="limit-101",
+        ),
+        pytest.param(
+            ("--generation", "0"),
+            "--generation must be a whole number of 1 or more, got 0",
+            id="generation-0",
+        ),
+        pytest.param(
+            ("--generation", "3", "--limit", "5"),
+            "--generation and --limit cannot be used together: --generation reads one "
+            "generation, --limit sizes a window",
+            id="both",
+        ),
+        pytest.param(
+            ("--generation", "0", "--limit", "500"),
+            "--generation and --limit cannot be used together: --generation reads one "
+            "generation, --limit sizes a window",
+            id="both-each-out-of-range",
+        ),
+    ],
+)
+def test_a_misuse_exits_2_naming_the_flag_on_standard_error_and_nothing_on_standard_output(
+    flags: tuple[str, ...], message: str, recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run(capsys, "--topic", RECORDED_TOPIC, *flags)
+
+    assert run == (2, "", f"{PROG}: error: {message}\n")
+
+
+def test_a_misuse_is_refused_before_the_configuration_is_read(
+    unconfigured_env: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code, _, _ = _run(capsys, "--topic", RECORDED_TOPIC, "--limit", "0")
+
+    assert exit_code == 2
+
+
+def test_a_topic_the_vault_does_not_hold_exits_1_with_the_message_and_a_fix_on_standard_error(
+    recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code, out, err = _run(capsys, "--topic", "no-such-topic")
+
+    assert (exit_code, out) == (1, "")
+    assert err.split("\n")[0] == "No topic directory named 'no-such-topic' at the vault root."
+    assert err.split("\n")[1].startswith("To fix: ")
+
+
+def test_a_generation_with_no_folder_exits_1_naming_it_and_the_call_that_lists_them(
+    recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run(capsys, "--topic", RECORDED_TOPIC, "--generation", "7")
+
+    assert run == (
+        1,
+        "",
+        f"diagnostics_read failed because topic '{RECORDED_TOPIC}' has no recorded generation 7\n"
+        f"To fix: run knotica improve diagnose --topic {RECORDED_TOPIC} without --generation "
+        "to list the recorded generations.\n",
+    )
+
+
+def test_with_no_vault_configured_the_command_exits_3_with_the_shared_text(
+    unconfigured_env: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run(capsys, "--topic", RECORDED_TOPIC)
+
+    assert run == (3, "", f"{UNCONFIGURED_MESSAGE}\n")
+
+
+def test_a_vault_flag_naming_no_configured_vault_exits_3_with_nothing_on_standard_output(
+    recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code, out, err = _run(capsys, "--topic", RECORDED_TOPIC, "--vault", "no-such-vault")
+
+    assert (exit_code, out, err != "") == (3, "", True)
+
+
+@pytest.mark.parametrize(
+    ("flags", "arguments"),
+    [
+        pytest.param((), {}, id="window"),
+        pytest.param(("--limit", "1"), {"limit": 1}, id="limit"),
+        pytest.param(("--generation", "1"), {"generation": 1}, id="generation"),
+        pytest.param(("--generation", "2"), {"generation": 2}, id="skipped-generation"),
+        pytest.param(("--vault", "main"), {}, id="named-vault"),
+    ],
+)
+def test_json_prints_exactly_the_rendered_answer_and_nothing_else_on_standard_output(
+    flags: tuple[str, ...],
+    arguments: dict[str, Any],
+    recorded: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code, out, _ = _run(capsys, "--topic", RECORDED_TOPIC, *flags, "--json")
+
+    assert (exit_code, json.loads(out)) == (0, _answer(recorded, **arguments))
+
+
+def test_json_is_indented_and_keeps_non_ascii_text_as_written(
+    recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, out, _ = _run(capsys, "--topic", RECORDED_TOPIC, "--json")
+
+    expected = json.dumps(_answer(recorded), ensure_ascii=False, indent=2)
+    assert out == f"{expected}\n"
+
+
+def test_the_window_table_is_printed_for_the_answer_and_a_skipped_generation_still_exits_0(
+    recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run(capsys, "--topic", RECORDED_TOPIC)
+
+    assert run == (0, f"{render_window_table(_answer(recorded))}\n", "")
+
+
+def test_the_detail_table_is_printed_for_a_named_generation_at_the_terminals_width(
+    recorded: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("COLUMNS", "120")
+
+    run = _run(capsys, "--topic", RECORDED_TOPIC, "--generation", "1")
+
+    expected = render_detail_table(_answer(recorded, generation=1), columns(False))
+    assert (run, "question" in expected) == ((0, f"{expected}\n", ""), True)
+
+
+class _Terminal(io.StringIO):
+    """A stream that says it is a terminal, as a real one would to the colour policy."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param((), id="window"),
+        pytest.param(("--generation", "1"), id="detail"),
+        pytest.param(("--json",), id="json"),
+        pytest.param(("--limit", "0"), id="misuse"),
+        pytest.param(("--generation", "7"), id="failure"),
+    ],
+)
+def test_no_output_carries_an_escape_sequence_even_with_colour_allowed_on_a_terminal(
+    flags: tuple[str, ...], recorded: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, err = _Terminal(), _Terminal()
+    monkeypatch.setattr("sys.stdout", out)
+    monkeypatch.setattr("sys.stderr", err)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+    main([*DIAGNOSE, "--topic", RECORDED_TOPIC, *flags])
+
+    assert "\x1b" not in out.getvalue() + err.getvalue()
