@@ -357,6 +357,7 @@ selectors:
       - tests/test_records.py
       - tests/test_retrieval_diagnostics.py
       - tests/test_retrieval_diagnostics_parse.py
+      - tests/test_retrieval_diagnostics_read.py
       - tests/test_schema.py
       - tests/test_scrub.py
       - tests/test_status_attention_budget.py
@@ -397,6 +398,7 @@ file_dependencies:
   - "src/knotica/core/prompts.py"
   - "src/knotica/core/records/"
   - "src/knotica/core/retrieval_diagnostics.py"
+  - "src/knotica/core/retrieval_diagnostics_read.py"
   - "src/knotica/core/schema.py"
   - "src/knotica/core/scrub.py"
   - "src/knotica/core/status.py"
