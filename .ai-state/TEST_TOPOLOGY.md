@@ -356,7 +356,6 @@ selectors:
       - tests/test_record_noise.py
       - tests/test_records.py
       - tests/test_retrieval_diagnostics.py
-      - tests/test_retrieval_diagnostics_agreement.py
       - tests/test_retrieval_diagnostics_parse.py
       - tests/test_retrieval_diagnostics_read.py
       - tests/test_schema.py
@@ -852,6 +851,7 @@ selectors:
       - tests/test_mcp_suggestions.py
       - tests/test_principal_gapfill.py
       - tests/test_records_gap.py
+      - tests/test_retrieval_diagnostics_agreement.py
       - tests/test_records_suggestion.py
       - tests/test_source_gate.py
       - tests/test_source_gate_baseline_moved.py

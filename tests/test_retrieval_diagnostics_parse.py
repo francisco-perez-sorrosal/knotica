@@ -336,10 +336,22 @@ class TestParseGolden:
     def test_an_empty_golden_set_maps_nothing(self) -> None:
         assert parse_golden("") == {}
 
-    def test_an_id_recorded_twice_keeps_its_pages_in_first_appearance_order(self) -> None:
-        text = "\n".join([_golden_line("q-1", ["a.md"]), _golden_line("q-1", ["b.md", "a.md"])])
+    @pytest.mark.parametrize(
+        ("first_pages", "second_pages"),
+        [(["a.md"], ["b.md", "a.md"]), (["b.md", "a.md"], ["a.md"]), (["a.md"], ["a.md"])],
+    )
+    def test_an_id_recorded_twice_makes_the_whole_set_unreadable(
+        self, first_pages: list[str], second_pages: list[str]
+    ) -> None:
+        text = "\n".join(
+            [
+                _golden_line("q-1", first_pages),
+                _golden_line("q-2", ["c.md"]),
+                _golden_line("q-1", second_pages),
+            ]
+        )
 
-        assert parse_golden(text) == {"q-1": ("a.md", "b.md")}
+        assert parse_golden(text) is None
 
     @pytest.mark.parametrize(
         "bad_line",

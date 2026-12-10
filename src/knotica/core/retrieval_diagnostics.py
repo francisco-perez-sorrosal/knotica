@@ -154,19 +154,19 @@ def parse_manifest(raw: object) -> ParsedManifest | SkipReason:
 def parse_golden(text: str) -> CitedPages | None:
     """Each golden id's distinct cited pages in first-appearance order, or ``None``.
 
-    ``None`` means a line is not a golden record. The parser is the one the
-    harness and the golden loader use, so what is accepted here is what was
-    scored. An id recorded twice keeps the pages of both, first appearance first.
+    ``None`` means a line is not a golden record, or an id is recorded twice:
+    which record was scored is then unknown, so the set is not read at all. The
+    parser is the one the harness and the golden loader use, so what is accepted
+    here is what was scored.
     """
     try:
         records = parse_qa_jsonl(text)
     except RecordParseError:
         return None
-    cited: dict[str, dict[str, None]] = {}
-    for record in records:
-        pages = cited.setdefault(record.id, {})
-        pages.update(dict.fromkeys(record.pages_used))
-    return {record_id: tuple(pages) for record_id, pages in cited.items()}
+    cited = {record.id: tuple(dict.fromkeys(record.pages_used)) for record in records}
+    if len(cited) != len(records):
+        return None
+    return cited
 
 
 def generation_of_folder(name: str) -> int | None:

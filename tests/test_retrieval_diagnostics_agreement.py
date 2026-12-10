@@ -96,8 +96,11 @@ class Question:
 
 @dataclass(frozen=True)
 class Case:
+    """``golden_records`` is the golden set in record order when it is not one record per question."""
+
     questions: tuple[Question, ...]
     present: frozenset[str]
+    golden_records: tuple[Question, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -165,15 +168,22 @@ def _generated_question(rng: random.Random, qa_id: str) -> Question:
 
 
 def judge(root: Path, case: Case) -> Judged:
+    store, manifest = written(root, case)
+    return Judged(classes=classified(store, root, manifest), outcomes=_outcomes(store, manifest))
+
+
+def written(root: Path, case: Case) -> tuple[LocalFSStore, dict[str, Any]]:
+    """The case's clone and its manifest as read back from JSON."""
     root.mkdir(parents=True)
     store = _write_clone(root, case)
-    manifest = json.loads(json.dumps(_manifest(case), ensure_ascii=False))
+    return store, json.loads(json.dumps(_manifest(case), ensure_ascii=False))
+
+
+def classified(store: LocalFSStore, root: Path, manifest: Mapping[str, Any]) -> dict[str, str]:
+    """The classifier's fault class per regressed question, read from the clone at ``root``."""
     regressed = regressed_ids_from_manifest(manifest)
     verdicts = classify_regression(store, TOPIC, root, GENERATION, manifest, regressed).verdicts
-    return Judged(
-        classes={verdict.qa_id: verdict.fault_class for verdict in verdicts},
-        outcomes=_outcomes(store, manifest),
-    )
+    return {verdict.qa_id: verdict.fault_class for verdict in verdicts}
 
 
 def _outcomes(store: LocalFSStore, manifest: Mapping[str, Any]) -> dict[str, str]:
@@ -226,10 +236,15 @@ def _golden_text(case: Case) -> str:
             source="curate_example",
             model="test-worker-snapshot-00000000",
         )
-        for question in case.questions
-        if question.has_golden_record
+        for question in _golden_questions(case)
     ]
     return "".join(record.to_json_line() + "\n" for record in records)
+
+
+def _golden_questions(case: Case) -> tuple[Question, ...]:
+    if case.golden_records is not None:
+        return case.golden_records
+    return tuple(question for question in case.questions if question.has_golden_record)
 
 
 def _manifest(case: Case) -> dict[str, Any]:
@@ -486,3 +501,27 @@ def test_a_question_built_at_an_edge_gets_the_cause_its_fault_class_maps_to(
     assert judged.classes == expected_classes, "the case must reach the edge it is built for"
 
     assert judged.disagreements == {}
+
+
+@pytest.mark.parametrize(
+    "cites_in_record_order",
+    [((A,), (B,)), ((B,), (A,))],
+    ids=["an id recorded twice", "an id recorded twice in the other order"],
+)
+def test_a_golden_set_recording_an_id_twice_is_classified_but_names_no_cause(
+    cites_in_record_order: tuple[tuple[str, ...], tuple[str, ...]], tmp_path: Path
+) -> None:
+    first, second = (
+        Question("twice", cites=cites, trace=(A,), qa_accuracy=0.25, earlier=FELL)
+        for cites in cites_in_record_order
+    )
+    root = tmp_path / "clone"
+    store, manifest = written(root, Case((first,), EDGE_PRESENT, (first, second)))
+
+    classes = classified(store, root, manifest)
+    cited = parse_golden(store.read_text(golden_dataset_path(TOPIC)))
+
+    assert (list(classes), cited) == (["twice"], None), (
+        "the classifier classifies the question; the diagnostic does not read the set, "
+        "so its generation is skipped as golden_set_unavailable and no cause is named"
+    )
