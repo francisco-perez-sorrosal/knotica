@@ -1,10 +1,13 @@
-"""The retrieval diagnostic's vocabulary and the two parsers at its boundary.
+"""The retrieval diagnostic: its vocabulary, its boundary parsers and its answer.
 
 A generation's evaluation leaves a manifest (what each question scored and which
 pages the answer retrieved) and a golden set (which pages each question cites).
-This module names what may be said about a question and a generation, and turns
-the two raw inputs into precisely typed values once, so nothing past this edge
-handles a raw dict or a line of text.
+This module names what may be said about a question and a generation, turns the
+two raw inputs into precisely typed values once, so nothing past this edge
+handles a raw dict or a line of text, and derives every number it reports from
+those values: a row's measures and outcome from its pages, a generation's
+summary from its rows. Nothing derived is ever stored beside what it derives
+from, so no two of them can disagree.
 
 Pure by construction: the standard library and the one record parser the harness
 already uses. No file, clock, git or vault is touched here, and nothing is
@@ -16,10 +19,10 @@ shared code.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Literal, get_args
+from typing import Any, ClassVar, Literal, assert_never, get_args
 
 from knotica.core.records import RecordParseError, parse_qa_jsonl
 
@@ -28,15 +31,27 @@ __all__ = [
     "CAUSE_FOR_FAULT_CLASS",
     "OUTCOMES",
     "SKIP_REASONS",
+    "Answer",
     "Cause",
     "CitedPages",
+    "Detail",
+    "Diagnosed",
+    "GenerationDiagnosis",
+    "Measured",
+    "Measures",
     "Outcome",
     "ParsedEntry",
     "ParsedManifest",
+    "QuestionRow",
     "SkipReason",
+    "Skipped",
+    "Unmeasured",
+    "Window",
+    "diagnose_question",
     "generation_of_folder",
     "parse_golden",
     "parse_manifest",
+    "render",
 ]
 
 # --- the closed sets -------------------------------------------------------
@@ -157,6 +172,255 @@ def generation_of_folder(name: str) -> int | None:
     """The generation a folder name stands for, or ``None`` when it is not one."""
     match = _GENERATION_FOLDER.fullmatch(name)
     return int(match.group(1)) if match else None
+
+
+# --- a question's measures and outcome --------------------------------------
+
+
+@dataclass(frozen=True)
+class Unmeasured:
+    """A question that cites no page, or whose id has no golden record: no numbers."""
+
+    recall: ClassVar[None] = None
+    rank: ClassVar[None] = None
+    reciprocal_rank: ClassVar[None] = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Measured:
+    """How many cited pages the trace holds, and the 1-based position of the first."""
+
+    found: int
+    cited: int
+    rank: int | None
+
+    def __post_init__(self) -> None:
+        counts_hold = self.cited >= 1 and 0 <= self.found <= self.cited
+        rank_holds = (
+            self.rank is None if self.found == 0 else self.rank is not None and self.rank >= 1
+        )
+        if not (counts_hold and rank_holds):
+            raise ValueError(f"impossible measure: {self!r}")
+
+    @property
+    def recall(self) -> float:
+        return self.found / self.cited
+
+    @property
+    def reciprocal_rank(self) -> float:
+        return 0.0 if self.rank is None else 1 / self.rank
+
+
+Measures = Measured | Unmeasured
+
+
+@dataclass(frozen=True, kw_only=True)
+class QuestionRow:
+    """A question, its distinct cited pages and the subsequence absent at its commit."""
+
+    entry: ParsedEntry
+    cited_pages: tuple[str, ...]
+    absent_pages: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        remaining = iter(self.cited_pages)  # `in` consumes it, so order is checked too
+        is_subsequence = all(page in remaining for page in self.absent_pages)
+        if len(set(self.cited_pages)) != len(self.cited_pages) or not is_subsequence:
+            raise ValueError(f"cited and absent pages disagree: {self!r}")
+
+    @property
+    def measures(self) -> Measures:
+        if not self.cited_pages:
+            return Unmeasured()
+        trace = self.entry.trace
+        cited = set(self.cited_pages)
+        return Measured(
+            found=len(cited.intersection(trace)),
+            cited=len(cited),
+            rank=next((n for n, page in enumerate(trace, start=1) if page in cited), None),
+        )
+
+    @property
+    def outcome(self) -> Outcome:
+        """The first outcome that applies, in the specification's order."""
+        lost_marks = self.entry.qa_accuracy < 1 or self.entry.citation_validity < 1
+        measures = self.measures
+        match measures:
+            case Unmeasured():
+                return "unclassified" if lost_marks else "full_marks"
+            case Measured():
+                if not lost_marks:
+                    return (
+                        "full_marks" if measures.found == measures.cited else "missed_without_loss"
+                    )
+                if self.absent_pages == self.cited_pages:
+                    return "knowledge_absent"
+                return "synthesis_wrong" if measures.found else "not_retrieved"
+            case _:
+                assert_never(measures)
+
+
+def diagnose_question(
+    entry: ParsedEntry, cited_pages: CitedPages, present_pages: Set[str]
+) -> QuestionRow:
+    """A question's row; ``present_pages`` are the cited names that exist at the commit."""
+    cited = cited_pages.get(entry.id, ())
+    absent = tuple(page for page in cited if page not in present_pages)
+    return QuestionRow(entry=entry, cited_pages=cited, absent_pages=absent)
+
+
+# --- a generation and the answer --------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class Skipped:
+    """A generation that cannot be diagnosed, and the one reason why."""
+
+    generation: int
+    reason: SkipReason
+
+
+@dataclass(frozen=True, kw_only=True)
+class Diagnosed:
+    """A diagnosed generation: one row per manifest entry, in the manifest's order."""
+
+    generation: int
+    manifest: ParsedManifest
+    rows: tuple[QuestionRow, ...]
+
+    def __post_init__(self) -> None:
+        if tuple(row.entry for row in self.rows) != self.manifest.entries:
+            raise ValueError("a diagnosed generation's rows must be its manifest's entries")
+
+    @property
+    def k(self) -> int:
+        return max((len(row.entry.trace) for row in self.rows), default=0)
+
+    @property
+    def questions(self) -> int:
+        return len(self.rows)
+
+    @property
+    def recall(self) -> float | None:
+        return _mean([row.measures.recall for row in self.rows])
+
+    @property
+    def mean_reciprocal_rank(self) -> float | None:
+        return _mean([row.measures.reciprocal_rank for row in self.rows])
+
+    @property
+    def causes(self) -> dict[Cause, int]:
+        outcomes = [row.outcome for row in self.rows]
+        return {cause: outcomes.count(cause) for cause in CAUSES}
+
+    @property
+    def lost_marks(self) -> int:
+        return sum(self.causes.values())
+
+    @property
+    def shares(self) -> dict[Cause, float] | None:
+        lost = self.lost_marks
+        return {cause: count / lost for cause, count in self.causes.items()} if lost else None
+
+    @property
+    def missed_without_loss(self) -> int:
+        return sum(row.outcome == "missed_without_loss" for row in self.rows)
+
+
+GenerationDiagnosis = Diagnosed | Skipped
+
+
+@dataclass(frozen=True, kw_only=True)
+class Window:
+    """Summaries of a topic's generations, ascending, and whether older ones exist."""
+
+    topic: str
+    entries: tuple[GenerationDiagnosis, ...]
+    has_more: bool
+
+    def __post_init__(self) -> None:
+        generations = [entry.generation for entry in self.entries]
+        if any(later <= earlier for earlier, later in zip(generations, generations[1:])):
+            raise ValueError(f"a window's generations must be strictly ascending: {generations}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Detail:
+    """One generation in full: its rows when diagnosed; never more to read."""
+
+    topic: str
+    entry: GenerationDiagnosis
+
+
+Answer = Window | Detail
+
+
+def render(answer: Answer) -> dict[str, object]:
+    """The answer as both surfaces send it: what a reader decides on first, provenance last."""
+    match answer:
+        case Window():
+            generations = [_render_summary(entry) for entry in answer.entries]
+            has_more = answer.has_more
+        case Detail():
+            generations = [_render_detail(answer.entry)]
+            has_more = False
+        case _:
+            assert_never(answer)
+    return {"topic": answer.topic, "has_more": has_more, "generations": generations}
+
+
+def _mean(values: list[float | None]) -> float | None:
+    """The mean of the values that are known, ``None`` when none is."""
+    known = [value for value in values if value is not None]
+    return sum(known) / len(known) if known else None
+
+
+def _render_summary(entry: GenerationDiagnosis) -> dict[str, object]:
+    match entry:
+        case Skipped():
+            return {"generation": entry.generation, "status": "skipped", "reason": entry.reason}
+        case Diagnosed():
+            return {
+                "generation": entry.generation,
+                "status": "diagnosed",
+                "questions": entry.questions,
+                "lost_marks": entry.lost_marks,
+                "causes": entry.causes,
+                "shares": entry.shares,
+                "missed_without_loss": entry.missed_without_loss,
+                "recall": entry.recall,
+                "mean_reciprocal_rank": entry.mean_reciprocal_rank,
+                "k": entry.k,
+                "corpus_ref": entry.manifest.corpus_ref,
+                "dataset_sha256": entry.manifest.dataset_sha256,
+            }
+        case _:
+            assert_never(entry)
+
+
+def _render_detail(entry: GenerationDiagnosis) -> dict[str, object]:
+    summary = _render_summary(entry)
+    if isinstance(entry, Diagnosed):
+        summary["per_question"] = [_render_row(row) for row in entry.rows]
+    return summary
+
+
+def _render_row(row: QuestionRow) -> dict[str, object]:
+    """Page lists always render as lists; floats are sent unrounded."""
+    measures = row.measures
+    return {
+        "id": row.entry.id,
+        "outcome": row.outcome,
+        "qa_accuracy": row.entry.qa_accuracy,
+        "citation_validity": row.entry.citation_validity,
+        "recall": measures.recall,
+        "rank": measures.rank,
+        "reciprocal_rank": measures.reciprocal_rank,
+        "cited_pages": list(row.cited_pages),
+        "absent_pages": list(row.absent_pages),
+        "trace": list(row.entry.trace),
+        "question": row.entry.question,
+    }
 
 
 # --- parsing helpers -------------------------------------------------------
