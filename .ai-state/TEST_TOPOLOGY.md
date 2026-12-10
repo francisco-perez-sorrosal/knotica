@@ -582,6 +582,7 @@ selectors:
       - tests/test_access_edges_cli.py
       - tests/test_architecture_boundaries.py
       - tests/test_cli_desktop.py
+      - tests/test_cli_diagnose.py
       - tests/test_cli_doctor.py
       - tests/test_cli_eval.py
       - tests/test_cli_eval_band.py
