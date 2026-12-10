@@ -14,6 +14,7 @@ invocation (the stateless-server contract); this module only shapes output.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -37,10 +38,12 @@ __all__ = [
     "Console",
     "LaneCommand",
     "Status",
+    "columns",
     "common_parent",
     "console_from_args",
     "lane_rail",
     "principal_from_args",
+    "truncate",
     "unconfigured",
 ]
 
@@ -262,8 +265,6 @@ def console_from_args(
     Color keys off the message stream (stderr), since that is where colored
     glyphs are written; data on stdout is always plain.
     """
-    import os
-
     resolved_out = out if out is not None else sys.stdout
     resolved_err = err if err is not None else sys.stderr
     env = environ if environ is not None else dict(os.environ)
@@ -280,6 +281,30 @@ def unconfigured(console: Console) -> int:
     """Emit the shared unconfigured message to stderr and return exit code 3."""
     console.error(UNCONFIGURED_MESSAGE)
     return EXIT_NOT_CONFIGURED
+
+
+#: Terminal width fallback when ``$COLUMNS`` is unset or unparseable.
+_DEFAULT_COLUMNS = 80
+
+
+def columns(wide: bool) -> int:
+    """Resolve the render width from ``$COLUMNS`` (ignored under ``--wide``)."""
+    if wide:
+        return 10_000
+    raw = os.environ.get("COLUMNS", "")
+    try:
+        return max(_DEFAULT_COLUMNS, int(raw)) if raw else _DEFAULT_COLUMNS
+    except ValueError:
+        return _DEFAULT_COLUMNS
+
+
+def truncate(text: str, width: int) -> str:
+    """Truncate ``text`` to ``width`` with an ellipsis when it overflows."""
+    if len(text) <= width:
+        return text
+    if width <= 1:
+        return text[:width]
+    return text[: width - 1] + "…"
 
 
 class CommandModule(Protocol):

@@ -144,6 +144,32 @@ def test_topic_scoping_counts_only_the_named_topic(vault_config: Path, template_
 
 
 # ---------------------------------------------------------------------------
+# The topic column is truncated to the $COLUMNS budget
+# ---------------------------------------------------------------------------
+
+
+def test_a_long_topic_name_is_truncated_to_the_columns_budget(
+    vault_config: Path, template_vault: Path, monkeypatch
+):
+    """At 100 columns the 30 fixed characters of a row leave a 70-wide topic cell: 69 characters and an ellipsis."""
+    long_topic = "-".join(["a-topic"] * 12)
+    topic_dir = template_vault / long_topic
+    topic_dir.mkdir()
+    (topic_dir / "one.md").write_text("# one\n", encoding="utf-8")
+    run_git(template_vault, "add", "-A")
+    run_git(template_vault, "commit", "-m", "test: add a long-named topic")
+    monkeypatch.setenv("COLUMNS", "100")
+
+    result = _run("status")
+
+    assert result.returncode == 0, result.stderr
+    assert f"  {long_topic[:69]}…  " in result.stdout, (
+        f"the topic cell must be 70 wide: 69 characters and an ellipsis; got {result.stdout!r}"
+    )
+    assert long_topic not in result.stdout
+
+
+# ---------------------------------------------------------------------------
 # --json stability + unconfigured exit 3
 # ---------------------------------------------------------------------------
 

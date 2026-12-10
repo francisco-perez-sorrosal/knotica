@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from typing import Any
 
 from knotica.cli.common import (
@@ -27,8 +26,10 @@ from knotica.cli.common import (
     EXIT_NOT_CONFIGURED,
     EXIT_SUCCESS,
     Console,
+    columns,
     common_parent,
     console_from_args,
+    truncate,
     unconfigured,
 )
 from knotica.core.config import ConfigState, ResolvedVault, diagnose
@@ -51,9 +52,6 @@ __all__ = [
 
 #: Alias kept for CLI tests / external consumers of the previous name.
 STATUS_JSON_SCHEMA_VERSION = STATUS_SCHEMA_VERSION
-
-#: Terminal width fallback when ``$COLUMNS`` is unset or unparseable.
-_DEFAULT_COLUMNS = 80
 
 
 def configure(
@@ -256,12 +254,12 @@ def _render_table(console: Console, payload: dict[str, Any], wide: bool) -> None
 def _render_rows(console: Console, topics: list[dict[str, Any]], wide: bool) -> None:
     """Render the aligned per-topic rows with a header."""
     fixed = len("  ") + len("  pages") + len("  curated") + len("  to-compile")
-    budget = max(8, _columns(wide) - fixed)
+    budget = max(8, columns(wide) - fixed)
     name_width = min(budget, max(len("topic"), *(len(t["topic"]) for t in topics)))
     header = f"  {'topic'.ljust(name_width)}  pages  curated  to-compile"
     console.data(header)
     for topic in topics:
-        name = _truncate(topic["topic"], name_width)
+        name = truncate(topic["topic"], name_width)
         console.data(
             f"  {name.ljust(name_width)}  {topic['pages']:>5}  {topic['curated']:>7}"
             f"  {topic['to_compile_ready']:>10}"
@@ -290,23 +288,3 @@ def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
     block = payload.get("human_touch")
     if block is not None:
         console.data(render_touch_metric(touch_metric_from_payload(block)))
-
-
-def _columns(wide: bool) -> int:
-    """Resolve the render width from ``$COLUMNS`` (ignored under ``--wide``)."""
-    if wide:
-        return 10_000
-    raw = os.environ.get("COLUMNS", "")
-    try:
-        return max(_DEFAULT_COLUMNS, int(raw)) if raw else _DEFAULT_COLUMNS
-    except ValueError:
-        return _DEFAULT_COLUMNS
-
-
-def _truncate(text: str, width: int) -> str:
-    """Truncate ``text`` to ``width`` with an ellipsis when it overflows."""
-    if len(text) <= width:
-        return text
-    if width <= 1:
-        return text[:width]
-    return text[: width - 1] + "…"
