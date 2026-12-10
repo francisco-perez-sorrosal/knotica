@@ -165,7 +165,7 @@ describe("the read moments", () => {
     expect(client.diagnosticsRead).toHaveBeenCalledTimes(2);
   });
 
-  it("reads the new vault on a vault switch, and the mark starts unknown there", async () => {
+  it("reads the new vault on a vault switch", async () => {
     const client = answeringClient();
     const { rerender } = render(card(client, 23));
     await settle();
@@ -265,6 +265,21 @@ describe("what a person sees", () => {
     rerender(card(client, null, OTHER_TOPIC));
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe(LOADING);
+  });
+
+  it("clears the previous vault's rows on a vault switch until the new vault answers", async () => {
+    const { client, pending } = deferredClient();
+    const { rerender } = render(card(client, null));
+    await act(async () => pending[0].resolve(windowOf(TOPIC, [skipped(7)])));
+    expect(screen.getByText("7")).toBeTruthy();
+
+    rerender(card(client, null, TOPIC, "other"));
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(LOADING);
+
+    await act(async () => pending[1].resolve(windowOf(TOPIC, [skipped(3)])));
+    expect(screen.getByText("3")).toBeTruthy();
+    expect(screen.queryByText(LOADING)).toBeNull();
   });
 
   it("drops an answer that lands after a switch", async () => {

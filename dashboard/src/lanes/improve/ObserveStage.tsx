@@ -120,6 +120,9 @@ export function ObserveStage({
   const baselineScalar = status?.loop.baseline_scalar ?? null;
   // Unknown while the app still holds another topic's history (it keeps the
   // previous window until its next poll); an empty loaded history is zero.
+  // The window names no vault, so after a switch to a vault holding a topic of
+  // the same name the old vault's generation passes until that poll, and a
+  // higher one there costs the card one redundant, idempotent read.
   const newestGeneration =
     metrics === null || metrics.topic !== topic
       ? null
