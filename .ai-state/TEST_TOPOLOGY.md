@@ -627,6 +627,7 @@ selectors:
       - tests/test_evals_citations.py
       - tests/test_evals_config.py
       - tests/test_evals_error_capture.py
+      - tests/test_harness_fingerprint_pinned.py
       - tests/test_evals_golden.py
       - tests/test_evals_harness.py
       - tests/test_evals_run_answers.py
