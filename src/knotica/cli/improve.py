@@ -1,6 +1,6 @@
 """``knotica improve`` -- measure a topic, optimize its program, promote it.
 
-The lane parser for Improve. It owns no behavior: the four member modules
+The lane parser for Improve. It owns no behavior: the five member modules
 register their own parsers one level deeper, unchanged, and this module only
 names the lane and routes to them.
 

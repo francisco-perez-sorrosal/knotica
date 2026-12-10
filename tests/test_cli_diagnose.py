@@ -583,6 +583,27 @@ def test_a_vault_flag_naming_no_configured_vault_exits_3_with_nothing_on_standar
     assert (exit_code, out, err != "") == (3, "", True)
 
 
+def test_a_configured_vault_whose_path_holds_no_vault_exits_3_with_the_detail_and_a_fix(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing = tmp_path / "missing"
+    config = isolated_home / "config.toml"
+    config.write_text(
+        f'schema_version = 1\ndefault_vault = "main"\n\n[vaults.main]\npath = "{missing}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("KNOTICA_CONFIG", str(config))
+
+    exit_code, out, err = _run(capsys, "--topic", RECORDED_TOPIC)
+
+    assert (exit_code, out) == (3, "")
+    assert err.split("\n")[0].startswith(f"Vault 'main' points at {missing}, but ")
+    assert err.split("\n")[1].startswith("To fix: Fix the path for vault 'main' in ")
+
+
 @pytest.mark.parametrize(
     ("flags", "arguments"),
     [
