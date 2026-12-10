@@ -34,6 +34,9 @@ _UNMERGED_STATUS = "U"
 #: the side being merged in.
 _STAGE_FIELDS = 3
 _INCOMING_STAGE = "3"
+#: ``git cat-file --batch-check`` answers one line per input line, in order; an object that
+#: does not exist is echoed back with this suffix, and any other answer is ``<oid> <type> <size>``.
+_BATCH_ABSENT_SUFFIXES = (" missing", " ambiguous")
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,7 @@ class VaultHistoryQueries:
             check: bool = True,
             retry_index_lock: bool = False,
             optional_locks: bool = True,
+            input_text: str | None = None,
         ) -> "subprocess.CompletedProcess[str]": ...
 
     def commit_rows(self, ref: str) -> list[CommitRow]:
@@ -144,6 +148,36 @@ class VaultHistoryQueries:
     def file_exists_at(self, ref: str, path: str) -> bool:
         """Return whether ``path`` exists as a blob at ``ref`` (read-only)."""
         return self._exists_at_ref(ref, path)
+
+    def objects_present_at(self, ref: str, paths: "Sequence[str]") -> frozenset[str]:
+        """Return the ``paths`` that name an object at ``ref``, from one git process.
+
+        Each path means what :meth:`file_exists_at` means by it, so a tree counts as
+        present. An empty list starts no process. A path holding a newline cannot be
+        asked about on git's line-based input and is refused with ``ValueError``.
+        """
+        if not paths:
+            return frozenset()
+        if any("\n" in path for path in paths):
+            raise ValueError("a path with a newline cannot be looked up")
+        answers = self._batch_check([f"{ref}:{path}" for path in paths])
+        return frozenset(path for path, found in zip(paths, answers, strict=True) if found)
+
+    def commit_present(self, ref: str) -> bool:
+        """Return whether ``ref`` names a commit; a tree, a blob or an unknown name is not."""
+        return self._batch_check([f"{ref}^{{commit}}"])[0]
+
+    def _batch_check(self, names: list[str]) -> list[bool]:
+        """Ask git whether each name resolves to an object, in the order given."""
+        result = self._run(
+            ["cat-file", "--batch-check"],
+            input_text="\n".join(names) + "\n",
+            optional_locks=False,
+        )
+        lines = result.stdout.splitlines()
+        if len(lines) != len(names):
+            raise ValueError(f"malformed batch check: {len(lines)} answers for {len(names)} names")
+        return [not line.endswith(_BATCH_ABSENT_SUFFIXES) for line in lines]
 
     def read_file_at(self, ref: str, path: str) -> str | None:
         """Return file contents at ``ref:path``, or ``None`` when absent.

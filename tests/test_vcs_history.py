@@ -120,3 +120,130 @@ def test_a_row_is_an_immutable_value() -> None:
 
     with pytest.raises(AttributeError):
         row.sha = "b" * 40  # type: ignore[misc]
+
+
+def _commit_files(repo: Path, *names: str) -> str:
+    for name in names:
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(name, encoding="utf-8")
+    run_git(repo, "add", "--", *names)
+    run_git(repo, "commit", "-q", "-m", "files")
+    return git_head_sha(repo)
+
+
+def test_objects_present_at_names_the_paths_that_exist_and_leaves_out_the_rest(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md", "b.md")
+
+    present = VaultVcs(repo).objects_present_at(head, ["a.md", "gone.md", "b.md"])
+
+    assert present == frozenset({"a.md", "b.md"})
+
+
+def test_objects_present_at_is_empty_when_no_path_exists(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+
+    assert VaultVcs(repo).objects_present_at(head, ["x.md", "y/z.md"]) == frozenset()
+
+
+def test_objects_present_at_reads_a_path_with_spaces_and_a_non_ascii_name(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "topic/a page.md", "topic/café über.md")
+
+    present = VaultVcs(repo).objects_present_at(
+        head, ["topic/a page.md", "topic/café über.md", "topic/a page missing"]
+    )
+
+    assert present == frozenset({"topic/a page.md", "topic/café über.md"})
+
+
+def test_objects_present_at_reads_each_path_at_the_commit_it_is_given(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    first = _commit_files(repo, "old.md")
+    run_git(repo, "rm", "-q", "--", "old.md")
+    second = _commit_files(repo, "new.md")
+
+    vcs = VaultVcs(repo)
+
+    assert vcs.objects_present_at(first, ["old.md", "new.md"]) == frozenset({"old.md"})
+    assert vcs.objects_present_at(second, ["old.md", "new.md"]) == frozenset({"new.md"})
+
+
+def test_objects_present_at_agrees_with_file_exists_at(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "dir/a.md")
+    vcs = VaultVcs(repo)
+    paths = ["dir/a.md", "dir", "nope.md"]
+
+    assert vcs.objects_present_at(head, paths) == frozenset(
+        path for path in paths if vcs.file_exists_at(head, path)
+    )
+
+
+def test_an_empty_list_starts_no_git_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+    vcs = VaultVcs(repo)
+    calls: list[object] = []
+    monkeypatch.setattr(vcs, "_run", lambda *args, **options: calls.append(args))
+
+    assert vcs.objects_present_at(head, []) == frozenset()
+    assert calls == []
+
+
+def test_a_path_with_a_newline_is_refused_not_split_into_two_lookups(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+
+    with pytest.raises(ValueError, match="newline"):
+        VaultVcs(repo).objects_present_at(head, ["a.md\nb.md"])
+
+
+def test_every_batch_read_goes_with_optional_locks_off_and_in_one_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md", "b.md")
+    vcs = VaultVcs(repo)
+    real_run = vcs._run
+    seen: list[dict[str, object]] = []
+
+    def spy(arguments, **options):  # type: ignore[no-untyped-def]
+        seen.append(options)
+        return real_run(arguments, **options)
+
+    monkeypatch.setattr(vcs, "_run", spy)
+
+    vcs.objects_present_at(head, ["a.md", "b.md", "c.md"])
+    vcs.commit_present(head)
+
+    assert [options["optional_locks"] for options in seen] == [False, False]
+
+
+def test_commit_present_is_true_for_a_commit_and_false_for_a_ref_that_names_none(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+    vcs = VaultVcs(repo)
+
+    assert vcs.commit_present(head) is True
+    assert vcs.commit_present("main") is True
+    assert vcs.commit_present("f" * 40) is False
+    assert vcs.commit_present("no-such-ref") is False
+
+
+def test_a_ref_that_names_a_tree_is_not_a_commit(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit_files(repo, "a.md")
+    tree = run_git(repo, "rev-parse", "HEAD^{tree}").strip()
+
+    assert VaultVcs(repo).commit_present(tree) is False
