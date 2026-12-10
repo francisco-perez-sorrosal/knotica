@@ -285,12 +285,12 @@ class TestGenerationSummary:
         diagnosed = _diagnosed((_row(("a", "b"), ("a",)), _row(None, (), qa_accuracy=0.0)))
 
         assert (diagnosed.causes, diagnosed.shares, diagnosed.missed_without_loss) == (
-            {"unclassified": 1, "knowledge_absent": 0, "not_retrieved": 0, "synthesis_wrong": 0},
+            {"knowledge_absent": 0, "not_retrieved": 0, "synthesis_wrong": 0, "unclassified": 1},
             {
-                "unclassified": 1.0,
                 "knowledge_absent": 0.0,
                 "not_retrieved": 0.0,
                 "synthesis_wrong": 0.0,
+                "unclassified": 1.0,
             },
             1,
         )
@@ -362,6 +362,13 @@ class TestAnswer:
             {"generation": 2, "status": "skipped", "reason": "no_trace"},
             True,
         )
+
+    def test_rendered_causes_and_shares_come_in_the_specifications_order_of_causes(self) -> None:
+        lost_one = _diagnosed((_row(("a",), ("a",), qa_accuracy=0.5),))
+        (summary,) = render(Window(topic="t", entries=(lost_one,), has_more=False))["generations"]
+        order = ["knowledge_absent", "not_retrieved", "synthesis_wrong", "unclassified"]
+
+        assert (list(summary["causes"]), list(summary["shares"])) == (order, order)
 
     def test_a_detail_of_a_diagnosed_generation_carries_its_rows_in_emission_order(self) -> None:
         rendered = render(Detail(topic="t", entry=_diagnosed((_row(("a",), ("x", "a")),))))

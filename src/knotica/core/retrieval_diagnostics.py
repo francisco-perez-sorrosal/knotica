@@ -57,17 +57,18 @@ __all__ = [
 # --- the closed sets -------------------------------------------------------
 # Each literal is paired with a tuple in declaration order, which is the order
 # every rendering and every test iterates. A new member is a change to the
-# specification, never a convenience.
+# specification, never a convenience. The order an outcome is decided in is a
+# different one, and lives only in `QuestionRow.outcome`.
 
 Outcome = Literal[
     "full_marks",
     "missed_without_loss",
-    "unclassified",
     "knowledge_absent",
     "not_retrieved",
     "synthesis_wrong",
+    "unclassified",
 ]
-Cause = Literal["unclassified", "knowledge_absent", "not_retrieved", "synthesis_wrong"]
+Cause = Literal["knowledge_absent", "not_retrieved", "synthesis_wrong", "unclassified"]
 SkipReason = Literal[
     "manifest_unreadable",
     "no_trace",

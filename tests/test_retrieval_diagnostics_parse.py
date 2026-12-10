@@ -77,10 +77,10 @@ class TestClosedSets:
         assert OUTCOMES == (
             "full_marks",
             "missed_without_loss",
-            "unclassified",
             "knowledge_absent",
             "not_retrieved",
             "synthesis_wrong",
+            "unclassified",
         )
         assert OUTCOMES[-4:] == CAUSES
 
