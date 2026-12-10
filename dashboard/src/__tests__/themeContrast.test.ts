@@ -63,10 +63,29 @@ const TONES = [
   "chart-axis",
 ] as const;
 
+/** WCAG 2.2 AA, 1.4.11 Non-text Contrast -- fills, borders and graphical objects. */
+const NON_TEXT_FLOOR = 3;
+
+/**
+ * The four fills that paint the retrieval table's cause bar. They are never
+ * text (violet is 3.91:1 on `--surface-raised`, under the 4.5:1 floor), so they
+ * are held to the non-text floor here and kept out of `color:` below.
+ */
+const CAUSE_FILLS = [
+  "cause-knowledge-absent",
+  "cause-not-retrieved",
+  "cause-synthesis-wrong",
+  "cause-unclassified",
+] as const;
+
 /** Every surface those tones are painted on. */
 const SURFACES = ["bg", "surface", "surface-raised", "surface-sunken"] as const;
 
+/** What a fill must stay legible against: the page, the cards and the bar's own track. */
+const FILL_BACKDROPS = [...SURFACES, "line"] as const;
+
 let themeSource: string;
+let appSource: string;
 
 beforeAll(async () => {
   const fsModule = (await import(FS_MODULE_NAME)) as unknown as FsModule;
@@ -75,6 +94,10 @@ beforeAll(async () => {
   const testDir = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
   themeSource = fsModule.readFileSync(
     pathModule.join(testDir, "..", "theme.css"),
+    "utf-8",
+  );
+  appSource = fsModule.readFileSync(
+    pathModule.join(testDir, "..", "app.css"),
     "utf-8",
   );
 });
@@ -225,5 +248,36 @@ describe("every semantic tone clears the AA text floor on both themes", () => {
     const media = declarationsIn(':root:not([data-theme="light"])');
     const explicit = declarationsIn(':root[data-theme="dark"]');
     expect(media).toEqual(explicit);
+  });
+});
+
+describe("the cause fills clear the non-text floor on both themes", () => {
+  it("resolves each --cause-* token and measures it against every backdrop", () => {
+    const root = declarationsIn(":root {");
+    const offenders: string[] = [];
+
+    for (const { label, block } of themes()) {
+      for (const fill of CAUSE_FILLS) {
+        const foreground = resolve(fill, block, root);
+        for (const backdrop of FILL_BACKDROPS) {
+          const background = resolve(backdrop, block, root);
+          const ratio = contrastRatio(foreground, background);
+          if (ratio < NON_TEXT_FLOOR) {
+            offenders.push(
+              `${label}: --${fill} (${foreground}) on --${backdrop} (${background}) = ${ratio.toFixed(2)}:1`,
+            );
+          }
+        }
+      }
+    }
+
+    expect(offenders).toEqual([]);
+  });
+
+  it("never sets a text color from a --cause-* token", () => {
+    // `[^;}]*` reaches through `color-mix(...)`; the lookbehind keeps
+    // `background-color` and `border-color` out of the match.
+    const asText = /(?<![\w-])color\s*:[^;}]*var\(\s*--cause-/g;
+    expect(appSource.match(asText) ?? []).toEqual([]);
   });
 });

@@ -119,6 +119,20 @@
   --chart-baseline: var(--warn);
   --chart-axis: var(--muted);
   --chart-grid: var(--line-strong);
+
+  /* ── retrieval cause fills ───────────────────────────────────────────────── */
+  /* Four fills for the cause bar, never text: violet reads 3.91:1 on
+     `--surface-raised`, under the 4.5:1 text floor, so `app.css` never sets
+     `color:` from one (guarded by `themeContrast.test.ts`, which holds each to
+     the 3:1 non-text floor on both themes). New tokens rather than the state
+     tones, so a cause never reads as a severity. Raw `--cyan` fails 3:1 on the
+     light `--line` (2.51), hence the darker light value; both dark blocks
+     restore `--cyan`. `unclassified` is painted as a hatch as well, because
+     teal and grey collapse together under red-green colour blindness. */
+  --cause-knowledge-absent: var(--violet);
+  --cause-not-retrieved: #1d7a72;
+  --cause-synthesis-wrong: var(--orange);
+  --cause-unclassified: var(--neutral);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -144,6 +158,7 @@
     --bad: #ee6b66;
     --warn: var(--yellow);
     --running: var(--cyan);
+    --cause-not-retrieved: var(--cyan);
     --shadow-overlay: 0 4px 24px rgb(0 0 0 / 55%);
   }
 }
@@ -170,6 +185,7 @@
   --bad: #ee6b66;
   --warn: var(--yellow);
   --running: var(--cyan);
+  --cause-not-retrieved: var(--cyan);
   --shadow-overlay: 0 4px 24px rgb(0 0 0 / 55%);
 }
 
