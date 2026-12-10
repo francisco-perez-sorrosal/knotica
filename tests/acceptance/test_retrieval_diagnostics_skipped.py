@@ -88,6 +88,26 @@ def _golden_set_with_a_line_that_is_not_a_record(recorded: Recorded) -> None:
     _write(recorded, manifest(2, QUESTIONS, broken))
 
 
+def _golden_set_recording_an_id_twice(
+    recorded: Recorded,
+    first_pages: tuple[str, ...],
+    second_pages: tuple[str, ...],
+    *,
+    manifest_repeats_it: bool = False,
+) -> None:
+    """Generation 2, scored on a golden set whose id ``first`` has two records citing different pages."""
+    records = [
+        Question("first", cites=first_pages, trace=("page-a", "page-b")),
+        Question("first", cites=second_pages, trace=("page-a", "page-b")),
+        QUESTIONS[1],
+    ]
+    twice = commit_corpus(recorded.vault, QUESTIONS, golden_text=golden_set_text(records))
+    body = manifest(2, QUESTIONS, twice)
+    if manifest_repeats_it:
+        body["per_example"][1] = {**body["per_example"][1], "id": "first"}
+    _write(recorded, body)
+
+
 UNKNOWN_COMMIT = f"git:{a_commit_the_repository_lacks()}"
 OTHER_DIGEST = "0" * 64
 
@@ -189,6 +209,16 @@ DEFECTS: list[Any] = [
         "golden_set_unavailable",
         id="a-line-not-a-golden-record",
     ),
+    pytest.param(
+        lambda r: _golden_set_recording_an_id_twice(r, ("page-a",), ("page-b",)),
+        "golden_set_unavailable",
+        id="an-id-recorded-twice",
+    ),
+    pytest.param(
+        lambda r: _golden_set_recording_an_id_twice(r, ("page-b",), ("page-a",)),
+        "golden_set_unavailable",
+        id="an-id-recorded-twice-in-the-other-order",
+    ),
     # where two reasons apply, the first listed wins
     pytest.param(
         lambda r: _write(r, r.sound(manifest_schema_version=1, corpus_ref=UNKNOWN_COMMIT)),
@@ -204,6 +234,13 @@ DEFECTS: list[Any] = [
         lambda r: _write(r, r.sound(corpus_ref=UNKNOWN_COMMIT, dataset_sha256=OTHER_DIGEST)),
         "commit_unavailable",
         id="unknown-commit-and-digest-differs",
+    ),
+    pytest.param(
+        lambda r: _golden_set_recording_an_id_twice(
+            r, ("page-a",), ("page-b",), manifest_repeats_it=True
+        ),
+        "manifest_unreadable",
+        id="an-id-twice-in-the-manifest-and-in-the-golden-set",
     ),
     pytest.param(
         lambda r: _write(r, {**r.with_entry(1, pages=None), "dataset_sha256": OTHER_DIGEST}),
