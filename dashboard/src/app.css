@@ -5001,6 +5001,12 @@ button.process-outcome-go:hover {
 /* ——— Lost marks by cause ——— */
 /* The cause tokens fill the bar and the swatches only, never text
    (`themeContrast.test.ts` fails a `color:` taken from one). */
+/* Loading, empty and error lines: an error names a topic or a path, which
+   must wrap inside the card rather than widen it. */
+.lost-marks-state {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .lost-marks-scroll {
   --lost-marks-row: 2.25rem;
   /* 24 rows and the header; the table scrolls past that. */

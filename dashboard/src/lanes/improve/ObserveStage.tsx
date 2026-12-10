@@ -5,6 +5,7 @@ import "uplot/dist/uPlot.min.css";
 
 import { ArenaScorerSwitch } from "./ArenaScorerSwitch";
 import { readChartPalette, useThemeVersion } from "./chartTheme";
+import { LostMarksByCause } from "./LostMarksByCause";
 import { Icon } from "../../icons";
 import { SectionCard } from "../../SectionCard";
 import { Stat, StatGrid } from "../../Stat";
@@ -29,11 +30,12 @@ import type {
  * runner-liveness chip, `loop-progress`, the scalar chart, `metrics_read`,
  * and the billed two-phase `loop run_eval`.
  *
- * The body is three `SectionCard`s in the stage-body grammar's fixed scan
+ * The body is four `SectionCard`s in the stage-body grammar's fixed scan
  * order — MEASUREMENT (the numbers), EVAL RUN (the knobs plus the one
  * primary action, which sits in the footer of the card holding the settings
  * it spends against), SCALAR TREND (the chart, behind the single
- * `aria-expanded` disclosure this stage owns). `Run eval now (billed)` keeps
+ * `aria-expanded` disclosure this stage owns), then `Lost marks by cause`
+ * (which owns its own read). `Run eval now (billed)` keeps
  * its label, its class and its two-phase semantics verbatim: the visible
  * `billed` chip is a *sibling* of the button, never a child, so the
  * accessible name is unchanged and a single click still cannot bill.
@@ -74,6 +76,7 @@ interface ObserveMetricsRecord {
 }
 
 interface ObserveMetrics {
+  topic: string;
   records: ObserveMetricsRecord[];
 }
 
@@ -85,7 +88,7 @@ interface ObserveMetrics {
  */
 type ObserveToolClient = Pick<
   ToolClient,
-  "loopCadenceRead" | "loopCadence" | "loopRunEval"
+  "loopCadenceRead" | "loopCadence" | "loopRunEval" | "diagnosticsRead"
 >;
 
 const DEFAULT_EVAL_THREADS = "1";
@@ -115,6 +118,12 @@ export function ObserveStage({
   const runnerAlive = Boolean(runner?.alive);
   const progress = status?.loop.progress ?? null;
   const baselineScalar = status?.loop.baseline_scalar ?? null;
+  // Unknown while the app still holds another topic's history (it keeps the
+  // previous window until its next poll); an empty loaded history is zero.
+  const newestGeneration =
+    metrics === null || metrics.topic !== topic
+      ? null
+      : Math.max(0, ...records.map((record) => record.generation));
 
   useEffect(() => {
     if (!client) return;
@@ -321,6 +330,15 @@ export function ObserveStage({
           </p>
           {expanded ? <div class="observe-details" ref={chartHost} /> : null}
         </>
+      </SectionCard>
+
+      <SectionCard title="Lost marks by cause" ariaLabel="Lost marks by cause">
+        <LostMarksByCause
+          client={client}
+          topic={topic}
+          vault={vault}
+          newestGeneration={newestGeneration}
+        />
       </SectionCard>
     </section>
   );

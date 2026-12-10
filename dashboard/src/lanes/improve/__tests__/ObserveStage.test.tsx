@@ -133,6 +133,7 @@ interface ObserveClientFixture {
     numThreads?: number,
     vault?: string,
   ) => Promise<LoopRunEvalResultFixture>;
+  diagnosticsRead: (topic: string, vault?: string) => Promise<unknown>;
 }
 
 type ObserveStageComponent = (props: {
@@ -260,6 +261,9 @@ function makeClient(overrides: Partial<ObserveClientFixture> = {}) {
       confirm_nonce: "eval-nonce",
       ttl: 300,
     }),
+    diagnosticsRead: vi
+      .fn()
+      .mockResolvedValue({ topic: "agentic-systems", generations: [] }),
     ...overrides,
   };
 }
@@ -383,6 +387,9 @@ describe("focus-mounting the real stage writes nothing", () => {
         .fn()
         .mockImplementation(record("loopCadence", cadenceFixture())),
       loopRunEval: vi.fn().mockImplementation(record("loopRunEval", {})),
+      diagnosticsRead: vi
+        .fn()
+        .mockImplementation(record("diagnosticsRead", { generations: [] })),
     };
 
     render(
@@ -395,11 +402,16 @@ describe("focus-mounting the real stage writes nothing", () => {
       />,
     );
 
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls.map((call) => call.method)).toEqual(["loopCadenceRead"]);
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls.map((call) => call.method)).toEqual([
+      "diagnosticsRead",
+      "loopCadenceRead",
+    ]);
     // `(topic, vault)` and nothing else: no third slot an override could
     // occupy, no fourth a `confirm` could.
-    expect(calls[0].args).toEqual(["agentic-systems", "main"]);
+    expect(
+      calls.find((call) => call.method === "loopCadenceRead")?.args,
+    ).toEqual(["agentic-systems", "main"]);
   });
 });
 
