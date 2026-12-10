@@ -25,7 +25,7 @@ The three groups below hold the fix mechanically rather than by diligence:
 from __future__ import annotations
 
 import importlib
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -159,3 +159,28 @@ def test_an_unknown_action_still_returns_a_typed_envelope_not_a_validation_strin
     payload = payload_of(result)
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
     assert payload["error"]["fix"].startswith("Pass action as one of:")
+
+
+# --- The optional limit: one grounding, two arities ---------------------------
+
+
+def test_optional_limit_carries_the_same_grounding_as_limit() -> None:
+    """The lane union merges by ``repr``; an alias with other text drops the grounding."""
+    from knotica.mcp_server import tool_params
+
+    assert [repr(item) for item in get_args(tool_params.OptionalLimit)[1:]] == [
+        repr(item) for item in get_args(tool_params.Limit)[1:]
+    ]
+
+
+def test_improve_limit_schema_text_is_unchanged_by_the_optional_alias(surface: list[Any]) -> None:
+    improve = next(tool for tool in surface if tool.name == "improve")
+    assert _properties(improve.inputSchema)["limit"] == {
+        "anyOf": [{"type": "integer"}, {"type": "null"}],
+        "default": None,
+        "description": (
+            "Maximum records to return in this call. Each verb applies its own default "
+            "and ceiling (20/50 for the gap, suggestion and note queues; 10 for search)."
+        ),
+        "title": "Limit",
+    }

@@ -77,6 +77,7 @@ __all__ = [
     "Limit",
     "Measurements",
     "NoteId",
+    "OptionalLimit",
     "Page",
     "PrincipalId",
     "PrincipalKind",
@@ -144,13 +145,18 @@ Vault = Annotated[
     ),
 ]
 
-Limit = Annotated[
-    int,
-    grounded(
-        "Maximum records to return in this call. Each verb applies its own default "
-        "and ceiling (20/50 for the gap, suggestion and note queues; 10 for search)."
-    ),
-]
+#: Shared by ``Limit`` and ``OptionalLimit``: the lane union publishes a grounding only
+#: when every contributing verb's metadata is equal, so the two must not drift apart.
+_LIMIT_DESCRIPTION = (
+    "Maximum records to return in this call. Each verb applies its own default "
+    "and ceiling (20/50 for the gap, suggestion and note queues; 10 for search)."
+)
+
+Limit = Annotated[int, grounded(_LIMIT_DESCRIPTION)]
+
+# For a verb whose default is "none sent" rather than a number: the lane forwards only
+# the arguments that are set, so a default the verb owns cannot be seen from the lane.
+OptionalLimit = Annotated[int | None, grounded(_LIMIT_DESCRIPTION)]
 
 Cursor = Annotated[
     str,
