@@ -356,6 +356,7 @@ selectors:
       - tests/test_record_noise.py
       - tests/test_records.py
       - tests/test_retrieval_diagnostics.py
+      - tests/test_retrieval_diagnostics_agreement.py
       - tests/test_retrieval_diagnostics_parse.py
       - tests/test_retrieval_diagnostics_read.py
       - tests/test_schema.py
