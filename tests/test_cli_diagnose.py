@@ -321,6 +321,7 @@ def test_at_100_columns_or_more_each_line_gains_its_question_and_none_reaches_th
 
     column_line, row = _lines(table)[-2:]
     assert column_line.index("question") == row.index("a question")
+    assert max(len(line) for line in _lines(table)) < 100
 
 
 def test_a_question_longer_than_the_room_left_is_cut_with_an_ellipsis_and_the_line_never_wraps() -> (
@@ -343,6 +344,19 @@ def test_the_question_column_is_dropped_when_a_long_id_leaves_no_room_for_it() -
     table = render_detail_table(answer, 100)
 
     assert "a question" not in table
+
+
+@pytest.mark.parametrize(("id_length", "kept"), [(36, True), (37, False)])
+def test_the_question_column_survives_with_ten_characters_of_room_and_not_with_nine(
+    id_length: int, kept: bool
+) -> None:
+    answer = _detail(_generation(1))
+    answer["generations"][0]["per_question"][0]["id"] = "i" * id_length
+    answer["generations"][0]["per_question"][0]["question"] = "q" * 40
+
+    table = render_detail_table(answer, 100)
+
+    assert ("question" in _lines(table)[-2], "q" in _lines(table)[-1]) == (kept, kept)
 
 
 @pytest.mark.parametrize("reason", SKIP_REASONS)
@@ -368,6 +382,7 @@ def test_no_table_holds_an_escape_sequence_even_when_the_manifest_carries_one() 
     answer = _detail(generation)
     answer["generations"][0]["per_question"][0]["question"] = hostile
     answer["generations"][0]["per_question"][0]["id"] = hostile
+    answer["generations"][0]["dataset_sha256"] = "\x1b[2Jabcdefghijkl"
 
     tables = (
         render_detail_table(answer, 120),

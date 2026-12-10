@@ -207,7 +207,7 @@ def _fixed(value: float | None) -> str:
 
 def _abbreviated(digest: str, scheme: str) -> str:
     """A digest as the house abbreviates one: its scheme and the first 12 hex digits."""
-    return f"{scheme}:{digest.removeprefix(f'{scheme}:')[:_DIGEST_PREFIX]}"
+    return f"{scheme}:{_plain(digest).removeprefix(f'{scheme}:')[:_DIGEST_PREFIX]}"
 
 
 def _plain(text: str) -> str:
