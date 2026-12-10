@@ -205,6 +205,113 @@ The table of `knotica status` and the tool `home` report no scalar and are uncha
 
 **`recorded_measurements`.** `loop.recorded_measurements` lists the topic's [recorded measurements](#measuring-the-noise-improve-eval---repeats), newest first and at most `10`, so a caller with tools alone can find an id to put into use. Each entry holds `measurement_id`, `recorded_at`, `corpus_ref`, `harness_version`, `golden_manifest_sha`, `questions`, `repeats_asked`, `repeats`, `stopped_reason`, `spread`, `mean_scalar` and `cost_usd`; the per-question detail stays in the record. The list is empty when the topic has no measurement, and in a summary of several topics. A record that cannot be read is skipped with a warning.
 
+### Why a question lost marks: `improve diagnose` and `diagnostics_read`
+
+For each golden question of a recorded evaluation (a generation), the diagnostic says whether it lost marks and, if it did, where it failed: the knowledge was absent at the evaluated commit, a page it cites was not retrieved, or a cited page was retrieved and the answer was still wrong. `knotica improve diagnose` and `improve action=diagnostics_read` (an action of the `improve` lane at its `observe` stage) give the same answer; the command prints it as `--json` or as a table. Both are classed `read`, so a principal of any kind may call either, and neither is billed.
+
+**Arguments.** The command's flags and the verb's parameters name the same four things.
+
+| Command flag | Verb parameter | Default | Meaning |
+|---|---|---|---|
+| `--topic NAME` (required) | `topic` (required) | none | The topic to diagnose. |
+| `--vault NAME` | `vault` | the configured default vault; over MCP the empty text, which means the active vault | A configured vault's name. |
+| `--generation N` | `generation` | none: a window of generations | One recorded generation in detail, one row per question. A whole number of `1` or more; never together with `--limit`. |
+| `--limit N` | `limit` | `100` when omitted | How many of the newest generations a window lists, from `1` to `100`. Not with `--generation`. |
+| `--json` | (none) | off: a table | Prints the answer as one JSON object and nothing else on standard output. The verb always answers that object. |
+
+**Refusals and exit statuses.** Both surfaces decide the same cases; the verb refuses with an error code, the command exits with a status and prints the message on standard error.
+
+| Case | Verb | Command exit |
+|---|---|---|
+| answered, a skipped generation included; a topic with no recorded generation answers an empty `generations` | answer | `0` |
+| a topic the vault does not hold | `TOPIC_NOT_FOUND` | `1` |
+| a `generation` the topic has no `gen-<N>` folder for (the message names it and points to a call without `generation`) | `INVALID_ARGUMENT` | `1` |
+| a `limit` outside 1 to 100, a `generation` below 1, or a `generation` named together with a `limit` (checked before either value is looked at) | `INVALID_ARGUMENT` | `2` |
+| no vault configured, or `--vault` naming none | `NOT_CONFIGURED` | `3` |
+
+**The answer.** `topic`, `has_more` and `generations`. Without `generation`, `generations` holds the topic's newest `limit` generations in ascending order of generation, each as a summary without `per_question`, and `has_more` is true when older generations exist beyond them (read those one at a time with `generation`). With `generation`, `generations` holds that one generation, carrying `per_question` when it is diagnosed, and `has_more` is false. A folder that is not `gen-` followed by a whole number written without leading zeros is not a generation and is not listed. A generation is `diagnosed` or `skipped`.
+
+| Field of a `diagnosed` generation | Meaning |
+|---|---|
+| `generation`, `status` | The generation number; `diagnosed`. |
+| `corpus_ref` | The commit the evaluation ran at, as its manifest names it (`git:` and the hash). Pages and golden set are judged there. |
+| `dataset_sha256` | The digest the manifest records for the golden set it was scored on; two generations scored on different golden sets carry different digests. The command's table marks a change with `*`. |
+| `k` | The length of the longest trace of the generation, as recorded (`0` for a manifest with no question). No caller can change it. |
+| `questions` | The number of questions in the manifest. |
+| `recall`, `mean_reciprocal_rank` | The means, over the questions whose `recall` is not null, of their `recall` and `reciprocal_rank`; null when no question has a `recall`. Fractions from `0` to `1`, sent unrounded; the table prints three decimals. |
+| `lost_marks` | The number of questions that lost marks: a `qa_accuracy` or a `citation_validity` below `1`, however slightly (`0.999` loses). |
+| `causes` | For each of `knowledge_absent`, `not_retrieved`, `synthesis_wrong` and `unclassified`, in that order, the number of questions with that outcome, zero included. They add up to `lost_marks`. |
+| `shares` | Each cause's count divided by `lost_marks`, in the same order; null when `lost_marks` is `0`. |
+| `missed_without_loss` | The number of questions with that outcome. They are not in `lost_marks`. |
+| `per_question` | Only with `generation`: one row per question, in the manifest's order. |
+
+| Field of a `skipped` generation | Meaning |
+|---|---|
+| `generation`, `status` | The generation number; `skipped`. |
+| `reason` | One of the four values below. A skipped generation reports no other field, and the topic's other generations are diagnosed all the same. |
+
+| Field of a `per_question` row | Meaning |
+|---|---|
+| `id`, `question` | The question's `id` and text, as the manifest holds them. The table prints neither with a control character in it. |
+| `cited_pages` | The distinct pages its golden record cites, in order of first appearance; `[]` when the `id` has no golden record. Never null. |
+| `absent_pages` | The pages of `cited_pages` that did not exist as a page of the topic at the generation's commit, in the order of `cited_pages`; `[]` when none (a question with no golden record included). Never null. |
+| `trace` | The pages the answer retrieved, in the order the manifest stored them: concept pages first, then stored sources. |
+| `recall` | The share of `cited_pages` found in `trace`, from `0` to `1`; null when the question cites no page. |
+| `rank` | The 1-based position in `trace` of the first cited page found; null when none was found or the question cites no page. |
+| `reciprocal_rank` | `1` over `rank`; `0` when the question cites pages and none is in the trace; null when the question cites no page. |
+| `qa_accuracy`, `citation_validity` | The two grades the evaluation gave, each from `0` to `1`. They tell a wrong answer from a right answer with wrong citations. |
+| `outcome` | One of the six values below. |
+
+**The six outcomes**, each question getting the first that applies, in this order. A question has *full marks* when both grades are `1`, and *lost marks* otherwise.
+
+| Order | `outcome` | When |
+|---|---|---|
+| 1 | `full_marks` | Full marks and a `recall` of `1` or null. |
+| 2 | `missed_without_loss` | Full marks and a `recall` below `1`: a cited page missed and it cost nothing. Never counted as a failure. |
+| 3 | `unclassified` | Lost marks and a null `recall`: it cites no page, or its `id` has no golden record. |
+| 4 | `knowledge_absent` | Lost marks and none of its cited pages exists in the vault at the generation's commit (`absent_pages` equals `cited_pages`). |
+| 5 | `synthesis_wrong` | Lost marks and at least one cited page is in its `trace`. |
+| 6 | `not_retrieved` | Lost marks, at least one cited page exists at the commit and none is in its `trace`. |
+
+The last four are the **causes**, the keys of `causes` and `shares`. The set of six is closed; a seventh is a change to the specification, not an option.
+
+**The four skip reasons.** A generation gets the first that applies, in this order, so an earlier one wins when two apply (a manifest with an unreadable entry anywhere is `manifest_unreadable` even if another entry lacks its trace). A generation is never read as having an empty trace.
+
+| Order | `reason` | When |
+|---|---|---|
+| 1 | `manifest_unreadable` | `manifest.json` is missing, is not JSON or not an object; its `manifest_schema_version` is present and not a whole number (`2.0` included); its `per_example` is not a list; or an entry has no text `id`, repeats an `id`, has a `qa_accuracy` or `citation_validity` that is not a number from `0` to `1` (a NaN, an infinity and a boolean are not), or has `pages` that is not a list of texts. A `gen-<N>` that is a file, not a folder, reads this too. |
+| 2 | `no_trace` | `manifest_schema_version` is absent or below `2`, or an entry has no `pages`. |
+| 3 | `commit_unavailable` | `corpus_ref` is not `git:` and a full lower-case hash, or names a commit the vault's repository does not hold (a rewritten history, a shallow copy). |
+| 4 | `golden_set_unavailable` | The commit holds no `golden.jsonl` for the topic; the sha256 of its text differs from the manifest's `dataset_sha256` (or the manifest has none); a line of it is not a golden record; or two of its records carry the same `id`, whatever their pages. |
+
+The manifest is read as it stands in the vault. The golden set and the pages are read from the vault's history at the commit `corpus_ref` names, never as they stand at the call, so a page ingested or a golden set frozen later never rewrites an earlier evaluation's cause.
+
+**One-way map from the fault classifier.** The loop's classifier (see [gap-fill](gap-fill.md#p1--diagnose)) keeps five classes; each question it classifies gets the cause its class maps to, and never `full_marks` or `missed_without_loss`. The map has no inverse and changes nothing of the classifier.
+
+| Classifier class | Cause |
+|---|---|
+| `genuine_gap` | `knowledge_absent` |
+| `retrieval_fault` | `not_retrieved` |
+| `dilution` | `not_retrieved` |
+| `generation_fault` | `synthesis_wrong` |
+| `unclassified` | `unclassified` |
+
+The agreement holds for a manifest the diagnostic reads (distinct `id`s, every entry with `pages`) that holds a `held_out_delta`, whose scores are as the evaluation writes them (each from `0` to `1`), read with the golden set whose digest it records and in which no `id` is recorded twice. Where a golden set records an `id` twice the generation is skipped as `golden_set_unavailable` and names no cause, whatever the classifier (which keeps the last record of that `id`) assigns.
+
+**What a call never does.** It makes no commit, moves no ref, creates, changes or deletes no file in the vault, starts no clone, writes nothing under the temporary directory or the home directory, makes no request to a model and keeps nothing: every answer is computed at the call from the stored manifests, golden sets and history, so a new evaluation shows in the next call. Nothing in the loop reads it, and it files no gap. The opt-in dispatch telemetry (`KNOTICA_TELEMETRY_DIR`, [off by default](configuration.md)) is the one exception to "writes nothing": when it is on, the call over MCP is recorded like any other tool call, and the command line writes none.
+
+**What the diagnostic does not claim.** Each limit below is a property of the stored data or of the rule, not a defect to be read around.
+
+- **Losing marks is a noisy label.** About a fifth of the questions change score between two runs of an unchanged topic, so a question can move between `full_marks` and a cause with nothing changed in the vault, and `shares` carry that noise. `recall` and `rank` do not: the trace comes from lexical search with no model. Whether two runs produce byte-identical traces on a tie of search scores was not checked.
+- **Every stored trace holds three concept pages followed by two stored sources**, and golden answers cite concept pages only. So `recall` at 4 and at 5 cannot differ from `recall` at 3 on the stored data, and **precision** (the share of the trace that is relevant) is not defined and not reported. `k` is the recorded trace's length, `5` on the stored data.
+- **`k`, the split of the trace between pages and sources, and the reduction of a question to a search are not part of `harness_version`**, and the manifest does not record `k`. A change to retrieval can move `recall` between two generations with no mark in the data; the diagnostic reports what each trace holds, not why it changed.
+- **With one generation, "over time" is one point.** A topic with a single recorded generation shows one row in a window, and no trend.
+- **"At least one" decides the cause.** A question that lost marks and retrieved one of its two cited pages is `synthesis_wrong`, its `recall` below `1` showing the partial miss. A question one of whose two cited pages existed at its commit is not `knowledge_absent`.
+- **`knowledge_absent` sees only the pages the golden record cites.** Knowledge stated on a page the golden record does not cite is invisible to it; such a question reads `not_retrieved` or `synthesis_wrong`.
+- **`not_retrieved` includes `dilution`**, a cited page pushed out of the trace by new pages, which the loop treats as a knowledge cause and files as a gap. The cause names where the question failed, not what the loop does about it.
+- **`synthesis_wrong` covers a wrong answer and a right answer with wrong citations**; the row's `qa_accuracy` and `citation_validity` tell them apart.
+- **A window is the newest 100 generations**; older ones are read one at a time with `generation`.
+
 ## MCP tools
 
 21 tools are registered on the server: 7 action-parameterized **dispatchers** and 14 flat,
