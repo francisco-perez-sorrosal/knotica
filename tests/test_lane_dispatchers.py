@@ -300,6 +300,7 @@ _REPRESENTATIVE: dict[tuple[str, str | None], RepresentativeCall] = {
         {"topic": TOPIC}, mutating=True, volatile=("timestamp",)
     ),
     ("metrics_read", None): RepresentativeCall({"topic": TOPIC}),
+    ("diagnostics_read", None): RepresentativeCall({"topic": TOPIC}),
     ("loop", None): RepresentativeCall(
         {"action": "set_baseline", "topic": TOPIC, "scalar": 0.5707}, mutating=True
     ),

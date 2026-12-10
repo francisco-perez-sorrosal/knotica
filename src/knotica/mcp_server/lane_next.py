@@ -91,6 +91,7 @@ LANE_READ_VERBS: frozenset[str] = frozenset(
     {
         "arena",
         "baseline_probe",
+        "diagnostics_read",
         "gaps_read",
         "ingest_activity_read",
         "lint_check",

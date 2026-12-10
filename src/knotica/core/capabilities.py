@@ -91,6 +91,7 @@ _FLAT: Mapping[CapabilityClass, tuple[str, ...]] = {
         "read_protocol",
         "wiki_status",
         "metrics_read",
+        "diagnostics_read",
         "prompt_diff",
         "gaps_read",
         "suggestions_read",

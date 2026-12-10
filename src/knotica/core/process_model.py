@@ -331,6 +331,20 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
             ("metrics_read", None): frozenset(
                 {("improve", "observe", "read the scalar history behind the chart")}
             ),
+            ("diagnostics_read", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "why each golden question lost marks, generation by generation: knowledge "
+                        "absent at the evaluated commit, page not retrieved, or page retrieved and "
+                        "answer still wrong; with recall and reciprocal rank. Free and read-only, "
+                        "no model. Default: summaries of the newest 100 generations (limit 1-100); "
+                        "generation=N alone gives that generation's questions. About 1 question in "
+                        "5 changes score between unchanged runs, so one question is not a trend",
+                    )
+                }
+            ),
             ("loop", None): frozenset(
                 {
                     ("improve", "observe", "run one eval cycle now (billed)"),

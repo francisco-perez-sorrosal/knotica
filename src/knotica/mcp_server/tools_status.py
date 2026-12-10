@@ -28,10 +28,11 @@ Result shapes (the observable contract; feed TS type generation in M3):
   (``{"state": "none"}`` alone when it has none)
 * ``baseline_probe`` -> ``{topic, scalar, harness_version, runner_mode, …}``
   after appending one naive zero cold-start line to ``metrics.jsonl``.
+* ``diagnostics_read`` -> ``{topic, has_more, generations}``, computed on read.
 """
 
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, assert_never
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
@@ -47,8 +48,17 @@ from knotica.core.metrics import (
     render_metrics_window,
 )
 from knotica.core.page import TopicNotFoundError
+from knotica.core.retrieval_diagnostics import render as render_diagnostics
+from knotica.core.retrieval_diagnostics_read import (
+    DEFAULT_DIAGNOSTICS_LIMIT,
+    MAX_DIAGNOSTICS_LIMIT,
+    RefusedArgument,
+    read_diagnostics,
+    refused_argument,
+)
 from knotica.core.status import VALID_STATUS_VIEWS, gather_wiki_status
 from knotica.core.status_noise import band_of
+from knotica.core.vcs import VaultVcs
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
@@ -91,6 +101,18 @@ _BASELINE_PROBE_DESCRIPTION = (
     "select a configured vault."
 )
 
+_DIAGNOSTICS_READ_DESCRIPTION = (
+    "Report, for each golden question of a topic's recorded evaluations, whether the pages its "
+    "reference answer cites were retrieved (recall, reciprocal rank) and why it lost marks: "
+    "knowledge_absent, not_retrieved, synthesis_wrong or unclassified; a question that kept full "
+    "marks is full_marks or missed_without_loss. Does NOT: call a model, commit, write a file, or "
+    "change the scalar, the baseline or the fault classifier; a cause is a diagnosis of one stored "
+    "run, and about 1 question in 5 changes score between runs of an unchanged topic. Requires: an "
+    "explicit topic. Returns: {topic, generations, has_more}; without generation, the newest limit "
+    "generations (default 100, at most 100) as summaries in ascending order, each diagnosed or "
+    "skipped with a reason; with generation, that one generation with its per_question rows."
+)
+
 ToolResult = CallToolResult
 
 _View = Annotated[
@@ -108,6 +130,15 @@ _BeforeGeneration = Annotated[
     tool_params.grounded(
         "Return only metrics generations strictly older than this generation "
         "number; omit (the default) to start from the newest.",
+    ),
+]
+
+_Generation = Annotated[
+    int | None,
+    tool_params.grounded(
+        "diagnostics_read only: one recorded generation to read in detail, one row per "
+        "question in its manifest's order; omit (the default) for a window of the newest "
+        "generations. Never together with limit."
     ),
 ]
 
@@ -135,7 +166,7 @@ def register_status_tools(mcp: FastMCP) -> None:
 
 
 def register_status_lane_tools(mcp: FastMCP) -> None:
-    """Register ``metrics_read`` and ``baseline_probe``, reachable only through a lane.
+    """Register ``metrics_read``, ``diagnostics_read`` and ``baseline_probe``, lane-only.
 
     Split from :func:`register_status_tools` because the published surface no
     longer carries them: ``improve action=metrics_read`` and
@@ -156,6 +187,20 @@ def register_status_lane_tools(mcp: FastMCP) -> None:
             vault,
             lambda store, _resolved: envelope.read_ok(
                 _metrics_payload(store, topic, limit=limit, before_generation=before_generation)
+            ),
+        )
+
+    @mcp.tool(name="diagnostics_read", description=_DIAGNOSTICS_READ_DESCRIPTION)
+    def diagnostics_read(
+        topic: tool_params.Topic,
+        generation: _Generation = None,
+        limit: tool_params.OptionalLimit = None,
+        vault: tool_params.Vault = "",
+    ) -> ToolResult:
+        return with_resolved_vault(
+            vault,
+            lambda store, resolved: envelope.read_ok(
+                _diagnostics_payload(store, resolved.path, topic, generation, limit)
             ),
         )
 
@@ -230,11 +275,45 @@ def _metrics_payload(
             ),
             fix="Pass a non-negative before_generation, or omit it to read the newest window.",
         )
-    window = render_metrics_window(
-        store,
-        cleaned,
-        limit=limit,
-        before_generation=before_generation,
-    )
+    window = render_metrics_window(store, cleaned, limit=limit, before_generation=before_generation)
     band = band_of(read_loop_state(store, cleaned), read_golden_manifest_sha(store, cleaned))
     return {**window, "band": band}
+
+
+def _diagnostics_payload(
+    store: VaultStore, vault_path: Path, topic: str, generation: int | None, limit: int | None
+) -> dict[str, Any]:
+    """Refuse a call made with the wrong arguments, then diagnose at each generation's commit."""
+    refused = refused_argument(generation, limit)
+    if refused is not None:
+        raise _diagnostics_refusal(refused, generation, limit)
+    window = DEFAULT_DIAGNOSTICS_LIMIT if limit is None else limit
+    return render_diagnostics(
+        read_diagnostics(store, VaultVcs(vault_path), topic, generation=generation, limit=window)
+    )
+
+
+def _diagnostics_refusal(
+    refused: RefusedArgument, generation: int | None, limit: int | None
+) -> KnoticaError:
+    """The ``INVALID_ARGUMENT`` for ``refused``; its message and its fix name the argument."""
+    match refused:
+        case "limit":
+            reason = f"limit must be a whole number from 1 to {MAX_DIAGNOSTICS_LIMIT}, got {limit}"
+            fix = (
+                f"Pass limit between 1 and {MAX_DIAGNOSTICS_LIMIT}, or omit it for the newest "
+                f"{DEFAULT_DIAGNOSTICS_LIMIT} generations."
+            )
+        case "generation":
+            reason = f"generation must be 1 or more, got {generation}"
+            fix = "Pass a recorded generation number, or omit generation to list the recorded ones."
+        case "generation_and_limit":
+            reason = (
+                "generation and limit were both given: generation reads one generation, "
+                "limit sizes a window"
+            )
+            fix = "Pass generation alone for one generation, or limit alone for a window."
+        case _:
+            assert_never(refused)
+    message = f"diagnostics_read failed because {reason}"
+    return KnoticaError(code=ErrorCode.INVALID_ARGUMENT, message=message, fix=fix)

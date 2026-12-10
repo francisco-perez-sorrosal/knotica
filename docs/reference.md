@@ -294,7 +294,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
-| `improve` | generated: `datasets`, `golden`, `baseline_probe`, `curate_example`, `notes`, `loop`, `arena`, `compile`, `branches`, `prompt_diff`, `metrics_read`, `query` | Per wrapped verb | the union of its verbs' own params |
+| `improve` | generated: `datasets`, `golden`, `baseline_probe`, `curate_example`, `notes`, `loop`, `arena`, `compile`, `branches`, `prompt_diff`, `metrics_read`, `diagnostics_read`, `query` | Per wrapped verb | the union of its verbs' own params |
 | `fill` | generated: `gap_report`, `gaps_read`, `review_gap`, `notes`, `gapfill_discover`, `suggestions_read`, `suggestions_review`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `source_ingest_open`, `source_ingest_submit`, `loop` | Per wrapped verb | the union of its verbs' own params |
 | `tend` | generated: `vault_health`, `lint_check`, `notes`, `note_capture` | Per wrapped verb | the union of its verbs' own params |
 
@@ -355,6 +355,7 @@ sub-action. There is no alias layer — the old flat names return an unknown-too
 | `create_topic` | `learn action=create_topic` | `topic` (req); `description=""`, `vault=""` | Creates topic dir, empty `SCHEMA.md` overlay, `.knotica/` state. Idempotent (`existed=true`, no commit). |
 | `lint_check` | `tend action=lint_check` | `topic=""`, `vault=""` | `{violations: [...]}` — empty list is clean, not an error. |
 | `metrics_read` | `improve action=metrics_read` | `topic` (req), `limit=100`, `before_generation=None`, `vault=""` | Ascending-generation window of `metrics.jsonl`. `limit` capped at `1000`. |
+| `diagnostics_read` | `improve action=diagnostics_read` | `topic` (req); `vault=""` (the active vault when empty), `generation=None` (none: a window), `limit=None` (100 when omitted; 1 to 100; refused together with `generation`) | Read-only, no model. Without `generation`, the newest `limit` generations as summaries, ascending, each `diagnosed` or `skipped` with a reason; with `generation`, that generation alone with its `per_question` rows. A generation with no folder is refused with `INVALID_ARGUMENT`. |
 | `baseline_probe` | `improve action=baseline_probe` | `topic` (req), `vault=""` | Persists a naive cold-start anchor (scalar `0.0`) — chart-floor only, not gate-quality. |
 | `prompt_diff` | `improve action=prompt_diff` | `topic` (req); `branch=""`, `base_ref=""`, `head_ref=""`, `history_id=""`, `mode="git"`, `vault=""` | `mode=git` diffs `query.md` across a branch or commit; `mode=compiled` diffs vault `query.md` vs the compiled artifact. |
 | `suggestions_read` | `fill action=suggestions_read` | `topic` (req); `status="pending"`, `cursor=""`, `limit=20`, `vault=""` | Paginated gap-fill queue. `status` ∈ `pending`\|`approved`\|`rejected`\|`deferred`\|`ingested`\|`all`. `limit` max `50`. |
@@ -605,6 +606,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `compile.status` | read |
 | `datasets.inventory` | read |
 | `datasets.records` | read |
+| `diagnostics_read` | read |
 | `gaps_read` | read |
 | `golden.load` | read |
 | `home` | read |
