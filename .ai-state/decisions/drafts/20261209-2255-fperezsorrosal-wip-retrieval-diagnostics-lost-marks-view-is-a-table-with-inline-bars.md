@@ -61,5 +61,6 @@ Honest about counts, but up to 4,200 nodes at the window's limit of 100 generati
 ## Disconfirmation
 
 - **Falsifier.** A topic's window passes 40 generations and comparing its oldest and newest rows in the view needs more than one scroll; or the view's jsdom tests need to inspect anything but roles, text and `data-*` attributes.
+- **Refuting measurement.** The generation count of each topic's default window on the owner's three measured vaults: a topic past 40 generations whose oldest row needs more than one full scroll of the table to reach from the newest refutes the table form.
 - **Steelmanned runner-up.** A is the better overview of a long history, and the scalar trend already sits on a canvas in the same stage, so a person scans one kind of chart.
 - **Reversal trigger.** Any topic passing about 40 evaluated generations: add a CSS strip above the table before considering a canvas.

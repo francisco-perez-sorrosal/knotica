@@ -53,5 +53,6 @@ A digest of raw bytes. It needs `core/vcs.py` split first (799 lines), and gains
 ## Disconfirmation
 
 - **Falsifier.** A stored generation whose golden set the harness verified (its `dataset_sha256` matches by the harness's definition) but which the diagnostic reports `golden_set_unavailable`. The measurement on the owner's vaults counts these and must find 0. Or more than three git processes for one generation, counted in a test with a counting `VaultVcs`.
+- **Refuting measurement.** Count, on each of the owner's three vaults, the generations whose manifest's `dataset_sha256` matches the golden set read at its commit yet report `golden_set_unavailable`; any count above zero refutes the reads at the evaluated commit.
 - **Steelmanned runner-up.** `file_exists_at` per page reuses a tested method unchanged. At the owner's real sizes (21 generations, about 25 cited pages) it is a few hundred processes, likely a few seconds.
 - **Reversal trigger.** If the batch method's parsing proves fragile against git's output (an `ambiguous` line, a path with a newline), fall back to per-page `file_exists_at` for the affected names.

@@ -57,5 +57,6 @@ Fewer hues to test, but a ramp implies an order among causes that does not exist
 ## Disconfirmation
 
 - **Falsifier.** After a palette change, the non-text case finds a cause token under 3:1 against `--line` on either theme; or a simulated deuteranopia render cannot tell `unclassified` from `not_retrieved` once the hatch is removed (which is why the hatch is part of this decision).
+- **Refuting measurement.** The new non-text case of `themeContrast.test.ts`, run on both themes, finding any `--cause-*` token under 3:1 against `--line` refutes the palette; and a Viénot 1999 deuteranopia and protanopia rendering of the legend with the hatch removed that still tells `unclassified` from `not_retrieved` apart refutes the hatch as necessary.
 - **Steelmanned runner-up.** Reusing state tones keeps the palette closed and every colour already tested at the stricter text floor.
 - **Reversal trigger.** A second view that colours causes, or a cause token needed as text: then the tokens move to the 4.5:1 text gate with values chosen for it.
