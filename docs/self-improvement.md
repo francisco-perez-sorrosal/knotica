@@ -5,7 +5,7 @@ system's "weights" are its **prompts** and its **schemas** — ordinary files in
 This page covers what the loop measures, when it acts, what it changes, and what it costs.
 
 - [The two loops](#the-two-loops) · [The cycle](#the-cycle-observe-gate-heal) · [Why a tick did nothing](#why-a-tick-did-nothing) · [Branch namespaces](#branch-namespaces) · [Baseline policy](#baseline-policy)
-- [The arena](#the-arena) · [Compile](#the-compile-flywheel) · [The scalar](#what-the-scalar-measures) · [Cadence](#cadence-throttling-and-threads) · [What bills money](#what-bills-money) · [Running the loop](#running-the-loop)
+- [The arena](#the-arena) · [Compile](#the-compile-flywheel) · [The scalar](#what-the-scalar-measures) · [Why a question lost marks](#why-a-question-lost-marks) · [Cadence](#cadence-throttling-and-threads) · [What bills money](#what-bills-money) · [Running the loop](#running-the-loop)
 
 ## The two loops
 
@@ -295,6 +295,113 @@ mode, separate runner and judge cache hit rates, and per-example detail. One beh
 people: an example whose prediction lacks usage accounting is an *instrument* failure — a malformed
 runner response, an unparseable judge score — and the run **aborts loudly** rather than diluting the
 scalar with a silent `0.0`.
+
+## Why a question lost marks
+
+The scalar says how much a topic lost; the diagnostic says where. For each golden question of a recorded evaluation (a **generation**) it tells whether the question lost marks and, if it did, at which of three places it failed: the page it needed was not in the vault when the evaluation ran, the page was there and search did not bring it, or search brought it and the answer was still wrong. It is computed at each call from the stored manifests, the golden set and the vault's history. It stores nothing, calls no model and bills nothing; a principal of any kind may read it. Every field, flag, default and limit is in the [reference](reference.md#why-a-question-lost-marks-improve-diagnose-and-diagnostics_read); this section says what it means and how to read it.
+
+**What it reports.** For a generation: how many questions it held, its `recall` and `mean_reciprocal_rank`, how many questions lost marks (`lost_marks`), how many lost them for each of four causes (`causes`) and each cause's share of the lost marks (`shares`), and how many questions missed a cited page and cost nothing (`missed_without_loss`). For one generation asked for by number, a row per question: the pages its golden answer cites, the ones among them that did not exist at the generation's commit, the pages the answer retrieved (its trace), `recall`, `rank`, the two grades and the outcome. A generation whose evidence cannot be read is listed as **skipped** with one reason, and the topic's other generations are diagnosed all the same.
+
+**Judged at the commit it ran at.** The pages and the golden set are read from the vault's history at the commit the generation's manifest names, never as they stand at the call. A page ingested after an evaluation never rewrites that evaluation's cause.
+
+### How an outcome is decided
+
+A question *lost marks* when its `qa_accuracy` or its `citation_validity` is below `1`, however slightly. Each question gets the first outcome that applies, in this order:
+
+| Order | Outcome | When |
+|---|---|---|
+| 1 | `full_marks` | Full marks and a `recall` of `1` or null. |
+| 2 | `missed_without_loss` | Full marks and a `recall` below `1`: a cited page was missed and it cost nothing. Never counted as a failure. |
+| 3 | `unclassified` | Lost marks and a null `recall`: the question cites no page, or its `id` has no golden record. |
+| 4 | `knowledge_absent` | Lost marks and none of its cited pages existed in the vault at the generation's commit. |
+| 5 | `synthesis_wrong` | Lost marks and at least one cited page is in its trace. |
+| 6 | `not_retrieved` | Lost marks, at least one cited page existed at the commit, and none is in its trace. |
+
+The last four are the **causes**. "Retrieved" means *at least one* cited page is in the trace, the loop classifier's own rule, so a question that lost marks and found one of its two cited pages is `synthesis_wrong`, its `recall` of `0.5` showing the partial miss.
+
+**It never contradicts the loop's fault classifier.** The classifier (see [gap-fill](gap-fill.md#p1--diagnose)) keeps five classes for the questions that regressed; each class maps to one cause, and the map has no inverse:
+
+| Classifier class | Cause |
+|---|---|
+| `genuine_gap` | `knowledge_absent` |
+| `retrieval_fault` | `not_retrieved` |
+| `dilution` | `not_retrieved` |
+| `generation_fault` | `synthesis_wrong` |
+| `unclassified` | `unclassified` |
+
+So `not_retrieved` includes `dilution`, a cited page pushed out of the trace by newer pages, which the loop files as a gap. The cause says where the question failed; it does not say what the loop does about it. The conditions under which the agreement is guaranteed, and the skip reasons, are in the [reference](reference.md#why-a-question-lost-marks-improve-diagnose-and-diagnostics_read). The classifier itself is unchanged.
+
+### Recall and reciprocal rank
+
+A question's **cited pages** are the distinct pages its golden record cites. Its **trace** is the pages the answer retrieved, as the manifest stored them.
+
+- **`recall`** is the share of the cited pages found anywhere in the trace, from `0` to `1`; null when the question cites no page.
+- **`rank`** is the 1-based position in the trace of the first cited page found; null when none was found or none is cited. **Reciprocal rank** is `1` over the rank, `0` when the question cites pages and none is in the trace, null when it cites none.
+- A generation's `recall` and `mean_reciprocal_rank` are the means of these over the questions whose `recall` is not null; null when there is no such question.
+
+Both come from lexical search with no model, so unlike a grade they do not carry the judge's noise.
+
+**Why there is no recall at 4 and at 5.** Every stored trace holds three concept pages followed by two stored sources, and golden answers cite concept pages only. A cited page can therefore be at position 1, 2 or 3 or absent; recall at 4 and at 5 cannot differ from recall at 3, and the diagnostic reports one `recall`, over the whole trace. For the same reason **precision** (the share of the trace that is relevant) is not defined and not reported. `k` is the length of the recorded trace; no caller sets it.
+
+### How to read the shares
+
+- **A one-question move is noise.** About a fifth of the questions change score between two runs of an unchanged topic, so a question can move between `full_marks` and a cause with nothing changed in the vault. A share is a count divided by `lost_marks`: with four lost questions each is 25%, so one question moving moves a share by 25 points. Read the counts (`causes`, `lost_marks` out of `questions`) beside the shares, and trust a change that is larger than a question or two, or that repeats.
+- **Shares have no value when nothing was lost.** A generation with no lost marks has `shares` null, and the card writes "no lost marks" in their place. The command's tables show counts, not shares; `--json` carries the shares.
+- **Recall moves for another reason.** It reads the trace, not the grades, so a change in `recall` between generations is a change in what search returned. `harness_version` does not include `k`, the split of the trace between pages and sources, or how a question is reduced to a search, and the manifest does not record `k`; a change to retrieval can move `recall` with no mark in the data.
+- **A golden set that changed is marked.** A diagnosed generation whose `dataset_sha256` differs from that of the nearest diagnosed generation before it was scored on other questions, so the two rows are not one series: the command's table marks it with `*`, and the card writes `new golden set` beside its number and draws a dashed line above the row. A skipped generation holds no digest, so it neither marks nor resets the comparison, and the first diagnosed generation is never marked. Read a step across a mark as a change of test, not of the topic.
+- **One generation is one point.** A topic with a single generation has no trend.
+- **`knowledge_absent` sees only the pages the golden record cites.** Knowledge on a page the record does not cite is invisible to it.
+
+### Three ways to read it
+
+All three give the same answer; they differ in how much of it they show.
+
+| Surface | What it shows | Default |
+|---|---|---|
+| `improve action=diagnostics_read topic=NAME` | The answer as one object: `topic`, `has_more` and `generations`. | The newest `100` generations, oldest first, each as a summary; `generation=N` reads one with its rows. |
+| `knotica improve diagnose --topic NAME` | A table of generations, or with `--generation N` a table of that generation's questions; `--json` prints the object. | The window of the newest `100`; `--limit N` (1 to 100) sizes it, and not together with `--generation`. |
+| The card `Lost marks by cause` in the dashboard's [Observe stage](dashboard.md#improve) | One row per generation of the default window, with the shares as a bar and as percentages. | The newest `100` generations; no control changes it. |
+
+### A worked reading
+
+An invented topic with two recorded generations, recorded by the test suite's own helpers, not read from any vault. The window first (`knotica improve diagnose --topic my-topic`):
+
+```text
+knotica improve diagnose    topic: my-topic
+
+   gen  questions  recall    mrr  lost  absent  not-ret  synth  unclass  missed
+     1          2   0.500  0.500     1       0        1      0        0       0
+     2*         6   0.500  0.600     4       1        1      1        1       1
+
+  * scored on a different golden set than the diagnosed generation above it.
+```
+
+The `*` on generation 2 says its golden set is not generation 1's, and it holds 6 questions against 2: the two rows are different tests. Generation 1 lost one question of two, for `not_retrieved`. Then generation 2 in detail (`--generation 2`):
+
+```text
+  questions 6   lost 4   missed_without_loss 1
+  recall 0.500   mrr 0.600   k 2
+  knowledge_absent 1  not_retrieved 1  synthesis_wrong 1  unclassified 1
+
+  id                       recall  rank     qa   cite  outcome
+  q-retries                 1.000     1  1.000  1.000  full_marks
+  q-both-pages              0.500     1  1.000  1.000  missed_without_loss
+  q-backoff                 0.000     -  0.500  1.000  not_retrieved
+  q-escalation              0.000     -  0.000  1.000  knowledge_absent
+  q-ordering                1.000     1  1.000  0.000  synthesis_wrong
+  q-glossary                    -     -  0.500  1.000  unclassified
+```
+
+(The two lines naming the commit and the golden set's digest are left out. `k` is 2 here because this invented example stores two-page traces; a stored trace holds five.)
+
+- `q-retries` kept full marks and found its page: `full_marks`.
+- `q-both-pages` cites two pages and found one, so its `recall` is `0.500`, but it kept full marks: `missed_without_loss`. It is in `missed`, not in `lost`.
+- `q-backoff` lost marks on the answer, its cited page existed at the commit and is not in the trace: `not_retrieved`.
+- `q-escalation` lost marks and its cited page did not exist at the commit: `knowledge_absent`.
+- `q-ordering` retrieved its page, its answer was graded right and its citations wrong: `synthesis_wrong`. The `qa` and `cite` columns tell this from a wrong answer.
+- `q-glossary` cites no page, so its `recall` has no value: `unclassified`.
+
+The four lost questions give `lost 4` and one of each cause, so each share is 25%, which here is one question each and says nothing about a trend. The generation's `recall` of `0.500` is the mean of `1`, `0.5`, `0`, `0` and `1` over the five questions that cite a page (`q-glossary` has no recall and is left out), and its `mrr` of `0.600` is the mean of `1`, `1`, `0`, `0` and `1` over the same five.
 
 ## Measuring the noise
 

@@ -205,9 +205,10 @@ bills on an explicit second confirm (the server-nonce two-phase flow) — never 
    **Bootstrap trainset**, and **Freeze golden** are billed, each behind a `billed` chip and a
    two-click armed→confirm control. **Freeze golden** refuses a reviewed set that overlaps the
    trainset.
-2. **Observe** — baseline and eval cadence. Three cards: **MEASUREMENT** (latest generation,
+2. **Observe** — baseline and eval cadence. Four cards: **MEASUREMENT** (latest generation,
    scalar, and the frozen baseline), **EVAL RUN** (the four `[loop]` settings and the billed eval
-   trigger), and **SCALAR TREND** (the chart, behind a disclosure). **Run eval now (billed)** is a
+   trigger), **SCALAR TREND** (the chart, behind a disclosure), and **LOST MARKS BY CAUSE** (why
+   each generation lost marks, [below](#lost-marks-by-cause-observe)). **Run eval now (billed)** is a
    two-phase billed action behind a `billed` chip: the first click only quotes worker, judge, and
    thread count; the second, explicit confirm executes (**Cancel** discards, nothing bills).
    EVAL RUN prints cadence, window, threads, and the arena **SCORER** — each label carries an ⓘ
@@ -259,6 +260,48 @@ Each stage's rendered state is derived server-side from vault evidence — datas
 an unpromoted compile-history entry for `Promote` — rather than a single hand-advanced watermark.
 When none of that evidence exists at all, every stage on this rail reads `unknown` instead of the
 misleading `pending` ("nothing has run yet" would be a guess the server cannot back up).
+
+##### Lost marks by cause (Observe)
+
+The fourth card of Observe answers *why* the topic lost marks, generation by generation, beside the scalar it comes from. It is read-only and free: no button, no `billed` chip. What it shows is explained in [Why a question lost marks](self-improvement.md#why-a-question-lost-marks); every field is in the [reference](reference.md#why-a-question-lost-marks-improve-diagnose-and-diagnostics_read).
+
+**Where its data comes from.** One tool call and no other: `improve` with `action=diagnostics_read`, for the open topic and the active vault, sending no `limit`. The window is therefore the server's default, the newest `100` generations, shown **oldest first**. The card does not say when older generations exist beyond them; read those one at a time with `knotica improve diagnose --topic NAME --generation N`. A caption under the heading says what a row is and that shares are of the questions that lost marks.
+
+**One row per generation**, with these columns:
+
+| Column | Shows |
+|---|---|
+| `gen` | The generation number. A `new golden set` chip sits beside it when the golden set changed (below). |
+| `recall` | The generation's `recall` with three decimals; `—` when it has none. |
+| `missed without loss` | Questions that missed a cited page and kept full marks, in muted text. Not a cause. |
+| `lost` | `lost_marks` out of `questions`, such as `4/6`. |
+| `questions that lost marks` | A bar. Its track is all the questions, and each cause's segment is that cause's count over `questions`, so one lost question stays one question wide and the unfilled part is the questions that kept full marks. A cause with no question draws no segment. |
+| `knowledge absent`, `not retrieved`, `synthesis wrong`, `unclassified` | Each cause's share of the lost marks as a whole percent. When nothing was lost the four cells read `no lost marks` instead. |
+
+**The four causes are the legend.** Each cause's column header carries its swatch and its name. The headers `recall`, `missed without loss`, `lost` and the four causes open an explanation on click, as every ⓘ term does; the cause headers define the cause. The colours fill the bar and the swatches only and are never the colour of a text; each is tested to the 3:1 contrast of a non-text mark on both themes, and the build fails if a text takes its colour from one. A colour is never the only signal: the label names every cause, and `unclassified` is hatched where the other three are solid.
+
+**A skipped generation** is one row that reads `skipped: <reason> — <gloss>` across the row, the gloss being one of: `manifest_unreadable` (its manifest cannot be read), `no_trace` (its manifest holds no retrieval trace), `commit_unavailable` (its commit is not in this vault), `golden_set_unavailable` (its golden set cannot be read). The generations around it are rows as usual.
+
+**The golden-set mark.** A diagnosed generation whose `dataset_sha256` differs from that of the nearest diagnosed generation before it carries the `new golden set` chip and a dashed line above its row: its questions are not the previous row's. A skipped row holds no digest, so it neither marks nor resets the comparison, and the first diagnosed row is never marked. Two rows of one digest with a skipped row between them are neither marked.
+
+**States.**
+
+| State | The card shows |
+|---|---|
+| Before the first answer for this topic and vault, and when the dashboard has no client | `Reading lost marks by cause…` |
+| The topic has no generation | `no evaluation recorded for this topic yet — run one from EVAL RUN above, and its lost marks appear here.` |
+| One generation | One row, and the caption adds `One generation so far: nothing to compare yet.` |
+| The read failed | The server's message and its fix as one muted line. The card does not retry; the next opening or rise reads again. |
+| More than 24 rows | The table scrolls inside the card, up to 24 rows and the header at a time, and it opens on the newest row. It never scrolls the page. |
+
+A reading belongs to the topic and vault it was taken on: after a switch the card shows the loading line until the new answer arrives, never the previous topic's rows.
+
+**The two moments it reads, and no other.**
+
+1. When Observe opens on a topic, and again when the topic or the active vault changes.
+2. Each time the newest generation of the topic's scalar history **rises from a known value**, such as after a run from EVAL RUN completes and the history gains a generation. An empty loaded history counts as zero, so a topic's first evaluation reads. A history that first loads after the stage opened sets the known value and reads nothing.
+
+**What it never reads on:** a status poll, a change of theme, opening or closing the scalar chart's details, a history that is unchanged, or a newest generation that did not rise. A rise costs one read, so the card costs one call per new evaluation.
 
 #### Fill
 
