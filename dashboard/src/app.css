@@ -4997,3 +4997,100 @@ button.process-outcome-go:hover {
   background: var(--surface-sunken);
   color: var(--text);
 }
+
+/* ——— Lost marks by cause ——— */
+/* The cause tokens fill the bar and the swatches only, never text
+   (`themeContrast.test.ts` fails a `color:` taken from one). */
+.lost-marks-scroll {
+  --lost-marks-row: 2.25rem;
+  /* 24 rows and the header; the table scrolls past that. */
+  max-height: calc(25 * var(--lost-marks-row));
+  overflow: auto;
+}
+/* A hint opening under the header would otherwise be clipped by a short table. */
+.lost-marks-scroll:has(.term-hint-panel) {
+  min-height: 16rem;
+}
+.lost-marks-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--fs-sm) var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.lost-marks-table caption {
+  text-align: left;
+  padding-bottom: var(--space-2);
+}
+.lost-marks-table th,
+.lost-marks-table td {
+  height: var(--lost-marks-row);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+.lost-marks-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 500;
+}
+.lost-marks-table th:first-child,
+.lost-marks-table td[colspan] {
+  text-align: left;
+}
+.lost-marks-table tbody th {
+  color: var(--heading);
+  font-weight: 600;
+}
+.lost-marks-table .chip {
+  margin-left: var(--space-2);
+}
+.lost-marks-loss-start {
+  border-left: 1px solid var(--line);
+}
+.lost-marks-table tr[data-new-golden-set] > * {
+  border-top: 2px dashed var(--line-strong);
+}
+.lost-marks-track {
+  display: flex;
+  min-width: 8rem;
+  height: 0.75rem;
+  background: var(--line);
+}
+.lost-marks-seg {
+  flex: none;
+  height: 100%;
+  border-right: 1px solid var(--surface);
+}
+.lost-marks-swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: var(--space-2);
+  vertical-align: middle;
+}
+.lost-marks-seg[data-cause="knowledge_absent"],
+.lost-marks-swatch[data-cause="knowledge_absent"] {
+  background: var(--cause-knowledge-absent);
+}
+.lost-marks-seg[data-cause="not_retrieved"],
+.lost-marks-swatch[data-cause="not_retrieved"] {
+  background: var(--cause-not-retrieved);
+}
+.lost-marks-seg[data-cause="synthesis_wrong"],
+.lost-marks-swatch[data-cause="synthesis_wrong"] {
+  background: var(--cause-synthesis-wrong);
+}
+/* A hatch as well as a hue: teal and grey collapse together under red-green
+   colour blindness. */
+.lost-marks-seg[data-cause="unclassified"],
+.lost-marks-swatch[data-cause="unclassified"] {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--cause-unclassified) 0 2px,
+    transparent 2px 4px
+  );
+}
