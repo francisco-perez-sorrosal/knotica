@@ -208,6 +208,14 @@ const MOVED_TYPES: Record<string, readonly string[]> = {
     "ArenaStatus",
     "ArenaHistory",
     "MetricsWindow",
+    "Cause",
+    "SkipReason",
+    "CauseCounts",
+    "CauseShares",
+    "DiagnosedGeneration",
+    "SkippedGeneration",
+    "GenerationDiagnosis",
+    "DiagnosticsWindow",
     "GoldenCandidate",
     "GoldenPageInfo",
     "GoldenReview",
@@ -371,8 +379,8 @@ describe("every moved declaration is still importable from the root barrel (roun
 });
 
 describe("the census's own bookkeeping matches the split's recorded total", () => {
-  it("120 moved declarations across the six lanes", () => {
-    expect(TOTAL_MOVED_DECLARATIONS).toBe(120);
+  it("128 moved declarations across the six lanes", () => {
+    expect(TOTAL_MOVED_DECLARATIONS).toBe(128);
   });
 });
 

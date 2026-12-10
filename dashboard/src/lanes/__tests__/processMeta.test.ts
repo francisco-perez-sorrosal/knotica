@@ -130,6 +130,7 @@ const READ_ONLY_CLIENT_METHODS: readonly string[] = [
   "wikiStatus",
   "ingestActivityRead",
   "metricsRead",
+  "diagnosticsRead",
   "arenaStatus",
   "arenaHistory",
   "compileStatus",

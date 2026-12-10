@@ -35,6 +35,7 @@ import type {
   DatasetsBootstrapTrainResult,
   DatasetsFreezeResult,
   DatasetsInventory,
+  DiagnosticsWindow,
   GoldenCandidate,
   GoldenReview,
   GoldenSaveResult,
@@ -54,6 +55,8 @@ const LANE = "improve";
 
 export interface ImproveToolCalls {
   metricsRead(topic: string, vault?: string): Promise<MetricsWindow>;
+  /** Sends no `limit`: the server's window is the view's. */
+  diagnosticsRead(topic: string, vault?: string): Promise<DiagnosticsWindow>;
   arenaStatus(topic: string, vault?: string): Promise<ArenaStatus>;
   arenaHistory(
     topic: string,
@@ -195,6 +198,10 @@ export const improveToolCalls: ToolCallGroup<ImproveToolCalls> = {
       limit: 100,
       vault,
     });
+  },
+
+  diagnosticsRead(topic: string, vault = ""): Promise<DiagnosticsWindow> {
+    return this.call(LANE, { action: "diagnostics_read", topic, vault });
   },
 
   arenaStatus(topic: string, vault = ""): Promise<ArenaStatus> {

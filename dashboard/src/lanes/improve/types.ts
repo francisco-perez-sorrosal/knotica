@@ -582,3 +582,63 @@ export interface PromptDiffResult {
 }
 
 export type PromptDiffMode = "git" | "compiled";
+
+/** Why a question lost marks, in the order the view lists them (the
+ * specification's order, not alphabetical). A fifth cause added to `Cause`
+ * but not here fails the type check in `toolClient.diagnosticsRead.test.ts`. */
+export type Cause =
+  | "knowledge_absent"
+  | "not_retrieved"
+  | "synthesis_wrong"
+  | "unclassified";
+export const CAUSES = [
+  "knowledge_absent",
+  "not_retrieved",
+  "synthesis_wrong",
+  "unclassified",
+] as const satisfies readonly Cause[];
+
+/** The one reason a recorded generation could not be diagnosed. */
+export type SkipReason =
+  | "manifest_unreadable"
+  | "no_trace"
+  | "commit_unavailable"
+  | "golden_set_unavailable";
+
+/** Questions per cause; every cause is present, zero included. */
+export type CauseCounts = Record<Cause, number>;
+/** Each cause's share of `lost_marks`, from 0 to 1. */
+export type CauseShares = Record<Cause, number>;
+
+export interface DiagnosedGeneration {
+  status: "diagnosed";
+  generation: number;
+  corpus_ref: string;
+  dataset_sha256: string;
+  k: number;
+  questions: number;
+  /** Null when no question cites a page. */
+  recall: number | null;
+  mean_reciprocal_rank: number | null;
+  lost_marks: number;
+  causes: CauseCounts;
+  /** Null when `lost_marks` is 0: there is nothing to share. */
+  shares: CauseShares | null;
+  missed_without_loss: number;
+}
+
+export interface SkippedGeneration {
+  status: "skipped";
+  generation: number;
+  reason: SkipReason;
+}
+
+export type GenerationDiagnosis = DiagnosedGeneration | SkippedGeneration;
+
+/** `improve action=diagnostics_read` without `generation`: summaries only,
+ * ascending by generation. */
+export interface DiagnosticsWindow {
+  topic: string;
+  generations: GenerationDiagnosis[];
+  has_more: boolean;
+}

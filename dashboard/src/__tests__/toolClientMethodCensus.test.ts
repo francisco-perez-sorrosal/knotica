@@ -87,6 +87,7 @@ beforeAll(async () => {
 const MOVED_METHODS: Record<string, readonly string[]> = {
   improve: [
     "metricsRead",
+    "diagnosticsRead",
     "arenaStatus",
     "arenaHistory",
     "compileStatus",
@@ -219,8 +220,8 @@ beforeAll(() => {
 });
 
 describe("the fixture's own bookkeeping matches the recorded split plus later additions", () => {
-  it("50 lane methods (48 moved + reviewGap + loopCadenceRead) plus 3 shell methods totals 53", () => {
-    expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(53);
+  it("51 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead) plus 3 shell methods totals 54", () => {
+    expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(54);
   });
 });
 
