@@ -55,10 +55,10 @@ def test_the_census_classes_the_repeat_mode_as_operate_and_the_adoption_as_instr
     assert dict(census_entries()).get(unit) == expected
 
 
-def test_the_census_lists_116_units_of_which_12_are_instrument() -> None:
+def test_the_census_lists_118_units_of_which_12_are_instrument() -> None:
     classes = Counter(cls for _, cls in census_entries())
 
-    assert (sum(classes.values()), classes["instrument"]) == (116, 12)
+    assert (sum(classes.values()), classes["instrument"]) == (118, 12)
 
 
 # ---------------------------------------------------------------------------

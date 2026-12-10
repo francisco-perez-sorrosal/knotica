@@ -224,7 +224,7 @@ def _drawn_question(rng: random.Random, index: int, with_deltas: bool) -> Questi
 
 def expected_row(question: Question, absent: Sequence[str]) -> dict[str, Any]:
     """A row computed by hand from the rules of recall, rank and outcome."""
-    cited = sorted(set(question.cites)) if question.has_golden_record else []
+    cited = list(dict.fromkeys(question.cites)) if question.has_golden_record else []
     recall: float | None = None
     rank: int | None = None
     reciprocal_rank: float | None = None
@@ -236,7 +236,7 @@ def expected_row(question: Question, absent: Sequence[str]) -> dict[str, Any]:
     return {
         "id": question.id,
         "cited_pages": cited,
-        "absent_pages": sorted(page for page in cited if page in absent),
+        "absent_pages": [page for page in cited if page in absent],
         "trace": list(question.trace),
         "recall": _rounded(recall),
         "rank": rank,
@@ -283,8 +283,8 @@ def reported_rows(generation: int) -> list[dict[str, Any]]:
     return [
         {
             "id": row["id"],
-            "cited_pages": sorted(row["cited_pages"]),
-            "absent_pages": sorted(row["absent_pages"]),
+            "cited_pages": row["cited_pages"],
+            "absent_pages": row["absent_pages"],
             "trace": row["trace"],
             "recall": _rounded(row["recall"]),
             "rank": row["rank"],
