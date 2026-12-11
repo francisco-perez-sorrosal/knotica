@@ -36,6 +36,11 @@ TOPIC = "topic"
 GOLDEN = f"{TOPIC}/.knotica/datasets/golden.jsonl"
 EVAL_RUNS = f"{TOPIC}/.knotica/eval-runs"
 LACKING_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+#: Far past what ``json`` parses before it raises ``RecursionError``, whatever the limit is set to.
+BEYOND_RECURSION_LIMIT = 200_000
+NESTED = "[" * BEYOND_RECURSION_LIMIT + "]" * BEYOND_RECURSION_LIMIT
+#: Every character ``str.splitlines`` takes for a line break, but the newline itself.
+LINE_BREAKS_BUT_NEWLINE = ["\r", "\f", "\v", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
 
 
 # --- building a recorded history ---------------------------------------------
@@ -280,6 +285,39 @@ def test_one_unreadable_generation_does_not_hide_the_others(vault: Path) -> None
     assert [type(e).__name__ for e in entries] == ["Diagnosed", "Skipped", "Diagnosed"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(NESTED, id="nested-at-the-top"),
+        pytest.param(f'{{"per_example": [{{"pages": {NESTED}}}]}}', id="nested-in-a-trace"),
+    ],
+)
+def test_a_manifest_nested_beyond_the_interpreter_limit_hides_no_other_generation(
+    vault: Path, text: str
+) -> None:
+    corpus = record_simple(vault, 1)
+    record(vault, 2, text)
+    record(vault, 3, manifest(corpus, [entry("q1", ["alpha"])]))
+
+    entries = window(vault).entries
+
+    assert [type(e).__name__ for e in entries] == ["Diagnosed", "Skipped", "Diagnosed"]
+    assert skip_reason(vault, 2) == "manifest_unreadable"
+
+
+def test_a_golden_set_nested_beyond_the_interpreter_limit_hides_no_other_generation(
+    vault: Path,
+) -> None:
+    record_simple(vault, 1)
+    nested = commit_corpus(vault, {}, golden=(NESTED + "\n").encode("utf-8"))
+    record(vault, 2, manifest(nested, [entry("q1")]))
+
+    entries = window(vault).entries
+
+    assert [type(e).__name__ for e in entries] == ["Diagnosed", "Skipped"]
+    assert skip_reason(vault, 2) == "golden_set_unavailable"
+
+
 # --- the detail form ----------------------------------------------------------
 
 
@@ -434,6 +472,24 @@ def test_a_cited_name_that_cannot_be_a_page_is_absent(vault: Path) -> None:
     (row,) = diagnosed(vault, 1).rows
 
     assert (row.absent_pages, row.outcome) == (row.cited_pages, "knowledge_absent")
+
+
+@pytest.mark.parametrize("character", LINE_BREAKS_BUT_NEWLINE)
+def test_a_cited_name_holding_a_line_break_other_than_newline_is_absent_and_hides_nothing(
+    vault: Path, character: str
+) -> None:
+    name = f"odd{character}name"
+    # The harness's loader splits a golden file on every line break, so the character
+    # reaches the name only as the JSON escape for it.
+    escaped = golden_text({"q1": ["alpha", name]}).replace(character, f"\\u{ord(character):04x}")
+    corpus = commit_corpus(vault, {}, pages=["alpha"], golden=escaped.encode("utf-8"))
+    record(vault, 1, manifest(corpus, [entry("q1", ["alpha"])]))
+    record(vault, 2, manifest(corpus, [entry("q1", ["alpha"])]))
+
+    (row,) = diagnosed(vault, 1).rows
+
+    assert [type(e).__name__ for e in window(vault).entries] == ["Diagnosed", "Diagnosed"]
+    assert row.absent_pages == (name,)
 
 
 # --- what a read costs and never does -------------------------------------------

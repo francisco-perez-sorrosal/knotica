@@ -207,6 +207,45 @@ def test_a_path_with_a_newline_is_refused_not_split_into_two_lookups(tmp_path: P
         VaultVcs(repo).objects_present_at(head, ["a.md\nb.md"])
 
 
+LINE_BREAKS_BUT_NEWLINE = [
+    "\r",
+    "\f",
+    "\v",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x85",
+    "\u2028",
+    "\u2029",
+]
+
+
+@pytest.mark.parametrize("character", LINE_BREAKS_BUT_NEWLINE)
+def test_a_missing_path_holding_a_line_break_other_than_newline_is_absent_beside_a_present_one(
+    tmp_path: Path, character: str
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+
+    present = VaultVcs(repo).objects_present_at(
+        head, [f"gone{character}x.md", "a.md", f"gone{character}"]
+    )
+
+    assert present == frozenset({"a.md"})
+
+
+@pytest.mark.parametrize("name", ["mid\rdle.md", "tail\r", "line\u2028break.md", "form\ffeed.md"])
+def test_a_tracked_path_holding_a_line_break_other_than_newline_is_present(
+    tmp_path: Path, name: str
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md", name)
+
+    present = VaultVcs(repo).objects_present_at(head, ["gone.md", name, "a.md"])
+
+    assert present == frozenset({name, "a.md"})
+
+
 def test_every_batch_read_goes_with_optional_locks_off_and_in_one_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

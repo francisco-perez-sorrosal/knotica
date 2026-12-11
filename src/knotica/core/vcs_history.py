@@ -39,6 +39,11 @@ _INCOMING_STAGE = "3"
 _BATCH_ABSENT_SUFFIXES = (" missing", " ambiguous")
 
 
+def _as_read_in_text_mode(text: str) -> str:
+    """``text`` as ``subprocess`` text mode returns it: every carriage return a newline."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 @dataclass(frozen=True)
 class CommitRow:
     """One commit of a history read: its hash, its parents and its trailer paragraph.
@@ -168,16 +173,35 @@ class VaultHistoryQueries:
         return self._batch_check([f"{ref}^{{commit}}"])[0]
 
     def _batch_check(self, names: list[str]) -> list[bool]:
-        """Ask git whether each name resolves to an object, in the order given."""
+        """Ask git whether each name resolves to an object, in the order given.
+
+        Names go in NUL-delimited: on a line-delimited input git drops a trailing
+        carriage return from a name. Answers come back one line per name, but the
+        decoded output cannot be cut into lines: text mode turns a carriage return
+        into a newline, and any other line break is the name's own. So each answer
+        is read at the position the previous one ended, a missing name by the echo
+        git prints for it.
+        """
         result = self._run(
-            ["cat-file", "--batch-check"],
-            input_text="\n".join(names) + "\n",
+            ["cat-file", "--batch-check", "-z"],
+            input_text="".join(f"{name}\0" for name in names),
             optional_locks=False,
         )
-        lines = result.stdout.splitlines()
-        if len(lines) != len(names):
-            raise ValueError(f"malformed batch check: {len(lines)} answers for {len(names)} names")
-        return [not line.endswith(_BATCH_ABSENT_SUFFIXES) for line in lines]
+        output, position, found = result.stdout, 0, []
+        for name in names:
+            echo = _as_read_in_text_mode(name)
+            echoed = [f"{echo}{suffix}\n" for suffix in _BATCH_ABSENT_SUFFIXES]
+            line = next((line for line in echoed if output.startswith(line, position)), None)
+            if line is None:  # an object: ``<oid> <type> <size>``, no name in it
+                end = output.find("\n", position) + 1
+                line = output[position:end]
+            if not line:
+                raise ValueError(f"malformed batch check: no answer for {name!r}")
+            found.append(line not in echoed)
+            position += len(line)
+        if position != len(output):
+            raise ValueError(f"malformed batch check: more answers than {len(names)} names")
+        return found
 
     def read_file_at(self, ref: str, path: str) -> str | None:
         """Return file contents at ``ref:path``, or ``None`` when absent.
