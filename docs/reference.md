@@ -816,7 +816,7 @@ the loop's own gate and the loop's merge of an observation's result) is refused 
 - **Add, change or delete `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute
   could re-encode a loop state and leave it unreadable.
 
-A merge that only removes such a link or such a file is not refused.
+A merge that only removes such a link or such a file is not refused, unless it stands at the path of one of the records named first: any change there is refused, a removal included.
 
 Names compare without regard to case. The refusal names each path and what it is, for example
 `refusing to merge 'compile/<topic>/<sha>': it brings in <topic>/.knotica/loop-state.json (a topic's loop state)`,
