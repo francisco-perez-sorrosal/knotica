@@ -85,6 +85,16 @@ class LocalFSStore:
         """Return sorted entry names of the vault directory at ``path`` (default: root)."""
         return sorted(entry.name for entry in self._resolve(path).iterdir())
 
+    def is_linked(self, path: str | PurePath) -> bool:
+        """Return whether ``path``, or a folder on the way to it below the root, is a symbolic link.
+
+        The check a write makes before it follows anything, asked without writing, so a
+        reader can decline to read through a link. A link that points out of the vault
+        answers ``True`` like any other; nothing here follows one. A missing path answers
+        by what exists on the way to it.
+        """
+        return self._first_link(path) is not None
+
     def delete(self, path: str | PurePath) -> None:
         """Delete the vault file at ``path`` (files only; directories are refused)."""
         target = self._resolve_unlinked(path, "delete")
@@ -116,26 +126,46 @@ class LocalFSStore:
         the path itself and every folder on the way to it. A ``..`` segment is refused
         outright: through a folder that does not exist, ``missing/..`` is no location the
         check can see, while the resolution folds it away and follows the link beyond.
-        With no ``..`` (``PurePath`` drops ``.`` and doubled separators) every prefix
-        walked is a real location. The root was resolved at construction, so a vault
-        whose root is reached through a link is not refused. Reads never come here.
+        The root was resolved at construction, so a vault whose root is reached through
+        a link is not refused. Reads never come here.
         """
-        parts = PurePath(path).parts
-        if _PARENT_SEGMENT in parts:
+        if _PARENT_SEGMENT in PurePath(path).parts:
             raise PathOutsideVaultError(
                 f"Refusing to {verb} {PurePath(path).as_posix()}: the path has a '..' "
                 "segment, and knotica writes and deletes only at a path spelled without "
                 "one. Name the file by its own path inside the vault."
             )
         target = self._resolve(path)
+        link = self._first_link(path)
+        if link is not None:
+            raise PathOutsideVaultError(
+                f"Refusing to {verb} {PurePath(path).as_posix()}: {link} is a symbolic "
+                "link inside the vault, and knotica never writes or deletes through a "
+                "link. Replace the link with a real file or folder."
+            )
+        return target
+
+    def _first_link(self, path: str | PurePath) -> str | None:
+        """The first prefix of ``path`` below the root that is a symbolic link, or ``None``.
+
+        Walks the segments as written, so a link is seen before it is followed. An
+        absolute path or one with a ``..`` segment is refused, as a ``..`` could fold
+        a link out of sight. With neither (``PurePath`` drops ``.`` and doubled
+        separators) every prefix walked is a real location.
+        """
+        candidate = PurePath(path)
+        if candidate.is_absolute():
+            raise PathOutsideVaultError(
+                f"Vault paths must be relative to the vault root, got absolute path: {path}"
+            )
+        if _PARENT_SEGMENT in candidate.parts:
+            raise PathOutsideVaultError(
+                f"Cannot tell whether {candidate.as_posix()} passes through a link: "
+                "the path has a '..' segment."
+            )
         walked = self._root
-        for part in parts:
+        for part in candidate.parts:
             walked = walked / part
             if walked.is_symlink():
-                link = walked.relative_to(self._root).as_posix()
-                raise PathOutsideVaultError(
-                    f"Refusing to {verb} {PurePath(path).as_posix()}: {link} is a symbolic "
-                    "link inside the vault, and knotica never writes or deletes through a "
-                    "link. Replace the link with a real file or folder."
-                )
-        return target
+                return walked.relative_to(self._root).as_posix()
+        return None

@@ -2,11 +2,19 @@
 
 Each case is a manifest holding a ``held_out_delta``, a frozen golden set and the
 pages that existed at the evaluated commit, generated from a seed (the standard
-library's ``random``) or built by hand at an edge. The case is written to a
-clone-like store, the classifier reads it through its two public functions, and
-the diagnostic reads the same manifest and golden set through its own parsers.
-Every question the classifier classifies must get the cause its class maps to,
-and never a costless outcome.
+library's ``random``) or built by hand at an edge. The case is committed to a
+real repository: the classifier reads the checkout of that commit through its two
+public functions, and the diagnostic's own reader reads the same manifest, asking
+git for the golden set and for each cited page at the commit. Neither side is
+handed the other's answer about what exists. Every question the classifier
+classifies must get the cause its class maps to, and never a costless outcome.
+
+The claim stops where the two readers ask different things. The classifier asks
+its clone's filesystem, which on macOS folds letter case and Unicode form and
+follows symbolic links; the diagnostic asks the commit's tree, exactly. So a cited
+name that matches a file only up to letter case or Unicode form, or that is or lies
+beyond a link, is not asserted equal here: only names that are the exact name of a
+regular file, or match no entry at all, are generated.
 
 Scores are generated as the evaluation writes them: grades from a grid in [0, 1],
 ``quality`` the scorer's weighted sum of the two grades, and each per-question
@@ -36,20 +44,18 @@ from knotica.core.gap_classifier import (
 )
 from knotica.core.page import page_path
 from knotica.core.records import QARecord, body_sha256
-from knotica.core.retrieval_diagnostics import (
-    ParsedManifest,
-    diagnose_question,
-    parse_golden,
-    parse_manifest,
-)
+from knotica.core.retrieval_diagnostics import Detail, Diagnosed, Skipped
+from knotica.core.retrieval_diagnostics_read import read_diagnostics
+from knotica.core.vcs import VaultVcs
 from knotica.evals.config import W_CITE, W_QA
 from knotica.evals.golden.contract import golden_dataset_path, golden_manifest_path
 from knotica.evals.golden.manifest import GOLDEN_SPLIT
 from knotica.store import LocalFSStore
+from support.vault import git_head_sha, run_git
 
 TOPIC = "agreement"
 GENERATION = 5
-CORPUS_REF = "git:" + "0" * 40
+MANIFEST_PATH = f"{TOPIC}/.knotica/eval-runs/gen-{GENERATION}/manifest.json"
 #: ``page-q.md`` names the same file as ``page-q`` but is another name in a trace,
 #: so existence and retrieval can part on one page.
 UNIVERSE = ("page-p", "page-q", "page-q.md", "page-r", "methods/page-s", "página-ñ")
@@ -169,34 +175,56 @@ def _generated_question(rng: random.Random, qa_id: str) -> Question:
 
 def judge(root: Path, case: Case) -> Judged:
     store, manifest = written(root, case)
-    return Judged(classes=classified(store, root, manifest), outcomes=_outcomes(store, manifest))
+    return Judged(classes=classified(store, root, manifest), outcomes=_outcomes(root, store))
 
 
 def written(root: Path, case: Case) -> tuple[LocalFSStore, dict[str, Any]]:
-    """The case's clone and its manifest as read back from JSON."""
+    """The case committed to a repository at ``root``, and its manifest as read back from JSON.
+
+    The manifest names the commit that holds the pages and the golden set, and is
+    written beside them afterwards, as an evaluation leaves it.
+    """
     root.mkdir(parents=True)
     store = _write_clone(root, case)
-    return store, json.loads(json.dumps(_manifest(case), ensure_ascii=False))
+    run_git(root, "init", "-q", "-b", "main")
+    run_git(root, "add", "-A")
+    run_git(
+        root,
+        "-c",
+        "user.name=Tester",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "c",
+    )
+    manifest = json.loads(json.dumps(_manifest(case, git_head_sha(root)), ensure_ascii=False))
+    _write(root / MANIFEST_PATH, json.dumps(manifest))
+    return store, manifest
 
 
 def classified(store: LocalFSStore, root: Path, manifest: Mapping[str, Any]) -> dict[str, str]:
-    """The classifier's fault class per regressed question, read from the clone at ``root``."""
+    """The classifier's fault class per regressed question, read from the checkout at ``root``."""
     regressed = regressed_ids_from_manifest(manifest)
     verdicts = classify_regression(store, TOPIC, root, GENERATION, manifest, regressed).verdicts
     return {verdict.qa_id: verdict.fault_class for verdict in verdicts}
 
 
-def _outcomes(store: LocalFSStore, manifest: Mapping[str, Any]) -> dict[str, str]:
-    """The diagnostic's outcome per question; a cited name is present when its page exists."""
-    parsed = parse_manifest(manifest)
-    cited = parse_golden(store.read_text(golden_dataset_path(TOPIC)))
-    assert isinstance(parsed, ParsedManifest) and cited is not None, (
+def _read(root: Path, store: LocalFSStore) -> Diagnosed | Skipped:
+    """The diagnostic's own reader on the same repository: git answers what existed."""
+    answer = read_diagnostics(store, VaultVcs(root), TOPIC, generation=GENERATION)
+    assert isinstance(answer, Detail)
+    return answer.entry
+
+
+def _outcomes(root: Path, store: LocalFSStore) -> dict[str, str]:
+    diagnosis = _read(root, store)
+    assert isinstance(diagnosis, Diagnosed), (
         "a generated case must be one the diagnostic diagnoses",
-        parsed,
+        diagnosis,
     )
-    names = {name for pages in cited.values() for name in pages}
-    present = {name for name in names if store.exists(page_path(TOPIC, name))}
-    return {entry.id: diagnose_question(entry, cited, present).outcome for entry in parsed.entries}
+    return {row.entry.id: row.outcome for row in diagnosis.rows}
 
 
 def _write_clone(root: Path, case: Case) -> LocalFSStore:
@@ -247,12 +275,12 @@ def _golden_questions(case: Case) -> tuple[Question, ...]:
     return tuple(question for question in case.questions if question.has_golden_record)
 
 
-def _manifest(case: Case) -> dict[str, Any]:
+def _manifest(case: Case, commit: str) -> dict[str, Any]:
     """The manifest the evaluation writes, its delta against the prior generation included."""
     return {
         "manifest_schema_version": 2,
         "generation": GENERATION,
-        "corpus_ref": CORPUS_REF,
+        "corpus_ref": f"git:{commit}",
         "dataset_sha256": body_sha256(_golden_text(case)),
         "held_out_delta": {
             "prior_generation": GENERATION - 1,
@@ -519,9 +547,12 @@ def test_a_golden_set_recording_an_id_twice_is_classified_but_names_no_cause(
     store, manifest = written(root, Case((first,), EDGE_PRESENT, (first, second)))
 
     classes = classified(store, root, manifest)
-    cited = parse_golden(store.read_text(golden_dataset_path(TOPIC)))
+    diagnosis = _read(root, store)
 
-    assert (list(classes), cited) == (["twice"], None), (
+    assert (list(classes), diagnosis) == (
+        ["twice"],
+        Skipped(generation=GENERATION, reason="golden_set_unavailable"),
+    ), (
         "the classifier classifies the question; the diagnostic does not read the set, "
         "so its generation is skipped as golden_set_unavailable and no cause is named"
     )

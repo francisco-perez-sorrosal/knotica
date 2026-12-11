@@ -34,14 +34,30 @@ _UNMERGED_STATUS = "U"
 #: the side being merged in.
 _STAGE_FIELDS = 3
 _INCOMING_STAGE = "3"
-#: ``git cat-file --batch-check`` answers one line per input line, in order; an object that
-#: does not exist is echoed back with this suffix, and any other answer is ``<oid> <type> <size>``.
+#: ``git cat-file --batch-check`` answers one line per input line, in order: ``<oid> <type>
+#: <size>`` for an object, and the name echoed with one of these suffixes for none.
 _BATCH_ABSENT_SUFFIXES = (" missing", " ambiguous")
+_BATCH_ANSWER_FIELDS = 3
+#: The kinds of entry a path may hold and count as a page's place: a file or a link (a
+#: blob, whatever it points to) or a folder (a tree). A submodule is a ``commit``, and
+#: holds no page.
+_PRESENT_KINDS = frozenset({"blob", "tree"})
+#: On macOS git folds the Unicode form of a name given as an argument, so a name asked
+#: about alone is asked about as it is written, never as the filesystem would spell it.
+_EXACT_UNICODE = ("-c", "core.precomposeunicode=false")
+#: No entry of a git tree holds a NUL, and git reads a name given to it only up to one:
+#: asked about ``page.md\0x`` it would answer for ``page.md``. Such a path is never asked.
+_NUL = "\0"
 
 
-def _as_read_in_text_mode(text: str) -> str:
-    """``text`` as ``subprocess`` text mode returns it: every carriage return a newline."""
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+def _travels_on_a_line(path: str) -> bool:
+    """Whether ``path`` can be one line of git's input and one line of its output.
+
+    A line feed ends a name early. A carriage return is dropped from the end of a name
+    on input, and text mode turns one anywhere in the echo of a missing name into a
+    line feed, so it would shift every answer after it.
+    """
+    return "\n" not in path and "\r" not in path
 
 
 @dataclass(frozen=True)
@@ -155,53 +171,55 @@ class VaultHistoryQueries:
         return self._exists_at_ref(ref, path)
 
     def objects_present_at(self, ref: str, paths: "Sequence[str]") -> frozenset[str]:
-        """Return the ``paths`` that name an object at ``ref``, from one git process.
+        """Return the ``paths`` that hold a file, a symbolic link or a folder at ``ref``.
 
-        Each path means what :meth:`file_exists_at` means by it, so a tree counts as
-        present. An empty list starts no process. A path holding a newline cannot be
-        asked about on git's line-based input and is refused with ``ValueError``.
+        Each path is taken exactly as written (letter case and Unicode form included);
+        a link is the entry itself, never followed, and a path beyond a link is absent.
+        Anything else is absent: nothing, a submodule, an ambiguous name, a path holding
+        a NUL (no tree holds one, so it is not asked about). The paths that can travel on
+        a line go in one ``git cat-file --batch-check`` process; each of the others is
+        asked about alone. An empty list starts no process.
         """
-        if not paths:
-            return frozenset()
-        if any("\n" in path for path in paths):
-            raise ValueError("a path with a newline cannot be looked up")
-        answers = self._batch_check([f"{ref}:{path}" for path in paths])
-        return frozenset(path for path, found in zip(paths, answers, strict=True) if found)
+        askable = [path for path in paths if _NUL not in path]
+        on_a_line = [path for path in askable if _travels_on_a_line(path)]
+        alone = [path for path in askable if not _travels_on_a_line(path)]
+        found: set[str] = set()
+        if on_a_line:
+            kinds = self._batch_kinds([f"{ref}:{path}" for path in on_a_line])
+            answered = zip(on_a_line, kinds, strict=True)
+            found.update(path for path, kind in answered if _is_present(kind))
+        found.update(path for path in alone if _is_present(self._kind_of_one(f"{ref}:{path}")))
+        return frozenset(found)
 
     def commit_present(self, ref: str) -> bool:
         """Return whether ``ref`` names a commit; a tree, a blob or an unknown name is not."""
-        return self._batch_check([f"{ref}^{{commit}}"])[0]
+        return self._batch_kinds([f"{ref}^{{commit}}"])[0] == "commit"
 
-    def _batch_check(self, names: list[str]) -> list[bool]:
-        """Ask git whether each name resolves to an object, in the order given.
+    def _batch_kinds(self, names: list[str]) -> list[str | None]:
+        """The kind git reports for each name, in the order given, ``None`` for no object.
 
-        Names go in NUL-delimited: on a line-delimited input git drops a trailing
-        carriage return from a name. Answers come back one line per name, but the
-        decoded output cannot be cut into lines: text mode turns a carriage return
-        into a newline, and any other line break is the name's own. So each answer
-        is read at the position the previous one ended, a missing name by the echo
-        git prints for it.
+        Line-delimited, so it needs no particular version of git. Answers are read by
+        position and never by the name git echoes back: the caller passes only names that
+        travel on a line (:func:`_travels_on_a_line`), so each answer is one line.
         """
         result = self._run(
-            ["cat-file", "--batch-check", "-z"],
-            input_text="".join(f"{name}\0" for name in names),
+            ["cat-file", "--batch-check"],
+            input_text="".join(f"{name}\n" for name in names),
             optional_locks=False,
         )
-        output, position, found = result.stdout, 0, []
-        for name in names:
-            echo = _as_read_in_text_mode(name)
-            echoed = [f"{echo}{suffix}\n" for suffix in _BATCH_ABSENT_SUFFIXES]
-            line = next((line for line in echoed if output.startswith(line, position)), None)
-            if line is None:  # an object: ``<oid> <type> <size>``, no name in it
-                end = output.find("\n", position) + 1
-                line = output[position:end]
-            if not line:
-                raise ValueError(f"malformed batch check: no answer for {name!r}")
-            found.append(line not in echoed)
-            position += len(line)
-        if position != len(output):
-            raise ValueError(f"malformed batch check: more answers than {len(names)} names")
-        return found
+        answers = result.stdout.split("\n")
+        if answers.pop() != "" or len(answers) != len(names):
+            raise ValueError(
+                f"malformed batch check: {len(answers)} answers for {len(names)} names"
+            )
+        return [_kind_in(answer) for answer in answers]
+
+    def _kind_of_one(self, name: str) -> str | None:
+        """The kind git reports for one ``<ref>:<path>``, or ``None`` when it names nothing."""
+        result = self._run(
+            [*_EXACT_UNICODE, "cat-file", "-t", name], check=False, optional_locks=False
+        )
+        return result.stdout.strip() if result.returncode == 0 else None
 
     def read_file_at(self, ref: str, path: str) -> str | None:
         """Return file contents at ``ref:path``, or ``None`` when absent.
@@ -342,3 +360,15 @@ def _landing(mode: str) -> Landing:
 
 def _is_unmerged(meta: str) -> bool:
     return meta.split()[-1:] == [_UNMERGED_STATUS]
+
+
+def _kind_in(answer: str) -> str | None:
+    """The kind in one ``--batch-check`` answer line, or ``None`` when it names no object."""
+    if answer.endswith(_BATCH_ABSENT_SUFFIXES):
+        return None
+    fields = answer.split(" ")
+    return fields[1] if len(fields) == _BATCH_ANSWER_FIELDS else None
+
+
+def _is_present(kind: str | None) -> bool:
+    return kind in _PRESENT_KINDS

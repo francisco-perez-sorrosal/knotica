@@ -16,9 +16,10 @@ Two predicates, deliberately not folded into one:
 * :func:`require_topic` — a **boundary assertion** on caller-supplied input. It
   normalizes the string and raises
   :class:`~knotica.core.page.TopicNotFoundError` when it does not name an
-  existing topic directory. It rejects nested paths (``a/b``) rather than
-  reserved names, because the input it guards is a topic *argument*, not a
-  directory entry already known to sit at the vault root.
+  existing topic directory. It rejects a name no topic can have (a nested path
+  ``a/b``, a backslash, a leading dot) rather than reserved names, because the
+  input it guards is a topic *argument*, not a directory entry already known to
+  sit at the vault root.
 
 :func:`topic_directories` is the enumeration those two imply: the one walk of the
 vault root that every "which topics are there?" caller shares. It lives here
@@ -36,6 +37,7 @@ with the rest of the codebase about what counts as a topic.
 from __future__ import annotations
 
 from knotica.core.page import TopicNotFoundError
+from knotica.core.schema import validated_topic
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES
 from knotica.store import VaultStore
 
@@ -73,12 +75,16 @@ def topic_directories(store: VaultStore) -> list[str]:
 def require_topic(store: VaultStore, topic: str) -> str:
     """Normalize a caller-supplied topic argument, or raise ``TopicNotFoundError``.
 
-    Strips surrounding whitespace and slashes and rejects anything that is empty
-    or nested (``a/b``) before checking that the directory is present.
+    Strips surrounding whitespace and slashes and rejects a name no topic can have
+    (:func:`~knotica.core.schema.validated_topic`: empty, nested, with a backslash or
+    beginning with a dot) before checking that the directory is present, so ``.`` and
+    ``..`` never name the vault's root or the folder above it.
     """
     cleaned = topic.strip().strip("/")
-    if not cleaned or "/" in cleaned:
-        raise TopicNotFoundError(topic or "(empty)")
+    try:
+        validated_topic(cleaned)
+    except ValueError as exc:
+        raise TopicNotFoundError(topic or "(empty)") from exc
     if not store.exists(cleaned):
         raise TopicNotFoundError(cleaned)
     try:

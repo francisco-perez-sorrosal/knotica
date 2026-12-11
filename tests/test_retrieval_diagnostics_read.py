@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -490,6 +490,201 @@ def test_a_cited_name_holding_a_line_break_other_than_newline_is_absent_and_hide
 
     assert [type(e).__name__ for e in window(vault).entries] == ["Diagnosed", "Diagnosed"]
     assert row.absent_pages == (name,)
+
+
+# --- what a generation entry is -------------------------------------------------
+
+
+def _link(repo: Path, relative: str, target: str | Path) -> None:
+    link = repo / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+
+
+def test_a_file_named_for_a_generation_is_listed_unreadable_and_hides_no_other(
+    vault: Path,
+) -> None:
+    record_simple(vault, 1)
+    _write(vault, f"{EVAL_RUNS}/gen-2", "not a folder\n")
+
+    kinds = {e.generation: type(e).__name__ for e in window(vault).entries}
+
+    assert (kinds, skip_reason(vault, 2)) == (
+        {1: "Diagnosed", 2: "Skipped"},
+        "manifest_unreadable",
+    )
+
+
+def test_a_link_named_for_a_generation_is_never_read_through(vault: Path) -> None:
+    record_simple(vault, 1)
+    _link(vault, f"{EVAL_RUNS}/gen-2", "gen-1")
+
+    assert (diagnosed(vault, 1).generation, skip_reason(vault, 2)) == (1, "manifest_unreadable")
+
+
+def test_a_link_named_for_a_generation_that_points_out_of_the_vault_is_unreadable(
+    vault: Path, tmp_path: Path
+) -> None:
+    record_simple(vault, 1)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "manifest.json").write_text("{}", encoding="utf-8")
+    _link(vault, f"{EVAL_RUNS}/gen-2", outside)
+
+    assert skip_reason(vault, 2) == "manifest_unreadable"
+
+
+def test_a_link_to_nowhere_named_for_a_generation_is_unreadable(vault: Path) -> None:
+    record_simple(vault, 1)
+    _link(vault, f"{EVAL_RUNS}/gen-2", "nowhere")
+
+    assert skip_reason(vault, 2) == "manifest_unreadable"
+
+
+@pytest.mark.parametrize("target", ["../gen-1/manifest.json", "nowhere.json"])
+def test_a_manifest_that_is_a_link_is_never_read(vault: Path, target: str) -> None:
+    record_simple(vault, 1)
+    _link(vault, f"{EVAL_RUNS}/gen-2/manifest.json", target)
+
+    assert skip_reason(vault, 2) == "manifest_unreadable"
+
+
+def test_a_manifest_that_is_a_folder_is_unreadable(vault: Path) -> None:
+    record_simple(vault)
+    (vault / EVAL_RUNS / "gen-1" / "manifest.json").mkdir(parents=True)
+
+    assert skip_reason(vault, 1) == "manifest_unreadable"
+
+
+def test_a_call_naming_a_generation_whose_entry_is_a_file_or_a_link_answers_it_skipped(
+    vault: Path,
+) -> None:
+    record_simple(vault, 1)
+    _write(vault, f"{EVAL_RUNS}/gen-2", "not a folder\n")
+    _link(vault, f"{EVAL_RUNS}/gen-3", "gen-1")
+
+    assert (skip_reason(vault, 2), skip_reason(vault, 3)) == ("manifest_unreadable",) * 2
+
+
+def test_a_call_naming_a_generation_with_no_entry_is_refused_beside_one_that_is_a_file(
+    vault: Path,
+) -> None:
+    record_simple(vault, 1)
+    _write(vault, f"{EVAL_RUNS}/gen-2", "not a folder\n")
+
+    with pytest.raises(KnoticaError) as refusal:
+        read(vault, generation=3)
+
+    assert refusal.value.code is ErrorCode.INVALID_ARGUMENT
+
+
+def _a_generation_held_in(folder: Path) -> Path:
+    """A folder holding ``gen-1`` with a manifest, outside the topic's own ``eval-runs``."""
+    (folder / "gen-1").mkdir(parents=True)
+    (folder / "gen-1" / "manifest.json").write_text("{}", encoding="utf-8")
+    return folder
+
+
+def _eval_runs_a_file(repo: Path, tmp_path: Path) -> None:
+    _write(repo, EVAL_RUNS, "not a folder\n")
+
+
+def _eval_runs_a_link_inside_the_vault(repo: Path, tmp_path: Path) -> None:
+    held = _a_generation_held_in(repo / TOPIC / "held")
+    _link(repo, EVAL_RUNS, held)
+
+
+def _eval_runs_a_link_out_of_the_vault(repo: Path, tmp_path: Path) -> None:
+    _link(repo, EVAL_RUNS, _a_generation_held_in(tmp_path / "elsewhere"))
+
+
+def _machine_folder_a_link(repo: Path, tmp_path: Path) -> None:
+    machine = tmp_path / "machine"
+    _a_generation_held_in(machine / "eval-runs")
+    _link(repo, f"{TOPIC}/.knotica", machine)
+
+
+EVAL_RUNS_THAT_IS_NOT_A_REAL_FOLDER = [
+    pytest.param(_eval_runs_a_file, id="a-file"),
+    pytest.param(_eval_runs_a_link_inside_the_vault, id="a-link-inside-the-vault"),
+    pytest.param(_eval_runs_a_link_out_of_the_vault, id="a-link-out-of-the-vault"),
+    pytest.param(_machine_folder_a_link, id="under-a-machine-folder-that-is-a-link"),
+]
+
+
+@pytest.mark.parametrize("build", EVAL_RUNS_THAT_IS_NOT_A_REAL_FOLDER)
+def test_an_eval_runs_that_is_not_a_real_folder_holds_no_generation(
+    vault: Path, tmp_path: Path, build: Any
+) -> None:
+    build(vault, tmp_path)
+
+    found = window(vault)
+
+    assert (found.entries, found.has_more) == ((), False)
+
+
+@pytest.mark.parametrize("build", EVAL_RUNS_THAT_IS_NOT_A_REAL_FOLDER)
+def test_a_generation_named_under_an_eval_runs_that_is_not_a_real_folder_is_refused(
+    vault: Path, tmp_path: Path, build: Any
+) -> None:
+    build(vault, tmp_path)
+
+    with pytest.raises(KnoticaError) as refusal:
+        read(vault, generation=1)
+
+    assert refusal.value.code is ErrorCode.INVALID_ARGUMENT
+
+
+# --- a golden set whose lines end in carriage returns ---------------------------------
+
+LINE_ENDINGS = [
+    pytest.param("\r\n", id="carriage-return-line-feed"),
+    pytest.param("\r", id="lone-carriage-return"),
+    pytest.param("mixed", id="mixed"),
+]
+
+
+def _golden_with_endings(ending: str) -> bytes:
+    lines = golden_text({"q1": ["alpha"], "q2": ["beta"], "q3": ["alpha", "beta"]}).splitlines()
+    mixed = ["\r\n", "\r", "\n"]
+    joined = "".join(
+        line + (mixed[i % 3] if ending == "mixed" else ending) for i, line in enumerate(lines)
+    )
+    return joined.encode("utf-8")
+
+
+def _text_as_the_evaluation_read_it(data: bytes) -> str:
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
+@pytest.mark.parametrize("ending", LINE_ENDINGS)
+def test_a_golden_set_with_carriage_returns_is_diagnosed_against_the_digest_of_its_text(
+    vault: Path, ending: str
+) -> None:
+    data = _golden_with_endings(ending)
+    corpus = commit_corpus(vault, {}, pages=["alpha"], golden=data)
+    read_as_scored = _text_as_the_evaluation_read_it(data).encode("utf-8")
+    scored = replace(corpus, golden_sha256=hashlib.sha256(read_as_scored).hexdigest())
+    record(vault, 1, manifest(scored, [entry("q1", ["alpha"]), entry("q2", ["beta"], qa=0.0)]))
+
+    found = diagnosed(vault, 1)
+
+    assert [(row.entry.id, row.outcome) for row in found.rows] == [
+        ("q1", "full_marks"),
+        ("q2", "knowledge_absent"),
+    ]
+
+
+@pytest.mark.parametrize("ending", LINE_ENDINGS)
+def test_a_golden_set_with_carriage_returns_is_unavailable_against_the_digest_of_its_bytes(
+    vault: Path, ending: str
+) -> None:
+    data = _golden_with_endings(ending)
+    corpus = commit_corpus(vault, {}, pages=["alpha"], golden=data)
+    assert corpus.golden_sha256 == hashlib.sha256(data).hexdigest()
+    record(vault, 1, manifest(corpus, [entry("q1", ["alpha"])]))
+
+    assert skip_reason(vault, 1) == "golden_set_unavailable"
 
 
 # --- what a read costs and never does -------------------------------------------

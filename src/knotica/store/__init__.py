@@ -1,7 +1,7 @@
 """Storage boundary -- ``VaultStore`` protocol and the local filesystem backend.
 
 Pure storage primitives: atomic temp+rename writes, reads, existence checks,
-listing, deletion. Knows nothing about git, logs, schemas, or records; stdlib
+listing, a read-only symbolic-link query, deletion. Knows nothing about git, logs, schemas, or records; stdlib
 only. Innermost layer: anything may depend on ``store``; ``store`` depends on
 nothing else in knotica. Writing the vault through this package from outside
 ``knotica.core.transaction`` is forbidden (enforced by the import-boundary
@@ -92,6 +92,16 @@ class VaultStore(Protocol):
         sorted lexicographically for deterministic output. Raises
         ``FileNotFoundError`` if the directory does not exist and
         ``NotADirectoryError`` if ``path`` names a file.
+        """
+        ...
+
+    def is_linked(self, path: str | PurePath) -> bool:
+        """Return whether ``path``, or a folder on the way to it below the root, is a symbolic link.
+
+        The read-only form of the check a write or a delete makes before it refuses to
+        go through a link: nothing is followed, so a link pointing out of the vault
+        answers ``True`` and raises nothing. An absolute path or one with a ``..``
+        segment raises :class:`PathOutsideVaultError`.
         """
         ...
 

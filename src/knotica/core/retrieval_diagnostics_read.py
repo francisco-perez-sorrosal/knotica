@@ -10,8 +10,13 @@ The reader gathers, the pure module computes. Manifests come through the store a
 history through :class:`~knotica.core.vcs_history.VaultHistoryQueries`, the only
 place a git process starts; a generation costs at most two of them (its golden set,
 then every cited page in one batch), plus one to tell a missing commit from a
-missing golden set when the first read fails. Nothing is written, locked or kept
-between calls.
+missing golden set when the first read fails, plus one for each cited name that
+cannot travel on a line of git's input. Nothing is written, locked or kept between
+calls.
+
+Nothing is read through a symbolic link below the vault's root: a record is data
+that was written to its own place, so a link standing where one belongs is a hole to
+list, never a record to follow.
 """
 
 from __future__ import annotations
@@ -90,8 +95,9 @@ def read_diagnostics(
     """Diagnose ``topic``'s newest ``limit`` generations, or the one ``generation`` names.
 
     Raises :class:`~knotica.core.page.TopicNotFoundError` for a topic the vault does
-    not hold, and :class:`KnoticaError` (``INVALID_ARGUMENT``) for a generation with
-    no folder. A generation that cannot be diagnosed is never an error: it is a
+    not hold (or a name that cannot be a topic's), and :class:`KnoticaError`
+    (``INVALID_ARGUMENT``) for a generation ``eval-runs`` holds no entry for. A
+    generation that cannot be diagnosed is never an error: it is a
     :class:`Skipped` entry naming why. ``limit`` is ignored when ``generation`` is set.
     """
     if not 1 <= limit <= MAX_DIAGNOSTICS_LIMIT:
@@ -107,9 +113,17 @@ def read_diagnostics(
 
 
 def _recorded_generations(store: VaultStore, topic: str) -> list[int]:
-    """The generation numbers of the topic's ``gen-<N>`` folders, ascending."""
+    """The generation numbers of the topic's ``gen-<N>`` entries, ascending.
+
+    An entry that is a file or a link is listed like a folder, so the hole it leaves is
+    visible; an ``eval-runs`` that is not a real folder, or is reached through a link,
+    holds none.
+    """
+    eval_runs = f"{topic}/{_EVAL_RUNS}"
+    if store.is_linked(eval_runs):
+        return []
     try:
-        names = store.list_dir(f"{topic}/{_EVAL_RUNS}")
+        names = store.list_dir(eval_runs)
     except (FileNotFoundError, NotADirectoryError):
         return []
     numbers = (generation_of_folder(name) for name in names)
@@ -147,10 +161,13 @@ def _diagnose(
 
 def _read_manifest(store: VaultStore, topic: str, generation: int) -> ParsedManifest | SkipReason:
     path = f"{topic}/{_EVAL_RUNS}/gen-{generation}/{_MANIFEST}"
+    if store.is_linked(path):  # the entry or its manifest is a link: never read through
+        return "manifest_unreadable"
     try:
         raw = json.loads(store.read_text(path))
     except (OSError, ValueError, RecursionError):
-        # missing, not a file, not text, or not JSON (nested deeper than the parser reads)
+        # missing, not a file (an entry that is one included), not text, or not JSON
+        # (nested deeper than the parser reads)
         return "manifest_unreadable"
     return parse_manifest(raw)
 
@@ -185,13 +202,7 @@ def _present_pages(
 
 
 def _page_path(topic: str, name: str) -> str | None:
-    """A cited name's path, or ``None`` for a name that can never be a page, so is absent.
-
-    A newline cannot be asked about on git's line-based batch input; such a name is
-    treated like one ``page_path`` refuses rather than failing the whole generation.
-    """
-    if "\n" in name:
-        return None
+    """A cited name's path, or ``None`` for a name that can never be a page, so is absent."""
     try:
         return page_path(topic, name)
     except ValueError:

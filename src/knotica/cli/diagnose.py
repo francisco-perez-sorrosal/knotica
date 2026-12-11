@@ -3,8 +3,9 @@
 The command reads what ``improve action=diagnostics_read`` answers for the same
 topic, vault, generation and limit, and prints it as ``--json`` or as one of two
 tables. Exit statuses: ``0`` answered (a skipped generation included), ``1`` a
-topic the vault does not hold or a generation with no folder, ``2`` a flag out of
-its range or ``--generation`` with ``--limit``, ``3`` no vault configured.
+topic the vault does not hold (or a name that cannot be a topic's) or a generation
+``eval-runs`` holds no entry for, ``2`` a flag out of its range or ``--generation`` with
+``--limit``, ``3`` no vault configured.
 
 Both tables are pure functions over the answer ``retrieval_diagnostics.render``
 produces -- the very object ``--json`` prints -- so a table cannot say what the
@@ -127,7 +128,7 @@ def run(args: argparse.Namespace) -> int:
     except TopicNotFoundError as error:
         return _fail(console, str(error), _UNKNOWN_TOPIC_FIX, common.EXIT_ERROR)
     except KnoticaError as error:
-        # The reader's one documented refusal is a generation with no folder.
+        # The reader's one documented refusal is a generation with no entry.
         no_folder = error.code is ErrorCode.INVALID_ARGUMENT
         fix = _NO_GENERATION_FIX.format(topic=args.topic) if no_folder else error.fix
         return _fail(console, error.message, fix, common.EXIT_ERROR)

@@ -548,3 +548,71 @@ def test_a_dotdot_segment_that_stays_inside_the_vault_is_refused_by_a_delete(
         store.delete("topic/sub/../page.md")
 
     assert (vault_root / "topic" / "page.md").read_text(encoding="utf-8") == "# a page\n"
+
+
+# ---------------------------------------------------------------------------
+# The read-only link query: the check a write makes, asked without writing
+# ---------------------------------------------------------------------------
+
+
+def _folders_and_links(vault_root: Path, outside: Path) -> None:
+    (vault_root / "topic" / "real").mkdir(parents=True)
+    (vault_root / "topic" / "real" / "page.md").write_text("# a page\n", encoding="utf-8")
+    (vault_root / "topic" / "inside").symlink_to("real")
+    (vault_root / "topic" / "dangling").symlink_to("nowhere")
+    (vault_root / "topic" / "out").symlink_to(outside)
+
+
+@pytest.mark.parametrize(
+    ("path", "linked"),
+    [
+        pytest.param("topic/real", False, id="a-real-folder"),
+        pytest.param("topic/real/page.md", False, id="a-real-file"),
+        pytest.param("topic/missing/page.md", False, id="nothing-and-no-link-on-the-way"),
+        pytest.param("topic/inside", True, id="a-link-to-a-folder-in-the-vault"),
+        pytest.param("topic/inside/page.md", True, id="a-file-through-a-linked-folder"),
+        pytest.param("topic/dangling", True, id="a-link-to-nowhere"),
+        pytest.param("topic/dangling/page.md", True, id="beyond-a-link-to-nowhere"),
+        pytest.param("topic/out", True, id="a-link-out-of-the-vault"),
+        pytest.param("topic/out/page.md", True, id="beyond-a-link-out-of-the-vault"),
+        pytest.param("topic/./real//page.md", False, id="dot-and-doubled-separator"),
+    ],
+)
+def test_a_path_is_linked_when_it_or_a_folder_on_the_way_to_it_is_a_symbolic_link(
+    store, vault_root: Path, tmp_path: Path, path: str, linked: bool
+):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _folders_and_links(vault_root, outside)
+
+    assert store.is_linked(path) is linked
+
+
+def test_the_link_query_writes_nothing_and_follows_no_link(store, vault_root: Path, tmp_path: Path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _folders_and_links(vault_root, outside)
+    before = _entries_under(vault_root)
+
+    store.is_linked("topic/out/page.md")
+
+    assert _entries_under(vault_root) == before
+    assert list(outside.iterdir()) == []
+
+
+def test_a_vault_whose_root_is_reached_through_a_link_has_no_linked_path(tmp_path: Path):
+    from knotica.store.local import LocalFSStore
+
+    real = tmp_path / "real-vault"
+    (real / "topic").mkdir(parents=True)
+    (tmp_path / "linked-vault").symlink_to(real)
+
+    assert LocalFSStore(tmp_path / "linked-vault").is_linked("topic") is False
+
+
+@pytest.mark.parametrize("path", ["topic/real/../page.md", "/etc/passwd"])
+def test_the_link_query_refuses_a_path_it_cannot_judge(store, path: str):
+    from knotica.store import PathOutsideVaultError
+
+    with pytest.raises(PathOutsideVaultError):
+        store.is_linked(path)

@@ -110,6 +110,23 @@ def test_require_topic_rejects_a_file(tmp_path: Path, store: LocalFSStore) -> No
         require_topic(store, "loose.md")
 
 
+@pytest.mark.parametrize(
+    "name",
+    [".", "..", ".knotica", ".hidden", " . ", "/./", "a\\b", "physics\\optics", "\\"],
+)
+def test_require_topic_rejects_a_name_that_cannot_be_a_topics_naming_it_as_given(
+    tmp_path: Path, store: LocalFSStore, name: str
+) -> None:
+    (tmp_path / "physics").mkdir()
+    (tmp_path / ".knotica").mkdir()
+    (tmp_path / "a\\b").mkdir()
+
+    with pytest.raises(TopicNotFoundError) as refusal:
+        require_topic(store, name)
+
+    assert refusal.value.topic == (name or "(empty)")
+
+
 def test_topic_directories_is_empty_for_a_bare_vault(store: LocalFSStore) -> None:
     assert topic_directories(store) == []
 
