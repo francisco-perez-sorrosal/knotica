@@ -149,4 +149,4 @@ The decision that replaces the proposal's fixed margins by multiples of the meas
 
 What the measurement does show, without deciding anything: the point estimate at 20 questions, 0.004174, sits under the roadmap's 0.005 and over 0.00354, and the interval reaches both sides of each. The second session moved the estimate a great deal (the first alone gave a pooled spread of 0.000950 at 42 questions), because that day the worker's answers changed on a few questions and not only the judge's grades. Ten repeats on one topic are a thin basis: 22.59 effective degrees of freedom, with two questions carrying most of the variance.
 
-Any consequence is the owner's to decide: whether to put this band into use on `memory-core`, with which baseline, and whether the roadmap's wording of the falsifier or its line needs a change.
+Any consequence is the owner's to decide. One has been decided since this was first written: the owner put the band into use on `memory-core` with the baseline at the mean of the ten repeats (the section on the band, above). Whether the roadmap's wording of the falsifier or its line needs a change is still the owner's.

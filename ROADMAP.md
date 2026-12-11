@@ -79,7 +79,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
-| 1.5 | Retrieval diagnostics | — | no | planned | | |
+| 1.5 | Retrieval diagnostics | — | no | in progress | on the side branch `wip/retrieval-diagnostics`; built, its verification in rework | |
 | 1.6 | Control center: the cross-vault view | — | no | planned | | |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
@@ -502,8 +502,8 @@ No behavior changes.
   evaluating), corrected the eval's price table, and gave the store one rule: it never writes
   or deletes through a symbolic link or a path with a parent segment. Built by a plan of 53
   steps, 42 of them driven by a step loop in 84 runs, from a spec of 28 requirements, with 100
-  acceptance test functions written before the design; the suite holds 6,425 tests on the
-  final commit. **Verification failed three times**, each time on the merge guard: a branch
+  acceptance test functions written before the code they test, 92 of them before the design;
+  6,425 tests pass on the final commit. **Verification failed three times**, each time on the merge guard: a branch
   built with raw git outside knotica carried a forged state past it through a link standing in
   for a folder, then undid a person's act through a history with two merge bases, then broke a
   loop state with one line of `.gitattributes`. Each was fixed, and the owner then decided the
@@ -518,7 +518,7 @@ No behavior changes.
   the estimate threefold: that day the worker's answers changed on a few questions, where on
   the first day only the judge's grades had. The owner put the band into use with the baseline
   at the mean of the ten repeats: `memory-core` reads 0.9641 ± 0.0029. Limits, stated in the
-  reference: an MCP call that declares no principal counts as the owner; the band holds almost
+  docs: an MCP call that declares no principal counts as the owner; the band holds almost
   none of a shift shared by a whole session (td-088); the three comparisons of one question's
   score still use no margin (td-087). Still open: a baseline that is not a finite number is
   accepted where it is set (td-089); a second session has to name the first's commit (td-090);
