@@ -1,6 +1,6 @@
 # Noise floor of the scalar: the measurement on `memory-core`
 
-**Status:** measured, ten repeats in two sessions; the falsifier's verdict is cannot tell; no band in use yet
+**Status:** measured, ten repeats in two sessions; the falsifier's verdict is cannot tell; a band is in use on `memory-core` since 2026-12-11T03:27Z, by the owner's act
 **Date the rules were fixed:** 2026-12-08, in the commit that adds this file, before the first billed repeat.
 **Topic and vault:** `memory-core` in `knotica-memory`. Every billed run is the owner's; no agent bills.
 
@@ -123,7 +123,17 @@ The exact null of a difference between two single runs, 10,000 draws with one re
 
 ### The band put into use, shown as the scalar ± its spread, if the owner put one into use
 
-[Filled when the owner has put a band into use, after reading this report.]
+**0.9641 ± 0.0029.** The owner put the two measurements into use on `memory-core` after reading this report, with the baseline set to the mean of the ten repeats: `improve loop --adopt-band 20261210T043823Z-da2e1939 20261211T031035Z-593dc5fc --baseline-from mean`, run from the owner's terminal at 2026-12-11T03:27:24Z (the evening of 10 December, Pacific). It is one commit in `knotica-memory`, `21ce31e`, operation `band-adopt`, by a person (the owner, over the command line), and it billed nothing.
+
+| What the vault now holds for `memory-core` | Value |
+|---|---|
+| Band | in use: spread 0.002881, from 10 repeats over 42 questions, the two measurements above |
+| Multiples | 2 for better, 2 for worse, 3 for the recurring alarm (the defaults) |
+| Baseline | 0.964105, the mean of 10 runs, at vault commit `9dc7c25`; before the act it was 0.964408 from one run |
+| Standard error of a one-run reading against this baseline | 0.003021, so better or worse beyond 0.006042 and the alarm beyond 0.009064 |
+| What the status reports | the band `in_use`; the gate `pass` with the verdict `within_noise` (the last reading, 0.964408, is 0.000304 above the baseline); the baseline shown with its 10 runs |
+
+Had the baseline been kept at its one run, the standard error would have been 0.004074 and the thresholds 0.008148 and 0.012221.
 
 ### The falsifier's verdict, reached by the rule above (fired, not fired, or cannot tell)
 
