@@ -149,7 +149,8 @@ def _read_manifest(store: VaultStore, topic: str, generation: int) -> ParsedMani
     path = f"{topic}/{_EVAL_RUNS}/gen-{generation}/{_MANIFEST}"
     try:
         raw = json.loads(store.read_text(path))
-    except (OSError, ValueError):  # missing, not a file, not text, or not JSON
+    except (OSError, ValueError, RecursionError):
+        # missing, not a file, not text, or not JSON (nested deeper than the parser reads)
         return "manifest_unreadable"
     return parse_manifest(raw)
 

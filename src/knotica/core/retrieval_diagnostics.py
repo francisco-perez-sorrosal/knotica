@@ -161,7 +161,7 @@ def parse_golden(text: str) -> CitedPages | None:
     """
     try:
         records = parse_qa_jsonl(text)
-    except RecordParseError:
+    except (RecordParseError, RecursionError):  # a line nested deeper than the parser reads
         return None
     cited = {record.id: tuple(dict.fromkeys(record.pages_used)) for record in records}
     if len(cited) != len(records):

@@ -24,6 +24,8 @@ from knotica.core.retrieval_diagnostics import (
 COMMIT = "a" * 40
 SHA256_COMMIT = "0123456789abcdef" * 4
 DIGEST = "d" * 64
+#: Far past what ``json`` parses before it raises ``RecursionError``, whatever the limit is set to.
+BEYOND_RECURSION_LIMIT = 200_000
 
 
 def _entry(**overrides: Any) -> dict[str, Any]:
@@ -197,6 +199,15 @@ class TestParseManifestRefusesAnUnreadableManifest:
     def test_a_missing_per_example_is_unreadable(self) -> None:
         assert parse_manifest(_without(_manifest(), "per_example")) == "manifest_unreadable"
 
+    def test_a_trace_nested_beyond_the_interpreter_limit_is_unreadable(self) -> None:
+        nested: list[Any] = []
+        for _ in range(BEYOND_RECURSION_LIMIT):
+            nested = [nested]
+
+        assert (
+            parse_manifest(_manifest(per_example=[_entry(pages=nested)])) == "manifest_unreadable"
+        )
+
     @pytest.mark.parametrize("entry", [None, "q-1", 3, ["q-1"]])
     def test_an_entry_that_is_not_an_object_is_unreadable(self, entry: object) -> None:
         assert parse_manifest(_manifest(per_example=[entry])) == "manifest_unreadable"
@@ -361,6 +372,22 @@ class TestParseGolden:
         self, bad_line: str
     ) -> None:
         text = "\n".join([_golden_line("q-1", ["a.md"]), bad_line])
+
+        assert parse_golden(text) is None
+
+    def test_a_line_nested_beyond_the_interpreter_limit_makes_the_whole_set_unreadable(
+        self,
+    ) -> None:
+        nested = "[" * BEYOND_RECURSION_LIMIT + "]" * BEYOND_RECURSION_LIMIT
+        text = "\n".join([_golden_line("q-1", ["a.md"]), nested])
+
+        assert parse_golden(text) is None
+
+    def test_a_field_of_a_record_nested_beyond_the_limit_makes_the_whole_set_unreadable(
+        self,
+    ) -> None:
+        nested = "[" * BEYOND_RECURSION_LIMIT + "]" * BEYOND_RECURSION_LIMIT
+        text = _golden_line("q-1", ["a.md"]).replace('"citations": []', f'"citations": {nested}')
 
         assert parse_golden(text) is None
 
