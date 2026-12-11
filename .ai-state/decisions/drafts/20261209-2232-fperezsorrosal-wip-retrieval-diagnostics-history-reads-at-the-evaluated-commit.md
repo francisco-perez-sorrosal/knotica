@@ -27,7 +27,8 @@ Absent knowledge is judged at the evaluated commit, and the golden set is the on
 
 - The golden set is read with the existing `VaultHistoryQueries.read_file_at(commit, golden_dataset_path(topic))` and verified with `body_sha256` of the text read.
 - A failed read is told apart by one `commit_present(commit)` check: `commit_unavailable` or `golden_set_unavailable`.
-- Page existence is one new method, `objects_present_at(ref, paths) -> frozenset[str]`. It is one `git cat-file --batch-check` with `<ref>:<path>` lines on standard input and `optional_locks=False`, the batched form of `file_exists_at`.
+- Page existence is one new method, `objects_present_at(ref, paths) -> frozenset[str]`. It is one line-delimited `git cat-file --batch-check` with `<ref>:<path>` lines on standard input and `optional_locks=False`, its answers read by position: a file, a symbolic link (the link itself, never followed) or a folder at exactly the path is present, and anything else is absent, a submodule included.
+- A name that cannot travel on a line (it holds a line break or ends in a carriage return) is asked about alone, by the kind `git -c core.precomposeunicode=false cat-file -t` reports for it. The setting keeps the answer exact where git on macOS would otherwise fold the Unicode form of an argument. Nothing here needs a newer git than knotica needed before: a NUL-delimited batch would have set a minimum of git 2.38, which the owner chose to avoid (2026-12-10).
 - Both new methods sit on the `vcs_history` mixin and call the host's `_run`.
 - `corpus_ref` is parsed as `git:` plus 40 or 64 lower-case hex digits before any of this, so no manifest value reaches git's argument list as an option.
 
@@ -47,12 +48,12 @@ A digest of raw bytes. It needs `core/vcs.py` split first (799 lines), and gains
 
 ## Consequences
 
-- A golden file holding a carriage return, or bytes the locale cannot decode, reads `golden_set_unavailable`. The skip is closed, never a wrong diagnosis. None of the 27 stored sets is such a file.
+- A golden file is read as the evaluation that scored it read it: each carriage return followed by a line feed, and each lone carriage return, reads as one line feed, and the digest is taken of that text. So a golden file whose lines end in carriage returns is diagnosed when the manifest carries the harness's digest, and reads `golden_set_unavailable` when it carries any other, the digest of its raw bytes included. Bytes that cannot be decoded read `golden_set_unavailable`. The skip is closed, never a wrong diagnosis. None of the 27 stored sets holds a carriage return.
 - The portability scan's frozen sets stay as they are.
 
 ## Disconfirmation
 
 - **Falsifier.** A stored generation whose golden set the harness verified (its `dataset_sha256` matches by the harness's definition) but which the diagnostic reports `golden_set_unavailable`. The measurement on the owner's vaults counts these and must find 0. Or more than three git processes for one generation, counted in a test with a counting `VaultVcs`.
 - **Refuting measurement.** Count, on each of the owner's three vaults, the generations whose manifest's `dataset_sha256` matches the golden set read at its commit yet report `golden_set_unavailable`; any count above zero refutes the reads at the evaluated commit.
-- **Steelmanned runner-up.** `file_exists_at` per page reuses a tested method unchanged. At the owner's real sizes (21 generations, about 25 cited pages) it is a few hundred processes, likely a few seconds.
-- **Reversal trigger.** If the batch method's parsing proves fragile against git's output (an `ambiguous` line, a path with a newline), fall back to per-page `file_exists_at` for the affected names.
+- **Steelmanned runner-up.** `file_exists_at` per page reuses a tested method unchanged. At the owner's real sizes (21 generations, about 25 cited pages) it is a few hundred processes, likely a few seconds. It is not exact on macOS, where git folds the Unicode form of an argument, and it counts a submodule present.
+- **Reversal trigger.** If the batch's answers prove fragile against git's output (an `ambiguous` line), ask about the affected names alone, as is already done for a name that cannot travel on a line.
