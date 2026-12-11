@@ -49,3 +49,5 @@ Positive: the loop stops acting on noise (replaying `decision-making`'s history,
 ## Refuting measurement
 
 `.ai-state/measurements/NOISE_FLOOR.md`: if the spread scaled to 20 questions reads below 0.00354 by its one-sided upper bound (the spread at which a fixed 0.01 margin against a one-run baseline refuses 2.3% of unchanged readings, this design's standard) at every golden-set size in use, a fixed margin would have met the same standard and this decision bought only generality. A spread under the roadmap's 0.005 alone does not refute it (a fixed 0.01 margin there refuses up to 7.9%), and "cannot tell" does not refute it.
+
+**Measured on 2026-12-10.** Ten repeats of `memory-core` in two sessions on different days: the spread scaled to 20 questions is 0.004174, with a one-sided 95% upper bound of 0.005936, which is not below 0.00354. The decision is not refuted. The falsifier's verdict by its rule is cannot tell, at the one golden-set size measured.

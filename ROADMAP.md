@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1, 0.2, 1.1 and 1.2 landed; step 1.3's code is complete and its measurement report is pending; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1, 0.2, 1.1, 1.2 and 1.3 landed; step 1.5 is being built ahead of step 1.4, on a side branch; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -77,7 +77,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.3 | Second-machine baseline | — | no | planned | | |
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
-| 1.3 | Noise floor of the scalar | — | yes | in progress | code complete; the measurement report is pending | 3 drafts, numbered on merge |
+| 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
 | 1.5 | Retrieval diagnostics | — | no | planned | | |
 | 1.6 | Control center: the cross-vault view | — | no | planned | | |
@@ -170,6 +170,9 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-08 | The code of step 1.3 is complete: the measurement mode (`improve eval --repeats`), the noise record, the band and its adoption by a person (`band-adopt`, `improve loop --adopt-band`, `loop action=adopt_band`), the one comparison decision at its twelve members, the guards on the loop state and on a merge, td-086 closed, and the scalar reported with its band. The step is not landed: the second session of five repeats on a later day, the report `.ai-state/measurements/NOISE_FLOOR.md` and the falsifier's verdict are pending, and td-087 and td-088 stay open |
 | 2026-12-09 | Step 1.3's merge guard also protects a topic's frozen golden set. The step's final verification showed that a merged change to the golden set's manifest made a band stale, so a non-person took a band out of use. A merge that would change a topic's `golden.jsonl` or `MANIFEST.json` is now refused, and a golden set reaches the default branch only by a person's freeze. The review's staging files stay outside the guard (td-092). |
 | 2026-12-09 | Step 1.3's merge guard is a list, and the list is the limit. Three verification rounds each got something past it with a branch built by raw git outside knotica (a link standing in for a folder, a criss-cross history, a link under the vault's own machine folder, a `.gitattributes` line), and nothing with knotica's own tools. The step fixes each finding, states plainly that a hand-built branch can still disturb a vault in ways the list does not name, as a commit made by hand can, and leaves the complete answer to step 3.7, where branches from other machines arrive: there the gate admits a candidate by an allowlist of what knotica's own flows write (td-094). Two rules the rounds produced hold on every vault: the store never writes or deletes through a symbolic link, and the guard judges what a merge would commit, not a prediction of it. |
+| 2026-12-09 | Step 1.5 (retrieval diagnostics) is built before step 1.4 (canary holdout). Step 1.3 had to wait a day for its second billed session, and of the stage's remaining steps 1.5 is the one that does not depend on the noise band, where the canary's alarm is measured in it. Reordering inside a stage is free by § 2; step 1.4 stays next in order after 1.3. Step 1.5 is built on a side branch of the integration branch and rebased onto step 1.3's landing. |
+| 2026-12-10 | Step 1.3's falsifier reads **cannot tell**, by the rule fixed before the first billed repeat. Ten repeats of `memory-core` in two sessions on different days give a pooled spread of 0.002881 at 42 questions; scaled to 20 questions that is 0.004174, with one-sided 95% bounds of 0.001351 and 0.005936, on both sides of the roadmap's 0.005. The decision that replaces the fixed margins by multiples of the measured spread is not refuted: that needs an upper bound under 0.00354. The roadmap's sentence for the falsifier is left as it is. |
+| 2026-12-10 | The owner put the measured band into use on `memory-core`, with the baseline set to the mean of the ten repeats: the evidence base now reads 0.9641 ± 0.0029, its baseline an average of 10 runs where it was one run at 0.9644. A later reading is called better or worse beyond 0.0060 and raises the recurring alarm beyond 0.0091. Set aside: keeping the one-run baseline, with thresholds of 0.0081 and 0.0122; not putting a band into use yet. |
 
 ### Open
 
@@ -482,6 +485,45 @@ No behavior changes.
   the measured spread.
 - **See.** "0.74 ± x" for the evidence base, and an ADR that replaces the proposal's fixed margins.
 - **Falsifier.** A spread under 0.005 at 20 questions would mean the fixed margins were fine.
+- **Landed.** 2026-12-10. `improve eval --repeats K` evaluates a topic K times cold at one commit,
+  previews its cost for free, runs only against an amount the caller confirms, and leaves one
+  immutable record per measurement with every question's scores and answers; it writes no
+  metrics, no manifest and no loop state. Only a person puts measurements into use as a
+  topic's band (`improve loop --adopt-band`, an `instrument` act refused to an agent, a gate
+  and a policy at each edge and by the vault writer), optionally setting the baseline to the
+  mean of the repeats; the same act takes a band out of use. Every comparison of a scalar with
+  a baseline, twelve members in all, goes through one decision in `core/comparison.py` that
+  answers better, worse or within noise at a multiple of the comparison's standard error (2, 2
+  and 3 by default), and a fitness test fails the build on a comparison made anywhere else.
+  With no band in use every member behaves as before, except that the arena no longer clears a
+  variant exactly equal to its baseline and a reading that is not a finite number is decided
+  worse. Every report shows the scalar with its band. The census has 116 units, 12 of them
+  `instrument`. The step also closed td-086 (a person's baseline survives a pass that was
+  evaluating), corrected the eval's price table, and gave the store one rule: it never writes
+  or deletes through a symbolic link or a path with a parent segment. Built by a plan of 53
+  steps, 42 of them driven by a step loop in 84 runs, from a spec of 28 requirements, with 100
+  acceptance test functions written before the design; the suite holds 6,425 tests on the
+  final commit. **Verification failed three times**, each time on the merge guard: a branch
+  built with raw git outside knotica carried a forged state past it through a link standing in
+  for a folder, then undid a person's act through a history with two merge bases, then broke a
+  loop state with one line of `.gitattributes`. Each was fixed, and the owner then decided the
+  boundary: the guard is a list of what a merge by knotica refuses, a hand-built branch can
+  still disturb a vault in ways the list does not name, and an allowlist replaces it at step
+  3.7 (td-094). A fresh verifier's fourth round passed with findings. **The falsifier's
+  verdict is cannot tell** ([measurement](.ai-state/measurements/NOISE_FLOOR.md)): ten repeats
+  of `memory-core` in two sessions on different days give a pooled spread of 0.002881 at 42
+  questions (95% interval 0.000801 to 0.004398, 22.59 effective degrees of freedom), which is
+  0.004174 at 20 questions with one-sided bounds of 0.001351 and 0.005936, on both sides of
+  0.005. The decision that replaces the fixed margins is not refuted. The second session moved
+  the estimate threefold: that day the worker's answers changed on a few questions, where on
+  the first day only the judge's grades had. The owner put the band into use with the baseline
+  at the mean of the ten repeats: `memory-core` reads 0.9641 ± 0.0029. Limits, stated in the
+  reference: an MCP call that declares no principal counts as the owner; the band holds almost
+  none of a shift shared by a whole session (td-088); the three comparisons of one question's
+  score still use no margin (td-087). Still open: a baseline that is not a finite number is
+  accepted where it is set (td-089); a second session has to name the first's commit (td-090);
+  td-091 to td-093; and the allowlist (td-094). The billed runs cost $10.42, all of them the
+  owner's, and the step took 19 owner messages.
 
 #### 1.4 Canary holdout
 
