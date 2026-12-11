@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from drivers.access_calls import vault_state
 from drivers.diagnostics import (
     Question,
     diagnose_from_cli,
@@ -24,6 +25,7 @@ from drivers.diagnostics import (
     diagnostics,
     error_code,
     error_text,
+    commit_file_at,
     commit_generation,
     manifest,
     record_generation,
@@ -32,6 +34,7 @@ from drivers.diagnostics import (
 )
 from drivers.entry_points import TOPIC, _data
 from drivers.evaluations import command_text
+from support.vault import git_head_sha
 
 QUESTIONS = [
     Question("q-zulu", cites=("page-a",), trace=("page-b", "page-a", source("one"))),
@@ -236,6 +239,43 @@ def test_a_generation_with_no_folder_is_refused_naming_it_and_the_call_that_list
     assert "7" in error_text(result) and "generation" in error_text(result), result.payload
 
 
+BACKSLASHED = "odd\\name"
+
+# After surrounding white space and slashes are removed, a name that is empty, holds a
+# slash or a backslash, or begins with a dot cannot be a topic's, whatever the vault's
+# folders hold: ``.knotica`` and ``sources/agentic-systems`` are folders of the vault,
+# and the fixture adds one named with a backslash.
+NOT_A_TOPICS_NAME = [
+    pytest.param(".", id="a-single-dot"),
+    pytest.param("..", id="two-dots"),
+    pytest.param(".knotica", id="beginning-with-a-dot-naming-a-folder-at-the-vaults-root"),
+    pytest.param(f"sources/{TOPIC}", id="holding-a-slash"),
+    pytest.param(BACKSLASHED, id="holding-a-backslash"),
+    pytest.param("", id="empty"),
+    pytest.param("   ", id="white-space-only"),
+]
+
+
+@pytest.fixture
+def folders_under_names_no_topic_can_have(two_generations: Path) -> Path:
+    commit_file_at(two_generations, f"{BACKSLASHED}/page.md")
+    return two_generations
+
+
+@pytest.mark.parametrize("name", NOT_A_TOPICS_NAME)
+def test_a_name_that_cannot_be_a_topics_is_refused_as_topic_not_found_and_writes_nothing(
+    name: str, folders_under_names_no_topic_can_have: Path
+) -> None:
+    vault = folders_under_names_no_topic_can_have
+    head, before = git_head_sha(vault), vault_state(vault)
+
+    result = diagnose_over_mcp(name)
+
+    assert error_code(result) == "TOPIC_NOT_FOUND", result.payload
+    assert name in error_text(result), result.payload
+    assert (git_head_sha(vault), vault_state(vault)) == (head, before)
+
+
 def test_with_no_vault_configured_the_call_answers_not_configured(unconfigured_env: Path) -> None:
     assert error_code(diagnose_over_mcp()) == "NOT_CONFIGURED"
 
@@ -337,6 +377,16 @@ def test_what_the_vault_does_not_hold_exits_1_with_its_message_on_standard_error
     run = diagnose_from_cli(*flags)
 
     assert (run.exit_code, run.stdout, named in run.stderr) == (1, "", True), command_text(run)
+
+
+@pytest.mark.parametrize("output", [(), ("--json",)], ids=["table", "json"])
+@pytest.mark.parametrize("name", [".", "..", ".knotica"])
+def test_a_topic_flag_that_cannot_be_a_topics_name_exits_1_naming_it_on_standard_error(
+    name: str, output: tuple[str, ...], two_generations: Path
+) -> None:
+    run = diagnose_from_cli("--topic", name, *output)
+
+    assert (run.exit_code, run.stdout, name in run.stderr) == (1, "", True), command_text(run)
 
 
 def test_with_no_vault_configured_the_command_exits_3(unconfigured_env: Path) -> None:

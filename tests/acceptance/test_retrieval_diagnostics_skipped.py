@@ -7,6 +7,13 @@ A generation folder is ``gen-`` followed by a whole number under the topic's
 ``golden_set_unavailable``, and nothing else; a missing trace is never read as an empty
 one, and the topic's other generations are diagnosed all the same. Each scenario
 records a sound generation 1, then writes one defect into generation 2.
+
+Only a real folder is read as a generation, and nothing is read through a symbolic
+link: an entry named for a generation that is a file or a link, or a folder whose
+manifest is a link, is listed as skipped and unreadable; an ``eval-runs`` that is a
+file, a link, or reached through one holds no generation. Entries are written in the
+working tree and committed, so the vault as it stands, where generation entries are
+read, and the head hold the same ones.
 """
 
 from __future__ import annotations
@@ -20,16 +27,25 @@ from typing import Any
 import pytest
 
 from drivers.diagnostics import (
+    EVAL_RUNS,
     Corpus,
     Question,
     a_commit_the_repository_lacks,
     commit_corpus,
+    commit_file_at,
     commit_generation,
+    commit_link_at,
+    commit_moved_behind_a_link,
+    diagnose_from_cli,
+    diagnose_over_mcp,
     diagnostics,
+    error_code,
     golden_set_text,
     manifest,
     record_generation,
 )
+from drivers.entry_points import TOPIC
+from drivers.evaluations import command_text
 
 QUESTIONS = [
     Question("first", cites=("page-a",), trace=("page-a", "page-b")),
@@ -279,3 +295,123 @@ def test_a_folder_not_named_gen_and_a_whole_number_is_not_a_generation(
     commit_generation(recorded.vault, folder, recorded.sound())
 
     assert [entry["generation"] for entry in diagnostics()["generations"]] == [1]
+
+
+# ---------------------------------------------------------------------------
+# Only a real folder, reached through no link, is read as a generation
+# ---------------------------------------------------------------------------
+
+GEN_2 = f"{EVAL_RUNS}/gen-2"
+
+NOT_A_REAL_GENERATION_FOLDER = [
+    pytest.param(lambda vault: commit_file_at(vault, GEN_2), id="a-plain-file"),
+    pytest.param(lambda vault: commit_link_at(vault, GEN_2, "gen-nowhere"), id="a-link-to-nowhere"),
+    pytest.param(
+        lambda vault: commit_link_at(vault, GEN_2, "gen-1"), id="a-link-to-generation-1s-folder"
+    ),
+    pytest.param(
+        lambda vault: commit_link_at(vault, f"{GEN_2}/manifest.json", "../gen-1/manifest.json"),
+        id="a-folder-whose-manifest-links-to-generation-1s",
+    ),
+]
+
+
+@pytest.mark.parametrize("place", NOT_A_REAL_GENERATION_FOLDER)
+def test_an_entry_named_for_a_generation_that_is_not_a_real_folder_is_listed_unreadable(
+    place: Callable[[Path], None], recorded: Recorded
+) -> None:
+    place(recorded.vault)
+
+    entries = {entry["generation"]: entry for entry in diagnostics()["generations"]}
+
+    assert entries.get(2) == {"generation": 2, "status": "skipped", "reason": "manifest_unreadable"}
+    assert entries[1]["status"] == "diagnosed", entries
+
+
+#: A file or a link named for a generation is an entry: a call naming it answers it.
+ENTRIES_THAT_ARE_NOT_A_FOLDER = NOT_A_REAL_GENERATION_FOLDER[:3]
+SKIPPED_AS_UNREADABLE = {"generation": 2, "status": "skipped", "reason": "manifest_unreadable"}
+
+
+@pytest.mark.parametrize("place", ENTRIES_THAT_ARE_NOT_A_FOLDER)
+def test_a_call_naming_a_generation_whose_entry_is_not_a_folder_answers_it_skipped_as_unreadable(
+    place: Callable[[Path], None], recorded: Recorded
+) -> None:
+    place(recorded.vault)
+
+    answer = diagnostics(generation=2)
+
+    assert (answer["generations"], answer["has_more"]) == ([SKIPPED_AS_UNREADABLE], False)
+
+
+def test_a_call_naming_a_generation_with_no_entry_at_all_is_refused_beside_one_that_is_not_a_folder(
+    recorded: Recorded,
+) -> None:
+    commit_file_at(recorded.vault, GEN_2)
+
+    result = diagnose_over_mcp(generation=3)
+
+    assert error_code(result) == "INVALID_ARGUMENT", result.payload
+
+
+def test_the_command_naming_a_generation_whose_entry_is_a_link_prints_it_skipped_and_exits_0(
+    recorded: Recorded,
+) -> None:
+    commit_link_at(recorded.vault, GEN_2, "gen-1")
+
+    run = diagnose_from_cli("--topic", TOPIC, "--generation", "2", "--json")
+
+    assert run.exit_code == 0, command_text(run)
+    assert json.loads(run.stdout) == {
+        "topic": TOPIC,
+        "generations": [SKIPPED_AS_UNREADABLE],
+        "has_more": False,
+    }
+
+
+@pytest.fixture
+def outside_the_vault(tmp_path: Path) -> Path:
+    return tmp_path / "outside-the-vault"
+
+
+EVAL_RUNS_NOT_A_REAL_FOLDER = [
+    pytest.param(lambda vault, outside: commit_file_at(vault, EVAL_RUNS), id="a-plain-file"),
+    pytest.param(
+        lambda vault, outside: commit_moved_behind_a_link(
+            vault, EVAL_RUNS, vault / "other-topic" / ".knotica" / "eval-runs"
+        ),
+        id="a-link-to-a-folder-inside-the-vault-holding-generations",
+    ),
+    pytest.param(
+        lambda vault, outside: commit_moved_behind_a_link(vault, EVAL_RUNS, outside / "eval-runs"),
+        id="a-link-out-of-the-vault-to-a-folder-holding-generations",
+    ),
+    pytest.param(
+        lambda vault, outside: commit_moved_behind_a_link(
+            vault, f"{TOPIC}/.knotica", vault / "elsewhere" / ".knotica"
+        ),
+        id="under-a-machine-folder-that-is-a-link",
+    ),
+]
+
+
+@pytest.mark.parametrize("place", EVAL_RUNS_NOT_A_REAL_FOLDER)
+def test_an_eval_runs_that_is_not_a_real_folder_holds_no_generation(
+    place: Callable[[Path, Path], None], recorded: Recorded, outside_the_vault: Path
+) -> None:
+    place(recorded.vault, outside_the_vault)
+
+    answer = diagnostics()
+
+    assert (answer["generations"], answer["has_more"]) == ([], False)
+
+
+@pytest.mark.parametrize("place", EVAL_RUNS_NOT_A_REAL_FOLDER)
+def test_a_generation_named_under_an_eval_runs_that_is_not_a_real_folder_has_no_folder(
+    place: Callable[[Path, Path], None], recorded: Recorded, outside_the_vault: Path
+) -> None:
+    place(recorded.vault, outside_the_vault)
+
+    result = diagnose_over_mcp(generation=1)
+
+    assert error_code(result) == "INVALID_ARGUMENT", result.payload

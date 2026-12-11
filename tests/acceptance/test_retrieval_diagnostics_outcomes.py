@@ -5,8 +5,11 @@ outcome, the first that applies: ``full_marks`` (full marks, recall 1 or null),
 ``missed_without_loss`` (full marks, recall below 1), ``unclassified`` (lost marks,
 recall null), ``knowledge_absent`` (lost marks, none of its cited pages exists at the
 generation's own commit), ``synthesis_wrong`` (lost marks, a cited page is in its
-trace), ``not_retrieved`` (otherwise). The loop's fault classifier, read on the same
-manifest and the same vault, never disagrees: each class it gives maps to one outcome.
+trace), ``not_retrieved`` (otherwise). A cited page exists at a commit when that
+commit's tree holds a file, a symbolic link or a folder at exactly its page path, and a
+generation's golden set is read as the evaluation that scored it read it. The loop's
+fault classifier, read on the same manifest and the same vault, never disagrees: each
+class it gives maps to one outcome.
 
 The generated scenarios draw their questions from a seeded generator, so every run
 draws the same ones; the expected values are computed by hand from the rules above,
@@ -15,7 +18,9 @@ in this file, never from knotica.
 
 from __future__ import annotations
 
+import hashlib
 import random
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,12 +31,16 @@ import pytest
 from drivers.diagnostics import (
     Delta,
     Question,
+    TreeEntry,
+    a_commit_the_repository_lacks,
     commit_corpus,
+    commit_corpus_holding,
     commit_generation,
     commit_page,
     diagnostics,
     fault_classes,
     generation_detail,
+    golden_set_text_ending_lines,
     manifest,
     record_generation,
     rows_by_id,
@@ -160,6 +169,219 @@ def test_a_page_ingested_after_an_evaluation_does_not_rewrite_that_evaluations_c
     row = rows_by_id(1)["ingested-later"]
 
     assert (row["outcome"], row["absent_pages"]) == ("knowledge_absent", [GONE]), row
+
+
+# ---------------------------------------------------------------------------
+# What exists at a commit: an entry of any kind at exactly the name's page path
+# ---------------------------------------------------------------------------
+
+ELSEWHERE = (source("elsewhere"),)
+COMPOSED = unicodedata.normalize("NFC", "café-page")
+DECOMPOSED = unicodedata.normalize("NFD", "café-page")
+
+ENTRIES_AT_THE_COMMIT = (
+    TreeEntry("regular-page.md", "file"),
+    TreeEntry("dangling-link.md", "link", target="nowhere.md"),
+    TreeEntry("folder-page.md", "folder"),
+    TreeEntry("held-submodule.md", "submodule", target="HEAD"),
+    TreeEntry("unheld-submodule.md", "submodule", target=a_commit_the_repository_lacks()),
+    TreeEntry("real-folder/beyond.md", "file"),
+    TreeEntry("linked-folder", "link", target="real-folder"),
+    TreeEntry("Case-Page.md", "file"),
+    TreeEntry(f"{COMPOSED}.md", "file"),
+    TreeEntry("line\nbreak.md", "file"),
+    TreeEntry("carriage\rinside.md", "file"),
+    TreeEntry("ends-in-cr.md", "file"),
+)
+
+# A page path is the topic's folder, then the name with its surrounding white space
+# removed and ``.md`` added. Each name below is cited by a question of its own that lost
+# marks and whose trace holds none of its cited pages, so a present page reads
+# ``not_retrieved`` and an absent one ``knowledge_absent``.
+
+
+def present(name: str, case: str) -> Any:
+    return pytest.param(name, [], "not_retrieved", id=case)
+
+
+def absent(name: str, case: str) -> Any:
+    return pytest.param(name, [name], "knowledge_absent", id=case)
+
+
+EXISTENCE = [
+    present("regular-page", "a-regular-file"),
+    present("dangling-link", "a-link-pointing-nowhere"),
+    present("folder-page", "a-folder"),
+    present("real-folder/beyond", "a-file-in-a-real-folder"),
+    absent("held-submodule", "a-submodule-naming-a-commit-the-repository-holds"),
+    absent("unheld-submodule", "a-submodule-naming-a-commit-the-repository-lacks"),
+    absent("linked-folder/beyond", "a-file-beyond-a-folder-that-is-a-link"),
+    absent("case-page", "a-file-matching-only-up-to-letter-case"),
+    absent(DECOMPOSED, "a-file-matching-only-up-to-unicode-form"),
+    present("line\nbreak", "a-line-break-in-the-name-its-file-committed"),
+    absent("line\nunwritten", "a-line-break-in-the-name-no-file"),
+    present("carriage\rinside", "a-carriage-return-in-the-name-its-file-committed"),
+    present("ends-in-cr\r", "a-name-ending-in-a-carriage-return-its-file-committed"),
+    absent("unwritten-cr\r", "a-name-ending-in-a-carriage-return-no-file"),
+]
+
+# Names that give no page path, each beside a file a looser reading of the name would find.
+NO_PAGE_PATH = [
+    absent("", "empty"),
+    absent("   ", "white-space-only"),
+    absent("/leading-slash", "a-leading-slash"),
+    absent("back\\slash", "a-backslash"),
+    absent("empty//segment", "an-empty-segment"),
+    absent(".dot-segment", "a-name-starting-with-a-dot"),
+    absent("folder/.dotted", "a-segment-starting-with-a-dot"),
+]
+LOOSER_READINGS = tuple(
+    TreeEntry(path, "file")
+    for path in (
+        ".md",
+        "leading-slash.md",
+        "back\\slash.md",
+        "empty/segment.md",
+        ".dot-segment.md",
+        "folder/.dotted.md",
+    )
+)
+
+MIXED = Question(
+    "some-cited-pages-absent",
+    cites=("case-page", "regular-page", DECOMPOSED, "dangling-link"),
+    trace=ELSEWHERE,
+    qa_accuracy=0.5,
+)
+ALL_ABSENT = Question(
+    "every-cited-page-absent",
+    cites=("linked-folder/beyond", "held-submodule", "case-page"),
+    trace=ELSEWHERE,
+    qa_accuracy=0.5,
+)
+
+
+def citing(names: Sequence[str]) -> list[Question]:
+    """One question per name, citing it alone, that lost marks and retrieved none of it."""
+    return [
+        Question(f"citing-{index}", cites=(name,), trace=ELSEWHERE, qa_accuracy=0.5)
+        for index, name in enumerate(names)
+    ]
+
+
+def _names(params: Sequence[Any]) -> list[str]:
+    return [param.values[0] for param in params]
+
+
+def row_citing(name: str, params: Sequence[Any]) -> dict[str, Any]:
+    return rows_by_id(1)[f"citing-{_names(params).index(name)}"]
+
+
+@pytest.fixture
+def entries_at_the_commit(vault_config: Path, template_vault: Path) -> Path:
+    questions = [*citing(_names(EXISTENCE)), MIXED, ALL_ABSENT]
+    corpus = commit_corpus_holding(template_vault, questions, ENTRIES_AT_THE_COMMIT)
+    commit_generation(template_vault, 1, manifest(1, questions, corpus))
+    return template_vault
+
+
+@pytest.fixture
+def names_without_a_page_path(vault_config: Path, template_vault: Path) -> Path:
+    questions = citing(_names(NO_PAGE_PATH))
+    corpus = commit_corpus_holding(template_vault, questions, LOOSER_READINGS)
+    commit_generation(template_vault, 1, manifest(1, questions, corpus))
+    return template_vault
+
+
+@pytest.mark.parametrize(("name", "absent_pages", "outcome"), EXISTENCE)
+def test_a_cited_name_exists_where_the_commit_holds_a_file_a_link_or_a_folder_at_its_page_path(
+    name: str, absent_pages: list[str], outcome: str, entries_at_the_commit: Path
+) -> None:
+    row = row_citing(name, EXISTENCE)
+
+    assert (row["absent_pages"], row["outcome"]) == (absent_pages, outcome), row
+
+
+@pytest.mark.parametrize(("name", "absent_pages", "outcome"), NO_PAGE_PATH)
+def test_a_cited_name_that_gives_no_page_path_does_not_exist(
+    name: str, absent_pages: list[str], outcome: str, names_without_a_page_path: Path
+) -> None:
+    row = row_citing(name, NO_PAGE_PATH)
+
+    assert (row["absent_pages"], row["outcome"]) == (absent_pages, outcome), row
+
+
+def test_a_question_lists_its_absent_cited_pages_in_the_order_it_cites_them(
+    entries_at_the_commit: Path,
+) -> None:
+    row = rows_by_id(1)[MIXED.id]
+
+    assert (row["absent_pages"], row["outcome"]) == (["case-page", DECOMPOSED], "not_retrieved")
+
+
+def test_a_question_none_of_whose_cited_pages_exists_at_the_commit_is_knowledge_absent(
+    entries_at_the_commit: Path,
+) -> None:
+    row = rows_by_id(1)[ALL_ABSENT.id]
+
+    assert (row["absent_pages"], row["outcome"]) == (list(ALL_ABSENT.cites), "knowledge_absent")
+
+
+# ---------------------------------------------------------------------------
+# A golden set whose lines end in carriage returns, read as the evaluation read it
+# ---------------------------------------------------------------------------
+
+LINE_ENDINGS = [
+    pytest.param(("\r\n",), id="carriage-return-and-line-feed"),
+    pytest.param(("\r",), id="lone-carriage-return"),
+    pytest.param(("\r\n", "\r", "\n"), id="mixed"),
+]
+SCORED = [
+    Question("first-record", cites=(A,), trace=(A,)),
+    Question("second-record", cites=(B, C), trace=(B,), qa_accuracy=0.5),
+    Question("third-record", cites=(C,), trace=(A, B)),
+]
+
+
+def digest_of_the_text_as_read(text: str) -> str:
+    """The sha256 of the text with each carriage return and line feed, and each lone carriage
+    return, read as one line feed, encoded as UTF-8."""
+    as_read = text.replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(as_read.encode("utf-8")).hexdigest()
+
+
+def digest_of_the_bytes(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@pytest.mark.parametrize("endings", LINE_ENDINGS)
+def test_a_golden_set_ending_its_lines_in_carriage_returns_is_read_as_the_evaluation_read_it(
+    endings: tuple[str, ...], vault_config: Path, template_vault: Path
+) -> None:
+    text = golden_set_text_ending_lines(SCORED, endings)
+    corpus = commit_corpus(template_vault, SCORED, golden_text=text)
+    scored = manifest(1, SCORED, corpus, dataset_sha256=digest_of_the_text_as_read(text))
+    commit_generation(template_vault, 1, scored)
+
+    detail = generation_detail(1)
+
+    assert detail["status"] == "diagnosed", detail
+    assert [row["cited_pages"] for row in detail["per_question"]] == [[A], [B, C], [C]]
+
+
+@pytest.mark.parametrize("endings", LINE_ENDINGS)
+def test_a_golden_set_ending_its_lines_in_carriage_returns_is_unavailable_against_its_bytes_digest(
+    endings: tuple[str, ...], vault_config: Path, template_vault: Path
+) -> None:
+    text = golden_set_text_ending_lines(SCORED, endings)
+    assert digest_of_the_bytes(text) != digest_of_the_text_as_read(text)
+    corpus = commit_corpus(template_vault, SCORED, golden_text=text)
+    scored = manifest(1, SCORED, corpus, dataset_sha256=digest_of_the_bytes(text))
+    commit_generation(template_vault, 1, scored)
+
+    assert diagnostics()["generations"] == [
+        {"generation": 1, "status": "skipped", "reason": "golden_set_unavailable"}
+    ]
 
 
 # ---------------------------------------------------------------------------
