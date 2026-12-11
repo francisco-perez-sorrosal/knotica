@@ -11,10 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import threading
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +20,7 @@ import pytest
 
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.page import TopicNotFoundError, page_path
-from knotica.core.records import QARecord
-from knotica.core.retrieval_diagnostics import Detail, Diagnosed, Skipped, Window
+from knotica.core.retrieval_diagnostics import Window
 from knotica.core.retrieval_diagnostics_read import (
     DEFAULT_DIAGNOSTICS_LIMIT,
     MAX_DIAGNOSTICS_LIMIT,
@@ -33,11 +30,25 @@ from knotica.core.retrieval_diagnostics_read import (
 from knotica.core.vcs import VaultVcs
 from knotica.evals.golden import golden_dataset_path
 from knotica.store import LocalFSStore
+from support.diagnostic_history import (
+    TOPIC,
+    Corpus,
+    commit_all,
+    commit_corpus,
+    diagnosed,
+    entry,
+    golden_text,
+    manifest,
+    new_vault,
+    read,
+    record,
+    record_simple,
+    skip_reason,
+    window,
+    write_file,
+)
 from support.vault import git_head_sha, git_status_porcelain, run_git
 
-TOPIC = "topic"
-GOLDEN = f"{TOPIC}/.knotica/datasets/golden.jsonl"
-EVAL_RUNS = f"{TOPIC}/.knotica/eval-runs"
 LACKING_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 #: Far past what ``json`` parses before it raises ``RecursionError``, whatever the limit is set to.
 BEYOND_RECURSION_LIMIT = 200_000
@@ -46,136 +57,12 @@ NESTED = "[" * BEYOND_RECURSION_LIMIT + "]" * BEYOND_RECURSION_LIMIT
 LINE_BREAKS_BUT_NEWLINE = ["\r", "\f", "\v", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
 
 
-# --- building a recorded history ---------------------------------------------
-
-
-@dataclass(frozen=True)
-class Corpus:
-    """The commit a generation evaluated and the digest of the golden set it holds."""
-
-    sha: str
-    golden_sha256: str
+# --- the scratch vault and what a read costs ----------------------------------
 
 
 @pytest.fixture
 def vault(tmp_path: Path) -> Path:
-    repo = tmp_path / "vault"
-    (repo / TOPIC).mkdir(parents=True)
-    run_git(repo, "init", "-q", "-b", "main")
-    run_git(repo, "config", "user.name", "Tester")
-    run_git(repo, "config", "user.email", "tester@example.invalid")
-    _write(repo, f"{TOPIC}/index.md", "# topic\n")
-    _commit(repo, "scaffold")
-    return repo
-
-
-def golden_text(cites: Mapping[str, Sequence[str]]) -> str:
-    """One golden record per question id, citing the pages given."""
-    lines = [
-        QARecord(
-            id=question_id,
-            topic=TOPIC,
-            created="2026-12-09",
-            query=f"What does the wiki say about {question_id}?",
-            pages_used=tuple(pages),
-            answer="A reference answer.",
-            citations=(),
-            verdict="good",
-            corrected_answer=None,
-            source="curate_example",
-            model="test-worker-snapshot-00000000",
-        ).to_json_line()
-        for question_id, pages in cites.items()
-    ]
-    return "".join(line + "\n" for line in lines)
-
-
-def commit_corpus(
-    repo: Path,
-    cites: Mapping[str, Sequence[str]],
-    *,
-    pages: Sequence[str] = (),
-    golden: bytes | None = None,
-) -> Corpus:
-    """Write ``pages`` and the golden set (``cites``, or the raw ``golden`` bytes), then commit."""
-    for page in pages:
-        _write(repo, page_path(TOPIC, page), f"# {page}\n")
-    data = golden if golden is not None else golden_text(cites).encode("utf-8")
-    target = repo / GOLDEN
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    _commit(repo, "evaluated corpus")
-    return Corpus(git_head_sha(repo), hashlib.sha256(data).hexdigest())
-
-
-def entry(
-    question_id: str, trace: Sequence[str] = (), qa: float = 1.0, cite: float = 1.0
-) -> dict[str, Any]:
-    return {
-        "id": question_id,
-        "question": f"What does the wiki say about {question_id}?",
-        "pages": list(trace),
-        "qa_accuracy": qa,
-        "citation_validity": cite,
-    }
-
-
-def manifest(corpus: Corpus, entries: Sequence[dict[str, Any]], **overrides: Any) -> dict[str, Any]:
-    body: dict[str, Any] = {
-        "manifest_schema_version": 2,
-        "corpus_ref": f"git:{corpus.sha}",
-        "dataset_sha256": corpus.golden_sha256,
-        "per_example": list(entries),
-    }
-    body.update(overrides)
-    return body
-
-
-def record(repo: Path, folder: str | int, content: Mapping[str, Any] | str | None) -> None:
-    """Commit a generation folder holding ``content`` (``None``: a folder with no manifest)."""
-    name = folder if isinstance(folder, str) else f"gen-{folder}"
-    if content is None:
-        _write(repo, f"{EVAL_RUNS}/{name}/notes.txt", "not a manifest\n")
-    else:
-        text = content if isinstance(content, str) else json.dumps(content)
-        _write(repo, f"{EVAL_RUNS}/{name}/manifest.json", text)
-    _commit(repo, f"record {name}")
-
-
-def record_simple(repo: Path, *generations: int) -> Corpus:
-    """One corpus where ``q1`` cites ``alpha`` and finds it, and a generation per number."""
-    corpus = commit_corpus(repo, {"q1": ["alpha"]}, pages=["alpha"])
-    for generation in generations:
-        record(repo, generation, manifest(corpus, [entry("q1", ["alpha"])]))
-    return corpus
-
-
-def read(repo: Path, **arguments: Any) -> Window | Detail:
-    return read_diagnostics(LocalFSStore(repo), VaultVcs(repo), TOPIC, **arguments)
-
-
-def window(repo: Path, **arguments: Any) -> Window:
-    answer = read(repo, **arguments)
-    assert isinstance(answer, Window), answer
-    return answer
-
-
-def detail(repo: Path, generation: int) -> Diagnosed | Skipped:
-    answer = read(repo, generation=generation)
-    assert isinstance(answer, Detail), answer
-    return answer.entry
-
-
-def diagnosed(repo: Path, generation: int) -> Diagnosed:
-    found = detail(repo, generation)
-    assert isinstance(found, Diagnosed), found
-    return found
-
-
-def skip_reason(repo: Path, generation: int) -> str:
-    found = detail(repo, generation)
-    assert isinstance(found, Skipped), found
-    return found.reason
+    return new_vault(tmp_path)
 
 
 @pytest.fixture
@@ -190,17 +77,6 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(VaultVcs, "_run", spy)
     return calls
-
-
-def _write(repo: Path, relative: str, text: str) -> None:
-    path = repo / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
-def _commit(repo: Path, message: str) -> None:
-    run_git(repo, "add", "-A")
-    run_git(repo, "commit", "-q", "--allow-empty", "-m", message)
 
 
 # --- the arguments ------------------------------------------------------------
@@ -447,8 +323,8 @@ def test_a_golden_set_frozen_again_later_does_not_change_an_earlier_generation(
 def test_a_page_ingested_after_an_evaluation_is_still_absent_at_its_commit(vault: Path) -> None:
     corpus = commit_corpus(vault, {"q1": ["alpha"]})
     record(vault, 1, manifest(corpus, [entry("q1", ["other"], qa=0.0)]))
-    _write(vault, page_path(TOPIC, "alpha"), "# alpha\n")
-    _commit(vault, "ingest alpha")
+    write_file(vault, page_path(TOPIC, "alpha"), "# alpha\n")
+    commit_all(vault, "ingest alpha")
 
     (row,) = diagnosed(vault, 1).rows
 
@@ -522,16 +398,16 @@ ASKED_TOPIC = "cafe\u0301"
 def _golden_set_under_a_precomposed_topic(repo: Path) -> None:
     """A committed evaluation of ``FOLDER_TOPIC`` whose cited page exists at its commit."""
     golden = golden_text({"q1": ["alpha"]}).encode("utf-8")
-    _write(repo, page_path(FOLDER_TOPIC, "alpha"), "# alpha\n")
+    write_file(repo, page_path(FOLDER_TOPIC, "alpha"), "# alpha\n")
     folder_golden = repo / golden_dataset_path(FOLDER_TOPIC)
     folder_golden.parent.mkdir(parents=True, exist_ok=True)
     folder_golden.write_bytes(golden)
-    _commit(repo, "evaluated corpus")
+    commit_all(repo, "evaluated corpus")
     corpus = Corpus(git_head_sha(repo), hashlib.sha256(golden).hexdigest())
     for number in (1, 2):
         text = json.dumps(manifest(corpus, [entry("q1", ["alpha"])]))
-        _write(repo, f"{FOLDER_TOPIC}/.knotica/eval-runs/gen-{number}/manifest.json", text)
-    _commit(repo, "record generations")
+        write_file(repo, f"{FOLDER_TOPIC}/.knotica/eval-runs/gen-{number}/manifest.json", text)
+    commit_all(repo, "record generations")
 
 
 def test_a_topic_asked_in_another_unicode_form_than_its_folder_is_never_diagnosed(
@@ -550,170 +426,6 @@ def test_a_topic_asked_in_another_unicode_form_than_its_folder_is_never_diagnose
     assert [(type(found).__name__, getattr(found, "reason", None)) for found in answer.entries] == [
         ("Skipped", "golden_set_unavailable")
     ] * 2
-
-
-# --- what a generation entry is -------------------------------------------------
-
-
-def _link(repo: Path, relative: str, target: str | Path) -> None:
-    link = repo / relative
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(target)
-
-
-def test_a_file_named_for_a_generation_is_listed_unreadable_and_hides_no_other(
-    vault: Path,
-) -> None:
-    record_simple(vault, 1)
-    _write(vault, f"{EVAL_RUNS}/gen-2", "not a folder\n")
-
-    kinds = {e.generation: type(e).__name__ for e in window(vault).entries}
-
-    assert (kinds, skip_reason(vault, 2)) == (
-        {1: "Diagnosed", 2: "Skipped"},
-        "manifest_unreadable",
-    )
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the platform has no named pipes")
-def test_a_manifest_that_is_a_pipe_is_unreadable_and_the_call_still_returns(vault: Path) -> None:
-    record_simple(vault, 1)
-    pipe = vault / EVAL_RUNS / "gen-2" / "manifest.json"
-    pipe.parent.mkdir(parents=True)
-    os.mkfifo(pipe)
-    answers: list[Window] = []
-    # A read that waits for a writer must fail the test, never hang the suite.
-    caller = threading.Thread(target=lambda: answers.append(window(vault)), daemon=True)
-    caller.start()
-    caller.join(timeout=30)
-
-    assert not caller.is_alive(), "the call waited for a writer on the manifest"
-    (answer,) = answers
-    assert [(found.generation, type(found).__name__) for found in answer.entries] == [
-        (1, "Diagnosed"),
-        (2, "Skipped"),
-    ]
-    assert answer.entries[1].reason == "manifest_unreadable"
-
-
-def test_a_link_named_for_a_generation_is_never_read_through(vault: Path) -> None:
-    record_simple(vault, 1)
-    _link(vault, f"{EVAL_RUNS}/gen-2", "gen-1")
-
-    assert (diagnosed(vault, 1).generation, skip_reason(vault, 2)) == (1, "manifest_unreadable")
-
-
-def test_a_link_named_for_a_generation_that_points_out_of_the_vault_is_unreadable(
-    vault: Path, tmp_path: Path
-) -> None:
-    record_simple(vault, 1)
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    (outside / "manifest.json").write_text("{}", encoding="utf-8")
-    _link(vault, f"{EVAL_RUNS}/gen-2", outside)
-
-    assert skip_reason(vault, 2) == "manifest_unreadable"
-
-
-def test_a_link_to_nowhere_named_for_a_generation_is_unreadable(vault: Path) -> None:
-    record_simple(vault, 1)
-    _link(vault, f"{EVAL_RUNS}/gen-2", "nowhere")
-
-    assert skip_reason(vault, 2) == "manifest_unreadable"
-
-
-@pytest.mark.parametrize("target", ["../gen-1/manifest.json", "nowhere.json"])
-def test_a_manifest_that_is_a_link_is_never_read(vault: Path, target: str) -> None:
-    record_simple(vault, 1)
-    _link(vault, f"{EVAL_RUNS}/gen-2/manifest.json", target)
-
-    assert skip_reason(vault, 2) == "manifest_unreadable"
-
-
-def test_a_manifest_that_is_a_folder_is_unreadable(vault: Path) -> None:
-    record_simple(vault)
-    (vault / EVAL_RUNS / "gen-1" / "manifest.json").mkdir(parents=True)
-
-    assert skip_reason(vault, 1) == "manifest_unreadable"
-
-
-def test_a_call_naming_a_generation_whose_entry_is_a_file_or_a_link_answers_it_skipped(
-    vault: Path,
-) -> None:
-    record_simple(vault, 1)
-    _write(vault, f"{EVAL_RUNS}/gen-2", "not a folder\n")
-    _link(vault, f"{EVAL_RUNS}/gen-3", "gen-1")
-
-    assert (skip_reason(vault, 2), skip_reason(vault, 3)) == ("manifest_unreadable",) * 2
-
-
-def test_a_call_naming_a_generation_with_no_entry_is_refused_beside_one_that_is_a_file(
-    vault: Path,
-) -> None:
-    record_simple(vault, 1)
-    _write(vault, f"{EVAL_RUNS}/gen-2", "not a folder\n")
-
-    with pytest.raises(KnoticaError) as refusal:
-        read(vault, generation=3)
-
-    assert refusal.value.code is ErrorCode.INVALID_ARGUMENT
-
-
-def _a_generation_held_in(folder: Path) -> Path:
-    """A folder holding ``gen-1`` with a manifest, outside the topic's own ``eval-runs``."""
-    (folder / "gen-1").mkdir(parents=True)
-    (folder / "gen-1" / "manifest.json").write_text("{}", encoding="utf-8")
-    return folder
-
-
-def _eval_runs_a_file(repo: Path, tmp_path: Path) -> None:
-    _write(repo, EVAL_RUNS, "not a folder\n")
-
-
-def _eval_runs_a_link_inside_the_vault(repo: Path, tmp_path: Path) -> None:
-    held = _a_generation_held_in(repo / TOPIC / "held")
-    _link(repo, EVAL_RUNS, held)
-
-
-def _eval_runs_a_link_out_of_the_vault(repo: Path, tmp_path: Path) -> None:
-    _link(repo, EVAL_RUNS, _a_generation_held_in(tmp_path / "elsewhere"))
-
-
-def _machine_folder_a_link(repo: Path, tmp_path: Path) -> None:
-    machine = tmp_path / "machine"
-    _a_generation_held_in(machine / "eval-runs")
-    _link(repo, f"{TOPIC}/.knotica", machine)
-
-
-EVAL_RUNS_THAT_IS_NOT_A_REAL_FOLDER = [
-    pytest.param(_eval_runs_a_file, id="a-file"),
-    pytest.param(_eval_runs_a_link_inside_the_vault, id="a-link-inside-the-vault"),
-    pytest.param(_eval_runs_a_link_out_of_the_vault, id="a-link-out-of-the-vault"),
-    pytest.param(_machine_folder_a_link, id="under-a-machine-folder-that-is-a-link"),
-]
-
-
-@pytest.mark.parametrize("build", EVAL_RUNS_THAT_IS_NOT_A_REAL_FOLDER)
-def test_an_eval_runs_that_is_not_a_real_folder_holds_no_generation(
-    vault: Path, tmp_path: Path, build: Any
-) -> None:
-    build(vault, tmp_path)
-
-    found = window(vault)
-
-    assert (found.entries, found.has_more) == ((), False)
-
-
-@pytest.mark.parametrize("build", EVAL_RUNS_THAT_IS_NOT_A_REAL_FOLDER)
-def test_a_generation_named_under_an_eval_runs_that_is_not_a_real_folder_is_refused(
-    vault: Path, tmp_path: Path, build: Any
-) -> None:
-    build(vault, tmp_path)
-
-    with pytest.raises(KnoticaError) as refusal:
-        read(vault, generation=1)
-
-    assert refusal.value.code is ErrorCode.INVALID_ARGUMENT
 
 
 # --- a golden set whose lines end in carriage returns ---------------------------------
