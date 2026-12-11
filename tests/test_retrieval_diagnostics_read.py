@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -29,6 +31,7 @@ from knotica.core.retrieval_diagnostics_read import (
     refused_argument,
 )
 from knotica.core.vcs import VaultVcs
+from knotica.evals.golden import golden_dataset_path
 from knotica.store import LocalFSStore
 from support.vault import git_head_sha, git_status_porcelain, run_git
 
@@ -182,7 +185,7 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     original = VaultVcs._run
 
     def spy(self: VaultVcs, arguments: Sequence[str], **options: Any) -> Any:
-        calls.append(arguments[0])
+        calls.append(arguments[2] if arguments[0] == "-c" else arguments[0])  # past `-c <setting>`
         return original(self, arguments, **options)
 
     monkeypatch.setattr(VaultVcs, "_run", spy)
@@ -492,6 +495,63 @@ def test_a_cited_name_holding_a_line_break_other_than_newline_is_absent_and_hide
     assert row.absent_pages == (name,)
 
 
+def test_a_cited_name_no_utf8_text_can_hold_is_absent_and_hides_no_generation(
+    vault: Path,
+) -> None:
+    name = "pa\ud800ge"
+    first = commit_corpus(vault, {"q1": ["alpha"]}, pages=["alpha"])
+    record(vault, 1, manifest(first, [entry("q1", ["alpha"])]))
+    # The harness's loader accepts the JSON escape of a lone surrogate, never the character.
+    escaped = golden_text({"q1": ["alpha", name]}).replace(name, "pa\\ud800ge")
+    second = commit_corpus(vault, {}, golden=escaped.encode("utf-8"))
+    record(vault, 2, manifest(second, [entry("q1", ["alpha"])]))
+
+    entries = window(vault).entries
+    (row,) = diagnosed(vault, 2).rows
+
+    assert [type(found).__name__ for found in entries] == ["Diagnosed", "Diagnosed"]
+    assert row.absent_pages == (name,)
+
+
+# --- a topic spelled in another Unicode form than its folder ------------------------
+
+FOLDER_TOPIC = "caf\u00e9"
+ASKED_TOPIC = "cafe\u0301"
+
+
+def _golden_set_under_a_precomposed_topic(repo: Path) -> None:
+    """A committed evaluation of ``FOLDER_TOPIC`` whose cited page exists at its commit."""
+    golden = golden_text({"q1": ["alpha"]}).encode("utf-8")
+    _write(repo, page_path(FOLDER_TOPIC, "alpha"), "# alpha\n")
+    folder_golden = repo / golden_dataset_path(FOLDER_TOPIC)
+    folder_golden.parent.mkdir(parents=True, exist_ok=True)
+    folder_golden.write_bytes(golden)
+    _commit(repo, "evaluated corpus")
+    corpus = Corpus(git_head_sha(repo), hashlib.sha256(golden).hexdigest())
+    for number in (1, 2):
+        text = json.dumps(manifest(corpus, [entry("q1", ["alpha"])]))
+        _write(repo, f"{FOLDER_TOPIC}/.knotica/eval-runs/gen-{number}/manifest.json", text)
+    _commit(repo, "record generations")
+
+
+def test_a_topic_asked_in_another_unicode_form_than_its_folder_is_never_diagnosed(
+    vault: Path,
+) -> None:
+    _golden_set_under_a_precomposed_topic(vault)
+    folds = (vault / ASKED_TOPIC).exists()  # the filesystem treats both spellings as one folder
+    store, history = LocalFSStore(vault), VaultVcs(vault)
+
+    if not folds:  # Linux: the topic is simply not there
+        with pytest.raises(TopicNotFoundError):
+            read_diagnostics(store, history, ASKED_TOPIC)
+        return
+    answer = read_diagnostics(store, history, ASKED_TOPIC)
+    assert isinstance(answer, Window)
+    assert [(type(found).__name__, getattr(found, "reason", None)) for found in answer.entries] == [
+        ("Skipped", "golden_set_unavailable")
+    ] * 2
+
+
 # --- what a generation entry is -------------------------------------------------
 
 
@@ -513,6 +573,27 @@ def test_a_file_named_for_a_generation_is_listed_unreadable_and_hides_no_other(
         {1: "Diagnosed", 2: "Skipped"},
         "manifest_unreadable",
     )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the platform has no named pipes")
+def test_a_manifest_that_is_a_pipe_is_unreadable_and_the_call_still_returns(vault: Path) -> None:
+    record_simple(vault, 1)
+    pipe = vault / EVAL_RUNS / "gen-2" / "manifest.json"
+    pipe.parent.mkdir(parents=True)
+    os.mkfifo(pipe)
+    answers: list[Window] = []
+    # A read that waits for a writer must fail the test, never hang the suite.
+    caller = threading.Thread(target=lambda: answers.append(window(vault)), daemon=True)
+    caller.start()
+    caller.join(timeout=30)
+
+    assert not caller.is_alive(), "the call waited for a writer on the manifest"
+    (answer,) = answers
+    assert [(found.generation, type(found).__name__) for found in answer.entries] == [
+        (1, "Diagnosed"),
+        (2, "Skipped"),
+    ]
+    assert answer.entries[1].reason == "manifest_unreadable"
 
 
 def test_a_link_named_for_a_generation_is_never_read_through(vault: Path) -> None:

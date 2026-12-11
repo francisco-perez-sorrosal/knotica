@@ -134,12 +134,21 @@ def run(args: argparse.Namespace) -> int:
         return _fail(console, error.message, fix, common.EXIT_ERROR)
     rendered = render(answer)
     if args.json:
-        console.data(json.dumps(rendered, ensure_ascii=False, indent=2))
+        _print(console, json.dumps(rendered, ensure_ascii=False, indent=2))
     elif args.generation is None:
-        console.data(render_window_table(rendered))
+        _print(console, render_window_table(rendered))
     else:
-        console.data(render_detail_table(rendered, common.columns(False)))
+        _print(console, render_detail_table(rendered, common.columns(False)))
     return common.EXIT_SUCCESS
+
+
+def _print(console: common.Console, text: str) -> None:
+    """The answer on standard output, with any character no stream can encode as its escape.
+
+    Inside the JSON a lone surrogate becomes its ``\\udXXX`` escape, which is valid JSON
+    for the same character, so the output still parses to the answer MCP gives.
+    """
+    console.data(text.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def _fail(console: common.Console, message: str, fix: str, exit_code: int) -> int:

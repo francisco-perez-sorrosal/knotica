@@ -371,6 +371,56 @@ def test_a_name_asked_alone_is_read_without_folding_the_unicode_form(tmp_path: P
     assert present == frozenset({"caf\u00e9\n.md"})
 
 
+def test_a_path_no_utf8_text_can_hold_is_absent_beside_a_present_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A lone surrogate cannot be written to a process, so it cannot name a tree entry.
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+    vcs = VaultVcs(repo)
+    real_run = vcs._run
+    seen: list[str] = []
+
+    def spy(arguments, **options):  # type: ignore[no-untyped-def]
+        seen.append("".join(arguments) + (options.get("input_text") or ""))
+        return real_run(arguments, **options)
+
+    monkeypatch.setattr(vcs, "_run", spy)
+
+    present = vcs.objects_present_at(head, ["pa\ud800ge.md", "a.md", "x\n\udfff.md"])
+
+    assert present == frozenset({"a.md"})
+    assert all("\ud800" not in text and "\udfff" not in text for text in seen)
+
+
+def test_a_file_is_read_under_the_exact_unicode_form_when_asked(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "caf\u00e9.md")
+    vcs = VaultVcs(repo)
+
+    assert vcs.read_file_at(head, "caf\u00e9.md", exact_unicode=True) == "caf\u00e9.md"
+    assert vcs.read_file_at(head, "cafe\u0301.md", exact_unicode=True) is None
+
+
+def test_a_file_is_read_as_before_when_the_unicode_form_is_not_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "a.md")
+    vcs = VaultVcs(repo)
+    real_run = vcs._run
+    seen: list[list[str]] = []
+
+    def spy(arguments, **options):  # type: ignore[no-untyped-def]
+        seen.append(list(arguments))
+        return real_run(arguments, **options)
+
+    monkeypatch.setattr(vcs, "_run", spy)
+
+    assert vcs.read_file_at(head, "a.md") == "a.md"
+    assert seen == [["show", f"{head}:a.md"]]
+
+
 LINE_BREAKS_BUT_NEWLINE = [
     "\r",
     "\f",

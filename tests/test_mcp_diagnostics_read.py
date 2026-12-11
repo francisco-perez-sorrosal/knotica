@@ -101,6 +101,15 @@ def test_each_refusal_is_an_invalid_argument_with_its_message_and_fix(
     assert (error["code"], error["message"], error["fix"]) == ("INVALID_ARGUMENT", message, fix)
 
 
+def test_a_topic_longer_than_a_file_name_may_be_is_not_found_and_names_no_path_of_the_machine(
+    vault_config: Path,
+) -> None:
+    error = _error(topic="x" * 5_000)
+
+    assert error["code"] == "TOPIC_NOT_FOUND"
+    assert "/" not in error["message"] + error["fix"]
+
+
 def test_with_no_vault_configured_the_call_answers_not_configured(
     unconfigured_env: Path,
 ) -> None:

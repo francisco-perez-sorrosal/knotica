@@ -634,6 +634,34 @@ def test_json_is_indented_and_keeps_non_ascii_text_as_written(
     assert out == f"{expected}\n"
 
 
+@pytest.fixture
+def lone_surrogate_recorded(recorded: Path) -> Path:
+    """Generation 3 holds a lone surrogate (a JSON escape) in a question's text and its id."""
+    corpus = commit_corpus(recorded, {"q1": ["alpha"]}, pages=["alpha"])
+    odd = {**entry("q1", ["alpha"]), "id": "q\ud800", "question": "what is \ud800?"}
+    record(recorded, 3, manifest(corpus, [odd]))
+    return recorded
+
+
+def test_json_prints_text_no_stream_can_encode_as_its_escape_and_parses_to_the_answer(
+    lone_surrogate_recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code, out, err = _run(capsys, "--topic", RECORDED_TOPIC, "--generation", "3", "--json")
+
+    assert (exit_code, err) == (0, "")
+    assert json.loads(out) == _answer(lone_surrogate_recorded, generation=3)
+    assert "\\ud800" in out
+
+
+def test_the_detail_table_of_text_no_stream_can_encode_still_prints_and_exits_0(
+    lone_surrogate_recorded: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code, out, err = _run(capsys, "--topic", RECORDED_TOPIC, "--generation", "3")
+
+    assert (exit_code, err) == (0, "")
+    assert out.encode("utf-8")
+
+
 def test_the_window_table_is_printed_for_the_answer_and_a_skipped_generation_still_exits_0(
     recorded: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

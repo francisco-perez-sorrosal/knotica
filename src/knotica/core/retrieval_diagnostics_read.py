@@ -177,7 +177,11 @@ def _read_golden(
 ) -> CitedPages | SkipReason:
     """The golden set the generation was scored on, proven by the manifest's digest."""
     try:
-        text = history.read_file_at(_as_commit(manifest.commit), golden_dataset_path(topic))
+        # The path as the topic is spelled: the cited pages are asked of git exactly, so
+        # the golden set must be found under that one name or not at all.
+        text = history.read_file_at(
+            _as_commit(manifest.commit), golden_dataset_path(topic), exact_unicode=True
+        )
     except UnicodeDecodeError:
         return "golden_set_unavailable"
     if text is None:

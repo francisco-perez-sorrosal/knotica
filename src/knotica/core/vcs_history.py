@@ -50,6 +50,21 @@ _EXACT_UNICODE = ("-c", "core.precomposeunicode=false")
 _NUL = "\0"
 
 
+def _can_name_an_entry(path: str) -> bool:
+    """Whether a git tree could hold ``path``: no NUL, and text that encodes as UTF-8.
+
+    A path that fails either test is absent without a question: a NUL ends a name early,
+    and a lone surrogate cannot be written to a process, so asking would fail the read.
+    """
+    if _NUL in path:
+        return False
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _travels_on_a_line(path: str) -> bool:
     """Whether ``path`` can be one line of git's input and one line of its output.
 
@@ -176,11 +191,12 @@ class VaultHistoryQueries:
         Each path is taken exactly as written (letter case and Unicode form included);
         a link is the entry itself, never followed, and a path beyond a link is absent.
         Anything else is absent: nothing, a submodule, an ambiguous name, a path holding
-        a NUL (no tree holds one, so it is not asked about). The paths that can travel on
-        a line go in one ``git cat-file --batch-check`` process; each of the others is
-        asked about alone. An empty list starts no process.
+        a NUL or text that cannot be encoded as UTF-8 (no tree holds such a name, so it is
+        not asked about). The paths that can travel on a line go in one ``git cat-file
+        --batch-check`` process; each of the others is asked about alone. An empty list
+        starts no process.
         """
-        askable = [path for path in paths if _NUL not in path]
+        askable = [path for path in paths if _can_name_an_entry(path)]
         on_a_line = [path for path in askable if _travels_on_a_line(path)]
         alone = [path for path in askable if not _travels_on_a_line(path)]
         found: set[str] = set()
@@ -221,8 +237,11 @@ class VaultHistoryQueries:
         )
         return result.stdout.strip() if result.returncode == 0 else None
 
-    def read_file_at(self, ref: str, path: str) -> str | None:
+    def read_file_at(self, ref: str, path: str, *, exact_unicode: bool = False) -> str | None:
         """Return file contents at ``ref:path``, or ``None`` when absent.
+
+        ``exact_unicode`` asks git for the path as written, never folded to the form the
+        filesystem spells it in (git on macOS folds a name given as an argument).
 
         One subprocess, not two. ``git show`` already fails on a missing path,
         so probing with ``cat-file -e`` first doubled the process count of the
@@ -233,7 +252,8 @@ class VaultHistoryQueries:
         exactly: the probe ran with ``check=False``, so a bad ref or a broken
         repository already produced ``None`` here rather than raising.
         """
-        result = self._run(["show", f"{ref}:{path}"], check=False, optional_locks=False)
+        prefix = _EXACT_UNICODE if exact_unicode else ()
+        result = self._run([*prefix, "show", f"{ref}:{path}"], check=False, optional_locks=False)
         return result.stdout if result.returncode == 0 else None
 
     def diff_between(

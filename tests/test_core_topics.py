@@ -25,6 +25,7 @@ a name that does not exist -- so this suite pins the reconciled contract:
   and the lexicographic order every caller inherits from ``list_dir``.
 """
 
+import errno
 from pathlib import Path
 
 import pytest
@@ -101,6 +102,36 @@ def test_require_topic_rejects_a_nested_path(tmp_path: Path, store: LocalFSStore
 def test_require_topic_rejects_a_name_that_does_not_exist(store: LocalFSStore) -> None:
     with pytest.raises(TopicNotFoundError):
         require_topic(store, "never-created")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("with\0nul", id="nul"),
+        pytest.param("lone\ud800surrogate", id="lone-surrogate"),
+        pytest.param("x" * 5_000, id="longer-than-a-file-name-may-be"),
+    ],
+)
+def test_require_topic_rejects_a_name_the_filesystem_cannot_look_up(
+    tmp_path: Path, store: LocalFSStore, name: str
+) -> None:
+    with pytest.raises(TopicNotFoundError) as refused:
+        require_topic(store, name)
+
+    assert name in str(refused.value)
+    assert str(tmp_path) not in str(refused.value)
+
+
+def test_require_topic_lets_any_other_filesystem_error_through(
+    store: LocalFSStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_path: object) -> bool:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(store, "exists", refuse)
+
+    with pytest.raises(PermissionError):
+        require_topic(store, "physics")
 
 
 def test_require_topic_rejects_a_file(tmp_path: Path, store: LocalFSStore) -> None:

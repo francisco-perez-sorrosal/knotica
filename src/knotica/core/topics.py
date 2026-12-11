@@ -36,6 +36,8 @@ with the rest of the codebase about what counts as a topic.
 
 from __future__ import annotations
 
+import errno
+
 from knotica.core.page import TopicNotFoundError
 from knotica.core.schema import validated_topic
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES
@@ -78,17 +80,32 @@ def require_topic(store: VaultStore, topic: str) -> str:
     Strips surrounding whitespace and slashes and rejects a name no topic can have
     (:func:`~knotica.core.schema.validated_topic`: empty, nested, with a backslash or
     beginning with a dot) before checking that the directory is present, so ``.`` and
-    ``..`` never name the vault's root or the folder above it.
+    ``..`` never name the vault's root or the folder above it. A name the filesystem
+    cannot look up (a NUL, a character no path can hold, more characters than a file
+    name may have) is a topic the vault does not hold; any other filesystem error
+    propagates.
     """
     cleaned = topic.strip().strip("/")
     try:
         validated_topic(cleaned)
     except ValueError as exc:
         raise TopicNotFoundError(topic or "(empty)") from exc
-    if not store.exists(cleaned):
+    if not _exists(store, cleaned):
         raise TopicNotFoundError(cleaned)
     try:
         store.list_dir(cleaned)
     except (NotADirectoryError, FileNotFoundError) as exc:
         raise TopicNotFoundError(cleaned) from exc
     return cleaned
+
+
+def _exists(store: VaultStore, name: str) -> bool:
+    """``store.exists``, answering ``False`` for a name no path can be made of."""
+    try:
+        return store.exists(name)
+    except ValueError:  # a NUL, or a character that cannot be encoded as a file name
+        return False
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            return False
+        raise
