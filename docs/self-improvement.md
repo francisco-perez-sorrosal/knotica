@@ -304,6 +304,8 @@ The scalar says how much a topic lost; the diagnostic says where. For each golde
 
 **Judged at the commit it ran at.** The pages and the golden set are read from the vault's history at the commit the generation's manifest names, never as they stand at the call. A page ingested after an evaluation never rewrites that evaluation's cause.
 
+**What "existed at the commit" means.** A cited page existed when the commit's tree held, at exactly the page's path, a file, a symbolic link (the link itself, never followed) or a folder, compared byte for byte with its letter case and Unicode form as written. Nothing there, a submodule, or a path beyond a folder that is a link is absence. The answer comes from git, so it is the same on every machine.
+
 ### How an outcome is decided
 
 A question *lost marks* when its `qa_accuracy` or its `citation_validity` is below `1`, however slightly. Each question gets the first outcome that applies, in this order:
@@ -313,7 +315,7 @@ A question *lost marks* when its `qa_accuracy` or its `citation_validity` is bel
 | 1 | `full_marks` | Full marks and a `recall` of `1` or null. |
 | 2 | `missed_without_loss` | Full marks and a `recall` below `1`: a cited page was missed and it cost nothing. Never counted as a failure. |
 | 3 | `unclassified` | Lost marks and a null `recall`: the question cites no page, or its `id` has no golden record. |
-| 4 | `knowledge_absent` | Lost marks and none of its cited pages existed in the vault at the generation's commit. |
+| 4 | `knowledge_absent` | Lost marks and none of its cited pages existed at the generation's commit. |
 | 5 | `synthesis_wrong` | Lost marks and at least one cited page is in its trace. |
 | 6 | `not_retrieved` | Lost marks, at least one cited page existed at the commit, and none is in its trace. |
 
@@ -330,6 +332,8 @@ The last four are the **causes**. "Retrieved" means *at least one* cited page is
 | `unclassified` | `unclassified` |
 
 So `not_retrieved` includes `dilution`, a cited page pushed out of the trace by newer pages, which the loop files as a gap. The cause says where the question failed; it does not say what the loop does about it. The conditions under which the agreement is guaranteed, and the skip reasons, are in the [reference](reference.md#why-a-question-lost-marks-improve-diagnose-and-diagnostics_read). The classifier itself is unchanged.
+
+**Where the agreement stops.** The agreement is claimed only where each cited name is the exact name of a regular file at the commit or matches no entry at all. The two readers ask different things: the diagnostic asks git for the exact path, while the classifier asks the filesystem of its clone, which on macOS's default filesystem folds letter case and Unicode form and follows symbolic links. For a cited name that matches a file only up to case or form, or that is or lies beyond a link, the classifier can find a page the diagnostic calls absent, or the reverse, and the two can name different causes. The classifier's own answer there depends on the machine it runs on; the diagnostic's does not.
 
 ### Recall and reciprocal rank
 

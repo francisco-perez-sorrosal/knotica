@@ -303,6 +303,8 @@ A reading belongs to the topic and vault it was taken on: after a switch the car
 
 **What it never reads on:** a status poll, a change of theme, opening or closing the scalar chart's details, a history that is unchanged, or a newest generation that did not rise. A rise costs one read, so the card costs one call per new evaluation.
 
+**One redundant read after a switch between vaults.** The scalar history the card watches carries a topic and no vault. After a switch to another vault that holds a topic of the same name, the first vault's history still counts as a known value; when the new vault's newest generation is higher, its arrival reads as a rise and one more read follows. That read answers what the switch's own read already answered, so it is harmless, and there is at most one per switch.
+
 #### Fill
 
 **Fill** is the per-topic gap-filling workflow: **Gap → Discover → Approve → Ingest → Gate**. See
