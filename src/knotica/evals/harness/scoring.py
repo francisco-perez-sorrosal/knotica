@@ -46,12 +46,14 @@ class _ExampleBreakdown:
     generation keys its per-question comparison on (rather than fragile question
     text). ``pages`` is the runner's ordered retrieval trace (rank = index), in
     ``QARecord.pages_used`` form, so a consumer can attribute a regression to a
-    retrieval change.
+    retrieval change. ``answer`` is the candidate's text, kept for the caller of the
+    run in memory: it never enters the manifest.
     """
 
     id: str
     pages: tuple[str, ...]
     question: str
+    answer: str
     qa_accuracy: float
     citation_validity: float
     quality: float
@@ -100,6 +102,7 @@ def _per_example_breakdown(
                 id=gold.id,
                 pages=tuple(prediction.pages),
                 question=gold.question,
+                answer=prediction.answer,
                 qa_accuracy=qa_accuracy,
                 citation_validity=_citation_validity(store, topic, gold, prediction),
                 quality=float(quality),

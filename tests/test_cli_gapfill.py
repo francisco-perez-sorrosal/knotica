@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.transaction import VaultTransaction
+from support.bound import VaultTransaction
 
 TOPIC = "agentic-systems"
 

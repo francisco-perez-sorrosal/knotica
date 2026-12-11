@@ -18,10 +18,11 @@ from mcp.types import CallToolResult
 from knotica.core.compile_run import compile_status_payload
 from knotica.core.config import ResolvedVault
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.tools_compile import _promote_payload, _run_payload
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_dispatch_compile_tools"]
@@ -94,6 +95,9 @@ def register_dispatch_compile_tools(mcp: FastMCP) -> None:
         mode: _CompileMode = _DEFAULT_COMPILE_MODE,
         use_mipro: _UseMipro = True,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -105,6 +109,7 @@ def register_dispatch_compile_tools(mcp: FastMCP) -> None:
                 branch=branch,
                 mode=mode,
                 use_mipro=use_mipro,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -118,13 +123,14 @@ def _dispatch_payload(
     branch: str,
     mode: str,
     use_mipro: bool,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "run":
-        return _run_payload(store, resolved, topic, use_mipro=use_mipro)
+        return _run_payload(store, resolved, topic, use_mipro=use_mipro, principal=principal)
     if cleaned_action == "status":
         return envelope.read_ok(compile_status_payload(store, topic))
-    return _promote_payload(store, resolved.path, topic, _require_branch(branch), mode)
+    return _promote_payload(store, resolved.path, topic, _require_branch(branch), mode, principal)
 
 
 def _validate_action(action: str) -> str:

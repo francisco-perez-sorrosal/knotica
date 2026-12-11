@@ -12,6 +12,7 @@ imported directly by ``tools_dispatch_vault_health.py`` and
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -37,12 +38,23 @@ from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.operations.doctor_repair import doctor_repair
 from knotica.core.page import TopicNotFoundError
+from knotica.core.principal import Principal
 from knotica.mcp_server import confirm_nonce, dispatch_telemetry, envelope
 from knotica.okf.check import check_vault
 from knotica.okf.repair import RepairOptions, repair_vault
 from knotica.store import VaultStore
 
 ToolResult = CallToolResult
+
+#: The ``[loop]`` keys a ``cadence`` call may change, each with the check its
+#: value passes before anything is written. Order is the order they are checked.
+_CADENCE_VALIDATORS: Mapping[str, Callable[..., object]] = {
+    "eval_min_interval_hours": validate_eval_min_interval_hours,
+    "eval_window": validate_eval_window,
+    "eval_num_threads": validate_eval_num_threads,
+    "arena_scorer": validate_arena_scorer,
+}
+CADENCE_CHANGE_ARGUMENTS: tuple[str, ...] = tuple(_CADENCE_VALIDATORS)
 
 
 def _doctor_payload(
@@ -136,7 +148,9 @@ def _okf_check_payload(store: VaultStore, *, strict: bool) -> dict[str, Any]:
     )
 
 
-def _okf_repair_payload(store: VaultStore, *, mode: str, force: bool) -> dict[str, Any]:
+def _okf_repair_payload(
+    store: VaultStore, *, mode: str, force: bool, principal: Principal
+) -> dict[str, Any]:
     cleaned = mode.strip().lower().replace("_", "-")
     if cleaned not in {"dry-run", "apply"}:
         raise KnoticaError(
@@ -146,7 +160,7 @@ def _okf_repair_payload(store: VaultStore, *, mode: str, force: bool) -> dict[st
         )
     apply = cleaned == "apply"
     try:
-        result = repair_vault(store, RepairOptions(apply=apply, force=force))
+        result = repair_vault(store, RepairOptions(apply=apply, force=force), principal)
     except ValueError as exc:
         raise KnoticaError(
             code=ErrorCode.GIT_ERROR,
@@ -175,7 +189,12 @@ def _okf_repair_payload(store: VaultStore, *, mode: str, force: bool) -> dict[st
 
 
 def _loop_once_payload(
-    store: VaultStore, vault_path: Path, topic: str, *, confirm: str = ""
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    *,
+    confirm: str = "",
+    principal: Principal,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for a billed, human-triggered loop tick.
 
@@ -197,7 +216,7 @@ def _loop_once_payload(
             dispatch_telemetry.record_two_phase(
                 "loop", "run_once", cleaned, outcome=dispatch_telemetry.OUTCOME_CONFIRMED
             )
-            return _execute_run_once(store, vault_path, cleaned)
+            return _execute_run_once(store, vault_path, cleaned, principal=principal)
         dispatch_telemetry.record_two_phase(
             "loop", "run_once", cleaned, outcome=dispatch_telemetry.OUTCOME_STALE_CONFIRM
         )
@@ -215,7 +234,7 @@ def _loop_once_payload(
             ),
             # What would decline this tick if confirmed now. `run_once` does not
             # force, so both pacing holds apply to it.
-            "holds": _hold_preview(store, vault_path, cleaned, force=False),
+            "holds": _hold_preview(store, vault_path, cleaned, force=False, principal=principal),
             "confirm_nonce": nonce,
             "ttl": confirm_nonce.NONCE_TTL_SECONDS,
         }
@@ -223,7 +242,7 @@ def _loop_once_payload(
 
 
 def _hold_preview(
-    store: VaultStore, vault_path: Path, topic: str, *, force: bool
+    store: VaultStore, vault_path: Path, topic: str, *, force: bool, principal: Principal
 ) -> dict[str, Any]:
     """Read-only: what would decline this billed action if it were confirmed now.
 
@@ -234,13 +253,20 @@ def _hold_preview(
     preview: dict[str, Any] = {"held": False, "reasons": [], "cadence_remaining_seconds": None}
     with best_effort():
         runner = build_loop_runner(
-            vault_path, topic, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
+            vault_path,
+            topic,
+            evaluate=harness_evaluate,
+            store=store,
+            runner_cls=LoopRunner,
+            principal=principal,
         )
         preview = runner.hold_preview(force=force)
     return preview
 
 
-def _execute_run_once(store: VaultStore, vault_path: Path, topic: str) -> dict[str, Any]:
+def _execute_run_once(
+    store: VaultStore, vault_path: Path, topic: str, *, principal: Principal
+) -> dict[str, Any]:
     """Run one actual loop tick -- the billing boundary for ``run_once``."""
     runner = build_loop_runner(
         vault_path,
@@ -252,6 +278,7 @@ def _execute_run_once(store: VaultStore, vault_path: Path, topic: str) -> dict[s
         # Pass this module's own ``LoopRunner`` binding so a test that substitutes it
         # still intercepts construction routed through the shared factory.
         runner_cls=LoopRunner,
+        principal=principal,
     )
     # Mirror one `knotica loop` watch tick: observe the default branch first
     # (new content → eval, first observation auto-freezes the baseline), then
@@ -285,15 +312,32 @@ def _execute_run_once(store: VaultStore, vault_path: Path, topic: str) -> dict[s
     )
 
 
+def _runner_for_call(
+    store: VaultStore, vault_path: Path, topic: str, principal: Principal
+) -> LoopRunner:
+    """A runner for one baseline write, acting as the call's principal."""
+    return build_loop_runner(
+        vault_path,
+        topic,
+        evaluate=harness_evaluate,
+        store=store,
+        runner_cls=LoopRunner,
+        principal=principal,
+    )
+
+
 def _loop_set_baseline_payload(
-    store: VaultStore, vault_path: Path, topic: str, scalar: float
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    scalar: float,
+    *,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
-    runner = build_loop_runner(
-        vault_path, cleaned, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
-    )
+    runner = _runner_for_call(store, vault_path, cleaned, principal)
     state = runner.set_baseline(float(scalar))
     baseline = state.baseline_scalar
     assert baseline is not None
@@ -309,14 +353,17 @@ def _loop_set_baseline_payload(
 
 
 def _loop_policy_payload(
-    store: VaultStore, vault_path: Path, topic: str, policy: str
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    policy: str,
+    *,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
-    runner = build_loop_runner(
-        vault_path, cleaned, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
-    )
+    runner = _runner_for_call(store, vault_path, cleaned, principal)
     try:
         state = runner.set_baseline_policy(policy)
     except ValueError as error:
@@ -334,14 +381,17 @@ def _loop_policy_payload(
 
 
 def _loop_rebaseline_payload(
-    store: VaultStore, vault_path: Path, topic: str, mode: str
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    mode: str,
+    *,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
-    runner = build_loop_runner(
-        vault_path, cleaned, evaluate=harness_evaluate, store=store, runner_cls=LoopRunner
-    )
+    runner = _runner_for_call(store, vault_path, cleaned, principal)
     # Captured before the write so the caller can see whether the bar actually
     # moved. ``mode="best"`` re-picks the high-water mark *among reachable
     # bars*: when that mark sits above the newest measurement the runner now
@@ -398,10 +448,12 @@ def _loop_cadence_payload(
     if not cleaned or "/" in cleaned:
         raise TopicNotFoundError(topic or "(empty)")
     updates = _validated_cadence_updates(
-        eval_min_interval_hours=eval_min_interval_hours,
-        eval_window=eval_window,
-        eval_num_threads=eval_num_threads,
-        arena_scorer=arena_scorer,
+        {
+            "eval_min_interval_hours": eval_min_interval_hours,
+            "eval_window": eval_window,
+            "eval_num_threads": eval_num_threads,
+            "arena_scorer": arena_scorer,
+        }
     )
     if updates:
         preview = _arena_scorer_spend_gate(vault_path, cleaned, updates, confirm)
@@ -420,36 +472,22 @@ def _loop_cadence_payload(
     )
 
 
-def _validated_cadence_updates(
-    *,
-    eval_min_interval_hours: float | None,
-    eval_window: str | None,
-    eval_num_threads: int | None,
-    arena_scorer: str | None,
-) -> dict[str, object]:
+def _validated_cadence_updates(arguments: Mapping[str, object]) -> dict[str, object]:
     """The supplied ``[loop]`` keys, every one validated; empty when none were.
 
-    **All four** are checked before any of them is written. Validating one key
-    and writing the rest raw leaves a config the resolver refuses to parse --
-    the caller gets an error *and* every unrelated ``[loop]`` reader
-    (``build_loop_runner``, the cadence check, the CLI watcher) breaks until a
-    human edits the file by hand. ``from_argument`` codes the refusal as a bad
-    argument rather than a broken install, because that is what it is here.
+    **All four** (:data:`CADENCE_CHANGE_ARGUMENTS`) are checked before any of
+    them is written. Validating one key and writing the rest raw leaves a config
+    the resolver refuses to parse -- the caller gets an error *and* every
+    unrelated ``[loop]`` reader (``build_loop_runner``, the cadence check, the
+    CLI watcher) breaks until a human edits the file by hand. ``from_argument``
+    codes the refusal as a bad argument rather than a broken install, because
+    that is what it is here.
     """
-    updates: dict[str, object] = {}
-    if eval_min_interval_hours is not None:
-        updates["eval_min_interval_hours"] = validate_eval_min_interval_hours(
-            eval_min_interval_hours, from_argument=True
-        )
-    if eval_window is not None:
-        updates["eval_window"] = validate_eval_window(eval_window, from_argument=True)
-    if eval_num_threads is not None:
-        updates["eval_num_threads"] = validate_eval_num_threads(
-            eval_num_threads, from_argument=True
-        )
-    if arena_scorer is not None:
-        updates["arena_scorer"] = validate_arena_scorer(arena_scorer, from_argument=True)
-    return updates
+    return {
+        name: _CADENCE_VALIDATORS[name](arguments[name], from_argument=True)
+        for name in CADENCE_CHANGE_ARGUMENTS
+        if arguments.get(name) is not None
+    }
 
 
 def _arena_scorer_spend_gate(
@@ -541,6 +579,7 @@ def _loop_run_eval_payload(
     *,
     confirm: str,
     num_threads: int | None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for a billed, human-triggered eval.
 
@@ -569,6 +608,7 @@ def _loop_run_eval_payload(
                 worker=str(consumed["worker"]),
                 judge=str(consumed["judge"]),
                 num_threads=int(consumed["num_threads"]),
+                principal=principal,
             )
         dispatch_telemetry.record_two_phase(
             "loop", "run_eval", cleaned, outcome=dispatch_telemetry.OUTCOME_STALE_CONFIRM
@@ -599,7 +639,7 @@ def _loop_run_eval_payload(
                 f"topic's golden-set size)"
             ),
             # `run_eval` forces, so only the non-pacing ingest hold can bite.
-            "holds": _hold_preview(store, vault_path, cleaned, force=True),
+            "holds": _hold_preview(store, vault_path, cleaned, force=True, principal=principal),
             "confirm_nonce": nonce,
             "ttl": confirm_nonce.NONCE_TTL_SECONDS,
         }
@@ -614,6 +654,7 @@ def _execute_run_eval(
     worker: str,
     judge: str,
     num_threads: int,
+    principal: Principal,
 ) -> dict[str, Any]:
     evaluate = partial(
         harness_evaluate,
@@ -622,7 +663,12 @@ def _execute_run_eval(
         judge_snapshot=judge,
     )
     runner = build_loop_runner(
-        vault_path, topic, evaluate=evaluate, store=store, runner_cls=LoopRunner
+        vault_path,
+        topic,
+        evaluate=evaluate,
+        store=store,
+        runner_cls=LoopRunner,
+        principal=principal,
     )
     result = runner.observe_default(force=True)
     return envelope.read_ok(

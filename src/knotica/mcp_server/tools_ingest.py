@@ -91,6 +91,11 @@ def register_ingest_tools(mcp: FastMCP) -> None:
         run_id: tool_params.RunId = "",
         citation_key: tool_params.CitationKey = "",
         vault: tool_params.Vault = "",
+        # The server's edge reads the three principal_* declarations before this handler
+        # runs; the handler discards them, so they are not dead parameters.
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,

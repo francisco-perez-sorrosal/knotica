@@ -51,13 +51,22 @@ alias as "not valid as a type".
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 
 from pydantic import Field
 
+from knotica.core.band import Multiples
+from knotica.core.comparison import MAX_MULTIPLE, MIN_MULTIPLE
+from knotica.core.operations.adopt_band import OUT_OF_USE
+from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
+
 __all__ = [
+    "BASELINE_FROM_VALUES",
     "VERDICT_VALUES",
+    "AlarmMultiple",
     "Answer",
+    "BaselineFrom",
+    "BetterMultiple",
     "Branch",
     "Candidate",
     "CitationKey",
@@ -66,8 +75,12 @@ __all__ = [
     "Cursor",
     "Intent",
     "Limit",
+    "Measurements",
     "NoteId",
     "Page",
+    "PrincipalId",
+    "PrincipalKind",
+    "PrincipalSurface",
     "Query",
     "Question",
     "Quote",
@@ -78,12 +91,18 @@ __all__ = [
     "Topic",
     "Vault",
     "Verdict",
+    "WorseMultiple",
     "grounded",
 ]
 
 #: The closed vocabulary shared by ``verdict`` wherever it appears -- the two
 #: values ``curate_example`` writes and ``notes action=promote`` re-uses.
 VERDICT_VALUES: tuple[str, ...] = ("good", "bad")
+
+#: The two baselines ``loop action=adopt_band`` can leave in use -- read from the operation's own type.
+BASELINE_FROM_VALUES: tuple[str, ...] = get_args(BaselineFromType)
+
+_MULTIPLE_DEFAULTS = Multiples()
 
 
 def grounded(description: str, values: Iterable[str] | None = None) -> Any:
@@ -266,5 +285,76 @@ Verdict = Annotated[
     grounded(
         "Whether this example is a positive or a negative one; 'good' is the default.",
         VERDICT_VALUES,
+    ),
+]
+
+# One description for the kind and id parameters, so they cannot drift apart.
+# It is an instruction as much as a description: a model that fills the declaration
+# in unprompted would record an owner-steered session as an agent's.
+_PRINCIPAL_DECLARATION = (
+    "Leave empty unless you were explicitly told to declare who is acting. "
+    "Empty records the owner, a person, as the actor. "
+    "Workers and scripts acting on their own set `agent` with an id."
+)
+
+PrincipalKind = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
+
+PrincipalId = Annotated[str, grounded(_PRINCIPAL_DECLARATION)]
+
+# Its own text: the surface takes only ``""``/``mcp`` or ``dashboard``, so the kind
+# description's pointer to ``agent`` would send a caller to a refusal. Advisory only:
+# the resolver enforces the set and answers anything else with the house
+# INVALID_ARGUMENT envelope.
+_PRINCIPAL_SURFACE = (
+    "Leave empty unless you are the dashboard, which sets `dashboard`. "
+    "Empty means the call came over MCP; an undeclared call still records the owner."
+)
+
+PrincipalSurface = Annotated[str, grounded(_PRINCIPAL_SURFACE)]
+
+# ---------------------------------------------------------------------------
+# The parameters of ``loop action=adopt_band``; no other verb declares one of these names.
+# ---------------------------------------------------------------------------
+
+Measurements = Annotated[
+    str,
+    grounded(
+        "Ids of the topic's noise measurements to put into use as its band, separated by "
+        f"commas; or the single word '{OUT_OF_USE}' to take the band out of use. "
+        "Required by loop_action=adopt_band."
+    ),
+]
+
+BaselineFrom = Annotated[
+    str,
+    grounded(
+        "Which baseline loop_action=adopt_band leaves in use: 'keep' (the default) the one "
+        "stored, or 'mean' the mean of the measurements' repeats.",
+        BASELINE_FROM_VALUES,
+    ),
+]
+
+
+def _multiple(kind: str, default: float, meaning: str) -> Any:
+    return grounded(
+        f"The {kind} multiple of the band loop_action=adopt_band puts into use: {meaning}, in "
+        f"standard errors of the comparison, from {MIN_MULTIPLE:g} to {MAX_MULTIPLE:g}. "
+        f"Omit to keep the topic's, else the default ({default:g})."
+    )
+
+
+BetterMultiple = Annotated[
+    float | None, _multiple("better", _MULTIPLE_DEFAULTS.better, "the margin to be better")
+]
+
+WorseMultiple = Annotated[
+    float | None,
+    _multiple("worse", _MULTIPLE_DEFAULTS.worse, "the margin to be worse at a one-time gate"),
+]
+
+AlarmMultiple = Annotated[
+    float | None,
+    _multiple(
+        "alarm", _MULTIPLE_DEFAULTS.alarm, "the margin of the comparisons made on every pass"
     ),
 ]

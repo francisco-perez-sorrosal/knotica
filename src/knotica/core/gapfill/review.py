@@ -27,7 +27,6 @@ from knotica.core.errors import KnoticaError
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.gapfill.gap_review import _close_gap_body
 from knotica.core.gapfill.queue_io import (
-    _REVIEW_OP,
     _candidate_title,
     _index_of,
     _invalid,
@@ -38,6 +37,8 @@ from knotica.core.gapfill.queue_io import (
     _utc_now_iso,
     suggestions_path,
 )
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -156,6 +157,7 @@ def apply_decision(
     decision: str,
     reason: str | None = None,
     clock: Callable[[], str] | None = None,
+    principal: Principal,
 ) -> DecisionResult:
     """Apply one approve / reject / defer / mark-ingested transition, one commit.
 
@@ -166,6 +168,7 @@ def apply_decision(
     for mark-ingested) and commits the whole file once in an own ``VaultTransaction``.
     Imports nothing from ``discovery`` -- safe for an MCP tool to call on the
     cold-start path. Raises ``ValueError`` when no record has ``suggestion_id``.
+    ``principal`` is recorded in the commit's trailer block.
     """
     stamp = clock or _utc_now_iso
     path = suggestions_path(topic)
@@ -179,7 +182,14 @@ def apply_decision(
     updated = _mutate(record, plan, stamp=stamp)
     body = _serialize(_replace_at(records, index, updated))
     title = f"{decision} suggestion {suggestion_id[:8]}"
-    with VaultTransaction(store, Path(root), _REVIEW_OP, topic, title) as txn:
+    with VaultTransaction(
+        store,
+        Path(root),
+        TransactionOperation.SUGGESTION_REVIEW,
+        topic,
+        title,
+        principal=principal,
+    ) as txn:
         txn.write(path, body)
     return DecisionResult(
         suggestion_id=suggestion_id,
@@ -222,6 +232,7 @@ def apply_gate_outcome(
     verdict: str,
     gate_outcome: Mapping[str, object],
     clock: Callable[[], str] | None = None,
+    principal: Principal,
 ) -> DecisionResult:
     """Stamp a source candidate's gate ``gate_outcome`` in one commit (machine path).
 
@@ -242,7 +253,9 @@ def apply_gate_outcome(
 
     The human-decision tables (:data:`_ALLOWED_FROM` / :data:`_TARGET_STATUS` /
     :func:`apply_decision`) are untouched. Raises ``ValueError`` when no record
-    has ``suggestion_id``.
+    has ``suggestion_id``. The commit records ``GATE_OUTCOME`` (the
+    gate's stamp, kept or refused, not a human review) and ``principal`` in its
+    trailer block, under the review's own commit subject.
     """
     if verdict not in _GATE_VERDICTS:
         raise _invalid(
@@ -268,7 +281,14 @@ def apply_gate_outcome(
         _close_gap_body(store, topic, record.gap_id) if verdict == GATE_VERDICT_MERGED else None
     )
     title = f"gate {verdict} suggestion {suggestion_id[:8]}"
-    with VaultTransaction(store, Path(root), _REVIEW_OP, topic, title) as txn:
+    with VaultTransaction(
+        store,
+        Path(root),
+        TransactionOperation.GATE_OUTCOME,
+        topic,
+        title,
+        principal=principal,
+    ) as txn:
         txn.write(path, body)
         if closed_gaps is not None:
             txn.write(gaps_path(topic), closed_gaps)

@@ -28,6 +28,7 @@ keep that single source of truth from drifting. See :data:`_INSTRUCTIONS`.
 
 from mcp.server.fastmcp import FastMCP
 
+from knotica.core.access import SHIPPED_POLICY, Policy
 from knotica.mcp_server.app_ui import register_dashboard_app
 from knotica.mcp_server.prompts import register_prompts
 from knotica.mcp_server.recording_server import RecordingServer
@@ -101,7 +102,7 @@ _INSTRUCTIONS = (
 )
 
 
-def _build_server(*, stateless_http: bool = False) -> FastMCP:
+def _build_server(*, stateless_http: bool = False, policy: Policy = SHIPPED_POLICY) -> FastMCP:
     """Construct the ``FastMCP`` server with every registered surface.
 
     Pure wiring -- constructing the server and running the ``register_*``
@@ -119,6 +120,7 @@ def _build_server(*, stateless_http: bool = False) -> FastMCP:
         _SERVER_NAME,
         instructions=_INSTRUCTIONS,
         stateless_http=stateless_http,
+        policy=policy,
     )
     # Tier 1 -- the thirteen conversational tools the client-as-brain calls
     # mid-turn. They keep their flat names and flat shape; a lane prefix on a
@@ -148,9 +150,13 @@ def _build_server(*, stateless_http: bool = False) -> FastMCP:
     return mcp
 
 
-def build_server() -> FastMCP:
-    """Construct the stdio server, preserving its stateful-session default."""
-    return _build_server()
+def build_server(policy: Policy = SHIPPED_POLICY) -> FastMCP:
+    """Construct the stdio server, preserving its stateful-session default.
+
+    ``policy`` is for code that builds a server, never for a caller of one: no setting,
+    flag or variable selects it.
+    """
+    return _build_server(policy=policy)
 
 
 def build_http_server() -> FastMCP:

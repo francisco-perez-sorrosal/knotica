@@ -13,14 +13,21 @@ arena) share one validation style.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from knotica.core.transaction import VaultTransaction
+from knotica.core.band import Band, BandStatus, band_status, comparison_for, parse_stored_band
+from knotica.core.capabilities import INSTRUMENT_OPERATIONS
+from knotica.core.comparison import Member, Verdict, decide, passes
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
+from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.store import VaultStore
 
 if TYPE_CHECKING:
@@ -28,10 +35,16 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LOOP_STATE_FILENAME",
+    "SINGLE_RUN",
+    "BaselineIdentity",
+    "GateDecision",
     "LoopDecision",
     "LoopStage",
     "LoopState",
+    "Reading",
+    "baseline_identity",
     "compute_gate",
+    "decide_gate",
     "eval_records",
     "loop_state_path",
     "newest_eval_scalar",
@@ -43,6 +56,8 @@ __all__ = [
 _KNOTICA_DIR = ".knotica"
 LOOP_STATE_FILENAME = "loop-state.json"
 LOOP_STATE_SCHEMA_VERSION: Literal[1] = 1
+#: A baseline taken from one evaluation's reading, or set by hand, averages one run.
+SINGLE_RUN = 1
 
 
 class LoopStage(StrEnum):
@@ -90,6 +105,15 @@ class LoopState(BaseModel):
     #: identify the measurement, not just its value. ``None`` on a state written
     #: before this field existed, which reads as "unknown" -- never as "matching".
     baseline_golden_manifest_sha: str | None = None
+    #: How many evaluations the baseline averages: one for a baseline taken from a reading
+    #: or set by hand (and for any stored before this field existed), the pooled repeats for
+    #: a mean a person put into use.
+    baseline_runs: int = Field(default=SINGLE_RUN, ge=SINGLE_RUN)
+    #: The measurements a mean baseline was taken from; empty exactly when it is one run.
+    baseline_measurements: tuple[str, ...] = ()
+    #: The band a person put into use, stored beside the baseline it was measured against.
+    #: Whether it applies is derived on each read (``band.band_status``), never stored.
+    band: Band | None = None
     candidate_branch: str | None = None
     candidate_sha: str | None = None
     last_scalar: float | None = None
@@ -120,6 +144,22 @@ class LoopState(BaseModel):
             raise ValueError(f"topic must be a single path segment, got {value!r}")
         return cleaned
 
+    @field_validator("band", mode="before")
+    @classmethod
+    def _malformed_band_reads_as_none(cls, raw: object) -> Band | None:
+        # A bad band must not make the whole state unreadable: read_loop_state answers
+        # None for any invalid document, and the baseline would be lost with it.
+        return parse_stored_band(raw)
+
+    @model_validator(mode="after")
+    def _measurements_exactly_when_a_mean(self) -> Self:
+        if (self.baseline_runs == SINGLE_RUN) != (not self.baseline_measurements):
+            raise ValueError(
+                "baseline_measurements must be empty exactly when baseline_runs is 1, got "
+                f"{self.baseline_runs} runs from {list(self.baseline_measurements)}"
+            )
+        return self
+
     def touch(self) -> LoopState:
         """Return a copy with ``updated_at`` set to now (UTC)."""
         return self.model_copy(update={"updated_at": datetime.now(UTC)})
@@ -129,6 +169,50 @@ class LoopState(BaseModel):
         cursors = dict(self.cursors)
         cursors[branch] = sha
         return self.model_copy(update={"cursors": cursors}).touch()
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What one evaluation measured: the pair a baseline is taken from."""
+
+    scalar: float
+    harness_version: str
+
+
+class BaselineIdentity(NamedTuple):
+    """What makes two baselines the same one: its value, instrument, corpus, golden set,
+    how many runs it averages and which measurements they came from.
+
+    Each name is a ``LoopState`` field, and this is the one list of them: the writer keeps
+    exactly these on a write with no reading. ``baseline_policy`` says how the baseline
+    evolves, not what it is, and the band is measured beside it, so neither is here; each
+    is guarded by the writer on its own.
+    """
+
+    baseline_scalar: float | None
+    baseline_harness_version: str | None
+    baseline_corpus_ref: str | None
+    baseline_golden_manifest_sha: str | None
+    baseline_runs: int
+    baseline_measurements: tuple[str, ...]
+
+
+#: What the writer forces on a baseline taken from a reading or set by hand.
+_ONE_RUN: dict[str, object] = {"baseline_runs": SINGLE_RUN, "baseline_measurements": ()}
+
+
+def baseline_identity(state: LoopState | None) -> BaselineIdentity:
+    """The baseline ``state`` holds, as one comparable value; no state holds no baseline.
+
+    A caller that read the state before slow work compares this with a fresh read's to
+    learn whether a person set the baseline meanwhile; the policy, the band and the
+    runner's own bookkeeping are not part of it. No state has the identity of an empty one.
+    """
+    if state is None:
+        return BaselineIdentity(
+            **{name: LoopState.model_fields[name].default for name in BaselineIdentity._fields}
+        )
+    return BaselineIdentity(**{name: getattr(state, name) for name in BaselineIdentity._fields})
 
 
 def loop_state_path(topic: str) -> str:
@@ -156,14 +240,135 @@ def write_loop_state(
     state: LoopState,
     *,
     title: str = "update loop state",
+    operation: TransactionOperation = TransactionOperation.LOOP_STATE,
+    principal: Principal,
+    measured: Reading | None = None,
 ) -> LoopState:
-    """Persist ``state`` via one ``VaultTransaction`` and return the touched copy."""
-    fresh = state.touch()
-    path = loop_state_path(fresh.topic)
-    payload = fresh.model_dump_json(indent=2) + "\n"
-    with VaultTransaction(store, vault_root, "loop", fresh.topic, title) as txn:
-        txn.write(path, payload)
+    """Persist ``state`` via one ``VaultTransaction`` and return the touched copy.
+
+    Every member ``operation`` may name commits under the ``loop`` subject, so the
+    subject stays what it was; the member says what the write meant (a person's
+    rebaseline or policy change, or the runner's own record) and ``principal`` who
+    made it.
+
+    The baseline (each field of ``BaselineIdentity``) changes only by a person's hand (a
+    hand-set ``operation``, which the transaction holds to a person) or together with the
+    ``measured`` reading it was taken from, and it is one run with no measurements unless a
+    person puts measurements into use (``band-adopt``); the baseline's policy changes only by
+    a person's hand, and the band only by ``band-adopt``, which changes nothing else. Any
+    other write keeps the policy as stored and the baseline too unless it carries its
+    reading, and writes the rest, so a state the loop read minutes ago cannot put a stale
+    baseline, policy or band over one a person set meanwhile. A state the model would
+    refuse is never written. The state returned is the one written.
+
+    The stored state is read under the same vault flock the commit takes (the span is
+    re-entrant, so the transaction reuses it): a hand-set write that arrives between the
+    read and the commit waits and lands after, rather than being overwritten. A caller
+    must not hold the plain, non-re-entrant ``vault_lock`` around this call.
+    """
+    with vault_mutation_span(vault_root):
+        allowed = _with_the_protected_fields_this_write_may_set(
+            read_loop_state(store, state.topic), state, operation, measured
+        ).touch()
+        # model_copy skips validation; the bytes about to land must read back as a state.
+        fresh = LoopState.model_validate(allowed.model_dump())
+        with VaultTransaction(
+            store, vault_root, operation, fresh.topic, title, principal=principal
+        ) as txn:
+            txn.write(loop_state_path(fresh.topic), _document(fresh))
     return fresh
+
+
+def _document(state: LoopState) -> str:
+    """The bytes stored for ``state``: no ``band`` key while the topic has no band.
+
+    A topic with no band is stored as it was before bands existed, so putting measurements
+    into use or taking them out changes no field but the ones the act names. A stored
+    ``"band": null`` and a missing key both still read as no band.
+    """
+    without = None if state.band is not None else {"band"}
+    return state.model_dump_json(indent=2, exclude=without) + "\n"
+
+
+def _with_the_protected_fields_this_write_may_set(
+    stored: LoopState | None,
+    state: LoopState,
+    operation: TransactionOperation,
+    measured: Reading | None,
+) -> LoopState:
+    """``state`` with the baseline, policy and band it is entitled to carry; a reading that disagrees is refused.
+
+    Every principal is held to it, because the label a caller passes is its own word:
+    a record of the runner's own bookkeeping must not be able to choose the bar the
+    gate holds the topic to, nor whether that bar may fall. A reading justifies a
+    baseline value of one run, never a policy, a band or a mean.
+
+    Putting measurements into use takes the band and the baseline from ``state`` and every
+    other field from what is stored: the act changes only what it is entitled to. A
+    person's policy change keeps the stored baseline whole, and any other hand-set
+    baseline is one run with no measurements: only ``band-adopt`` writes a mean.
+    """
+    before = stored or empty_loop_state(state.topic)
+    if operation is TransactionOperation.BAND_ADOPT:
+        return before.model_copy(update={"band": state.band, **baseline_identity(state)._asdict()})
+    kept: dict[str, object] = {"band": before.band}
+    if operation is TransactionOperation.BASELINE_POLICY:
+        return state.model_copy(update={**kept, **baseline_identity(before)._asdict()})
+    if operation in INSTRUMENT_OPERATIONS:
+        return state.model_copy(update={**kept, **_ONE_RUN})
+    kept["baseline_policy"] = before.baseline_policy
+    if measured is None:
+        return state.model_copy(update={**kept, **baseline_identity(before)._asdict()})
+    _refuse_a_baseline_that_is_not_its_reading(state, measured)
+    return state.model_copy(update={**kept, **_ONE_RUN})
+
+
+def _refuse_a_baseline_that_is_not_its_reading(state: LoopState, measured: Reading) -> None:
+    if (state.baseline_scalar, state.baseline_harness_version) != (
+        measured.scalar,
+        measured.harness_version,
+    ):
+        raise KnoticaError(
+            ErrorCode.ACCESS_DENIED,
+            f"refusing to write loop state for {state.topic!r}: the baseline "
+            f"({state.baseline_scalar!r} under {state.baseline_harness_version!r}) is not "
+            f"the reading it claims ({measured.scalar!r} under {measured.harness_version!r}).",
+            fix="A baseline written with a reading must equal it; pass the reading it came from.",
+        )
+
+
+def verdict_against(
+    member: Member,
+    stored: LoopState,
+    *,
+    reading: float,
+    reference: float,
+    golden_in_force: str | None,
+) -> Verdict:
+    """How ``reading`` stands against ``reference`` for ``member``, under what ``stored`` holds.
+
+    The reference is the stored baseline, or what the caller compares with in its place;
+    its run count and the band's status come from the stored state (the band applies only
+    on the baseline's instrument and on ``golden_in_force``, read by the caller, never
+    taken from the band). A reference that is not the stored baseline (a proposed one) is
+    not this function's to judge.
+    """
+    return decide(
+        comparison_for(
+            member,
+            reading=reading,
+            reference=reference,
+            reference_runs=stored.baseline_runs,
+            status=band_status(stored.band, stored.baseline_harness_version, golden_in_force),
+        )
+    )
+
+
+class GateDecision(NamedTuple):
+    """The status gate's object and the verdict it was decided from (``None`` while unknown)."""
+
+    gate: dict[str, Any]
+    verdict: Verdict | None
 
 
 def compute_gate(
@@ -171,34 +376,65 @@ def compute_gate(
     *,
     last_scalar: float | None,
     last_harness_version: str | None = None,
+    golden_in_force: str | None,
 ) -> dict[str, Any]:
-    """Derive the ``wiki_status.gate`` object from persisted state + last eval.
+    """The ``wiki_status.gate`` object alone; see :func:`decide_gate` for how it is derived."""
+    return decide_gate(
+        state,
+        last_scalar=last_scalar,
+        last_harness_version=last_harness_version,
+        golden_in_force=golden_in_force,
+    ).gate
+
+
+def decide_gate(
+    state: LoopState | None,
+    *,
+    last_scalar: float | None,
+    last_harness_version: str | None = None,
+    golden_in_force: str | None,
+) -> GateDecision:
+    """Derive the ``wiki_status.gate`` object from persisted state + last eval, with its verdict.
 
     * No baseline → ``unknown`` (honest until the runner freezes one).
     * Harness mismatch vs baseline → ``unknown`` (incomparable scalars).
-    * Otherwise ``pass`` / ``fail`` by ``last_scalar >= baseline_scalar``.
-      Prefer the metrics.jsonl scalar; fall back to ``state.last_scalar``.
+    * Otherwise ``pass`` unless the last scalar is worse than the baseline, beyond the
+      alarm multiple of the comparison's standard error under the band in use (none
+      when the stored band is stale; ``golden_in_force`` None, an unreadable golden set,
+      counts as different). Prefer the metrics.jsonl scalar; fall back to
+      ``state.last_scalar``.
+
+    The verdict is the decision the gate's ``state`` came from, made once here; it is
+    ``None`` whenever the gate is ``unknown``, which compared nothing.
     """
     scalar = last_scalar
     if scalar is None and state is not None:
         scalar = state.last_scalar
 
     if state is None or state.baseline_scalar is None:
-        return {"state": "unknown", "baseline": None, "last_scalar": scalar}
+        return GateDecision({"state": "unknown", "baseline": None, "last_scalar": scalar}, None)
 
     baseline = float(state.baseline_scalar)
     harness = last_harness_version or (state.last_harness_version if state else None)
     if state.baseline_harness_version and harness and harness != state.baseline_harness_version:
-        return {"state": "unknown", "baseline": baseline, "last_scalar": scalar}
+        return GateDecision({"state": "unknown", "baseline": baseline, "last_scalar": scalar}, None)
 
     if scalar is None:
-        return {"state": "unknown", "baseline": baseline, "last_scalar": None}
+        return GateDecision({"state": "unknown", "baseline": baseline, "last_scalar": None}, None)
 
-    return {
-        "state": "pass" if float(scalar) >= baseline else "fail",
+    verdict = verdict_against(
+        Member.STATUS_GATE,
+        state,
+        reading=float(scalar),
+        reference=baseline,
+        golden_in_force=golden_in_force,
+    )
+    gate = {
+        "state": "pass" if passes(Member.STATUS_GATE, verdict) else "fail",
         "baseline": baseline,
         "last_scalar": float(scalar),
     }
+    return GateDecision(gate, verdict)
 
 
 def eval_records(store: VaultStore, topic: str) -> list["MetricsRecord"]:
@@ -237,18 +473,30 @@ def newest_eval_scalar(store: VaultStore, topic: str, harness_version: str | Non
     return float(comparable[-1].scalar) if comparable else None
 
 
-def refuse_unreachable(scalar: float, newest: float | None) -> None:
+def refuse_unreachable(
+    scalar: float, newest: float | None, *, baseline_runs: int, status: BandStatus
+) -> None:
     """Refuse a baseline the corpus cannot currently reach.
 
     Shared by both freeze-time entry points (``LoopRunner.rebaseline`` and
-    ``LoopRunner.set_baseline``): a bar above the newest same-instrument
+    ``LoopRunner.set_baseline``): a bar beyond the noise above the newest same-instrument
     measurement fails every candidate and every arena variant by construction,
-    jamming the queue with no surface saying why. ``newest is None`` means there
-    is no comparable history, so nothing can be refused honestly.
+    jamming the queue with no surface saying why. The newest reading is decided
+    against the proposed baseline (averaging ``baseline_runs``) under the band that
+    ``status`` says would be in use with it; with none, any bar above it is refused.
+    ``newest is None`` means there is no comparable history, so nothing can be
+    refused honestly.
     """
-    from knotica.core.errors import ErrorCode, KnoticaError
-
-    if newest is None or scalar <= newest:
+    if newest is None:
+        return
+    comparison = comparison_for(
+        Member.UNREACHABLE_BASELINE_REFUSAL,
+        reading=newest,
+        reference=scalar,
+        reference_runs=baseline_runs,
+        status=status,
+    )
+    if not passes(Member.UNREACHABLE_BASELINE_REFUSAL, decide(comparison)):
         return
     raise KnoticaError(
         ErrorCode.INVALID_ARGUMENT,

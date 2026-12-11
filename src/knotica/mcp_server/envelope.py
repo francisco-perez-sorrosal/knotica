@@ -112,6 +112,24 @@ def map_write_exception(exc: Exception) -> CallToolResult:
     raise exc
 
 
+def raise_if_error(result: Mapping[str, Any]) -> None:
+    """Re-raise a returned failure envelope so the adapter renders ``isError=True``.
+
+    Operations that return their typed failures as envelopes rather than raising
+    would otherwise ride back on an ``isError=False`` result and let a client
+    mistake, say, a ``TOPIC_NOT_FOUND`` for a success.
+    """
+    error = result.get("error")
+    if not isinstance(error, dict):
+        return
+    raise KnoticaError(
+        ErrorCode(error["code"]),
+        str(error["message"]),
+        fix=str(error["fix"]),
+        retryable=bool(error["retryable"]),
+    )
+
+
 def with_deprecation_note(result: CallToolResult, replacement_action: str) -> CallToolResult:
     """Attach a ``deprecation`` note to a success envelope; leave a failure untouched.
 

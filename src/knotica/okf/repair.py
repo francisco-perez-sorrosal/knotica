@@ -7,7 +7,9 @@ from datetime import date
 from pathlib import Path
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import parse_page, serialize_frontmatter
+from knotica.core.principal import Principal
 from knotica.core.transaction import LOG_PATH, VaultTransaction
 from knotica.core.vcs import VaultVcs
 from knotica.okf.datetime_fmt import now_rfc3339
@@ -21,10 +23,10 @@ from knotica.okf.frontmatter import (
 from knotica.okf.log_fmt import canonicalize_log
 from knotica.store import LocalFSStore, VaultStore
 
-#: Commit-subject / log-entry slots for the repair operation. ``repair`` is the
-#: op name the OKF log layer already knows (``log_fmt._REPAIR_OPS``), so the
-#: entry renders with kind ``Repair`` and round-trips back to ``repair``.
-_REPAIR_OP = "repair"
+#: Commit-subject / log-entry slots for the repair operation. The op name
+#: ``TransactionOperation.REPAIR`` carries (``repair``) is one the OKF log layer
+#: already knows (``log_fmt._REPAIR_OPS``), so the entry renders with kind
+#: ``Repair`` and round-trips back to ``repair``.
 _REPAIR_TOPIC = "okf"
 _REPAIR_TITLE = "native OKF compatibility"
 
@@ -72,7 +74,7 @@ class RepairResult:
     relocated_reports: list[tuple[str, str]] = field(default_factory=list)
 
 
-def repair_vault(store: VaultStore, options: RepairOptions) -> RepairResult:
+def repair_vault(store: VaultStore, options: RepairOptions, principal: Principal) -> RepairResult:
     """Repair the active vault for native OKF compatibility.
 
     On apply, every write (repaired pages, the canonicalized ``log.md``, and the
@@ -104,7 +106,7 @@ def repair_vault(store: VaultStore, options: RepairOptions) -> RepairResult:
         # vault that needs nothing would never reach a fixed point (the exact
         # symptom td-022 tracked).
         if has_work:
-            _apply_repairs(store, vault_root, options, result, planned, relocations)
+            _apply_repairs(store, vault_root, options, result, planned, relocations, principal)
     else:
         result.status = "DRY-RUN"
 
@@ -195,6 +197,7 @@ def _apply_repairs(
     result: RepairResult,
     planned: dict[str, str],
     relocations: dict[str, str],
+    principal: Principal,
 ) -> None:
     """Write the plan, relocate legacy reports, write the new report, and commit
     -- all through one vault transaction."""
@@ -203,7 +206,12 @@ def _apply_repairs(
     report_content = _render_report_document(result, vault_root)
 
     with VaultTransaction(
-        store, vault_root, _REPAIR_OP, _REPAIR_TOPIC, _REPAIR_TITLE
+        store,
+        vault_root,
+        TransactionOperation.REPAIR,
+        _REPAIR_TOPIC,
+        _REPAIR_TITLE,
+        principal=principal,
     ) as transaction:
         for path, content in planned.items():
             if path == LOG_PATH:

@@ -57,6 +57,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from support.vault import git_commit_count, git_commit_subjects, parse_knotica_commit, run_git
 
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.notes.anchor import (
@@ -69,7 +70,6 @@ from knotica.core.notes.anchor import (
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.records import parse_gaps_jsonl, parse_qa_jsonl
 from knotica.store import LocalFSStore
-from support.vault import git_commit_count, git_commit_subjects, parse_knotica_commit, run_git
 
 TOPIC = "agentic-systems"
 
@@ -90,7 +90,7 @@ def _promote(
     verdict: str = "good",
 ) -> Mapping[str, object]:
     """Invoke `promote_note`; imported lazily so collection succeeds before the module exists."""
-    from knotica.core.operations.promote_note import promote_note
+    from support.bound import promote_note
 
     result = promote_note(
         LocalFSStore(vault),

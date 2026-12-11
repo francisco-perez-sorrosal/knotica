@@ -47,13 +47,15 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import gapfill, source_ingest
 from knotica.core.arena import ArenaStage, ArenaState
-from knotica.core.loop import LoopRunner, wrap_harness_result
+from knotica.core.loop import wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
-from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import GitError, LoopRunner, RealVaultVcs, VaultVcs, gapfill
+from support.source_candidate import approved_suggestion as _approved_suggestion
+from support.source_candidate import publish_source_candidate as _open_and_publish_source_candidate
+from support.source_candidate import stub_headless_trainset_grower as _stub_headless_trainset_grower
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -63,112 +65,6 @@ def _source_gate_module():
     import knotica.core.source_gate
 
     return knotica.core.source_gate
-
-
-# ---------------------------------------------------------------------------
-# Fixture builders -- a real approved suggestion, driven through the real
-# gapfill decision state machine (never hand-forged into a status the
-# machine itself would refuse to reach), and a real source-candidate branch
-# built through the already-shipped source_ingest session lifecycle.
-# ---------------------------------------------------------------------------
-
-
-def _gap_record(*, gap_id: str, qa_id: str):
-    from knotica.core.records import GapEvidence, GapRecord
-
-    evidence = GapEvidence(
-        quality_delta=-0.5,
-        qa_accuracy_delta=-0.5,
-        citation_validity_delta=0.0,
-        retrieval_trace=(),
-        pages_added=(),
-        pages_removed=(),
-        prior_generation=4,
-    )
-    return GapRecord(
-        gap_id=gap_id,
-        topic=TOPIC,
-        qa_id=qa_id,
-        fault_class="genuine_gap",
-        status="open",
-        classifier_version=1,
-        detected_generation=5,
-        detected_at="2026-07-18T23:01:00Z",
-        scalar_at_detection=0.9493,
-        baseline_scalar=0.96,
-        question=f"What is the retrieval augmentation story for {qa_id}?",
-        reference_pages=("agent-workflow-memory",),
-        reference_pages_exist=False,
-        evidence=evidence,
-        manifest_ref="agentic-systems/.knotica/eval-runs/gen-5/manifest.json",
-    )
-
-
-def _candidate_source():
-    from knotica.discovery.records import SourceCandidate
-
-    return SourceCandidate(
-        url="https://arxiv.org/abs/2409.07429",
-        title="Agent Workflow Memory",
-        snippet="We propose inducing reusable workflows from past experience...",
-        source_provider="fake",
-        doi="10.48550/arXiv.2409.07429",
-        citation_count=12,
-    )
-
-
-def _seed_suggestions(store, root: Path, records) -> None:
-    from knotica.core.transaction import VaultTransaction
-
-    path = gapfill.suggestions_path(TOPIC)
-    body = "\n".join(record.to_json_line() for record in records) + "\n"
-    with VaultTransaction(
-        store, Path(root), "test_seed", TOPIC, "seed suggestions for test"
-    ) as txn:
-        txn.write(path, body)
-
-
-def _approved_suggestion(template_vault: Path, store, *, qa_id: str, gap_id: str) -> str:
-    """Build one suggestion and approve it via the real decision state machine."""
-    gap = _gap_record(gap_id=gap_id, qa_id=qa_id)
-    records = gapfill.build_suggestion_records(
-        gap, [_candidate_source()], proposer_version=1, clock=lambda: "2026-07-19T00:00:00Z"
-    )
-    _seed_suggestions(store, template_vault, records)
-    suggestion_id = records[0].suggestion_id
-    gapfill.apply_decision(store, template_vault, TOPIC, suggestion_id, decision="approve")
-    return suggestion_id
-
-
-def _open_and_publish_source_candidate(template_vault: Path, store, suggestion_id: str) -> str:
-    """Open a real ingest session, commit one page, and publish it onto ``loop/c/*``."""
-    handle = source_ingest.open_ingest(store, template_vault, TOPIC, suggestion_id)
-    vcs = VaultVcs(template_vault)
-    worktree_entry = next(
-        entry for entry in vcs.list_worktrees() if entry.get("branch") == handle.candidate
-    )
-    worktree_path = Path(worktree_entry["path"])
-    page = worktree_path / TOPIC / "agent-workflow-memory.md"
-    page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text("# Agent Workflow Memory\n\ningested body\n", encoding="utf-8")
-    VaultVcs(worktree_path).commit_paths(
-        [f"{TOPIC}/agent-workflow-memory.md"],
-        f"knotica(write_page): {TOPIC} — ingest agent-workflow-memory",
-    )
-    return source_ingest.publish_ingest(handle)
-
-
-def _stub_headless_trainset_grower(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stand in for the real Anthropic-backed post-merge trainset grower.
-
-    A source-pass cycle now also fires the post-merge grower, which
-    constructs a real credentialed client and could otherwise make a live
-    network call during a test. Any test that drives a source-pass cycle but
-    is not itself testing the grower's behavior should call this so the
-    cycle completes deterministically and network-free.
-    """
-    monkeypatch.setattr("knotica.evals.llm.AnthropicClient", lambda: object())
-    monkeypatch.setattr("knotica.evals.train_bootstrap.bootstrap_trainset", lambda *_a, **_k: {})
 
 
 def _suggestion_record(store, suggestion_id: str):
@@ -631,7 +527,7 @@ def test_a_failed_checkout_restore_after_quarantine_never_lets_the_suggestion_co
             raise GitError(f"simulated failure switching the live checkout back to {name!r}")
         real_checkout_branch(self, name)
 
-    monkeypatch.setattr(VaultVcs, "checkout_branch", _fail_only_the_restore_to_default)
+    monkeypatch.setattr(RealVaultVcs, "checkout_branch", _fail_only_the_restore_to_default)
 
     with pytest.raises(GitError):
         runner.poll_once()

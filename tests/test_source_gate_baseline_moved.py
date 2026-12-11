@@ -1,0 +1,180 @@
+"""The source candidate's gate decides against the baseline stored when it decides.
+
+The gate reads the loop state, evaluates an ingested source for minutes, then merges it or
+quarantines it. A person may set the baseline by hand in between. Two orders are possible:
+the person's write lands while the gate evaluates, before the gate takes the vault's lock to
+decide; or it arrives while the gate holds that lock, and waits. In the first order the gate
+must hold the source to the person's baseline, by today's comparison; in the second the
+person's write lands after the gate's record. Either way the person's baseline is the one
+left stored. The trainset grown after a merge may call a model for minutes, so it runs once
+the lock is released.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from support.bands import evaluating as _evaluating
+from support.baseline_moved import (
+    HARNESS,
+    TOPIC,
+    OnNextLoopStateRead,
+    PersonWaitingOnTheLock,
+    clear_by_hand,
+    lock_is_held_elsewhere,
+    set_by_hand,
+    stored_baseline,
+)
+from support.source_candidate import approved_suggestion, publish_source_candidate
+from support.bound import (
+    LoopDecision,
+    LoopRunner,
+    gapfill,
+)
+
+from knotica.core.records import (
+    SuggestionRecord,
+    parse_suggestions_jsonl,
+)
+from knotica.store import LocalFSStore
+
+#: A page the template vault lacks, so the default branch holds it only once the source merges.
+SOURCE_PAGE = f"{TOPIC}/workflow-memory-ingested.md"
+
+
+@pytest.fixture
+def grower_lock_probes(template_vault: Path, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Stand in for the post-merge trainset grower, recording whether the lock is held as it runs."""
+    probes: list[bool] = []
+
+    def _grow(*_args: object, **_kwargs: object) -> dict[str, object]:
+        probes.append(lock_is_held_elsewhere(template_vault))
+        return {}
+
+    monkeypatch.setattr("knotica.evals.llm.AnthropicClient", lambda: object())
+    monkeypatch.setattr("knotica.evals.train_bootstrap.bootstrap_trainset", _grow)
+    return probes
+
+
+def _published_source_candidate(vault: Path) -> str:
+    """An approved suggestion whose ingested page is published as a source candidate."""
+    store = LocalFSStore(vault)
+    suggestion_id = approved_suggestion(
+        vault, store, qa_id="golden-baseline-moved", gap_id="gap-baseline-moved"
+    )
+    publish_source_candidate(vault, store, suggestion_id, page=SOURCE_PAGE)
+    return suggestion_id
+
+
+def _gate(vault: Path, evaluate, **runner_options) -> LoopRunner:
+    return LoopRunner(
+        vault,
+        TOPIC,
+        evaluate=evaluate,
+        branch_prefix="loop/c/",
+        arena_enabled=False,
+        **runner_options,
+    )
+
+
+def _suggestion(vault: Path, suggestion_id: str) -> SuggestionRecord:
+    text = LocalFSStore(vault).read_text(gapfill.suggestions_path(TOPIC))
+    return next(r for r in parse_suggestions_jsonl(text) if r.suggestion_id == suggestion_id)
+
+
+def _verdict_and_baseline(record: SuggestionRecord) -> tuple[object, object]:
+    assert record.gate_outcome is not None, "the gate stamps its verdict on the suggestion"
+    return record.gate_outcome["verdict"], record.gate_outcome["baseline_scalar"]
+
+
+def test_a_source_that_cleared_the_old_baseline_is_quarantined_below_one_raised_by_hand(
+    template_vault: Path, grower_lock_probes: list[bool]
+) -> None:
+    set_by_hand(template_vault, 0.50)
+    suggestion_id = _published_source_candidate(template_vault)
+    runner = _gate(
+        template_vault, _evaluating(0.60, during=lambda: set_by_hand(template_vault, 0.90))
+    )
+
+    result = runner.poll_once()
+
+    quarantine = f"loop/x/{TOPIC}/source-{suggestion_id[:8]}"
+    assert (result.decision, result.message) == (
+        LoopDecision.fail,
+        f"source refused; quarantined at {quarantine}",
+    )
+    record = _suggestion(template_vault, suggestion_id)
+    assert (record.status, _verdict_and_baseline(record)) == ("approved", ("refused", 0.90))
+    assert not (template_vault / SOURCE_PAGE).exists()
+    assert grower_lock_probes == []
+    assert stored_baseline(template_vault) == (0.90, HARNESS)
+
+
+def test_a_source_below_the_old_baseline_is_merged_above_one_lowered_by_hand(
+    template_vault: Path, grower_lock_probes: list[bool]
+) -> None:
+    set_by_hand(template_vault, 0.50)
+    suggestion_id = _published_source_candidate(template_vault)
+    runner = _gate(
+        template_vault, _evaluating(0.40, during=lambda: set_by_hand(template_vault, 0.30))
+    )
+
+    result = runner.poll_once()
+
+    assert result.decision is LoopDecision.pass_
+    record = _suggestion(template_vault, suggestion_id)
+    assert (record.status, _verdict_and_baseline(record)) == ("ingested", ("merged", 0.30))
+    assert (template_vault / SOURCE_PAGE).exists()
+    assert stored_baseline(template_vault) == (0.30, HARNESS)
+
+
+def test_a_source_is_compared_with_zero_and_merged_when_the_baseline_is_cleared_by_hand(
+    template_vault: Path, grower_lock_probes: list[bool]
+) -> None:
+    set_by_hand(template_vault, 0.50)
+    suggestion_id = _published_source_candidate(template_vault)
+    runner = _gate(template_vault, _evaluating(0.40, during=lambda: clear_by_hand(template_vault)))
+
+    result = runner.poll_once()
+
+    assert result.decision is LoopDecision.pass_
+    record = _suggestion(template_vault, suggestion_id)
+    assert (record.status, _verdict_and_baseline(record)) == ("ingested", ("merged", 0.0))
+    assert stored_baseline(template_vault) == (None, None)
+
+
+def test_a_merged_source_grows_the_trainset_after_the_gate_releases_the_lock(
+    template_vault: Path, grower_lock_probes: list[bool]
+) -> None:
+    set_by_hand(template_vault, 0.50)
+    _published_source_candidate(template_vault)
+    runner = _gate(template_vault, _evaluating(0.60))
+
+    result = runner.poll_once()
+
+    assert result.decision is LoopDecision.pass_
+    # The grower may call a model for minutes; under the lock it would hold off every writer.
+    assert grower_lock_probes == [False], (
+        f"the trainset grower ran with the vault lock held: {grower_lock_probes!r}"
+    )
+
+
+def test_a_baseline_set_by_hand_while_the_source_gate_decides_lands_after_the_merge_and_stays(
+    template_vault: Path, grower_lock_probes: list[bool]
+) -> None:
+    set_by_hand(template_vault, 0.50)
+    suggestion_id = _published_source_candidate(template_vault)
+    store = OnNextLoopStateRead(template_vault)
+    person = PersonWaitingOnTheLock(template_vault, 0.90)
+    runner = _gate(
+        template_vault, _evaluating(0.60, during=lambda: store.arm(person.start)), store=store
+    )
+
+    result = runner.poll_once()
+    person.finish()
+
+    assert person.started_while_the_lock_was_held is True
+    assert result.decision is LoopDecision.pass_
+    assert _verdict_and_baseline(_suggestion(template_vault, suggestion_id)) == ("merged", 0.50)
+    assert stored_baseline(template_vault) == (0.90, HARNESS)

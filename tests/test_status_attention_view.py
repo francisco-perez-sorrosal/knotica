@@ -43,14 +43,14 @@ from typing import Any
 import pytest
 
 from knotica.core import status as status_module
-from knotica.core.arena import ArenaStage, ArenaState, write_arena_state
-from knotica.core.gapfill import report_gap
+from support.bound import report_gap
 from knotica.core.loop_heartbeat import write_heartbeat
-from knotica.core.operations.capture_note import capture_note
-from knotica.core.operations.create_topic import create_topic
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import capture_note
+from support.bound import create_topic
+from support.bound import ArenaStage, ArenaState, write_arena_state
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -386,7 +386,7 @@ def _stamp_every_open_gap(store: LocalFSStore, vault: Path, stamp: str) -> None:
 
     from knotica.core.gap_classifier import gaps_path
     from knotica.core.records import parse_gaps_jsonl
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     path = gaps_path(TOPIC)
     stamped = [

@@ -43,9 +43,8 @@ from knotica.core import source_ingest
 from knotica.core.errors import ErrorCode
 from knotica.core.loop import wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.transaction import VaultTransaction
-from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
+from support.bound import VaultTransaction, VaultVcs, gapfill
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -181,8 +180,6 @@ def _seed_suggestions(vault: Path, records) -> None:
 
 
 def _pending_suggestion(vault: Path, *, qa_id: str, gap_id: str) -> str:
-    from knotica.core import gapfill
-
     gap = _gap_record(gap_id=gap_id, qa_id=qa_id)
     records = gapfill.build_suggestion_records(
         gap, [_candidate_source()], proposer_version=1, clock=lambda: "2026-07-19T00:00:00Z"
@@ -192,7 +189,6 @@ def _pending_suggestion(vault: Path, *, qa_id: str, gap_id: str) -> str:
 
 
 def _approved_suggestion(vault: Path, *, qa_id: str, gap_id: str) -> str:
-    from knotica.core import gapfill
     from knotica.store import LocalFSStore
 
     suggestion_id = _pending_suggestion(vault, qa_id=qa_id, gap_id=gap_id)

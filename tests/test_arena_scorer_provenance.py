@@ -21,8 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from knotica.core.arena import (
+from support.bound import (
     EVAL_SCORER_ID,
     HEURISTIC_SCORER,
     HEURISTIC_SCORER_ID,
@@ -36,6 +35,7 @@ from knotica.core.arena import (
     race_variants,
     read_arena_history,
 )
+
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"

@@ -46,6 +46,7 @@ class ErrorCode(StrEnum):
     SUGGESTION_NOT_APPROVED = "SUGGESTION_NOT_APPROVED"
     NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
     ANCHOR_DEGRADED = "ANCHOR_DEGRADED"
+    ACCESS_DENIED = "ACCESS_DENIED"
 
 
 #: Canonical fix text per code (the static part of the contract). Callers may
@@ -96,6 +97,10 @@ DEFAULT_FIX: Mapping[ErrorCode, str] = MappingProxyType(
             "The note is saved and the quote is preserved. Call `tend action=notes"
             " notes_action=read` to see what the anchor actually recorded, and re-capture"
             " naming a more specific page if the provenance matters."
+        ),
+        ErrorCode.ACCESS_DENIED: (
+            "The call needs a principal that has been granted this capability class;"
+            " ask a principal that holds it to make the call."
         ),
     }
 )

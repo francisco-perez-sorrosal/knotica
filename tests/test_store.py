@@ -299,3 +299,252 @@ def test_read_escaping_the_vault_root_is_rejected(store, vault_root: Path):
 
     with pytest.raises(Exception):
         store.read_text("../secret.md")
+
+
+# ---------------------------------------------------------------------------
+# Links: nothing is written or deleted through a symbolic link below the root
+# ---------------------------------------------------------------------------
+#
+# A path the store writes or deletes is refused when it, or a folder on the way to it
+# below the vault's root, is a symbolic link: through a link a page's name would alias
+# any other file of the vault. Reads are unchanged. The root itself may be reached
+# through a link.
+
+RECORD_BODY = '{"band": "in use"}\n'
+
+
+def _a_record_and_a_link_to_it(vault_root: Path) -> Path:
+    record = vault_root / "topic" / ".knotica" / "loop-state.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(RECORD_BODY, encoding="utf-8")
+    (vault_root / "topic" / "handy.md").symlink_to(".knotica/loop-state.json")
+    return record
+
+
+def _entries_under(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
+
+
+def test_a_write_to_a_link_is_refused_and_the_linked_file_is_unchanged(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+    before = _entries_under(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"topic/handy\.md.*symbolic link"):
+        store.write_text_atomic("topic/handy.md", "# a page\n")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+    assert _entries_under(vault_root) == before, "a refused write left a file behind"
+
+
+def test_a_write_through_a_linked_folder_is_refused(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+    (vault_root / "alias").symlink_to("topic/.knotica")
+    before = _entries_under(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"alias.*symbolic link"):
+        store.write_text_atomic("alias/loop-state.json", "{}\n")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+    assert _entries_under(vault_root) == before
+
+
+def test_a_write_to_a_dangling_link_is_refused_and_creates_nothing(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    (vault_root / "dangling.md").symlink_to("nowhere/page.md")
+
+    with pytest.raises(PathOutsideVaultError, match="symbolic link"):
+        store.write_text_atomic("dangling.md", "# a page\n")
+
+    assert not (vault_root / "nowhere").exists()
+    assert _entries_under(vault_root) == ["dangling.md"]
+
+
+def test_a_delete_of_a_link_is_refused_and_both_link_and_file_remain(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"topic/handy\.md.*symbolic link"):
+        store.delete("topic/handy.md")
+
+    assert (vault_root / "topic" / "handy.md").is_symlink()
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+def test_a_delete_through_a_linked_folder_is_refused(store, vault_root: Path):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_and_a_link_to_it(vault_root)
+    (vault_root / "alias").symlink_to("topic/.knotica")
+
+    with pytest.raises(PathOutsideVaultError, match=r"alias.*symbolic link"):
+        store.delete("alias/loop-state.json")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+def test_a_read_through_a_link_is_unchanged(store, vault_root: Path):
+    _a_record_and_a_link_to_it(vault_root)
+
+    assert store.read_text("topic/handy.md") == RECORD_BODY
+
+
+def test_a_vault_whose_root_is_reached_through_a_link_is_written_and_deleted(tmp_path: Path):
+    from knotica.store.local import LocalFSStore
+
+    real = tmp_path / "real-vault"
+    real.mkdir()
+    (tmp_path / "linked-vault").symlink_to(real)
+    store = LocalFSStore(tmp_path / "linked-vault")
+
+    store.write_text_atomic("topic/page.md", "# a page\n")
+    written = (real / "topic" / "page.md").read_text(encoding="utf-8")
+    store.delete("topic/page.md")
+
+    assert written == "# a page\n"
+    assert not (real / "topic" / "page.md").exists()
+
+
+# ---------------------------------------------------------------------------
+# A '..' segment: refused by a write or a delete, wherever it leads
+# ---------------------------------------------------------------------------
+#
+# The walk that finds a link checks each segment as written. Through a folder that does
+# not exist, ``missing/..`` names no location the filesystem can check, while the
+# resolution folds it away and follows whatever stands beyond it. A path spelled with no
+# ``..`` has every prefix a real location, so the store refuses the segment outright.
+
+THROUGH_A_MISSING_FOLDER = [
+    pytest.param("topic/missing/../handy.md", id="to-a-linked-file"),
+    pytest.param("topic/missing/../linkdir/loop-state.json", id="through-a-linked-folder"),
+]
+SPELLED_WITHOUT_DOTDOT = [
+    pytest.param("topic/./handy.md", id="dot-segment"),
+    pytest.param("topic//handy.md", id="doubled-separator"),
+    pytest.param("topic/./linkdir//loop-state.json", id="dot-and-doubled-through-a-folder"),
+]
+
+
+def _a_record_a_link_to_it_and_a_linked_folder(vault_root: Path) -> Path:
+    record = _a_record_and_a_link_to_it(vault_root)
+    (vault_root / "topic" / "linkdir").symlink_to(".knotica")
+    return record
+
+
+@pytest.mark.parametrize("path", THROUGH_A_MISSING_FOLDER)
+def test_a_write_reaching_a_link_through_a_missing_folder_is_refused(
+    store, vault_root: Path, path: str
+):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_a_link_to_it_and_a_linked_folder(vault_root)
+    before = _entries_under(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"missing/\.\..*'\.\.' segment"):
+        store.write_text_atomic(path, "{}\n")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+    assert _entries_under(vault_root) == before, "a refused write created something"
+
+
+@pytest.mark.parametrize("path", THROUGH_A_MISSING_FOLDER)
+def test_a_delete_reaching_a_link_through_a_missing_folder_is_refused(
+    store, vault_root: Path, path: str
+):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_a_link_to_it_and_a_linked_folder(vault_root)
+    before = _entries_under(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match=r"missing/\.\..*'\.\.' segment"):
+        store.delete(path)
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+    assert _entries_under(vault_root) == before, "a refused delete removed something"
+
+
+@pytest.mark.parametrize("path", SPELLED_WITHOUT_DOTDOT)
+def test_a_write_to_a_link_spelled_with_dots_or_doubled_separators_is_refused(
+    store, vault_root: Path, path: str
+):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_a_link_to_it_and_a_linked_folder(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match="symbolic link"):
+        store.write_text_atomic(path, "{}\n")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+@pytest.mark.parametrize("path", SPELLED_WITHOUT_DOTDOT)
+def test_a_delete_of_a_link_spelled_with_dots_or_doubled_separators_is_refused(
+    store, vault_root: Path, path: str
+):
+    from knotica.store import PathOutsideVaultError
+
+    record = _a_record_a_link_to_it_and_a_linked_folder(vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match="symbolic link"):
+        store.delete(path)
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+@pytest.fixture
+def case_insensitive_vault_root(vault_root: Path) -> Path:
+    """The vault root, on a filesystem that folds case (the macOS default)."""
+    (vault_root / "probe").mkdir()
+    if not (vault_root / "PROBE").exists():
+        pytest.skip("this filesystem keeps case apart: an upper-case name is another file")
+    (vault_root / "probe").rmdir()
+    return vault_root
+
+
+def test_a_write_and_a_delete_of_a_link_spelled_in_upper_case_are_refused(
+    case_insensitive_vault_root: Path,
+):
+    from knotica.store import PathOutsideVaultError
+    from knotica.store.local import LocalFSStore
+
+    record = _a_record_a_link_to_it_and_a_linked_folder(case_insensitive_vault_root)
+    store = LocalFSStore(case_insensitive_vault_root)
+
+    with pytest.raises(PathOutsideVaultError, match="symbolic link"):
+        store.write_text_atomic("TOPIC/HANDY.md", "{}\n")
+    with pytest.raises(PathOutsideVaultError, match="symbolic link"):
+        store.delete("TOPIC/LINKDIR/loop-state.json")
+
+    assert record.read_text(encoding="utf-8") == RECORD_BODY
+
+
+def test_a_dotdot_segment_that_stays_inside_the_vault_is_refused_by_a_write(
+    store, vault_root: Path
+):
+    from knotica.store import PathOutsideVaultError
+
+    (vault_root / "topic" / "sub").mkdir(parents=True)
+
+    with pytest.raises(PathOutsideVaultError, match=r"topic/sub/\.\./page\.md.*'\.\.' segment"):
+        store.write_text_atomic("topic/sub/../page.md", "# a page\n")
+
+    assert _entries_under(vault_root) == ["topic", "topic/sub"]
+
+
+def test_a_dotdot_segment_that_stays_inside_the_vault_is_refused_by_a_delete(
+    store, vault_root: Path
+):
+    from knotica.store import PathOutsideVaultError
+
+    (vault_root / "topic" / "sub").mkdir(parents=True)
+    (vault_root / "topic" / "page.md").write_text("# a page\n", encoding="utf-8")
+
+    with pytest.raises(PathOutsideVaultError, match=r"'\.\.' segment"):
+        store.delete("topic/sub/../page.md")
+
+    assert (vault_root / "topic" / "page.md").read_text(encoding="utf-8") == "# a page\n"

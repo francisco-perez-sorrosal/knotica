@@ -15,7 +15,7 @@ Five properties carry that weight, and each is asserted directly:
   and no record can land in a file whose date disagrees with its own ``ts`` --
   the failure that would silently mis-date a window.
 - **The routing-outcome label is closed by construction.** Callers pass raw
-  knotica error codes; every one of them buckets into the five-value
+  knotica error codes; every one of them buckets into the six-value
   vocabulary, so an outcome distribution is a partition rather than a
   long tail.
 - **The derived quantities round-trip.** Per-tool counts, the rejected-action
@@ -54,6 +54,7 @@ from knotica.mcp_server.dispatch_telemetry import (
     ROUTING_INVALID_ARGUMENT,
     ROUTING_NOT_FOUND,
     ROUTING_OK,
+    ROUTING_DENIED,
     ROUTING_OUTCOMES,
     ROUTING_TOPIC_NOT_FOUND,
     SINK_DIR_ENV_VAR,
@@ -279,7 +280,7 @@ def test_the_sink_path_expands_a_home_relative_directory(
 
 
 # ---------------------------------------------------------------------------
-# The routing-outcome label: five values, closed by construction
+# The routing-outcome label: six values, closed by construction
 # ---------------------------------------------------------------------------
 
 
@@ -290,10 +291,11 @@ def test_the_sink_path_expands_a_home_relative_directory(
         pytest.param(ROUTING_INVALID_ARGUMENT, ROUTING_INVALID_ARGUMENT, id="invalid-argument"),
         pytest.param(ROUTING_NOT_FOUND, ROUTING_NOT_FOUND, id="not-found"),
         pytest.param(ROUTING_TOPIC_NOT_FOUND, ROUTING_TOPIC_NOT_FOUND, id="topic-not-found"),
+        pytest.param(ROUTING_DENIED, ROUTING_DENIED, id="denied"),
         pytest.param(ROUTING_ERROR, ROUTING_ERROR, id="error"),
     ],
 )
-def test_each_of_the_five_routing_outcomes_is_recorded_as_itself(
+def test_each_of_the_six_routing_outcomes_is_recorded_as_itself(
     sink_dir: Path, passed: str, recorded: str
 ) -> None:
     record_dispatch("vault", "status", TOPIC, outcome=passed)
@@ -311,6 +313,7 @@ def test_each_of_the_five_routing_outcomes_is_recorded_as_itself(
         pytest.param(
             "TOPIC_NOT_FOUND", ROUTING_TOPIC_NOT_FOUND, id="topic-not-found-stays-its-own"
         ),
+        pytest.param("ACCESS_DENIED", ROUTING_DENIED, id="access-denied-is-a-refusal-not-an-error"),
         pytest.param("VAULT_UNCONFIGURED", ROUTING_ERROR, id="an-unmapped-code-buckets-to-error"),
         pytest.param("  INVALID_ARGUMENT  ", ROUTING_INVALID_ARGUMENT, id="surrounding-whitespace"),
         pytest.param("page_not_found", ROUTING_NOT_FOUND, id="a-lowercased-code"),

@@ -48,9 +48,10 @@ from knotica.core.gapfill import (
     report_gap,
 )
 from knotica.core.page import TopicNotFoundError
+from knotica.core.principal import Principal
 from knotica.core.records import GAP_ORIGINS, GapRecord, RecordParseError
 from knotica.mcp_server import confirm_nonce, dispatch_telemetry, envelope, tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.search.cursor import Cursor, InvalidCursorError, decode_cursor, encode_cursor
 from knotica.store import VaultStore
 
@@ -207,6 +208,9 @@ def register_gaps_tools(mcp: FastMCP) -> None:
         reason: tool_params.Reason = "",
         reference_pages: _ReferencePages = None,
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -217,6 +221,7 @@ def register_gaps_tools(mcp: FastMCP) -> None:
                 question,
                 reason=reason,
                 reference_pages=reference_pages,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -253,11 +258,19 @@ def register_gaps_lane_tools(mcp: FastMCP) -> None:
         max_gaps: _MaxGaps = 0,
         confirm: tool_params.Confirm = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
             lambda store, resolved: _discover_payload(
-                store, resolved.path, topic, max_gaps=max_gaps, confirm=confirm
+                store,
+                resolved.path,
+                topic,
+                max_gaps=max_gaps,
+                confirm=confirm,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -268,11 +281,20 @@ def register_gaps_lane_tools(mcp: FastMCP) -> None:
         decision: _GapDecision,
         reason: tool_params.Reason = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
             lambda store, resolved: _review_gap_payload(
-                store, resolved.path, topic, gap_id, decision=decision, reason=reason
+                store,
+                resolved.path,
+                topic,
+                gap_id,
+                decision=decision,
+                reason=reason,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
 
@@ -290,6 +312,7 @@ def _report_payload(
     *,
     reason: str,
     reference_pages: list[str] | None,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Validate the request and file one reported gap in a single commit."""
     cleaned_topic = _validate_topic(topic)
@@ -301,6 +324,7 @@ def _report_payload(
         question,
         reason=reason or None,
         reference_pages=pages,
+        principal=principal,
     )
     return {
         "topic": result.topic,
@@ -484,6 +508,7 @@ def _review_gap_payload(
     *,
     decision: str,
     reason: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Validate the request and apply one human dismiss/reopen transition.
 
@@ -503,6 +528,7 @@ def _review_gap_payload(
             gap_id,
             decision=decision,
             reason=reason or None,
+            principal=principal,
         )
     except ValueError as error:
         raise KnoticaError(
@@ -531,7 +557,13 @@ def _review_gap_payload(
 
 
 def _discover_payload(
-    store: VaultStore, vault_path: Path, topic: str, *, max_gaps: int, confirm: str
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    *,
+    max_gaps: int,
+    confirm: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Two-phase decision envelope for the billed discovery drain.
 
@@ -560,7 +592,7 @@ def _discover_payload(
                 cleaned_topic,
                 outcome=dispatch_telemetry.OUTCOME_CONFIRMED,
             )
-            return _execute_discover(store, vault_path, cleaned_topic, cap)
+            return _execute_discover(store, vault_path, cleaned_topic, cap, principal)
         dispatch_telemetry.record_two_phase(
             "gapfill_discover",
             "discover",
@@ -612,11 +644,16 @@ def _discover_preview(
 
 
 def _execute_discover(
-    store: VaultStore, vault_path: Path, topic: str, cap: int | None
+    store: VaultStore, vault_path: Path, topic: str, cap: int | None, principal: Principal
 ) -> dict[str, Any]:
     """Phase 2: the billing boundary. Everything above this line is free."""
     result = refresh_suggestions_for_gaps(
-        store, vault_path, topic, service=build_default_discovery_service(), max_gaps=cap
+        store,
+        vault_path,
+        topic,
+        service=build_default_discovery_service(),
+        max_gaps=cap,
+        principal=principal,
     )
     return envelope.read_ok(
         {

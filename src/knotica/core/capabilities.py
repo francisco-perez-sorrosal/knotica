@@ -1,0 +1,254 @@
+"""The capability class of every unit of work knotica offers, declared once as immutable data.
+
+A *unit* is what an access decision is made about: a published MCP tool that takes no
+action, an action of a tool or of a lane-routed verb, a form of one action whose
+arguments select acts of different classes, a command of the command line, a mode of
+``improve loop`` or of ``improve eval``, or the loop pass on its schedule. A lane tool is
+not a unit: a call through it is the unit it routes to, so a unit's class never depends
+on the surface or the lane it came through.
+
+Every unit has exactly one class, that of its strongest effect, from the weakest to the
+strongest: ``read`` (no change, no spending), ``write`` (any other change), ``operate``
+(spending money or running a loop pass), ``admin`` (which vaults knotica knows, how it
+is set up on the machine) and ``instrument`` (what knowledge is measured against: a
+baseline set by hand, the golden set). A dry run shares its apply's class and both
+phases of a two-phase call share the second's.
+
+The module is standard library plus ``core.operation_classes``; nothing in it reads a
+file, a clock or a vault. A test compares the keys of ``CLASSIFICATION`` with the live
+server and the live parser tree both ways, so a unit added without a class, or a class
+kept for a unit that is gone, fails the verification chain.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Literal, assert_never
+
+from knotica.core.operation_classes import TransactionOperation
+
+CapabilityClass = Literal["read", "write", "operate", "admin", "instrument"]
+
+#: From the weakest effect to the strongest.
+CLASSES: tuple[CapabilityClass, ...] = ("read", "write", "operate", "admin", "instrument")
+
+#: The mode of ``improve loop`` that runs when no mode flag is given.
+WATCH_MODE = "watch"
+#: The forms of ``loop cadence``: reading the setting, changing it.
+CADENCE_READ = "read"
+CADENCE_CHANGE = "change"
+
+
+@dataclass(frozen=True)
+class McpUnit:
+    """A flat tool, a verb's action, or one form of an action; never a lane tool."""
+
+    verb: str
+    action: str | None = None
+    form: str | None = None
+
+
+@dataclass(frozen=True)
+class CommandUnit:
+    """A command of the command line, or one mode of ``improve loop`` or ``improve eval``."""
+
+    command: str
+    mode: str | None = None
+
+
+@dataclass(frozen=True)
+class ScheduledPass:
+    """The loop pass started by its schedule, a single value."""
+
+
+SCHEDULED_PASS = ScheduledPass()
+
+Unit = McpUnit | CommandUnit | ScheduledPass
+
+#: Hand-set commits an ``instrument`` unit makes. The vault-history writer refuses
+#: each of them to a principal that is not a person, whatever route reached it.
+INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
+    {
+        TransactionOperation.REBASELINE,
+        TransactionOperation.BASELINE_POLICY,
+        TransactionOperation.BAND_ADOPT,
+        TransactionOperation.GOLDEN_FREEZE,
+        TransactionOperation.GOLDEN_REVIEW,
+    }
+)
+
+# Flat tools, and verbs reached only through a lane, that take no action.
+_FLAT: Mapping[CapabilityClass, tuple[str, ...]] = {
+    "read": (
+        "home",
+        "search",
+        "read_page",
+        "list_topics",
+        "list_links",
+        "lint_check",
+        "read_protocol",
+        "wiki_status",
+        "metrics_read",
+        "prompt_diff",
+        "gaps_read",
+        "suggestions_read",
+        "session_status",
+        "ingest_activity_read",
+        "open_dashboard",
+    ),
+    "write": (
+        "create_topic",
+        "store_source",
+        "write_page",
+        "curate_example",
+        "note_capture",
+        "gap_report",
+        "review_gap",
+        "ingest_progress",
+        "baseline_probe",
+        "source_ingest_open",
+    ),
+    # Each of these bills; the single-call ones have no preview phase to rely on.
+    "operate": ("query", "gapfill_discover", "source_ingest_submit"),
+}
+
+# Verbs that take an action, by class. ``suggestions_review`` takes its own action
+# like the dispatchers do, so its five transitions are five units.
+_ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
+    "read": {
+        "arena": ("status", "history"),
+        "branches": ("scoreboard",),
+        "compile": ("status",),
+        "datasets": ("inventory", "records"),
+        "golden": ("load",),
+        "notes": ("list", "read", "drift"),
+        "vault_health": ("doctor", "okf_check", "lint", "metadata_tree"),
+        "vault": ("list", "status"),
+    },
+    "write": {
+        "branches": ("promote", "promote_loop", "delete"),
+        "compile": ("promote",),
+        "notes": ("reanchor", "detach", "promote", "archive"),
+        "vault_health": ("repair", "okf_repair"),
+        "suggestions_review": ("approve", "reject", "defer", "mark_ingested", "withdraw"),
+    },
+    "operate": {
+        "compile": ("run",),
+        "datasets": ("bootstrap", "bootstrap_train"),
+        "loop": ("run_once", "run_eval"),
+    },
+    "admin": {"vault": ("use", "add", "create")},
+    "instrument": {
+        "datasets": ("freeze",),
+        "golden": ("save",),
+        "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band"),
+    },
+}
+
+# ``loop cadence`` reads with none of its change arguments and is an admin act with any.
+_CADENCE: Mapping[str, CapabilityClass] = {CADENCE_READ: "read", CADENCE_CHANGE: "admin"}
+
+# A bare lane or group (``knotica improve``) prints its help or its rail: it reads.
+_COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
+    "read": (
+        "desktop",
+        "improve",
+        "tend",
+        "fill",
+        "service",
+        "tend okf",
+        "desktop status",
+        "mcp",
+        "status",
+        "prompt",
+        "home",
+        "learn",
+        "answer",
+        "tend doctor",
+        "tend okf check",
+        "service status",
+    ),
+    "write": (
+        "improve promote",
+        "tend doctor repair",
+        "tend okf export",
+        "tend okf repair",
+        "tend migrate",
+        "tend guillotine",
+    ),
+    "operate": ("improve eval", "improve compile", "improve bootstrap-train", "fill discover"),
+    "admin": ("init", "desktop install", "service install", "service uninstall"),
+    "instrument": ("improve freeze",),
+}
+
+# One entry per mode of ``improve loop``; each is a different act, so each has its own class.
+_IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
+    "--once": "operate",
+    WATCH_MODE: "operate",
+    "--mark-observed": "write",
+    "--set-baseline": "instrument",
+    "--rebaseline": "instrument",
+    "--baseline-policy": "instrument",
+    "--adopt-band": "instrument",
+    # The pass's reading is the caller's, so a baseline it freezes is a value the caller chose.
+    "--fake-scalar": "instrument",
+}
+
+
+# A repeat run evaluates the topic several times: more spend than the command's one evaluation.
+_IMPROVE_EVAL_MODES: Mapping[str, CapabilityClass] = {"--repeats": "operate"}
+
+
+def census_name(unit: Unit) -> str:
+    """The one spelling of a unit, shared by the census document and its readers."""
+    match unit:
+        case McpUnit():
+            name = unit.verb if unit.action is None else f"{unit.verb}.{unit.action}"
+            return name if unit.form is None else f"{name} ({unit.form})"
+        case CommandUnit():
+            name = f"cli: {unit.command}"
+            if unit.mode is None:
+                return name
+            return f"{name} ({unit.mode})" if unit.mode == WATCH_MODE else f"{name} {unit.mode}"
+        case ScheduledPass():
+            return "loop pass on its schedule"
+        case _:
+            assert_never(unit)
+
+
+def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
+    for cls, verbs in _FLAT.items():
+        yield from ((McpUnit(verb), cls) for verb in verbs)
+    for cls, by_verb in _ACTIONS.items():
+        for verb, actions in by_verb.items():
+            yield from ((McpUnit(verb, action), cls) for action in actions)
+    yield from ((McpUnit("loop", "cadence", form), cls) for form, cls in _CADENCE.items())
+    for cls, commands in _COMMANDS.items():
+        yield from ((CommandUnit(command), cls) for command in commands)
+    yield from (
+        (CommandUnit("improve loop", mode), cls) for mode, cls in _IMPROVE_LOOP_MODES.items()
+    )
+    yield from (
+        (CommandUnit("improve eval", mode), cls) for mode, cls in _IMPROVE_EVAL_MODES.items()
+    )
+    yield SCHEDULED_PASS, "operate"
+
+
+def _index(pairs: Iterable[tuple[Unit, CapabilityClass]]) -> Mapping[Unit, CapabilityClass]:
+    """The read-only map of ``pairs``; a unit listed twice is a declaration error."""
+    classified: dict[Unit, CapabilityClass] = {}
+    for unit, cls in pairs:
+        if unit in classified:
+            raise ValueError(f"unit declared twice: {census_name(unit)}")
+        classified[unit] = cls
+    return MappingProxyType(classified)
+
+
+CLASSIFICATION: Mapping[Unit, CapabilityClass] = _index(_declared())
+
+#: The verbs whose action is part of the unit, derived so it cannot disagree with the keys.
+ACTION_VERBS: frozenset[str] = frozenset(
+    unit.verb for unit in CLASSIFICATION if isinstance(unit, McpUnit) and unit.action is not None
+)

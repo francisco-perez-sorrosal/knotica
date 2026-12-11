@@ -17,7 +17,9 @@ from datetime import UTC, datetime
 from pathlib import PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.create_topic import qa_dataset_path
+from knotica.core.principal import Principal
 from knotica.core.records import QARecord, parse_qa_jsonl
 from knotica.core.schema import validated_topic
 from knotica.core.transaction import VaultTransaction
@@ -45,6 +47,8 @@ def curate_example(
     verdict: str,
     notes: str | None = None,
     extra_writes: Callable[[str], Mapping[str, str]] | None = None,
+    *,
+    principal: Principal,
 ) -> dict[str, object]:
     """Append one curated example to the topic's dataset, or report a duplicate.
 
@@ -64,6 +68,7 @@ def curate_example(
             one-commit-per-mutating-operation invariant means a caller cannot
             append here and then write elsewhere. Default ``None`` preserves
             every existing caller's behaviour exactly.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope with pointer ``{path, example_count, appended}``
@@ -97,7 +102,14 @@ def curate_example(
     try:
         record = _build_record(cleaned, query, pages_used, answer, verdict)
         new_text = _appended_line(existing_text, _serialize(record, notes))
-        with VaultTransaction(store, vault_root, "curate_example", cleaned, _title(query)) as txn:
+        with VaultTransaction(
+            store,
+            vault_root,
+            TransactionOperation.CURATE_EXAMPLE,
+            cleaned,
+            _title(query),
+            principal=principal,
+        ) as txn:
             txn.write(dataset_path, new_text)
             for path, content in (extra_writes(record.id) if extra_writes else {}).items():
                 txn.write(path, content)

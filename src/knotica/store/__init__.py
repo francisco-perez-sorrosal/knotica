@@ -13,7 +13,8 @@ Every method takes a **vault-relative** path. Implementations must resolve the
 path against the vault root and reject any path that is absolute or that
 escapes the root (via ``..`` segments or symlinks) by raising
 :class:`PathOutsideVaultError` -- uniformly, on every method, including pure
-reads. Atomic writes go through a same-directory temporary file finalized with
+reads. A write or a delete is also refused, with the same error, when its path or a
+folder on the way to it below the root is a symbolic link; reads follow links. Atomic writes go through a same-directory temporary file finalized with
 ``os.replace`` so that a reader never observes a partially written file and an
 interrupted write leaves any prior content intact.
 """
@@ -25,12 +26,14 @@ __all__ = ["LocalFSStore", "PathOutsideVaultError", "VaultStore"]
 
 
 class PathOutsideVaultError(ValueError):
-    """A vault-relative path is absolute or resolves outside the vault root.
+    """A vault-relative path the store refuses: it escapes the root, or a mutation would follow a link.
 
     Raised by every :class:`VaultStore` method before any filesystem side
     effect. Covers three escape shapes: absolute input paths, ``..`` traversal
     that resolves above the root, and symlinks inside the vault whose targets
-    resolve outside it. Subclasses :class:`ValueError` because the offending
+    resolve outside it. A write or a delete is also refused when its path, or a
+    folder on the way to it below the root, is a symbolic link wherever it points:
+    through a link a page's name would alias any other file of the vault. Subclasses :class:`ValueError` because the offending
     path is invalid input at the storage boundary, not a transient condition.
     """
 

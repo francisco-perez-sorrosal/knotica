@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-from knotica.core.loop import LoopDecision, LoopRunner
+from support.bound import LoopDecision, LoopRunner
 from knotica.core.vcs import VaultVcs
 from support.vault import run_git
 from test_loop_cadence_characterization import (

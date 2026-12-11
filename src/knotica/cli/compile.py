@@ -20,6 +20,7 @@ from knotica.cli.common import (
     EXIT_SUCCESS,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.compile_promote import compile_promote
@@ -90,6 +91,7 @@ def run(args: argparse.Namespace) -> int:
     if getattr(args, "compile_command", None) == "promote":
         return _run_promote(args)
 
+    principal = principal_from_args(args)
     if not args.topic:
         print(
             "knotica improve compile: error: the following arguments are required: --topic",
@@ -111,6 +113,7 @@ def run(args: argparse.Namespace) -> int:
             args.topic,
             config_detail=diagnosis.detail or "configured",
             use_mipro=not args.no_mipro,
+            principal=principal,
         )
     except KnoticaError as error:
         console.error(str(error))
@@ -134,6 +137,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _run_promote(args: argparse.Namespace) -> int:
+    principal = principal_from_args(args)
     console = console_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
@@ -146,6 +150,7 @@ def _run_promote(args: argparse.Namespace) -> int:
         args.topic,
         args.branch,
         apply=bool(args.apply),
+        principal=principal,
     )
     if args.json:
         console.data(json.dumps(payload, ensure_ascii=False, indent=2))

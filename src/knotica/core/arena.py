@@ -37,7 +37,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.loop_state import empty_loop_state, read_loop_state, verdict_against
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.prompts import PROMPTS_DIR, resolve_prompt
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -216,12 +221,20 @@ def write_arena_state(
     state: ArenaState,
     *,
     title: str,
+    principal: Principal,
 ) -> ArenaState:
-    """Persist arena state under the vault lock (one commit)."""
+    """Persist arena state under the vault lock (one commit) as ``principal``."""
     touched = state.touch()
     path = arena_state_path(touched.topic)
     payload = touched.model_dump_json(indent=2) + "\n"
-    with VaultTransaction(store, Path(vault_root), "arena", touched.topic, title) as txn:
+    with VaultTransaction(
+        store,
+        Path(vault_root),
+        TransactionOperation.ARENA_STATE,
+        touched.topic,
+        title,
+        principal=principal,
+    ) as txn:
         txn.write(path, payload)
     return touched
 
@@ -253,12 +266,21 @@ def append_arena_history(
     vault_root: str | Path,
     topic: str,
     entry: dict[str, Any],
+    *,
+    principal: Principal,
 ) -> None:
-    """Append one JSONL history row (commit)."""
+    """Append one JSONL history row (commit) as ``principal``."""
     path = arena_history_path(topic)
     existing = store.read_text(path) if store.exists(path) else ""
     line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
-    with VaultTransaction(store, Path(vault_root), "arena", topic, "arena history") as txn:
+    with VaultTransaction(
+        store,
+        Path(vault_root),
+        TransactionOperation.ARENA_STATE,
+        topic,
+        "arena history",
+        principal=principal,
+    ) as txn:
         txn.write(path, existing + line + "\n")
 
 
@@ -275,6 +297,7 @@ def race_variants(
     scorer: ScorerInfo | None = None,
     baseline_golden_manifest_sha: str | None = None,
     base_body: str | None = None,
+    principal: Principal,
 ) -> ArenaState:
     """Score variants, persist leaderboard, promote winner or mark reverted.
 
@@ -288,6 +311,9 @@ def race_variants(
     ``base_body`` (the prompt the variants rewrote) enables the per-variant
     ``change_summary``/``diff`` fields; without it they stay ``None`` -- the
     race still runs, it just cannot say what each variant changed.
+
+    ``principal`` is recorded on every commit the race makes: its state and
+    history as records, a winner's promotion as a decision of that principal.
     """
     cleaned = _clean_topic(topic)
     _reject_duplicate_ids(variants)
@@ -326,9 +352,13 @@ def race_variants(
         # discards nothing. The variants stay ``pending``: they were never
         # measured, and marking them ``lost`` would assert a contest happened.
         state = state.model_copy(update={"stage": ArenaStage.aborted, "message": blocked})
-        return write_arena_state(store, root, state, title=f"arena race {race_id} aborted")
+        return write_arena_state(
+            store, root, state, title=f"arena race {race_id} aborted", principal=principal
+        )
 
-    state = write_arena_state(store, root, state, title=f"arena race {race_id} start")
+    state = write_arena_state(
+        store, root, state, title=f"arena race {race_id} start", principal=principal
+    )
 
     bodies = {spec.id: spec.body for spec in variants}
     # Scored rows evolve the pending board row rather than being rebuilt, so
@@ -349,7 +379,7 @@ def race_variants(
         )
         state = state.model_copy(update={"variants": list(scored) + board[len(scored) :]})
         state = write_arena_state(
-            store, root, state, title=f"arena race {race_id} scored {spec.id}"
+            store, root, state, title=f"arena race {race_id} scored {spec.id}", principal=principal
         )
 
     if not scored:
@@ -360,10 +390,12 @@ def race_variants(
                 "variants": [],
             }
         )
-        return write_arena_state(store, root, state, title=f"arena race {race_id} empty")
+        return write_arena_state(
+            store, root, state, title=f"arena race {race_id} empty", principal=principal
+        )
 
     best = max(scored, key=lambda row: float(row.scalar or 0.0))
-    cleared = float(best.scalar or 0.0) >= float(baseline_scalar)
+    cleared = _clears_the_baseline(store, cleaned, float(best.scalar or 0.0), baseline_scalar)
     final_variants: list[ArenaVariant] = []
     for row in scored:
         if cleared and row.id == best.id:
@@ -381,8 +413,10 @@ def race_variants(
                 "message": f"promoting {best.id}",
             }
         )
-        state = write_arena_state(store, root, state, title=f"arena race {race_id} promoting")
-        _promote_prompt(store, root, cleaned, bodies[best.id])
+        state = write_arena_state(
+            store, root, state, title=f"arena race {race_id} promoting", principal=principal
+        )
+        _promote_prompt(store, root, cleaned, bodies[best.id], principal=principal)
         state = state.model_copy(
             update={
                 "stage": ArenaStage.completed,
@@ -402,7 +436,9 @@ def race_variants(
             }
         )
 
-    state = write_arena_state(store, root, state, title=f"arena race {race_id} done")
+    state = write_arena_state(
+        store, root, state, title=f"arena race {race_id} done", principal=principal
+    )
     append_arena_history(
         store,
         root,
@@ -422,8 +458,29 @@ def race_variants(
             "provenance_unverified": state.provenance_unverified,
             "finished_at": datetime.now(UTC).isoformat(),
         },
+        principal=principal,
     )
     return state
+
+
+def _clears_the_baseline(
+    store: VaultStore, topic: str, best_scalar: float, baseline_scalar: float
+) -> bool:
+    """Whether the best variant is better than the baseline the race ran against.
+
+    The band the topic holds and the golden set in force are read here, at the decision,
+    so the band's applicability is judged on both; with no band in use only a variant
+    strictly above the baseline clears, and a scalar that is not a finite number never does.
+    """
+    stored = read_loop_state(store, topic) or empty_loop_state(topic)
+    verdict = verdict_against(
+        Member.ARENA_CLEARANCE,
+        stored,
+        reading=best_scalar,
+        reference=float(baseline_scalar),
+        golden_in_force=read_golden_manifest_sha(store, topic),
+    )
+    return passes(Member.ARENA_CLEARANCE, verdict)
 
 
 def incomparable_reason(scorer: ScorerInfo, baseline_golden_manifest_sha: str | None) -> str | None:
@@ -528,10 +585,19 @@ def load_base_query_body(store: VaultStore, topic: str) -> str:
     return resolve_prompt(store, "query", topic).body
 
 
-def _promote_prompt(store: VaultStore, vault_root: Path, topic: str, body: str) -> None:
+def _promote_prompt(
+    store: VaultStore, vault_root: Path, topic: str, body: str, *, principal: Principal
+) -> None:
     path = query_prompt_path(topic, prefer_override=True)
     payload = body if body.endswith("\n") else body + "\n"
-    with VaultTransaction(store, vault_root, "arena", topic, "arena promote query.md") as txn:
+    with VaultTransaction(
+        store,
+        vault_root,
+        TransactionOperation.ARENA_PROMOTE,
+        topic,
+        "arena promote query.md",
+        principal=principal,
+    ) as txn:
         txn.write(path, payload)
 
 

@@ -19,16 +19,42 @@ from knotica.evals.config import JUDGE_SNAPSHOT, WORKER_SNAPSHOT, HarnessConfig
 from knotica.evals.harness.errors import SpendCeilingExceededError
 from knotica.evals.llm import Completion, LLMClient, Message
 
-#: Packaged per-model prices in USD per million tokens as ``(input, output)``,
-#: keyed on the pinned snapshot ids. Used only to enforce the USD spend ceiling
-#: and record ``cost_usd`` in the manifest. Pricing arguably belongs beside the
-#: ceilings in ``evals.config``; it lives here because ``config`` ships no price
-#: table. An overridden snapshot absent from this map contributes ``0`` USD --
-#: the exact token ceiling remains the hard guard.
+#: Packaged per-model list prices in USD per million tokens as ``(input, output)``,
+#: keyed on the pinned snapshot ids. Used to enforce the USD spend ceiling, record
+#: ``cost_usd`` in the manifest, and price a repeat run before it starts. Pricing
+#: arguably belongs beside the ceilings in ``evals.config``; it lives here because
+#: ``config`` ships no price table. An ordinary run reads it leniently (an
+#: overridden snapshot absent from this map contributes ``0`` USD -- the exact token
+#: ceiling remains the hard guard); a repeat run reads it strictly through
+#: :func:`price_of`. Checklist: when a default snapshot pin changes, price it here --
+#: :func:`unpriced_pinned_models` is the check, and a test fails on it.
 _MODEL_PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
-    JUDGE_SNAPSHOT: (5.0, 25.0),
-    WORKER_SNAPSHOT: (3.0, 15.0),
+    JUDGE_SNAPSHOT: (2.0, 10.0),
+    WORKER_SNAPSHOT: (1.0, 5.0),
 }
+
+#: The default models the harness pins: the judge and the answerer.
+_PINNED_SNAPSHOTS: tuple[str, ...] = (JUDGE_SNAPSHOT, WORKER_SNAPSHOT)
+
+
+def price_of(snapshot: str) -> tuple[float, float]:
+    """The ``(input, output)`` USD per million tokens of ``snapshot``, or a refusal naming it.
+
+    Strict where :meth:`_UsageAccountingClient.cost_usd` is lenient: a repeat run
+    estimates its spend before it bills, and a model with no price would make that
+    estimate silently low.
+    """
+    try:
+        return _MODEL_PRICING_USD_PER_MTOK[snapshot]
+    except KeyError:
+        raise ValueError(f"no price in the price table for the model {snapshot!r}") from None
+
+
+def unpriced_pinned_models(
+    pricing: Mapping[str, tuple[float, float]] = _MODEL_PRICING_USD_PER_MTOK,
+) -> tuple[str, ...]:
+    """The pinned default models that have no entry in ``pricing`` (none, when the table is whole)."""
+    return tuple(snapshot for snapshot in _PINNED_SNAPSHOTS if snapshot not in pricing)
 
 
 class _UsageAccountingClient:

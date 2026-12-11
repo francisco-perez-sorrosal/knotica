@@ -52,11 +52,11 @@ from knotica.cli import COMMAND_NAMES
 from knotica.cli.common import EXIT_NOT_CONFIGURED, EXIT_SUCCESS, UNCONFIGURED_MESSAGE
 from knotica.core import process_model
 from knotica.core.gapfill import suggestions_path
-from knotica.core.loop_state import LoopStage, LoopState, write_loop_state
+from knotica.core.loop_state import LoopStage, LoopState
 from knotica.core.records import SuggestionRecord
 from knotica.core.status import gather_wiki_status
-from knotica.core.transaction import VaultTransaction
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction, write_loop_state
 
 TOPIC = "agentic-systems"
 MEMORY_PAGE_RELPATH = f"{TOPIC}/agent-memory.md"

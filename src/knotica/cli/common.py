@@ -22,8 +22,10 @@ from types import MappingProxyType
 from typing import Any, Protocol, TextIO, cast
 
 from knotica.core import process_model
+from knotica.core.principal import Principal, PrincipalError, parse_declaration
 
 __all__ = [
+    "EXIT_ACCESS_DENIED",
     "EXIT_ERROR",
     "EXIT_MIGRATION_AVAILABLE",
     "EXIT_MISUSE",
@@ -38,6 +40,7 @@ __all__ = [
     "common_parent",
     "console_from_args",
     "lane_rail",
+    "principal_from_args",
     "unconfigured",
 ]
 
@@ -48,6 +51,7 @@ EXIT_MISUSE = 2  #: bad arguments / wrong usage (argparse also emits this).
 EXIT_NOT_CONFIGURED = 3  #: no config.toml / vault (mirrors the tool NOT_CONFIGURED).
 EXIT_MIGRATION_AVAILABLE = 4  #: `migrate --check` only; up-to-date is EXIT_SUCCESS.
 EXIT_NO_GOLDEN_SET = 5  #: `eval` only: the topic has no golden set; run `eval --bootstrap`.
+EXIT_ACCESS_DENIED = 6  #: the call's principal lacks the capability class it needs; nothing ran.
 
 #: The unconfigured message, byte-identical in intent across every surface
 #: (interface consistency rule): tools render it in the envelope, the CLI prints
@@ -73,11 +77,26 @@ class Status:
     FAIL = "FAIL"
 
 
+#: Help for the declaration flags. Written for the agent that reads ``--help``:
+#: it must leave them empty unless it was told to declare, and an empty
+#: declaration is the owner at the keyboard.
+_PRINCIPAL_EMPTY_CLAUSE = (
+    "Leave empty unless you were told to declare a principal; "
+    "an empty declaration records the owner"
+)
+_PRINCIPAL_KIND_HELP = f"who is acting: human, agent, gate or policy. {_PRINCIPAL_EMPTY_CLAUSE}"
+_PRINCIPAL_ID_HELP = (
+    f"the acting principal's id (needed with agent, gate or policy). {_PRINCIPAL_EMPTY_CLAUSE}"
+)
+
+
 def common_parent(*, nested: bool = False) -> argparse.ArgumentParser:
     """Return a parent parser carrying the flags every subcommand shares.
 
     Added via ``parents=[common_parent()]`` so each subcommand inherits the same
-    ``--quiet``/``--verbose``/``--no-color``/``--no-input`` surface. ``--json``
+    ``--quiet``/``--verbose``/``--no-color``/``--no-input`` surface, plus the
+    ``--principal-kind``/``--principal-id`` declaration (read it with
+    :func:`principal_from_args`). ``--json``
     is *not* here -- it belongs only to the machine-parseable commands
     (``doctor``/``status``/``migrate``), so each of those adds it itself.
 
@@ -109,6 +128,7 @@ def common_parent(*, nested: bool = False) -> argparse.ArgumentParser:
     :func:`console_from_args`'s ``getattr`` fallback.
     """
     default = argparse.SUPPRESS if nested else False
+    declaration_default = argparse.SUPPRESS if nested else ""
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument(
         "--quiet",
@@ -136,7 +156,40 @@ def common_parent(*, nested: bool = False) -> argparse.ArgumentParser:
         default=default,
         help="never prompt; fail fast if required input is missing",
     )
+    parent.add_argument(
+        "--principal-kind",
+        metavar="KIND",
+        default=declaration_default,
+        help=_PRINCIPAL_KIND_HELP,
+    )
+    parent.add_argument(
+        "--principal-id",
+        metavar="ID",
+        default=declaration_default,
+        help=_PRINCIPAL_ID_HELP,
+    )
     return parent
+
+
+def principal_from_args(args: argparse.Namespace, *, surface: str = "cli") -> Principal:
+    """Parse the declaration flags into a ``Principal``, once, before any lock or git command.
+
+    A namespace that lacks the flags (a lane re-parents its members with their
+    defaults suppressed) is the empty declaration, which records the owner.
+
+    Raises:
+        SystemExit: with ``EXIT_MISUSE`` after printing the offending value to
+            stderr, so a malformed declaration never reaches the vault.
+    """
+    try:
+        return parse_declaration(
+            getattr(args, "principal_kind", ""),
+            getattr(args, "principal_id", ""),
+            surface=surface,
+        )
+    except PrincipalError as error:
+        print(f"knotica: {error}", file=sys.stderr)
+        raise SystemExit(EXIT_MISUSE) from error
 
 
 def _should_use_color(no_color_flag: bool, stream: TextIO, environ: dict[str, str]) -> bool:
@@ -246,9 +299,10 @@ class CommandModule(Protocol):
     def run(self, args: argparse.Namespace) -> int: ...
 
 
-#: The four namespace destinations :func:`common_parent` owns. Named once so
-#: :func:`_suppress_common_defaults` and ``common_parent`` cannot drift apart.
-_COMMON_DESTS = frozenset({"quiet", "verbose", "no_color", "no_input"})
+#: The namespace destinations :func:`common_parent` owns, read off its own
+#: actions so :func:`_suppress_common_defaults` cannot drift from the flags it
+#: declares (a dest missing here would let a lane's default clobber the flag).
+_COMMON_DESTS = frozenset(action.dest for action in common_parent()._actions)  # noqa: SLF001
 
 #: How a lane's rail reads in help text. A ``sequence`` lane advances through
 #: its stages in order; the ``checklist`` lane's stages are independent peers,

@@ -35,8 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.transaction import VaultTransaction
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
 from support.vault import (
     git_commit_count,
     git_commit_subjects,

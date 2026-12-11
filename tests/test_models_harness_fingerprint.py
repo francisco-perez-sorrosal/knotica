@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from knotica.cli.eval import _OVERRIDE_FIELDS, _resolve_config
-from knotica.core.loop import harness_evaluate
+from support.bound import harness_evaluate
 from knotica.core.models_config import resolve_models_config
 from knotica.evals.config import DEFAULT_CONFIG, harness_version
 from knotica.evals.judge import JUDGE_PROMPT_HASH

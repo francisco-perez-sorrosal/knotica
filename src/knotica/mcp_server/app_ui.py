@@ -90,6 +90,11 @@ def register_dashboard_app(mcp: FastMCP) -> None:
         vault: tool_params.Vault = "",
         lane: _Lane = "",
         focus: _Focus = "",
+        # The server's edge reads the three principal_* declarations before this handler
+        # runs; the handler discards them, so they are not dead parameters.
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> list[TextContent]:
         # `lane`/`focus` are threaded through unvalidated on purpose: an
         # unrecognised value degrades in the dashboard's own resolution rather

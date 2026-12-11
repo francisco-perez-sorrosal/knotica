@@ -8,7 +8,7 @@ factory** -- ``RESEARCH_FINDINGS_loop-internals.md`` §3/§4 names this as an
 incidental divergence with no ADR behind it. This file captures **today's**
 effective config value at each site (which kwargs are passed explicitly, and
 which fall through to ``LoopRunner``'s own defaults) as the golden baseline
-the coming ``build_loop_runner`` factory (P-A Step 8) must reproduce
+the ``build_loop_runner`` factory must reproduce
 *per call site* -- construction is meant to unify, the values are explicitly
 NOT meant to converge (a separate future decision).
 
@@ -32,6 +32,7 @@ import pytest
 from knotica.core.arena import heuristic_arena_score
 from knotica.core.loop import LoopRunner, harness_evaluate
 from knotica.store import LocalFSStore
+from support.principal import TEST_PRINCIPAL
 
 TOPIC = "agentic-systems"
 
@@ -78,7 +79,7 @@ def test_build_runner_in_watch_mode_captures_todays_effective_config(
 
     runner = cli_loop._build_runner(args, tmp_path)
 
-    assert runner._evaluate is harness_evaluate
+    assert runner._evaluate.func is harness_evaluate  # type: ignore[attr-defined]
     assert runner._prefix == "loop/c/"
     assert runner._push_remote is None
     assert runner._arena_enabled is True
@@ -155,11 +156,11 @@ def test_run_gate_constructs_a_loop_runner_with_todays_effective_config(
     monkeypatch.setattr(tools_source_ingest, "LoopRunner", _SpyLoopRunner)
     store = LocalFSStore(tmp_path)
 
-    tools_source_ingest._run_gate(store, tmp_path, TOPIC, target_branch)
+    tools_source_ingest._run_gate(store, tmp_path, TOPIC, target_branch, principal=TEST_PRINCIPAL)
 
     assert len(captured) == 1
     runner = captured[0]
-    assert runner._evaluate is harness_evaluate
+    assert runner._evaluate.func is harness_evaluate  # type: ignore[attr-defined]
     assert runner._store is store
     assert runner._arena_enabled is True
     assert runner._arena_score is heuristic_arena_score

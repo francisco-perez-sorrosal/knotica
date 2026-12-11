@@ -23,7 +23,7 @@ from typing import Any
 
 import anyio
 
-from knotica.core.transaction import VaultTransaction
+from support.bound import VaultTransaction
 
 TOPIC = "agentic-systems"
 

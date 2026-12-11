@@ -296,6 +296,65 @@ people: an example whose prediction lacks usage accounting is an *instrument* fa
 runner response, an unparseable judge score — and the run **aborts loudly** rather than diluting the
 scalar with a silent `0.0`.
 
+## Measuring the noise
+
+The scalar of one run is a reading with noise: two runs of the same topic at the same commit do not return the same number. `knotica improve eval --topic NAME --repeats K` measures how much, so a later comparison can know what a difference of a few hundredths is worth. The flags, the preview and the exit statuses are in the [reference](reference.md#measuring-the-noise-improve-eval---repeats).
+
+**What a repeat run records.** It evaluates the topic K times, each repeat **cold** (a cache of its own that starts empty, never the shared one) at the one commit it names, and keeps every question's grades and answer text in every repeat. Two or more kept repeats become **one record** at `<topic>/.knotica/noise/<measurement_id>.json`, committed once as the operation `noise-record`. The spread of the scalar, its per-question flip rates and variance shares are computed from those kept scores, so each number in the record can be recomputed from it. A record is written once and never rewritten; a run with fewer than two kept repeats records nothing, because one repeat has no spread.
+
+**What it never touches.** The run writes no line of `metrics.jsonl` and no eval-run manifest, and it never writes the loop's state: no baseline is frozen, raised or replaced, no policy changes, and no gate or observation pass reads a repeat as an evaluation. Its clones are discarded as each repeat ends, and nothing is cached on disk or carried between repeats. Without `--confirm-usd` it makes no request to a model and writes nothing at all.
+
+**What it costs.** Each repeat is one full evaluation, billed at the packaged list prices of [What bills money](#what-bills-money). The preview prices the run before it starts, and the run starts no repeat that would take its spend past the amount confirmed; a confirmed run bills the credential in use.
+
+## The band and the one decision
+
+A measurement tells you how much the scalar moves; the **band** is that movement put to work. A person puts one or more [recorded measurements](reference.md#putting-the-measurements-into-use-improve-loop---adopt-band) into use as the topic's band (`improve loop --adopt-band ID [ID ...]`, or `loop_action=adopt_band` over MCP), and from then on every comparison of that topic's scalar with a baseline asks how far apart the two are **in standard errors**, not whether one number is bigger.
+
+**Putting a band into use, and out of use.** The act pools the named measurements as one (the spread is recomputed from the kept repeats, never read from a record's summary), needs at least `5` repeats in all and a spread above zero, and refuses measurements taken at different commits, under different instruments or against another golden set than the one in force. It stores the band with its three multiples in `loop-state.json` in one commit, the operation `band-adopt`. It is a person's act (class `instrument`): an agent, a gate or the loop can measure the noise but never decide how strict the gate is. With `--baseline-from mean` it also sets the baseline to the mean of the pooled repeats (`baseline_runs` becomes the number of repeats); with the default `keep` the baseline stays as it is. Naming the single id `none` takes the band and its multiples out of use in the same way, leaving the baseline and its policy as stored. The fields a report shows, and what "±" means, are in the [reference](reference.md#the-scalar-with-its-band).
+
+**The one decision.** Every comparison goes through `core/comparison.py::decide`, which answers `better`, `worse` or `within_noise`. The standard error of a comparison is `SE = σ × √(1/a + 1/b)`, where σ is the band and `a` and `b` are the runs the reading and the reference each average (a reading is one run; a baseline set by hand is one run, a mean put into use is the number of pooled repeats). A reading is `better` when it exceeds the reference by more than the better multiple times SE, `worse` when it falls short by more than the worse multiple times SE, and `within_noise` otherwise; a difference exactly on a threshold is `within_noise`. A reading or reference that is not a finite number is always `worse`. With no band in use the SE is zero and the answer is the sign of the difference, so a topic nobody put a band into use for behaves as it did before.
+
+A band is **in use** only while it rests on the topic's golden set and instrument: when the golden set in force differs from the band's, or the baseline is re-frozen under another instrument, the band reads `stale`, is not applied, and every comparison is decided as with no band.
+
+The decision has twelve members, a closed set declared as data in `core/comparison.py` (`Member`, `MEMBER_RULES`); a test fails the build when knotica's own source compares a scalar with a baseline anywhere else.
+
+| Member | What it decides | Passes, fires or flags on | Multiple |
+|---|---|---|---|
+| `loop_verdict` | the loop's observation: the pass holds, or regressed | holds on `better` or `within_noise` | alarm |
+| `high_water_raise` | the raise of the baseline under the policy `best` | raises on `better` | alarm |
+| `status_gate` | the `state` of `gate` | `pass` on `better` or `within_noise` | alarm for `worse`, better for `better` |
+| `unreachable_baseline_finding` | the `baseline_unreachable` finding | fires on `worse` | worse |
+| `unreachable_baseline_refusal` | the refusal to freeze a baseline above the newest reading | refuses on `worse` | worse |
+| `source_candidate_gate` | a source candidate merged, or refused and quarantined | passes on `better` or `within_noise` | worse |
+| `prompt_candidate_gate` | a prompt candidate kept, or raced or discarded | passes on `better` or `within_noise` | worse |
+| `compile_acceptance` | `compiled_not_better` | accepted on `better` | better; never a band |
+| `arena_clearance` | the arena's best variant becoming `winner` | clears on `better` | better |
+| `scoreboard_beats_baseline` | a scoreboard row's `beats_baseline` and the `promotable` that needs it | true on `better` | better; never a band on a compile row |
+| `scoreboard_compile_against_baseline` | a compile row against the baseline | `ready-to-promote` only on `better` | better; never a band |
+| `scoreboard_compile_against_before` | a compile row against its score before | `ready-to-promote` only on `better` | better; never a band |
+
+A compile's scores are a word-overlap score on at most 20 golden questions, not the topic's evaluation scalar, so no band applies to them. The one outcome that differs with no band is the arena: `arena_clearance` now passes only `better`, so a best variant exactly equal to its baseline no longer clears.
+
+**The multiples, and what they cost in false alarms.** Each is a number from `0` to `10`, stored with the band and changed only by the act that puts a band into use: `better` `2`, `worse` `2`, `alarm` `3`. The alarm is the margin of the comparisons made on every pass, where false alarms add up, so it is the wider one. Under the policy `latest` and a normal approximation, on an unchanged topic:
+
+| Multiple | A false `worse` (or `better`) in one comparison | At least one false alarm over 15 evaluations | Over 50 |
+|---|---|---|---|
+| `2` | 2.28% | 29% | — |
+| `3` | 0.135% | 2.0% | 6.5% |
+
+Under the policy `best` the raise installs a selected one-run reading, so a false raise followed by false alarms is more likely: over 50 passes a false `worse` reaches 5.8% from a one-run baseline and 11.2% from a mean of 10 (simulated). That is a stated limit, and `latest` is the default policy. A wider multiple buys fewer false alarms and misses more real drops: with σ = 0.0041 on 21 questions and a one-run baseline, a true drop of 0.01 passes as not worse 61% of the time at multiple 2 and 90% at multiple 3, and a drop of 0.02 passes 7.4% and 33% of the time (an illustration, not a measurement of any topic).
+
+**td-086 is closed.** A pass reads its state, evaluates for minutes and writes the outcome; a baseline a person set meanwhile used to be replaceable by that stale pass. Now the pass, and a candidate's gate, re-read the stored baseline inside the vault's lock after evaluating and decide against it; when the stored baseline (value, instrument, golden set or `baseline_runs`) is not the one read before evaluating, the pass writes no baseline of its own, whatever its reading, and whatever follows a verdict (the gap redirect, the arena race, a failed stage) uses the baseline the verdict was decided against. A write of the loop's own state that carries no reading keeps the baseline stored at the moment it commits, and none changes the baseline's policy, the band or its multiples. A merge into the default branch, a promote included, is refused when what it would commit changes a topic's `loop-state.json`, a measurement record or its frozen golden set (`golden.jsonl` or `MANIFEST.json` in `.knotica/datasets/`), naming the file and leaving nothing merged; so is one that would leave a link (a symbolic link or a git submodule) at the vault's top level, at a topic's `.knotica` folder or anywhere under it, anywhere under the vault's own `.knotica` folder (where knotica writes its activity journal, markers and nonces directly), or a file where `.knotica`, `.knotica/noise` or `.knotica/datasets` belongs, because knotica reads the records through those folders and would follow the link to a forged copy. So is one that adds, changes or deletes one of git's own control files (`.gitattributes`, `.gitignore` or `.gitmodules`, anywhere in the vault): they change how git reads, writes and tracks every other file, and a merged attribute could re-encode the loop state at its next write and leave the band unreadable, so no merge brings one in; they are written on the default branch directly, by a person's own commit, by the scaffold and the migration that install the template's, and by the loop's own repair of the log's `merge=union` rule in `.gitattributes`. A merged golden set would make the band in use stale, taking it out of use with no person's act; so a golden set reaches the default branch only by a person's freeze, and those records only by their own writers. The guard judges what the merge itself would commit, whatever the branch's history: a branch that merged the default branch and then put a record back as it was before a person's act is refused, though seen from one of its fork points it changed nothing, and a conflicted merge that would bring a record in is aborted rather than left for a promote to resolve. What the default branch wrote after a branch forked never counts against it: a branch that changes the golden set and changes it back, or that forked before a person froze a new one, still merges. A link among a topic's pages, the review's staging files, the training set (`qa.jsonl`) and a compile's `compiled/MANIFEST.json` still merge; a page link pointing at a record stays harmless because knotica never writes or deletes through a link (see [the vault's write refusals](reference.md#symbolic-links-inside-a-vault)).
+
+**What the band does not cover.**
+
+- **A band measured cold is applied to warm comparisons.** The repeats are cold; the loop's evaluations share a cache and move less, so the band is cautious at the members that need `better` and lenient at the ones that pass on `within_noise`.
+- **Selection in the arena.** The best of several variants is the maximum of noisy readings, with an upward bias of about one σ for the best of four. At multiple 2 the best of four equal variants clears the baseline in 7.2% of races (simulated), against 80% under today's zero margin. The same bias is in `rebaseline mode=best`, which still picks the highest reading; the remedy is a mean put into use. A confirming run is a later step of the roadmap.
+- **Per-question comparisons stay at zero margin** (`td-087`). Whether one question's score changed uses no band; its research gives a sound rule for the scalar and none for a single question.
+- **A band reads stale when the golden set changes**, and from then on nothing is applied until a person measures again and puts the new measurement into use. It never carries a margin to new questions.
+- **What a band is not.** It says nothing about other questions than the golden set's, about a scalar far from the level measured (the variance shrinks near the ceiling of `1.0`), or about a day-to-day component when the band comes from one session.
+- **An older knotica drops the band.** The loop state's schema version stays `1`, so an older knotica on another machine that rewrites `loop-state.json` ignores and loses the band; the topic then behaves as with no band, and one act puts the band back into use.
+
 ## Cadence, throttling, and threads
 
 The `[loop]` table in `config.toml` carries three keys. See [configuration](configuration.md).
@@ -337,6 +396,7 @@ no `[models]` table — the default — the packaged snapshots apply and nothing
   `improve action=loop loop_action=run_once` with content pending, `knotica improve eval`. Roughly one worker call plus up to
   three judge samples **per golden question**, minus cache hits.
 - `improve action=compile compile_action=run` — the optimization plus the baseline-vs-compiled post-eval.
+- `knotica improve eval --repeats K` — K cold evaluations, a preview first and a confirmed amount to run it (see [Measuring the noise](#measuring-the-noise)).
 - Golden bootstrap, trainset bootstrap, and the best-effort trainset grower that runs after a source
   candidate passes the gate.
 - The opt-in gap-discovery drain (external search API), capped at **5** gaps per regression. Off by
@@ -356,8 +416,8 @@ Override with `--max-total-tokens` and `--max-usd`. Cost comes from a packaged t
 
 | Snapshot | Input $/Mtok | Output $/Mtok |
 |---|---|---|
-| `claude-sonnet-5` (judge) | 5.00 | 25.00 |
-| `claude-haiku-4-5-20251001` (worker) | 3.00 | 15.00 |
+| `claude-sonnet-5` (judge) | 2.00 | 10.00 |
+| `claude-haiku-4-5-20251001` (worker) | 1.00 | 5.00 |
 
 A snapshot absent from that table contributes `$0` — so a `[models]` override to a snapshot the price
 map does not know zeroes the USD figure for every eval, background ones included, and the token

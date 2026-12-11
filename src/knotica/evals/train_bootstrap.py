@@ -18,7 +18,9 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.create_topic import qa_dataset_path
+from knotica.core.principal import Principal
 from knotica.core.records import QARecord, parse_qa_jsonl
 from knotica.core.transaction import VaultTransaction
 from knotica.core.page import Page
@@ -61,6 +63,7 @@ def bootstrap_trainset(
     per_page: int = _DEFAULT_PER_PAGE,
     pages: Sequence[str] | None = None,
     on_page: Callable[[int, int, str], None] | None = None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Synthesize up to ``target_n`` seeded train records from the topic's pages.
 
@@ -76,6 +79,8 @@ def bootstrap_trainset(
     page — today's behavior, byte-identical. An explicit empty sequence selects
     zero pages and returns with zero appended records rather than falling back
     to "all pages".
+
+    ``principal`` is who acted, recorded in the commit's trailer block.
     """
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned or not store.exists(cleaned):
@@ -155,7 +160,12 @@ def bootstrap_trainset(
 
     body = "".join(record.to_json_line() + "\n" for record in existing + new_records)
     with VaultTransaction(
-        store, Path(vault_root), SEED_SOURCE, cleaned, "bootstrap trainset from pages"
+        store,
+        Path(vault_root),
+        TransactionOperation.SEED_TRAIN,
+        cleaned,
+        "bootstrap trainset from pages",
+        principal=principal,
     ) as txn:
         txn.write(dataset_path, body)
 

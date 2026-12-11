@@ -20,6 +20,8 @@ names a submodule.
 * :mod:`~knotica.core.records.gaps` -- ``gaps.jsonl``, one knowledge gap.
 * :mod:`~knotica.core.records.suggestions` -- ``suggestions.jsonl``, one
   gap x candidate join.
+* :mod:`~knotica.core.records.noise` -- one noise measurement, a whole JSON file
+  under a topic's ``.knotica/noise/``.
 * :mod:`~knotica.core.records.op_lines` -- the two per-operation line grammars
   (log entry, commit subject).
 * :mod:`~knotica.core.records.source` -- source-provenance frontmatter and the
@@ -58,6 +60,14 @@ from knotica.core.records.metrics import (
     METRICS_SCHEMA_VERSION,
     MetricsComponents,
     MetricsRecord,
+)
+from knotica.core.records.noise import (
+    NOISE_SCHEMA_VERSION,
+    NoiseMeasurement,
+    NoiseQuestion,
+    NoiseRun,
+    NoiseScore,
+    new_measurement_id,
 )
 from knotica.core.records.op_lines import (
     COMMIT_SUBJECT_RE,
@@ -102,6 +112,7 @@ __all__ = [
     "GAP_STATUSES",
     "LOG_ENTRY_RE",
     "METRICS_SCHEMA_VERSION",
+    "NOISE_SCHEMA_VERSION",
     "PROVENANCE_SCHEMA_VERSION",
     "QA_SCHEMA_VERSION",
     "QA_SOURCES",
@@ -115,6 +126,10 @@ __all__ = [
     "LogEntry",
     "MetricsComponents",
     "MetricsRecord",
+    "NoiseMeasurement",
+    "NoiseQuestion",
+    "NoiseRun",
+    "NoiseScore",
     "QARecord",
     "RecordParseError",
     "SourceProvenance",
@@ -122,6 +137,7 @@ __all__ = [
     "body_sha256",
     "format_commit_subject",
     "format_log_entry",
+    "new_measurement_id",
     "parse_commit_subject",
     "parse_gaps_jsonl",
     "parse_log_entries",

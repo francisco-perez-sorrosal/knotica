@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from knotica.core.metrics import (
+from knotica.core.records import MetricsComponents, MetricsRecord
+from knotica.store import LocalFSStore
+from support.bound import (
     append_metrics_record,
     build_compile_metrics_record,
     metrics_path,
@@ -11,8 +13,6 @@ from knotica.core.metrics import (
     read_metrics_window,
     render_metrics_window,
 )
-from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
 

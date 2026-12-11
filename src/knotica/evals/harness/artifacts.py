@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from knotica.core.metrics import BASELINE_PROBE_ARTIFACT_PREFIX
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.transaction import VaultTransaction
 from knotica.evals import judge
@@ -259,6 +261,7 @@ def _persist(
     manifest: str,
     budget: _Budget,
     config: HarnessConfig,
+    principal: Principal,
 ) -> None:
     """Append the record + manifest (+ frozen budget on gen 0) in one transaction.
 
@@ -270,7 +273,14 @@ def _persist(
     metrics_path = _metrics_path(topic)
     existing = store.read_text(metrics_path) if store.exists(metrics_path) else ""
     new_metrics = _append_jsonl_line(existing, record.to_json_line())
-    with VaultTransaction(store, clone_root, "eval", topic, f"generation {generation}") as txn:
+    with VaultTransaction(
+        store,
+        clone_root,
+        TransactionOperation.EVAL_RECORD,
+        topic,
+        f"generation {generation}",
+        principal=principal,
+    ) as txn:
         txn.write(metrics_path, new_metrics)
         txn.write(_manifest_path(topic, generation), manifest)
         if budget.newly_frozen:

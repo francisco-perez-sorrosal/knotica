@@ -15,6 +15,7 @@ from mcp.types import CallToolResult
 from knotica.core.datasets_inventory import bootstrap_dataset_candidates
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.page import PageNotFoundError, TopicNotFoundError
+from knotica.core.principal import Principal
 from knotica.evals.config import WORKER_SNAPSHOT
 from knotica.evals.golden import GoldenCandidateError, GoldenSetContaminationError
 from knotica.mcp_server import envelope
@@ -43,7 +44,7 @@ def _bootstrap_payload(store: Any, topic: str) -> dict[str, Any]:
 
 
 def _bootstrap_train_payload(
-    store: Any, vault_path: Any, topic: str, target: int
+    store: Any, vault_path: Any, topic: str, target: int, principal: Principal
 ) -> dict[str, Any]:
     from pathlib import Path
 
@@ -75,6 +76,7 @@ def _bootstrap_train_payload(
             WORKER_SNAPSHOT,
             target_n=max(1, int(target)),
             on_page=_on_page,
+            principal=principal,
         )
     finally:
         clear_progress(root, cleaned)

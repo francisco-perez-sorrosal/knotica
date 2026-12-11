@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from knotica.core.band import READING_RUNS, NoBand, comparison_for
+from knotica.core.comparison import Member, decide, passes
 from knotica.core.compiled import (
     CompiledArtifact,
     artifact_write_bodies,
@@ -25,6 +27,8 @@ from knotica.core.compile_state import (
 )
 from knotica.core.doctor import run_doctor_checks
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.status import COMPILE_READY_MIN_EXAMPLES
 from knotica.core.trainset import load_query_train_examples
 from knotica.core.transaction import VaultTransaction
@@ -77,6 +81,27 @@ CompareFn = Callable[
 ]
 
 
+def _compiled_beats_baseline(compiled: float, baseline: float) -> bool:
+    """Whether the compiled score is accepted over the baseline's.
+
+    Both are word-overlap scores of a few questions, not the evaluation scalar a band was
+    measured on, so no band applies (``NoBand``) and only a strictly higher score passes; a
+    score that is not a finite number never does.
+    """
+    return passes(
+        Member.COMPILE_ACCEPTANCE,
+        decide(
+            comparison_for(
+                Member.COMPILE_ACCEPTANCE,
+                reading=compiled,
+                reference=baseline,
+                reference_runs=READING_RUNS,
+                status=NoBand(),
+            )
+        ),
+    )
+
+
 def compile_status_payload(store: VaultStore, topic: str) -> dict[str, Any]:
     """Shape for MCP ``compile_status`` / dashboard polling."""
     cleaned = topic.strip().strip("/")
@@ -95,8 +120,12 @@ def run_compile(
     use_mipro: bool = True,
     optimize_fn: Callable[..., CompiledArtifact] | None = None,
     compare_fn: CompareFn | None = None,
+    principal: Principal,
 ) -> CompileResult:
-    """Run the Phase 3a compile pipeline; return branch merge instructions on success."""
+    """Run the Phase 3a compile pipeline; return branch merge instructions on success.
+
+    Every commit the run makes, on the vault and on its clone, records ``principal``.
+    """
     root = Path(vault_root)
     cleaned = topic.strip().strip("/")
     if not cleaned or "/" in cleaned:
@@ -161,7 +190,7 @@ def run_compile(
         trial=0,
         trial_total=1,
     )
-    write_compile_state(store, root, state, title="compile start")
+    write_compile_state(store, root, state, title="compile start", principal=principal)
 
     clone_dir: Path | None = None
     terminal_state_written = False
@@ -184,6 +213,7 @@ def run_compile(
                     trial_total=total,
                 ),
                 title=f"compile trial {trial}/{total}",
+                principal=principal,
             )
 
         # 4–5. Optimize on the clone
@@ -198,6 +228,7 @@ def run_compile(
                 trial_total=1,
             ),
             title="compile optimizing",
+            principal=principal,
         )
         artifact = optimize_query(
             clone_store,
@@ -222,6 +253,7 @@ def run_compile(
                 trial_total=1,
             ),
             title="compile evaluating",
+            principal=principal,
         )
         baseline_scalar, compiled_scalar = _compare_runners(
             clone_store,
@@ -232,7 +264,7 @@ def run_compile(
             worker_snapshot=worker_snapshot,
             compare_fn=compare_fn,
         )
-        if compiled_scalar <= baseline_scalar:
+        if not _compiled_beats_baseline(compiled_scalar, baseline_scalar):
             write_compile_state(
                 store,
                 root,
@@ -245,6 +277,7 @@ def run_compile(
                     error="compiled_not_better",
                 ),
                 title="compile failed post-eval",
+                principal=principal,
             )
             terminal_state_written = True
             raise KnoticaError(
@@ -269,7 +302,12 @@ def run_compile(
         # Write artifact on the clone under lock
         art_body, man_body = artifact_write_bodies(artifact)
         with VaultTransaction(
-            clone_store, clone_dir, "compile", cleaned, "compiled query artifact"
+            clone_store,
+            clone_dir,
+            TransactionOperation.COMPILE_STATE,
+            cleaned,
+            "compiled query artifact",
+            principal=principal,
         ) as txn:
             txn.write(compiled_artifact_path(cleaned), art_body)
             txn.write(compiled_manifest_path(cleaned), man_body)
@@ -297,7 +335,7 @@ def run_compile(
             scalar_before=baseline_scalar,
             scalar_after=compiled_scalar,
         )
-        write_compile_state(store, root, completed, title="compile completed")
+        write_compile_state(store, root, completed, title="compile completed", principal=principal)
         terminal_state_written = True
         record_compile_finished(
             store,
@@ -308,6 +346,7 @@ def run_compile(
             base_sha=base_sha,
             scalar_before=baseline_scalar,
             scalar_after=compiled_scalar,
+            principal=principal,
         )
         return CompileResult(
             topic=cleaned,
@@ -333,6 +372,7 @@ def run_compile(
                     error="compile_error",
                 ),
                 title="compile failed",
+                principal=principal,
             )
         raise
     except GitError as error:
@@ -346,6 +386,7 @@ def run_compile(
                 error="git_error",
             ),
             title="compile git failed",
+            principal=principal,
         )
         raise KnoticaError(
             ErrorCode.GIT_ERROR,
@@ -363,6 +404,7 @@ def run_compile(
                 error="compile_error",
             ),
             title="compile failed",
+            principal=principal,
         )
         raise KnoticaError(
             ErrorCode.NOT_CONFIGURED,

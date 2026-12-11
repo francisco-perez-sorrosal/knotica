@@ -55,13 +55,12 @@ from knotica.core.notes.anchor import (
     parse_note,
     serialize_note,
 )
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.schema import validated_topic
 from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
-
-#: Operation name stamped on the commit subject and the operation log.
-_CAPTURE_OP = "note_capture"
 
 _NOTES_DIRECTORY_TEMPLATE = "notes/{topic}"
 _MARKDOWN_SUFFIX = ".md"
@@ -119,6 +118,7 @@ def capture_note(
     pages: Sequence[str] = (),
     intent: str = DEFAULT_INTENT,
     tags: Sequence[str] = (),
+    principal: Principal,
 ) -> dict[str, object]:
     """Write one note under ``notes/<topic>/``, degrading the anchor as needed.
 
@@ -133,6 +133,7 @@ def capture_note(
             from, best-first. May be empty.
         intent: One of :data:`~knotica.core.notes.anchor.NOTE_INTENTS`.
         tags: Free-form labels recorded in the note's frontmatter.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope ``{note_id, path, fidelity, duplicate, commit,
@@ -176,7 +177,12 @@ def capture_note(
 
     try:
         with VaultTransaction(
-            store, vault_root, _CAPTURE_OP, request.topic, _title(request.body)
+            store,
+            vault_root,
+            TransactionOperation.NOTE_CAPTURE,
+            request.topic,
+            _title(request.body),
+            principal=principal,
         ) as txn:
             txn.write(path, content)
     except KnoticaError as error:

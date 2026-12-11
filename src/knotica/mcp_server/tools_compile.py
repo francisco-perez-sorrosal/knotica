@@ -14,6 +14,7 @@ from knotica.core.compile_promote import compile_promote
 from knotica.core.compile_run import run_compile
 from knotica.core.config import ResolvedVault
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.mcp_server import envelope
 from knotica.store import VaultStore
 
@@ -24,6 +25,7 @@ def _run_payload(
     topic: str,
     *,
     use_mipro: bool,
+    principal: Principal,
 ) -> dict[str, Any]:
     result = run_compile(
         store,
@@ -31,6 +33,7 @@ def _run_payload(
         topic,
         config_detail=f"Vault '{resolved.name}' ready",
         use_mipro=use_mipro,
+        principal=principal,
     )
     return envelope.read_ok(result.render())
 
@@ -41,6 +44,7 @@ def _promote_payload(
     topic: str,
     branch: str,
     mode: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = mode.strip().lower().replace("_", "-")
     if cleaned not in {"dry-run", "apply"}:
@@ -55,6 +59,7 @@ def _promote_payload(
         topic,
         branch,
         apply=cleaned == "apply",
+        principal=principal,
     )
     error = result.get("error")
     if isinstance(error, dict):

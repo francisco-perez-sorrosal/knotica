@@ -33,7 +33,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from knotica.core.loop import LoopDecision, LoopRunner, wrap_harness_result
+from support.bound import LoopDecision, LoopRunner, wrap_harness_result
 from knotica.core.loop_retry_backoff import FAILURE_RETRY_FLOOR_SECONDS
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs

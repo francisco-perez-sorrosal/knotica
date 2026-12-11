@@ -8,7 +8,7 @@ from typing import Any
 
 import anyio
 
-from knotica.core.arena import ScorerInfo, VariantSpec, race_variants
+from support.bound import ScorerInfo, VariantSpec, race_variants
 from knotica.store import LocalFSStore
 
 

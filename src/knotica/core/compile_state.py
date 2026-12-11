@@ -10,6 +10,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
 
@@ -125,13 +127,21 @@ def write_compile_state(
     state: CompileState,
     *,
     title: str = "compile state",
+    principal: Principal,
 ) -> CompileState:
-    """Persist compile state under the vault lock (one commit)."""
+    """Persist compile state under the vault lock (one commit) as ``principal``."""
     stamped = state.model_copy(
         update={"updated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
     )
     body = json.dumps(stamped.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
-    with VaultTransaction(store, Path(vault_root), "compile", stamped.topic, title) as txn:
+    with VaultTransaction(
+        store,
+        Path(vault_root),
+        TransactionOperation.COMPILE_STATE,
+        stamped.topic,
+        title,
+        principal=principal,
+    ) as txn:
         txn.write(compile_state_path(stamped.topic), body)
     return stamped
 
@@ -176,6 +186,7 @@ def record_compile_finished(
     base_sha: str,
     scalar_before: float | None,
     scalar_after: float | None,
+    principal: Principal,
 ) -> CompileState:
     """Append or refresh history when a compile branch is published."""
     entry = CompileHistoryEntry(
@@ -192,6 +203,7 @@ def record_compile_finished(
         vault_root,
         updated,
         title="record compile history",
+        principal=principal,
     )
 
 
@@ -204,6 +216,7 @@ def record_compile_promoted(
     merge_sha: str,
     base_sha: str,
     head_sha: str,
+    principal: Principal,
 ) -> CompileState | None:
     """Persist merge parents so prompt diffs survive branch deletion."""
     state = read_compile_state(store, topic) or empty_compile_state(topic)
@@ -233,6 +246,7 @@ def record_compile_promoted(
         vault_root,
         updated,
         title="record compile promote",
+        principal=principal,
     )
 
 
@@ -245,6 +259,7 @@ def mark_compile_branch_deleted(
     head_sha: str | None = None,
     base_sha: str | None = None,
     merge_sha: str | None = None,
+    principal: Principal,
 ) -> CompileState | None:
     """Mark a compile branch deleted while keeping preserved SHAs."""
     state = read_compile_state(store, topic)
@@ -277,4 +292,5 @@ def mark_compile_branch_deleted(
         vault_root,
         updated,
         title="mark compile branch deleted",
+        principal=principal,
     )

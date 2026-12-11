@@ -17,10 +17,11 @@ from mcp.types import CallToolResult
 from knotica.core.config import ResolvedVault, resolve
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.golden_review import load_golden_review, save_golden_review
+from knotica.core.principal import Principal
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.tools_golden import _EXCEPTIONS, _parse_accepted
-from knotica.mcp_server.vault_ctx import vault_arg
+from knotica.mcp_server.vault_ctx import resolve_principal, vault_arg
 from knotica.store import LocalFSStore
 
 __all__ = ["register_dispatch_golden_tools"]
@@ -77,6 +78,9 @@ def register_dispatch_golden_tools(mcp: FastMCP) -> None:
         topic: tool_params.Topic,
         accepted_json: _AcceptedJson = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         try:
             resolved = resolve(vault=vault_arg(vault))
@@ -84,20 +88,32 @@ def register_dispatch_golden_tools(mcp: FastMCP) -> None:
             return envelope.error_envelope(error)
         store = LocalFSStore(resolved.path)
         try:
-            payload = _dispatch_payload(store, resolved, action, topic, accepted_json)
+            payload = _dispatch_payload(
+                store,
+                resolved,
+                action,
+                topic,
+                accepted_json,
+                resolve_principal(principal_kind, principal_id, principal_surface),
+            )
         except _EXCEPTIONS as exc:
             return envelope.map_read_exception(exc)
         return envelope.success_result(payload)
 
 
 def _dispatch_payload(
-    store: LocalFSStore, resolved: ResolvedVault, action: str, topic: str, accepted_json: str
+    store: LocalFSStore,
+    resolved: ResolvedVault,
+    action: str,
+    topic: str,
+    accepted_json: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "load":
         return load_golden_review(store, resolved.path, topic, vault_name=resolved.name)
     accepted = _parse_accepted(_require_accepted_json(accepted_json))
-    return save_golden_review(store, resolved.path, topic, accepted)
+    return save_golden_review(store, resolved.path, topic, accepted, principal)
 
 
 def _require_accepted_json(accepted_json: str) -> str:

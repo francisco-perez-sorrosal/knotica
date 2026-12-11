@@ -29,6 +29,8 @@ succeeds while the paired implementer's work is still in flight.
 
 from pathlib import Path
 
+import pytest
+
 from knotica.core.records import body_sha256, parse_log_entries, parse_source_document
 from knotica.core.vcs import VaultVcs
 from support.vault import (
@@ -60,7 +62,7 @@ def _store_source(vault: Path, **kwargs):
 
     Deferred import keeps collection green until the paired implementation lands.
     """
-    from knotica.core.operations.store_source import store_source
+    from support.bound import store_source
     from knotica.store.local import LocalFSStore
 
     return store_source(store=LocalFSStore(vault), vault_root=vault, **kwargs)
@@ -224,6 +226,50 @@ def test_identical_restore_makes_no_new_commit(template_vault):
 
 
 # ---------------------------------------------------------------------------
+# 4b. The topic is a topic name -- a bare folder name, never a path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "not_a_topic_name",
+    ["", "   ", "..", "../escape", "a/b", "a\\b", ".knotica", ".git", f"{TOPIC}/.knotica"],
+)
+def test_a_topic_that_is_not_a_topic_name_is_refused_before_anything_is_written(
+    template_vault: Path, not_a_topic_name: str
+):
+    commits_before = git_commit_count(template_vault)
+
+    with pytest.raises(ValueError, match="^Topic must"):
+        _store_source(
+            template_vault,
+            topic=not_a_topic_name,
+            citation_key=CITATION_KEY,
+            title=TITLE,
+            content=SOURCE_BODY,
+            source_url=SOURCE_URL,
+        )
+
+    assert git_commit_count(template_vault) == commits_before, "a refused store makes no commit"
+    assert git_status_porcelain(template_vault) == "", "a refused store leaves a clean tree"
+
+
+def test_a_topic_name_with_no_pages_yet_still_gets_its_sources_folder(template_vault: Path):
+    new_topic = "a-topic-with-no-pages"
+
+    result = _store_source(
+        template_vault,
+        topic=new_topic,
+        citation_key=CITATION_KEY,
+        title=TITLE,
+        content=SOURCE_BODY,
+        source_url=SOURCE_URL,
+    )
+
+    assert _error_code(result) is None
+    assert (template_vault / f"sources/{new_topic}/{CITATION_KEY}.md").is_file()
+
+
+# ---------------------------------------------------------------------------
 # 5. Candidate-scoped writes -- an open ingest's worktree branch, never the
 #    canonical default branch
 # ---------------------------------------------------------------------------
@@ -235,10 +281,10 @@ CANDIDATE_SOURCE_PATH = f"sources/{TOPIC}/{CANDIDATE_CITATION_KEY}.md"
 def _approved_suggestion(vault: Path, store) -> str:
     """Build one gap-fill suggestion and drive it to ``approved`` through the
     real decision state machine (never hand-forged), returning its id."""
-    from knotica.core import gapfill
+    from support.bound import gapfill
     from knotica.core.records import GapEvidence, GapRecord
-    from knotica.core.transaction import VaultTransaction
     from knotica.discovery.records import SourceCandidate
+    from support.bound import VaultTransaction
 
     evidence = GapEvidence(
         quality_delta=-0.5,

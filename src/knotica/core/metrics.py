@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import MetricsComponents, MetricsRecord, RecordParseError
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -170,14 +172,20 @@ def append_metrics_record(
     topic: str,
     record: MetricsRecord,
     *,
-    operation: str,
+    operation: TransactionOperation,
     title: str,
+    principal: Principal,
 ) -> MetricsRecord:
-    """Append one metrics line under the vault lock (one commit)."""
+    """Append one metrics line under the vault lock (one commit).
+
+    ``operation`` is the member naming the exact operation; ``principal`` is who acted.
+    """
     path = metrics_path(topic)
     existing = store.read_text(path) if store.exists(path) else ""
     body = _append_jsonl_line(existing, record.to_json_line())
-    with VaultTransaction(store, Path(vault_root), operation, topic, title) as txn:
+    with VaultTransaction(
+        store, Path(vault_root), operation, topic, title, principal=principal
+    ) as txn:
         txn.write(path, body)
     return record
 

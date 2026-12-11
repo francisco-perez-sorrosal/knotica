@@ -197,9 +197,9 @@ def build_real_compile_branch(vault_path: Path) -> str:
     ``compile/<topic>/…`` branch to promote/delete -- without needing eval
     credentials. Mirrors the arrangement in ``test_phase3a_compile.py``.
     """
-    from knotica.core.compile_run import run_compile
     from knotica.programs.query import bootstrap_query_artifact
     from knotica.store import LocalFSStore
+    from support.bound import run_compile
     from support.trainset import populate_query_trainset
 
     store = LocalFSStore(vault_path)

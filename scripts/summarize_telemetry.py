@@ -71,7 +71,7 @@ AMBER_NEW_REJECTIONS = 3
 
 LIMITS = """LIMITS — read these with the numbers, not after them:
   CAN see  per-tool and per-dispatcher counts; rejected-action rate; the
-           five-label outcome distribution; sessions (distinct `run`); window
+           outcome distribution; sessions (distinct `run`); window
            span; billed legs.
   CANNOT   (a) inter-tool mis-selection — MCP rejects an unknown tool at the
            protocol layer before knotica code runs, so a wrong-tool call leaves

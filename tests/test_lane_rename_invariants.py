@@ -37,12 +37,14 @@ an unnamed fourteenth tool.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from knotica.core import ingest_activity
 from knotica.core.branch_namespaces import (
     CANDIDATE_BRANCH_PREFIX,
     COMPILE_BRANCH_PREFIX,
@@ -228,6 +230,26 @@ def test_vault_template_prompt_filenames_match_the_four_mcp_prompt_names() -> No
 
 _SEEDED_PAGE = "agent-memory"
 
+#: A page `write_page` accepts. Without the frontmatter block both legs are
+#: refused identically, and the comparison proves only that a refusal routes
+#: the same.
+_VALID_PAGE = """\
+---
+type: concept
+topic: agentic-systems
+created: 2026-07-03
+updated: 2026-07-03
+confidence: high
+sources: [wang2024awm]
+status: active
+tags: [routing]
+---
+
+# Lane Equivalence Proof
+
+Written to prove flat/lane routing agree.
+"""
+
 #: One representative call per stays-flat, lane-reachable verb, reused
 #: across every lane it is a member of -- same rationale as the absorbed-verb
 #: suite: routing equivalence does not depend on which lane's narration
@@ -239,7 +261,7 @@ _STAYS_FLAT_REPRESENTATIVE: dict[str, RepresentativeCall] = {
         {
             "topic": TOPIC,
             "page": "lane-equivalence-proof",
-            "content": "# Lane Equivalence Proof\n\nWritten to prove flat/lane routing agree.\n",
+            "content": _VALID_PAGE,
             "summary": "lane-equivalence regression net",
         },
         mutating=True,
@@ -297,7 +319,11 @@ _STAYS_FLAT_REPRESENTATIVE: dict[str, RepresentativeCall] = {
             "run_id": "lane-equivalence-regression-run",
         },
         mutating=True,
-        volatile=("recorded_at", "timestamp", "event_id"),
+        # The event's `ts` is the wall clock at one-second resolution, and the
+        # two legs run one after the other, so it differs whenever they
+        # straddle a second. It is the only clock-derived field the payload
+        # carries; the clock-stepped test below fails if another appears.
+        volatile=("ts",),
     ),
 }
 
@@ -342,6 +368,61 @@ def test_lane_action_matches_the_flat_tool_for_a_verb_that_stays_flat(
     del vault_config, template_vault
     spec = _STAYS_FLAT_REPRESENTATIVE[verb]
 
+    flat, routed = _flat_and_lane_payloads(verb, lane, vault_seed, tmp_path, monkeypatch)
+
+    assert "error" not in flat, (
+        f"the representative {verb}() call was refused, so comparing the two legs would "
+        f"prove only that a refusal routes the same: {flat.get('error')}"
+    )
+    assert _verb_payload(routed, spec.volatile) == _comparable(flat, spec.volatile), (
+        f"{lane}(action={verb!r}) must reproduce the flat {verb}() tool's payload, "
+        "even though the flat registration is kept permanently"
+    )
+
+
+_INGEST_PROGRESS_LANES = [
+    lane for verb, lane in _STAYS_FLAT_LANE_PAIRS if verb == "ingest_progress"
+]
+assert _INGEST_PROGRESS_LANES, (
+    "ingest_progress is in no lane, so the clock-stepped equivalence test below would run nothing"
+)
+
+
+@pytest.mark.parametrize("lane", _INGEST_PROGRESS_LANES)
+def test_ingest_progress_lane_action_matches_the_flat_tool_when_the_calls_land_in_different_seconds(
+    lane: str,
+    vault_config: Path,
+    template_vault: Path,
+    vault_seed: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The two legs run one after the other, so on a real clock they share a
+    second only by luck. Stepping the clock makes the unlucky case the only
+    case: an event field stamped from it has to be declared volatile, or this
+    fails every time instead of once in a while."""
+    del vault_config, template_vault
+    spec = _STAYS_FLAT_REPRESENTATIVE["ingest_progress"]
+    monkeypatch.setattr(ingest_activity, "datetime", SecondSteppingClock(_NOON))
+
+    flat, routed = _flat_and_lane_payloads(
+        "ingest_progress", lane, vault_seed, tmp_path, monkeypatch
+    )
+
+    assert flat["event"]["ts"] != routed["event"]["ts"], (
+        "the stepped clock must put the two calls in different seconds, or this test proves nothing"
+    )
+    assert _verb_payload(routed, spec.volatile) == _comparable(flat, spec.volatile), (
+        f"{lane}(action='ingest_progress') must reproduce the flat tool's payload "
+        "whatever second each call lands in"
+    )
+
+
+def _flat_and_lane_payloads(
+    verb: str, lane: str, vault_seed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, Any]:
+    """Call ``verb`` flat against one fresh vault, then through ``lane`` against another."""
+    spec = _STAYS_FLAT_REPRESENTATIVE[verb]
     vault_a = fresh_vault(vault_seed, tmp_path, f"stays-flat-{lane}-{verb}-a")
     vault_b = fresh_vault(vault_seed, tmp_path, f"stays-flat-{lane}-{verb}-b")
 
@@ -352,11 +433,29 @@ def test_lane_action_matches_the_flat_tool_for_a_verb_that_stays_flat(
     routed = payload_of(
         call_tool(_lane_dispatch_server(lane), lane, _lane_call_kwargs(verb, spec.kwargs))
     )
+    return flat, routed
 
-    assert _verb_payload(routed, spec.volatile) == _comparable(flat, spec.volatile), (
-        f"{lane}(action={verb!r}) must reproduce the flat {verb}() tool's payload, "
-        "even though the flat registration is kept permanently"
-    )
+
+_NOON = datetime(2026, 3, 14, 12, 0, 0, tzinfo=UTC)
+
+
+class SecondSteppingClock:
+    """A stand-in for ``datetime`` whose ``now()`` is one second later on every read.
+
+    Everything else is the real ``datetime``, so a module that also parses or
+    formats timestamps keeps working with its clock swapped out.
+    """
+
+    def __init__(self, start: datetime) -> None:
+        self._next = start
+
+    def now(self, _tz: Any = None) -> datetime:
+        current = self._next
+        self._next = current + timedelta(seconds=1)
+        return current
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(datetime, name)
 
 
 def test_query_lane_action_matches_the_flat_tool_for_every_membership_lane(

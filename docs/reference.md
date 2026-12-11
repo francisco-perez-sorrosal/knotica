@@ -11,6 +11,8 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [MCP tools](#mcp-tools)
 - [MCP resources and prompts](#mcp-resources-and-prompts)
 - [Plugin aliases](#plugin-aliases)
+- [Who acted: trailers, the declaration and the human-touch metric](#who-acted-trailers-the-declaration-and-the-human-touch-metric)
+- [Capability classes](#capability-classes)
 - [Vault layout](#vault-layout)
 - [Error envelope](#error-envelope)
 
@@ -51,6 +53,7 @@ pipe and the SessionStart hook's `2>&1` capture both stay clean. The old names a
 | 3 | `EXIT_NOT_CONFIGURED` | No `config.toml` / vault resolved. |
 | 4 | `EXIT_MIGRATION_AVAILABLE` | `tend migrate --check` only; up-to-date is `EXIT_SUCCESS`. |
 | 5 | `EXIT_NO_GOLDEN_SET` | `improve eval` only: topic has no golden set — run `improve eval --bootstrap` first. |
+| 6 | `EXIT_ACCESS_DENIED` | The call's principal lacks the capability class it needs; nothing ran. |
 
 `tend guillotine` reuses the small integers as **command-local** labels: `EXIT_CLAIM_NOT_FOUND = 1`,
 `EXIT_PATCH_FAILED = 3`, `EXIT_APPLY_FAILED = 4` — same values, guillotine-specific meaning.
@@ -69,8 +72,10 @@ knotica is not configured — run `/knotica:setup` (Claude Code) or `knotica ini
 | `--verbose` / `-v` | off | Emit debug context to stderr. |
 | `--no-color` | off | Disable color (also auto-off when not a TTY, `NO_COLOR` set, or `TERM=dumb`). |
 | `--no-input` | off | Never prompt; fail fast if required input is missing. |
+| `--principal-kind KIND` | empty | Who is acting: `human`, `agent`, `gate` or `policy`. Leave empty unless you were told to declare a principal. See [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
+| `--principal-id ID` | empty | The acting principal's id (required with `agent`, `gate` or `policy`). Leave empty unless you were told to declare a principal. |
 
-All 12 top-level parsers take these four, and so does every nested subcommand, at every depth and in
+All 12 top-level parsers take these six, and so does every nested subcommand, at every depth and in
 either position — `knotica tend --quiet okf check`, `knotica tend okf --quiet check` and
 `knotica tend okf check --quiet` all mean the same thing. A lane suppresses its members' own
 defaults on registration, which is what keeps a flag typed *before* a subcommand name from being
@@ -88,13 +93,13 @@ silently discarded.
 | `desktop install` | Yes | (common only) | Patches (or creates) the Desktop config's `mcpServers.knotica` entry — additive, `.bak` backup, every other server preserved, `env` carried over untouched. |
 | `desktop status` | No | (common only) | Read-only. Prints `command`, `args`, `env` (names only, never values). |
 | `mcp` | Serves | `--vault NAME` none<br>`--http` off<br>`--host HOST` `127.0.0.1`<br>`--port PORT` `8765` | Serves the MCP tool surface. Stdio mode blocks until disconnect; stdout is the JSON-RPC channel — no diagnostic byte reaches it. `--http` needs the server's HTTP extra (`uvicorn`). |
-| `status` | No | `--json` off<br>`--topic NAME` none<br>`--wide` off<br>`--nudge` off | Pure read: pages/curated/unpushed counts per topic, last lint. With `--nudge`: renders the cross-topic attention view using `view="attention"` (cheaper than default: no full-vault lint walk, no note-anchor git subprocess — renders the same signal set the dashboard Home derives: unreachable gate baselines, refused-awaiting-rework, aborted arena races, pending suggestions, open gaps with no discovery run, open gaps the vault already answers, compile-ready topics, live runners — eight signals, the same eight). `--nudge` is used by `knotica home` and kept permanently in the API because the shipped SessionStart hook calls it. |
+| `status` | No | `--json` off<br>`--topic NAME` none<br>`--wide` off<br>`--nudge` off | Pure read: pages/curated/unpushed counts per topic, last lint. With `--nudge`: renders the cross-topic attention view using `view="attention"` (cheaper than default: no full-vault lint walk, no note-anchor git subprocess — renders the same signal set the dashboard Home derives: unreachable gate baselines, refused-awaiting-rework, aborted arena races, pending suggestions, open gaps with no discovery run, open gaps the vault already answers, compile-ready topics, live runners — eight signals, the same eight). `--nudge` is used by `knotica home` and kept permanently in the API because the shipped SessionStart hook calls it. Every form also reports the vault's `human_touch` block (table: one `Human touches per merged change` line; `--json`: the `human_touch` key) — see [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
 | `prompt <operation>` | No | `operation` positional, required (`ingest`\|`query`\|`lint`\|`curate`)<br>`--topic NAME` `""`<br>`--source`, `--question`, `--verdict` parity-only, not consumed by this adapter | Renders the vault-resolved operation prompt body verbatim to stdout — byte-identical with the MCP `prompts/get` handler. |
 | `home` | No | (common only) | The cross-topic inbox: what needs attention right now, as plain text. Exits `0` **unconditionally** — an unconfigured install is an empty inbox, not an error — and signals emptiness with empty stdout. Polls the MCP `wiki_status` tool with `view="attention"` (no full-vault lint, no note-anchor resolution — only per-topic gap queue and runner liveness). Implemented via `status --nudge` to keep the two surfaces aligned. |
 | `learn` | No | (common only) | Guidance only, exits `0`: Learn is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:ingest` and `knotica prompt ingest`. |
 | `answer` | No | (common only) | Guidance only, exits `0`: Answer is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:query` and `knotica prompt query`. |
-| `improve eval` | Yes (clone's `metrics.jsonl` only) | `--topic NAME` required<br>`--ref COMMIT` source vault's HEAD<br>`--bootstrap` off (stages golden candidates, does not freeze)<br>`--json` off<br>`--max-total-tokens N` packaged ceiling<br>`--max-usd USD` packaged ceiling<br>`--judge-snapshot MODEL` pinned default<br>`--worker-snapshot MODEL` pinned default<br>`--n-judge-samples N` harness default, must be odd<br>`--num-threads N` `4` | Headless per-topic eval harness. Clones the source vault at a pinned SHA — **never touches the live vault**. Credential: `CLAUDE_CODE_OAUTH_TOKEN` preferred, falls back to `ANTHROPIC_API_KEY` (warns on fallback). |
-| `improve loop` | Yes | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--once` off<br>`--set-baseline SCALAR`<br>`--baseline-policy {latest,best}`<br>`--rebaseline {best,latest}`<br>`--mark-observed` off<br>`--interval SECONDS` `5.0`<br>`--eval-threads N` `4`<br>`--observe-quiet SECONDS` `20.0`<br>`--push REMOTE` none<br>`--no-arena` off<br>`--no-observe` off<br>`--branch-prefix` `DEFAULT_BRANCH_PREFIX`<br>`--arena-variants JSON` none = generated variants | The self-improvement watcher (observe → gate → heal). No mode flag ⇒ watch forever (the default; there is no `--watch` flag); the five mode flags above are mutually exclusive with each other. **Never writes to stdout** — no `--json` exists here. |
+| `improve eval` | Yes (clone's `metrics.jsonl` only; with `--repeats` and `--confirm-usd`, one record on the live vault) | `--topic NAME` required<br>`--ref COMMIT` source vault's HEAD<br>`--bootstrap` off (stages golden candidates, does not freeze)<br>`--json` off<br>`--max-total-tokens N` packaged ceiling<br>`--max-usd USD` packaged ceiling<br>`--judge-snapshot MODEL` pinned default<br>`--worker-snapshot MODEL` pinned default<br>`--n-judge-samples N` harness default, must be odd<br>`--num-threads N` `4`<br>`--repeats K` none = one evaluation<br>`--confirm-usd USD` none = preview only | Headless per-topic eval harness. Clones the source vault at a pinned SHA — **never touches the live vault** (the one exception is a confirmed `--repeats` run, which commits one measurement record; see [Measuring the noise](#measuring-the-noise-improve-eval---repeats)). Credential: `CLAUDE_CODE_OAUTH_TOKEN` preferred, falls back to `ANTHROPIC_API_KEY` (warns on fallback). |
+| `improve loop` | Yes | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--once` off<br>`--set-baseline SCALAR`<br>`--baseline-policy {latest,best}`<br>`--rebaseline {best,latest}`<br>`--mark-observed` off<br>`--adopt-band ID [ID ...]` off<br>`--baseline-from {keep,mean}` `keep`<br>`--better-multiple M` `2`<br>`--worse-multiple M` `2`<br>`--alarm-multiple M` `3`<br>`--interval SECONDS` `5.0`<br>`--eval-threads N` `4`<br>`--observe-quiet SECONDS` `20.0`<br>`--push REMOTE` none<br>`--no-arena` off<br>`--no-observe` off<br>`--branch-prefix` `DEFAULT_BRANCH_PREFIX`<br>`--arena-variants JSON` none = generated variants | The self-improvement watcher (observe → gate → heal). No mode flag ⇒ watch forever (the default; there is no `--watch` flag); the six mode flags above (`--once`, `--set-baseline`, `--baseline-policy`, `--rebaseline`, `--mark-observed`, `--adopt-band`) are mutually exclusive with each other. `--adopt-band` puts measurements into use as the topic's band and exits without an evaluation; the four flags after it belong to it and are refused without it (see [Putting the measurements into use](#putting-the-measurements-into-use-improve-loop---adopt-band)). **Never writes to stdout** — no `--json` exists here. |
 | `improve compile` | Yes | `--topic NAME` required for the top-level run (checked manually)<br>`--json` off<br>`--no-mipro` off — skip MIPROv2, write a bootstrap artifact instead | Clone → gate on ≥30 query-train examples + a held-out golden set → MIPROv2 optimize → write `<topic>/.knotica/compiled/` → return a branch for human review. No auto-merge. |
 | `improve promote` | Yes on `--apply` | `--topic NAME` required<br>`--branch NAME` required<br>`--json` off<br>`--dry-run` / `--apply` mutually exclusive, required | Human gate: merges `compile/<topic>/<sha>` into the default branch with `--no-ff`, vault-lock guarded. Refuses arbitrary branch names and dirty trees. |
 | `improve bootstrap-train` | Yes | `--topic NAME` required<br>`--target N` `30`<br>`--json` off | LLM-synthesizes seeded QA pairs from the topic's own pages, appends to `qa.jsonl`. |
@@ -111,6 +116,94 @@ silently discarded.
 | `service uninstall` | Yes | `--dry-run` off | Clean no-op if nothing installed. |
 | `service status` | No | `--vault NAME` configured default<br>`--json` off | Read-only: install state + per-topic runner liveness via the heartbeat convention. |
 
+### Measuring the noise: `improve eval --repeats`
+
+`improve eval --topic NAME --repeats K` measures how much the scalar moves between runs that should agree: it evaluates the topic **K times, each cold** (an empty cache of its own, so no answer, grade or token count is carried from another repeat or from disk), at one commit, and commits **one record** of what the repeats scored. It bills, so it takes two steps.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--repeats K` | none — one ordinary evaluation | The number of cold repeats. At least `2`: one repeat has no spread. |
+| `--confirm-usd USD` | none — preview only | The most the run may spend. A positive amount. No repeat is started whose estimated cost would take the spend past it. Needs `--repeats`. |
+
+The per-run ceilings `--max-usd` (packaged `$10.00`) and `--max-total-tokens` (packaged `5,000,000`) apply to **each repeat**, not to the run.
+
+**The preview** (no `--confirm-usd`) calls no model and writes nothing. It states the topic, the commit measured (`corpus_ref`, `git:<sha>`), the number of questions, the repeats asked, the judge and the worker, the per-repeat ceilings (`max_usd`, `max_total_tokens`), the estimated cost (`estimated_usd`) and its basis (`estimate_basis`), and the amount to confirm — the estimate rounded up, so that typing it as printed is not refused. The basis is `last-evaluation` when the topic's last evaluation used the same two models (its recorded tokens repriced at the table below, times K), otherwise `ceiling` (the per-repeat USD ceiling times K, the dearest a run can be). With `--json` the preview is one object whose `schema_version` is `1`.
+
+**The run** (`--confirm-usd` at or above the estimate) keeps each repeat's scores in memory, discards the clone each repeat made, and stops at the confirmed amount, at a per-run ceiling a repeat breached, or at a failed request. A repeat that breached a ceiling or failed is dropped and carries no cost figure, so the spend reported counts the kept repeats only. Two or more kept repeats become **one record** at `<topic>/.knotica/noise/<measurement_id>.json`, committed once with the operation `noise-record`; fewer than two record nothing. A record is written once and never rewritten. The run writes **neither** `metrics.jsonl`, nor an eval-run manifest, nor the loop's state, so no baseline, band or policy moves and no later pass reads a repeat as an evaluation. It is a `cli: improve eval --repeats` unit of class `operate`, and it has no MCP counterpart: no published tool takes a number of repeats or a confirmed amount.
+
+| Exit | When |
+|---|---|
+| `0` | A preview, or a run that kept every repeat it was asked for and recorded the measurement. |
+| `1` | The run stopped before its last repeat (the confirmed amount, a per-run ceiling or a failed request; what it kept is still recorded when two or more), a `--confirm-usd` below the estimate, or an operational failure. |
+| `2` | Misuse: `--repeats` below `2`, `--repeats` with `--bootstrap`, `--confirm-usd` without `--repeats` or not a positive amount; or a pinned model the price table does not list. Nothing was billed and nothing was written. |
+
+`3` and `5` keep their single-evaluation meaning (not configured; no golden set). A preview and a refusal make no request to a model.
+
+**The price table** is packaged in `src/knotica/evals/harness/accounting.py`, in USD per million tokens, and a test fails when a pinned default model has no entry. A repeat run reads it strictly (an unpriced model is exit `2`); an ordinary evaluation reads it leniently (an override the table does not list contributes `$0`, and the token ceiling is the only live guard).
+
+| Snapshot | Input $/Mtok | Output $/Mtok |
+|---|---|---|
+| `claude-sonnet-5` (judge) | 2.00 | 10.00 |
+| `claude-haiku-4-5-20251001` (worker) | 1.00 | 5.00 |
+
+### Putting the measurements into use: `improve loop --adopt-band`
+
+A person puts one or more [noise measurements](#measuring-the-noise-improve-eval---repeats) into use as a topic's **band**: the run-to-run spread every comparison of that topic's scalar then reads its margins from. `knotica improve loop --topic NAME --adopt-band ID [ID ...]` does it from the command line and `improve action=loop loop_action=adopt_band measurements=ID,ID` over MCP; neither runs an evaluation or bills.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--adopt-band ID [ID ...]` | off | The measurement ids (the `measurement_id` of each record under `<topic>/.knotica/noise/`) to put into use. The single id `none` takes the band, with its multiples, out of use and leaves the baseline and its policy as stored; it takes none of the four flags below. |
+| `--baseline-from {keep,mean}` | `keep` | `keep` leaves the stored baseline as it is (refused when there is none, or when it was set under another instrument than the measurements); `mean` sets the baseline to the mean of the pooled repeats. |
+| `--better-multiple M` | `2` | The margin to be better, in standard errors of the comparison. |
+| `--worse-multiple M` | `2` | The margin to be worse at a one-time gate, in standard errors. |
+| `--alarm-multiple M` | `3` | The margin of the comparisons made on every pass, in standard errors. |
+
+Each multiple is a number from `0` to `10`. A multiple not given keeps the topic's current one, else takes the default above. Over MCP the parameters are `measurements`, `baseline_from`, `better_multiple`, `worse_multiple` and `alarm_multiple`, with the same defaults.
+
+The records are treated as one measurement: their repeats are pooled and the spread is recomputed from the kept scores, never read from the records' own summaries. At least `5` repeats in all are needed, and a spread of zero is refused. Every check runs before anything is written, and a refusal writes nothing and says why. The act is one commit with the operation `band-adopt` (`take the band out of use` for `none`), and it is refused to a principal that is not a person.
+
+**Taking a second session.** Measurements are put into use together only when they were taken at one commit, with one instrument and under one golden set. A measurement's own record moves the vault's head, so a second session run at the head is at a different commit than the first. A later session therefore names the first's commit: `improve eval --repeats K --ref <commit>`, where `<commit>` is the `corpus_ref` the first run printed, without its `git:` prefix. Two sessions each taken at the head are refused as differing in corpus, and the refusal names that command.
+
+**A reading that is not a number.** A reading or a baseline that is not a finite number (a NaN or an infinity of either sign) is always decided worse, whatever the other side, the band and the multiples: it never passes a gate, raises a baseline or clears a variant.
+
+### The scalar with its band
+
+Wherever knotica reports a scalar or the gate, it reports the topic's band beside it. **What "±" means:** in "x ± y", y is the topic's band in use, the standard deviation of one evaluation's scalar from run to run on the topic's golden set and an unchanged vault, measured by repeats and put into use by a person; it is neither a confidence interval nor a measure of how the scalar would differ on other questions.
+
+**The `band` object.** Its `state` is `in_use`, `stale` or `none`. With `none` (no band was ever put into use, or the last act took it out) the object is `{"state": "none"}` and nothing else, so a topic that was never measured never shows a spread of zero. Otherwise it also holds:
+
+| Field | Meaning |
+|---|---|
+| `spread` | The band: the standard deviation of one run's scalar, above zero. |
+| `repeats` | The repeats pooled to compute it, at least `5`. |
+| `questions` | The questions each repeat scored. |
+| `measurements` | The ids of the pooled measurements, sorted. |
+| `harness_version` | The instrument the repeats were measured under. |
+| `golden_manifest_sha` | The golden set they were measured against. |
+| `adopted_at` | When a person put them into use (UTC). |
+| `multiples` | `{better, worse, alarm}`, each from `0` to `10`; defaults `2`, `2`, `3`. |
+| `reason` | Only when `state` is `stale`: `golden set` when the golden set in force is no longer the band's (named first, whether or not the baseline was set again), else `instrument` when the stored baseline's instrument differs. |
+
+A `stale` band is shown but **not applied**: every comparison is then decided as with no band. The band is stale at once when the topic's golden set changes or the baseline is re-frozen under another instrument; it never silently carries over to new questions or another judge.
+
+**Where it appears.**
+
+| Surface | Field | Value |
+|---|---|---|
+| `wiki_status` summary of one topic (and `knotica status --json`) | `gate.band`, `loop.band`, each `topics[].band` | The `band` object. |
+| `wiki_status` summary of several topics | `gate.band`, `loop.band` | `null`; each row of `topics` carries its own `band`. |
+| `metrics_read` | `band` at the top level, beside the window | The `band` object. |
+| `improve eval --json` | `band` | The `band` object. |
+| `improve eval` (table) | the `scalar` line | `x ± y` with both to four decimals when a band is in use; `x (no band in use)` when none was put into use; `x (no band in use: the adopted band is stale)` when it is stale. |
+
+The table of `knotica status` and the tool `home` report no scalar and are unchanged.
+
+**`verdict`.** `gate.verdict` is the answer the decision gave when it decided the gate's `state`: `better`, `worse` or `within_noise` of the baseline, `better` at the band's `better` multiple and `worse` at its `alarm` multiple. `gate.state` is `pass` on `better` or `within_noise` and `fail` on `worse`. It is `null` when the gate's `state` is `unknown` (no baseline, no evaluation, or an evaluation under another instrument), which compared nothing. With no band in use it is the sign of the difference.
+
+**`baseline_runs`.** `gate.baseline_runs` and `loop.baseline_runs` are the number of runs the stored baseline averages: `1` for a baseline set or re-frozen by hand, set from a pass's reading, or stored before the band existed, and the number of pooled repeats for a baseline put into use with `--baseline-from mean`. It is `null` while no baseline is stored, and `null` in a summary of several topics.
+
+**`recorded_measurements`.** `loop.recorded_measurements` lists the topic's [recorded measurements](#measuring-the-noise-improve-eval---repeats), newest first and at most `10`, so a caller with tools alone can find an id to put into use. Each entry holds `measurement_id`, `recorded_at`, `corpus_ref`, `harness_version`, `golden_manifest_sha`, `questions`, `repeats_asked`, `repeats`, `stopped_reason`, `spread`, `mean_scalar` and `cost_usd`; the per-question detail stays in the record. The list is empty when the topic has no measurement, and in a summary of several topics. A record that cannot be read is skipped with a warning.
+
 ## MCP tools
 
 21 tools are registered on the server: 7 action-parameterized **dispatchers** and 14 flat,
@@ -118,6 +211,11 @@ fixed-behavior tools (4 read + 3 write + 7 grouped by purpose below). Every tool
 `vault: str = ""` parameter (targets a configured vault by name; empty = the active one) — the two
 exceptions are the `vault` dispatcher itself (no vault to target before one resolves) and
 `read_protocol`, whose prompt body resolves from the active vault only.
+
+Every tool but `home` also accepts the three declaration parameters, `principal_kind`,
+`principal_id` and `principal_surface` (all `""` by default; leave them empty unless you were told to
+declare who is acting — see [The declaration](#the-declaration)). The tables below spell them out
+for the nine tools that gained them with the capability check; every other row omits them.
 
 > [!NOTE]
 > All three write tools (`write_page`, `store_source`, `curate_example`) and every mutating
@@ -128,10 +226,10 @@ exceptions are the `vault` dispatcher itself (no vault to target before one reso
 
 | Tool | Params | Returns |
 |---|---|---|
-| `list_topics` | `vault=""` | `{topics: [{name, page_count}, ...]}` |
-| `read_page` | `topic` (req), `page` (req), `vault=""` | `{topic, path, frontmatter, frontmatter_error, body, content}` |
-| `search` | `query` (req), `topic=""`, `cursor=""`, `limit=10`, `families=[]`, `vault=""` | `{results, next_cursor, has_more, total_count}` |
-| `list_links` | `topic` (req), `page` (req), `direction="both"`, `vault=""` | `{page, direction, out?, in?}` |
+| `list_topics` | `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{topics: [{name, page_count}, ...]}` |
+| `read_page` | `topic` (req), `page` (req), `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{topic, path, frontmatter, frontmatter_error, body, content}` |
+| `search` | `query` (req), `topic=""`, `cursor=""`, `limit=10`, `families=[]`, `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{results, next_cursor, has_more, total_count}` |
+| `list_links` | `topic` (req), `page` (req), `direction="both"`, `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | `{page, direction, out?, in?}` |
 
 `search`'s `families` values: `page`, `source`, `note`. Empty defaults to `page`+`source` (never
 `note` — notes are private marginalia). `limit` caps at `50`; default `10`. `families` must stay
@@ -149,8 +247,8 @@ identical across a paginated walk or the cursor is invalidated.
 
 | Tool | Params | Notes |
 |---|---|---|
-| `query` | `question`, `topic` (req), `vault=""` | The one wiki-answer tool; grounded pages + citations. Read-only. |
-| `wiki_status` | `topic=""`, `vault=""`, `view="summary"` | Four views. `summary` (default) is the full per-topic payload. `scope` is the cheapest read (topic names + totals) for conversational routing. `process_model` serves the lane/stage declaration, vault- and topic-independent. `attention` is the cross-topic inbox — see below. |
+| `query` | `question`, `topic` (req), `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | The one wiki-answer tool; grounded pages + citations. Read-only. |
+| `wiki_status` | `topic=""`, `vault=""`, `view="summary"`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Four views. `summary` (default) is the full per-topic payload. `scope` is the cheapest read (topic names + totals) for conversational routing. `process_model` serves the lane/stage declaration, vault- and topic-independent. `attention` is the cross-topic inbox — see below. |
 
 `wiki_status view="attention"` returns `{schema_version, vault_name, topics, totals, last_lint,
 drift}`. Each `topics` row is `{topic, suggestions, gaps, compile_ready, runner, arena, gate}`:
@@ -164,6 +262,9 @@ per-topic answer instead of the multi-topic `summary` payload's unconditional `a
 `totals` sums `pending`, `refused_awaiting_rework`, `compile_ready` and `runners_alive` across the
 vault. It covers **every** topic and ignores `topic`, which has no single-topic reading here.
 
+Both `summary` and `attention` also carry a vault-wide **`human_touch`** block (read from the default
+branch's git history; see the cost note below): see [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric).
+
 Both `summary` and `attention` carry **`gate.baseline_unreachable`**: `null` in the healthy case, or
 an object naming both scalars when the frozen bar outranks the newest measurement on the same
 instrument — a condition that refuses every future candidate, so it must not have to be inferred by
@@ -173,13 +274,14 @@ mirrors it and is **deprecated for one release**; read `gate`.
 The view is deliberately cheaper than `summary` and stays that way by contract (`dec-092`): it runs
 **no** mechanical lint pass — `last_lint` is `{date, age_days, stale}` read from the log, stale after
 7 days, and never-linted counts as stale — and it resolves **no** note anchors, so `drift` is the
-marker `{default_collapsed: true, count: null}` whose count is paid only on expansion. It spawns no
-git subprocess at all, so whole-vault cost never grows in process spawns as topics are added.
+marker `{default_collapsed: true, count: null}` whose count is paid only on expansion. Its one git
+read is a single `git log` of the default branch's history, for the vault-wide `human_touch` block, so
+whole-vault cost never grows in process spawns as topics are added.
 | `gap_report` | `topic`, `question` (req); `reason=""`, `reference_pages=None`, `vault=""` | Files a conversationally-reported gap (`origin=reported`). Dedups on repeat identical question. |
 | `note_capture` | `topic`, `note` (req); `quote=""`, `pages=[]`, `intent="reflection"`, `tags=[]`, `vault=""` | Writes under `notes/<topic>/`, never a wiki page. A weak/unprovable anchor degrades to `ANCHOR_DEGRADED`, never fails. |
-| `ingest_progress` | `topic`, `stage`, `title` (req); `status="info"`, `detail=""`, `run_id=""`, `citation_key=""`, `vault=""` | Best-effort journal append (**not** a git commit) for the dashboard's `learn` lane rail. |
-| `read_protocol` | `operation` (req, `ingest`\|`query`\|`lint`\|`curate`), `topic=""` | Returns the operation prompt body as a tool result — closes the gap for hosts without MCP-prompt support. |
-| `open_dashboard` | `topic=""` (vault-wide), `vault=""`, `lane=""`, `focus=""` | Opens the dashboard on a process lane; `focus` names a stage or object within it. An unrecognized `lane`/`focus` degrades to the lane's own landing view rather than failing the call (`dec-092`). See [dashboard](dashboard.md). Falls back to a `TextContent` URL on hosts without MCP Apps support. |
+| `ingest_progress` | `topic`, `stage`, `title` (req); `status="info"`, `detail=""`, `run_id=""`, `citation_key=""`, `vault=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Best-effort journal append (**not** a git commit) for the dashboard's `learn` lane rail. |
+| `read_protocol` | `operation` (req, `ingest`\|`query`\|`lint`\|`curate`), `topic=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Returns the operation prompt body as a tool result — closes the gap for hosts without MCP-prompt support. |
+| `open_dashboard` | `topic=""` (vault-wide), `vault=""`, `lane=""`, `focus=""`, `principal_kind=""`, `principal_id=""`, `principal_surface=""` | Opens the dashboard on a process lane; `focus` names a stage or object within it. An unrecognized `lane`/`focus` degrades to the lane's own landing view rather than failing the call (`dec-092`). See [dashboard](dashboard.md). Falls back to a `TextContent` URL on hosts without MCP Apps support. |
 
 ### Action dispatchers — 7
 
@@ -269,7 +371,7 @@ sub-action. There is no alias layer — the old flat names return an unknown-too
 | `compile` | `improve action=compile` + `compile_action=` | `branch=""`, `use_mipro=True`, `mode="dry-run"` | Actions: `run`, `status`, `promote`. Yes, on `promote`. |
 | `datasets` | `improve action=datasets` + `datasets_action=` | `role=""`, `limit=200`, `target=30` | Actions: `inventory`, `records`, `bootstrap`, `bootstrap_train`, `freeze`. No. |
 | `golden` | `improve action=golden` + `golden_action=` | `accepted_json=""` | Actions: `load`, `save`. No. |
-| `loop` | `improve action=loop` + `loop_action=` | `scalar`, `policy=""`, `mode="best"`, `eval_min_interval_hours`, `eval_window`, `eval_num_threads`, `arena_scorer`, `confirm=""`, `num_threads` | Actions: `run_once`, `set_baseline`, `baseline_policy`, `rebaseline`, `cadence`, `run_eval`. **Both** `rebaseline mode=best` and `set_baseline` refuse to freeze a bar above the newest measurement on the same instrument (an unreachable bar; the refusal names `mode=latest` as the exit). `set_baseline` defaults `harness_version` to the *current* instrument rather than null, so the freeze records what measured it. `cadence` with no params reads; with any of the four keys it validates **all** of them before writing one, refusing a bad value as `INVALID_ARGUMENT` (a bad argument, not a broken install). `cadence arena_scorer=eval` is **two-phase**: a bare call returns a preview (`requested_arena_scorer`, `estimated_cost`, a single-use `confirm_nonce`, `ttl=300`) and writes nothing; pass that nonce as `confirm` to apply. `arena_scorer=heuristic` is free and applies in one call. No (nonce-confirmed instead — see below). |
+| `loop` | `improve action=loop` + `loop_action=` | `scalar`, `policy=""`, `mode="best"`, `eval_min_interval_hours`, `eval_window`, `eval_num_threads`, `arena_scorer`, `confirm=""`, `num_threads`, `measurements`, `baseline_from="keep"`, `better_multiple`, `worse_multiple`, `alarm_multiple` | Actions: `run_once`, `set_baseline`, `baseline_policy`, `rebaseline`, `cadence`, `run_eval`, `adopt_band`. **Both** `rebaseline mode=best` and `set_baseline` refuse to freeze a bar above the newest measurement on the same instrument (an unreachable bar; the refusal names `mode=latest` as the exit). `set_baseline` defaults `harness_version` to the *current* instrument rather than null, so the freeze records what measured it. `cadence` with no params reads; with any of the four keys it validates **all** of them before writing one, refusing a bad value as `INVALID_ARGUMENT` (a bad argument, not a broken install). `cadence arena_scorer=eval` is **two-phase**: a bare call returns a preview (`requested_arena_scorer`, `estimated_cost`, a single-use `confirm_nonce`, `ttl=300`) and writes nothing; pass that nonce as `confirm` to apply. `arena_scorer=heuristic` is free and applies in one call. `adopt_band` puts the noise measurements named by `measurements` (ids separated by commas) into use as the topic's band, or takes it out of use when `measurements` is `none`; `baseline_from` is `keep` or `mean` and each multiple is a number from `0` to `10`, omitted to keep the topic's, else the default (`2`, `2`, `3`). It applies in one call and is a person's act (class `instrument`); see [Putting the measurements into use](#putting-the-measurements-into-use-improve-loop---adopt-band). No (nonce-confirmed instead — see below). |
 | `notes` | `tend action=notes` + `notes_action=` | `note_id=""`, `intent="all"`, `status="all"`, `cursor=""`, `limit=20`, `anchor=0`, `page=""`, `quote=""`, `target="trainset"`, `question=""`, `answer=""`, `verdict="good"`, `mode="dry-run"` | Actions: `list`, `read`, `drift`, `reanchor`, `detach`, `promote`, `archive`. Yes, on the 4 mutating actions. |
 | `vault_health` | `tend action=vault_health` + `vault_health_action=` | `quick=False`, `fix=False`, `paths_json="[]"`, `all_tracked=False`, `delete_untracked=False`, `strict=False`, `force=False`, `mode="dry-run"` | Actions: `doctor`, `repair`, `okf_check`, `okf_repair`, `lint`, `metadata_tree`. Yes, on `repair`/`okf_repair`. |
 
@@ -336,6 +438,279 @@ README omitted despite it being a full, shipped alias.
 | `/knotica:loop` | `<topic>` | Run one self-improvement loop tick (observe → gate → heal). |
 | `/knotica:guillotine` | `<claim>` | Put a wiki claim on trial: find mentions, audit evidence, generate a dry-run retraction patch. |
 
+## Who acted: trailers, the declaration and the human-touch metric
+
+Every git commit knotica makes in a vault — a transaction's commit, a merge it makes, the vault's
+first commit, on the live vault, on a clone of it and on a branch of it — ends with a block of
+four git trailers naming who acted and the exact operation. The commit subject, the `log.md`
+entry and the git author and committer are unchanged. History is the audit trail: `log.md` keeps
+only the latest entry per page.
+
+### The four trailers
+
+The block is the last paragraph of the message, in this order, each key once:
+
+| Key | Allowed values |
+|---|---|
+| `Knotica-Principal-Kind` | `human`, `agent`, `gate`, `policy` |
+| `Knotica-Principal-Id` | 1-64 characters from letters, digits, `.`, `_`, `@`, `-`. `owner` for the default owner; `loop` for a scheduled loop pass |
+| `Knotica-Surface` | `cli`, `mcp`, `dashboard`, `loop` |
+| `Knotica-Operation` | one value from the closed, additive-only set below |
+
+`Knotica-Operation` is each commit's exact operation. A value, once written into history, is never
+renamed or removed. Each is either a person's **decision** or a **record** of what a run produced
+or of vault upkeep:
+
+- **Decisions**: `store-source`, `write-page`, `create-topic`, `curate-example`, `golden-freeze`,
+  `golden-review`, `rebaseline`, `baseline-policy`, `band-adopt`, `arena-promote`, `guillotine-verdict`,
+  `note-capture`, `note-reanchor`, `note-detach`, `note-archive`, `gap-review`,
+  `suggestion-review`, and the merges `compile-promote` and `loop-promote`.
+- **Records**: `loop-state`, `quarantine-record`, `gate-outcome`, `merge-attribute`,
+  `arena-state`, `compile-state`, `eval-record`, `metrics-record`, `baseline-probe`,
+  `noise-record`, `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, the merges `gate-merge`
+  and `observe-merge`, and the vault's first commit, `vault-init`.
+
+A commit without a complete, valid block (every pre-existing commit, or one made by hand) reads as
+`unknown`: it counts as unattributed and is never rewritten. An existing vault needs no migration.
+
+### The declaration
+
+Who acted is declared per call and lives only as long as that call; the server keeps nothing between
+calls.
+
+| Entry point | Parameters / flags | Default |
+|---|---|---|
+| Every published MCP tool but `home` | `principal_kind`, `principal_id`, `principal_surface` | `""` for each |
+| Every CLI command | `--principal-kind KIND`, `--principal-id ID` | empty for each |
+| The dashboard | none: it sets `principal_surface="dashboard"` on every call it makes | the owner, `human` / `owner` |
+| A loop pass on its schedule | none: it is `policy` / `loop` on surface `loop`, never declared | — |
+
+`home` takes no arguments and so declares nothing; it is `read`, and it is the owner's.
+
+**Leave the declaration empty unless you were explicitly told to declare who is acting.** An empty
+declaration records the owner, a person: `human`, id `owner`, and the surface the call came
+through (`cli` for the CLI, `mcp` for an MCP call, `dashboard` for the dashboard). A client that
+fills it in unprompted would record an owner-steered session as an agent's. A worker or script
+acting on its own sets the kind to `agent` with an id.
+
+Rules, checked once at the edge before any lock or git command:
+
+- A kind needs an id, except `human`, whose id defaults to `owner`. An id without a kind is refused.
+- `principal_surface` is `""` or `mcp` (both mean `mcp`), or `dashboard`; the dashboard sets it
+  itself on every call. `cli` and `loop` are not declarable over MCP. The CLI's surface is always
+  `cli`.
+- A scheduled loop pass records `policy` / `loop` on surface `loop`, and a gate's verdict records
+  kind `gate`; neither is declared by a caller.
+- A refused declaration makes no commit. Over MCP it is an `INVALID_ARGUMENT` envelope naming the
+  offending value; on the CLI it prints `knotica: <message>` to stderr and exits `2`. The same holds
+  on every command and tool, including those that ignored the flags before the check existed, and a
+  malformed declaration is never answered as `ACCESS_DENIED`.
+
+> [!WARNING]
+> **A local principal is self-declared, not authenticated.** Anyone who can run the CLI or call the
+> MCP server can declare any principal, the dashboard's surface included. The trailers record what
+> was declared, not who it was proven to be. A caller that declares `human` is granted every
+> [capability class](#capability-classes), so the check guards against an honest agent's mistakes
+> and is not a security boundary until principals are authenticated.
+
+### The `human_touch` metric
+
+`knotica status` (table and `--json`), `knotica status --nudge`, `knotica home`, and
+`wiki_status` in its `summary` and `attention` views report **human touches per merged change** for
+the whole vault. It is computed from the default branch's own git history in one read.
+
+- A **change** is one commit on the default branch's first-parent line; a merge holds the commits it
+  brought in, and each commit counts once.
+- A change is **attributed** when its first-parent commit carries a complete, valid block, and
+  **unattributed** otherwise.
+- A **touch** is a commit in an attributed change whose recorded kind is `human` and whose recorded
+  operation is a decision. The reader uses the recorded operation, never a commit title or a branch
+  name.
+
+The block, in `--json` and in both `wiki_status` views:
+
+```json
+"human_touch": {"state": "measured", "touches": 12, "attributed_changes": 9,
+                "unattributed_changes": 40, "touches_per_change": 1.33}
+```
+
+`touches_per_change` is `touches / attributed_changes`, and `null` when no change is attributed
+yet. When the history cannot be read, the block is `{"state": "unavailable", "reason": "..."}`: the
+rest of the status and the inbox are still returned and `knotica home` still exits `0`.
+
+The table, `--nudge` and `home` print one line from it:
+
+```
+Human touches per merged change: 1.33 (12 touches over 9 attributed changes; 40 unattributed)
+Human touches per merged change: no change is attributed yet (40 unattributed)
+Human touches per merged change: unavailable (history could not be read)
+```
+
+> [!NOTE]
+> **The metric counts committed decisions, not conversation messages.** A long chat that ends in
+> one stored source is one touch, and a chat that commits nothing is none. It also measures
+> declarations, not people: an agent that declares itself `human` is counted as one (see the
+> warning above).
+
+## Capability classes
+
+Every unit of work knotica offers has exactly one capability class, that of its strongest effect, and a call is allowed only when its principal's kind is granted that class. A unit is each published MCP tool that takes no action, each action of a tool or of a lane-routed verb, each command, each mode of `improve loop` and the loop pass on its schedule. A lane tool is not a unit: a call through it is the unit it routes to, so a unit's class never depends on the surface or the lane it came through. A dry run shares its apply's class, and both phases of a two-phase call share the second's.
+
+The five classes, from the weakest effect to the strongest:
+
+- `read` changes nothing and spends nothing.
+- `write` is any other change to a vault.
+- `operate` spends money or runs a loop pass.
+- `admin` decides which vaults knotica knows and how it is set up on the machine.
+- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, or the golden set.
+
+**Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit the server or the parser offers with no class is refused to every principal at each entry point (the tool call, the command line), and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
+
+**A refusal.** A call whose principal's kind is not granted the unit's class is refused before anything happens: no vault is resolved, no lock is taken, nothing is billed, no commit is made, and a refusal is answered the same whether or not a vault is configured. The refusal names the unit, its class and the kind of principal, and it does not retry: over MCP it is an `ACCESS_DENIED` error envelope that also names the tool called (recorded in dispatch telemetry as `denied`); on the command line it is one line on stderr, nothing on stdout (`--json` included), and exit status `6`. The fix says what the call needs and whose act it is, never to declare a different principal.
+
+`instrument` is refused to every kind but `human` whatever the policy holds. `improve loop` with `--fake-scalar` is an `instrument` unit of its own, whichever mode flag it travels with: the flag replaces the pass's evaluation with a reading the caller supplies, so a baseline that pass freezes is a value the caller chose, not one measured.
+
+Two rules sit behind the entry points, in the code every route to the vault passes through, and one limit remains:
+
+- The vault's one writer of history refuses the five hand-set instrument operations (`rebaseline`, `baseline-policy`, `golden-freeze`, `golden-review`, `band-adopt`) to a principal that is not a person, whoever called it. A route that reaches the writer by another path is refused the same way.
+- The writer of the loop's own state changes a baseline only when its record carries the reading the baseline was taken from. A record with no reading keeps the stored baseline and writes the rest; a reading that does not match the baseline being written is refused. Its policy (`latest` or `best`) is a person's alone: a record of the loop's own state keeps the stored policy, with or without a reading, and a topic with none stored gets `latest`, so a pass that read its state before a person changed the policy cannot put the old one back. A pass's own measured first baseline, re-freeze or raise is the one record that carries a reading. A pass that finds, once it has evaluated, that the baseline moved since it read it takes no baseline of its own: a baseline set by hand while a pass was evaluating stays.
+- **Not stopped:** code running inside knotica's process that fabricates an evaluation, and so hands the writer a reading it made up, passes both rules; nothing inside the process can stop it.
+
+> [!WARNING]
+> **This is not a security boundary.** A local principal is self-declared: a caller that declares `human` is granted every class, `instrument` included. The check guards against an honest agent's mistakes: an agent that declares what it is cannot set a baseline by hand, supply the reading a pass takes, or freeze the golden set by accident. A pass an agent starts still freezes a first baseline from what it measures. It becomes a boundary only when principals are authenticated. A call that declares nothing is the owner's, a person, and is granted every class.
+
+### Census
+
+| Unit | Class |
+|---|---|
+| `arena.history` | read |
+| `arena.status` | read |
+| `branches.scoreboard` | read |
+| `cli: answer` | read |
+| `cli: desktop` | read |
+| `cli: desktop status` | read |
+| `cli: fill` | read |
+| `cli: home` | read |
+| `cli: improve` | read |
+| `cli: learn` | read |
+| `cli: mcp` | read |
+| `cli: prompt` | read |
+| `cli: service` | read |
+| `cli: service status` | read |
+| `cli: status` | read |
+| `cli: tend` | read |
+| `cli: tend doctor` | read |
+| `cli: tend okf` | read |
+| `cli: tend okf check` | read |
+| `compile.status` | read |
+| `datasets.inventory` | read |
+| `datasets.records` | read |
+| `gaps_read` | read |
+| `golden.load` | read |
+| `home` | read |
+| `ingest_activity_read` | read |
+| `lint_check` | read |
+| `list_links` | read |
+| `list_topics` | read |
+| `loop.cadence (read)` | read |
+| `metrics_read` | read |
+| `notes.drift` | read |
+| `notes.list` | read |
+| `notes.read` | read |
+| `open_dashboard` | read |
+| `prompt_diff` | read |
+| `read_page` | read |
+| `read_protocol` | read |
+| `search` | read |
+| `session_status` | read |
+| `suggestions_read` | read |
+| `vault.list` | read |
+| `vault.status` | read |
+| `vault_health.doctor` | read |
+| `vault_health.lint` | read |
+| `vault_health.metadata_tree` | read |
+| `vault_health.okf_check` | read |
+| `wiki_status` | read |
+| `baseline_probe` | write |
+| `branches.delete` | write |
+| `branches.promote` | write |
+| `branches.promote_loop` | write |
+| `cli: improve loop --mark-observed` | write |
+| `cli: improve promote` | write |
+| `cli: tend doctor repair` | write |
+| `cli: tend guillotine` | write |
+| `cli: tend migrate` | write |
+| `cli: tend okf export` | write |
+| `cli: tend okf repair` | write |
+| `compile.promote` | write |
+| `create_topic` | write |
+| `curate_example` | write |
+| `gap_report` | write |
+| `ingest_progress` | write |
+| `note_capture` | write |
+| `notes.archive` | write |
+| `notes.detach` | write |
+| `notes.promote` | write |
+| `notes.reanchor` | write |
+| `review_gap` | write |
+| `source_ingest_open` | write |
+| `store_source` | write |
+| `suggestions_review.approve` | write |
+| `suggestions_review.defer` | write |
+| `suggestions_review.mark_ingested` | write |
+| `suggestions_review.reject` | write |
+| `suggestions_review.withdraw` | write |
+| `vault_health.okf_repair` | write |
+| `vault_health.repair` | write |
+| `write_page` | write |
+| `cli: fill discover` | operate |
+| `cli: improve bootstrap-train` | operate |
+| `cli: improve compile` | operate |
+| `cli: improve eval` | operate |
+| `cli: improve eval --repeats` | operate |
+| `cli: improve loop (watch)` | operate |
+| `cli: improve loop --once` | operate |
+| `compile.run` | operate |
+| `datasets.bootstrap` | operate |
+| `datasets.bootstrap_train` | operate |
+| `gapfill_discover` | operate |
+| `loop pass on its schedule` | operate |
+| `loop.run_eval` | operate |
+| `loop.run_once` | operate |
+| `query` | operate |
+| `source_ingest_submit` | operate |
+| `cli: desktop install` | admin |
+| `cli: init` | admin |
+| `cli: service install` | admin |
+| `cli: service uninstall` | admin |
+| `loop.cadence (change)` | admin |
+| `vault.add` | admin |
+| `vault.create` | admin |
+| `vault.use` | admin |
+| `cli: improve freeze` | instrument |
+| `cli: improve loop --adopt-band` | instrument |
+| `cli: improve loop --baseline-policy` | instrument |
+| `cli: improve loop --fake-scalar` | instrument |
+| `cli: improve loop --rebaseline` | instrument |
+| `cli: improve loop --set-baseline` | instrument |
+| `datasets.freeze` | instrument |
+| `golden.save` | instrument |
+| `loop.adopt_band` | instrument |
+| `loop.baseline_policy` | instrument |
+| `loop.rebaseline` | instrument |
+| `loop.set_baseline` | instrument |
+
+### Shipped policy
+
+A person holds every class; no other kind of principal holds `instrument`.
+
+| Kind | Classes |
+|---|---|
+| `human` | read, write, operate, admin, instrument |
+| `agent` | read, write, operate, admin |
+| `gate` | read, write, operate, admin |
+| `policy` | read, write, operate, admin |
+
 ## Vault layout
 
 A freshly scaffolded vault — everything `knotica init` / `vault action=create` leaves on disk:
@@ -391,11 +766,71 @@ Not shipped in the template — populated by tool usage:
 | `gaps/gaps.jsonl` | gap classifier | Diagnosed knowledge gaps. |
 | `suggestions/suggestions.jsonl` | gap-fill discovery | Candidate sources gated through approval. |
 | `metrics.jsonl` | eval harness | Per-generation eval history — absent means "not yet evaluated." |
+| `noise/<measurement_id>.json` | `improve eval --repeats` | One immutable record of K cold repeats: every question's grades and answers in every repeat. Written once, never rewritten. |
 | `compiled/query_v1.json` + `MANIFEST.json` | `compile promote` | Compiled DSPy artifact, live only after a merge. |
+
+### Symbolic links inside a vault
+
+knotica refuses to write or delete a file when the file itself, or a folder on the way to it below
+the vault's root, is a symbolic link. Through a link, a page's name could stand for any other file
+of the vault, a topic's loop state included, so no write or deletion ever follows one. The rule
+holds for every caller and every vault, and nothing is written: a transaction that holds such a
+write commits none of its writes. Three things are unchanged:
+
+- **The vault's root may itself be reached through a link.** A vault kept behind a link, or under a
+  linked system folder such as macOS's `/var`, is written as before.
+- **Reading is unchanged.** A read follows a link as before, as long as it leads to a file inside
+  the vault.
+- **A merge may still bring in a link among a topic's pages.** It cannot then be written through.
+
+So a vault whose subfolder is a symbolic link cannot be written there. The remedy is to keep real
+folders and files inside the vault. A refused call answers `INVALID_ARGUMENT` over MCP, with this
+message:
+
+```text
+Refusing to write <path>: <link> is a symbolic link inside the vault, and knotica never writes or deletes through a link. Replace the link with a real file or folder.
+```
+
+`<path>` is the vault-relative path asked for, `<link>` is the link found on the way to it (the
+same path when the file itself is the link), and `delete` replaces `write` for a deletion.
+
+A write or a deletion is also refused, with the same error, when its path has a `..` segment
+(`topic/missing/../page.md`), wherever it leads: through a folder that does not exist, `..` could
+reach a link the check cannot see. knotica's tools take a page or source name rather than a path
+and refuse a name holding `..` themselves, so you are unlikely to meet this refusal; it guards code
+that calls knotica's library with a path of its own.
+
+### Merges knotica refuses
+
+A merge into the default branch that knotica makes (`improve promote`, the branches promote, `compile promote`,
+the loop's own gate and the loop's merge of an observation's result) is refused when it would do any of these:
+
+- **Add, change or delete a topic's loop state, a measurement record or its frozen golden set**:
+  `<topic>/.knotica/loop-state.json`, anything under `<topic>/.knotica/noise/`, and `golden.jsonl` and
+  `MANIFEST.json` in `<topic>/.knotica/datasets/`. Each has its own writer on the default branch (the golden
+  set, a person's freeze).
+- **Leave a link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
+  `.knotica` folder, or at or under the vault's own `.knotica` folder.
+- **Leave a file where one of the guarded folders belongs**: at `<topic>/.knotica`, `<topic>/.knotica/noise` or
+  `<topic>/.knotica/datasets`.
+- **Add, change or delete `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute
+  could re-encode a loop state and leave it unreadable.
+
+A merge that only removes such a link or such a file is not refused, unless it stands at the path of one of the records named first: any change there is refused, a removal included.
+
+Names compare without regard to case. The refusal names each path and what it is, for example
+`refusing to merge 'compile/<topic>/<sha>': it brings in <topic>/.knotica/loop-state.json (a topic's loop state)`,
+merges nothing and leaves the branch untouched; a promote answers `GIT_ERROR` with that message, and the
+loop's gate records the cycle as failed with it. To get out, rebuild the branch from the default branch
+without the change; a person who means to make such a change makes it on the default branch directly.
+
+This is a list of what knotica's merges refuse, not a check of everything a branch built with raw git can
+do to a vault. Such a branch can still disturb a vault in ways the list does not name, as a commit made by
+hand can.
 
 ## Error envelope
 
-`ErrorCode` — 17 codes. 15 can appear as a hard `error` (`isError=True`); the last two ride on a
+`ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a
 success envelope as warnings only.
 
 | Code | Meaning | Fix |
@@ -415,6 +850,7 @@ success envelope as warnings only.
 | `SUGGESTION_NOT_FOUND` | `suggestion_id` not in queue. | Call `fill action=suggestions_read`. |
 | `SUGGESTION_NOT_APPROVED` | Action requires `approved` status. | Approve first: `fill action=suggestions_review suggestions_review_action=approve mode=apply`. |
 | `NOTE_NOT_FOUND` | `note_id` not in topic. | Call `tend action=notes notes_action=list`. |
+| `ACCESS_DENIED` | The call's principal has not been granted the capability class the operation needs; nothing ran. | The call needs a principal that has been granted this capability class; ask a principal that holds it to make the call. |
 | `SECRET_SCRUBBED` | **Warning only** — write succeeded, a secret was redacted. | Review the redacted spans. |
 | `ANCHOR_DEGRADED` | **Warning only** — note saved, anchor pin weak/unprovable. | Call `tend action=notes notes_action=read`; re-capture naming a more specific page. |
 

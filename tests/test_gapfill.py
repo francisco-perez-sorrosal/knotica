@@ -26,18 +26,18 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
 from support.vault import git_commit_count, git_head_sha
 
 TOPIC = "agentic-systems"
 
 
 def _gapfill_module():
-    import knotica.core.gapfill
+    from support import bound
 
-    return knotica.core.gapfill
+    return bound
 
 
 # ---------------------------------------------------------------------------
@@ -364,7 +364,7 @@ def _unreachable_evaluate(*_args, **_kwargs):
 def test_suggestion_commit_is_classified_as_bookkeeping_not_content(template_vault: Path):
     """The suggestion write must never re-trigger a fresh loop observation --
     the exact same observe-safety guarantee ``.knotica/gaps/`` already carries."""
-    from knotica.core.loop import LoopRunner
+    from support.bound import LoopRunner
 
     mod = _gapfill_module()
     store = LocalFSStore(template_vault)
@@ -772,7 +772,7 @@ def test_report_gap_commit_is_classified_as_bookkeeping_not_content(
 ) -> None:
     """A reported-gap write must never re-trigger a fresh loop observation --
     the same observe-safety guarantee the classifier's own gap writes carry."""
-    from knotica.core.loop import LoopRunner
+    from support.bound import LoopRunner
 
     mod = _gapfill_module()
     store = LocalFSStore(template_vault)

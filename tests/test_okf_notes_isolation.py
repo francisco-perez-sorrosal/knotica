@@ -15,8 +15,8 @@ from pathlib import Path
 from knotica.okf.check import check_vault
 from knotica.okf.export import ExportOptions, export_bundle
 from knotica.okf.index import build_vault_index
-from knotica.okf.repair import RepairOptions, repair_vault
 from knotica.store import LocalFSStore
+from support.bound import RepairOptions, repair_vault
 
 _NOTE_RELPATH = "notes/agentic-systems/20260730-private-marginalia.md"
 _NOTE_CONTENT = "---\nstatus: active\ntags: []\n---\n\nPrivate marginalia about phlogiston.\n"

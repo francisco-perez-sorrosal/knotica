@@ -31,6 +31,15 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePath
 
+from knotica.core.operation_classes import (
+    MergeOperation,
+    TransactionOperation,
+    render_trailer_block,
+)
+from knotica.core.principal import Principal
+from knotica.core.vault_layout import merge_refusal
+from knotica.core.vcs_history import IncomingEntry, VaultHistoryQueries
+
 #: Seconds to wait before retrying a git command that lost a transient race
 #: against another concurrent git process on the same working tree.
 INDEX_LOCK_RETRY_WAIT_SECONDS = 2.0
@@ -78,7 +87,30 @@ class GitError(Exception):
         self.output = output
 
 
-class VaultVcs:
+class MachineRecordMergeError(GitError):
+    """A merge was refused, and no merge is left in progress: it would change a protected path.
+
+    ``paths`` names each record the merge would have changed, and each link or file it
+    would have stood in for a folder they are read through; ``refused`` says what each is.
+    """
+
+    def __init__(self, branch: str, refused: Sequence[tuple[str, str]]) -> None:
+        self.branch = branch
+        self.refused = tuple(refused)
+        self.paths = tuple(path for path, _ in self.refused)
+        named = "; ".join(f"{path} ({what})" for path, what in self.refused)
+        super().__init__(
+            f"refusing to merge {branch!r}: it brings in {named}. A topic's loop state, "
+            "measurement records and frozen golden set are written on the default branch "
+            "by knotica's own writers (the golden set by a person's freeze); git's control "
+            "files are written there directly (a person's commit, the vault template's "
+            "install, the loop's repair of the log's merge rule), never by a merge; no "
+            "link may stand in for a folder they are read through. Rebuild the branch "
+            "without them"
+        )
+
+
+class VaultVcs(VaultHistoryQueries):
     """Path-scoped git wrapper bound to one vault repository.
 
     Args:
@@ -127,9 +159,15 @@ class VaultVcs:
         result = self._run(["rev-list", "--count", "@{upstream}..HEAD"], optional_locks=False)
         return int(result.stdout.strip() or "0")
 
-    def changed_paths(self, base: str, head: str = "HEAD") -> list[str]:
-        """Repo-relative paths that differ between ``base`` and ``head`` (read-only)."""
-        result = self._run(["diff", "--name-only", f"{base}..{head}"], optional_locks=False)
+    def changed_paths(
+        self, base: str, head: str = "HEAD", *, triple_dot: bool = False
+    ) -> list[str]:
+        """Repo-relative paths that differ between ``base`` and ``head`` (read-only).
+
+        ``triple_dot=True`` reads only what ``head`` changed since it forked from ``base``.
+        """
+        sep = "..." if triple_dot else ".."
+        result = self._run(["diff", "--name-only", f"{base}{sep}{head}"], optional_locks=False)
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
     def commit_timestamp(self, commit: str) -> int:
@@ -239,12 +277,22 @@ class VaultVcs:
         self._run(["config", "user.email", _CLONE_COMMITTER_EMAIL])
         self._run(["config", "commit.gpgsign", "false"])
 
-    def commit_paths(self, paths: Sequence[str | PurePath], message: str) -> str:
+    def commit_paths(
+        self,
+        paths: Sequence[str | PurePath],
+        message: str,
+        *,
+        principal: Principal,
+        operation: TransactionOperation,
+    ) -> str:
         """Stage and commit exactly the given paths; return the new commit SHA.
 
         Both the ``add`` and the ``commit`` are scoped to ``paths`` -- content
         staged by anyone else stays staged and uncommitted. Deletions of the
         named paths are recorded too (``git add`` stages a named deletion).
+
+        A trailer block naming ``principal`` and ``operation`` follows the
+        subject as the message's last paragraph.
 
         Raises:
             ValueError: If ``paths`` is empty (an unscoped commit is exactly
@@ -257,8 +305,9 @@ class VaultVcs:
             raise ValueError(
                 "commit_paths() requires at least one path; refusing an unscoped commit"
             )
+        block = render_trailer_block(principal, operation)
         self._run(["add", "--", *normalized], retry_index_lock=True)
-        self._run(["commit", "-m", message, "--", *normalized], retry_index_lock=True)
+        self._run(["commit", "-m", message, "-m", block, "--", *normalized], retry_index_lock=True)
         return self.head_sha()
 
     def rollback_paths(self, paths: Sequence[str | PurePath], ref: str) -> None:
@@ -394,22 +443,82 @@ class VaultVcs:
             retry_index_lock=True,
         )
 
-    def merge_branch(self, branch: str, *, ff_only: bool = False, no_ff: bool = False) -> str:
+    def merge_branch(
+        self,
+        branch: str,
+        *,
+        principal: Principal,
+        operation: MergeOperation,
+        ff_only: bool = False,
+        no_ff: bool = False,
+    ) -> str:
         """Merge ``branch`` into ``HEAD``; return the new tip SHA.
 
         ``ff_only=True`` refuses non-fast-forward merges. ``no_ff=True`` forces a
         merge commit (used by compile promote for a clear audit trail). The loop
         runner uses a regular merge by default because mid-cycle ``loop-state.json``
         commits on the default branch can diverge from a candidate that branched earlier.
+
+        A merge commit carries git's own message followed by the trailer block
+        naming ``principal`` and ``operation``; a fast-forward or an up-to-date
+        merge makes no commit and needs none. A conflict raises :class:`GitError`
+        and leaves the merge in progress for :meth:`continue_merge`.
+
+        No merge may change a topic's loop state, a measurement record, its frozen golden
+        set or one of git's control files, nor leave a link at the vault's top level or at
+        or under a machine folder, or a file where one of a topic's folders belongs
+        (``vault_layout.merge_refusal``). The complete check judges the merge's own result:
+        what is staged for the merge commit, conflicted entries included, against ``HEAD``;
+        a refusal aborts the merge. A cheap check first refuses the common case before git
+        touches the working tree (:meth:`_refuse_predicted`); for a fast-forward, which
+        makes no commit, it is the comparison of the branch's tree with ``HEAD``. What the
+        default branch wrote after the fork never counts against the branch.
+
+        Raises:
+            MachineRecordMergeError: If the merge would change a protected location; no
+                merge is then in progress.
+            GitError: If the merge fails or conflicts.
         """
-        args = ["merge", "--no-edit"]
+        self._refuse_predicted(branch)
+        args = ["merge", "--no-commit"]
         if ff_only:
             args.append("--ff-only")
         elif no_ff:
             args.append("--no-ff")
         args.append(branch)
-        self._run(args, retry_index_lock=True)
+        try:
+            self._run(args, retry_index_lock=True)
+        except GitError:
+            self._refuse_staged_merge(branch)
+            raise
+        if self.is_merge_in_progress():
+            self._refuse_staged_merge(branch)
+            self._commit_prepared_merge(render_trailer_block(principal, operation))
         return self.head_sha()
+
+    def _refuse_predicted(self, branch: str) -> None:
+        """Refuse, before git merges anything, a branch whose change since its fork is refused.
+
+        Exact when the branch and ``HEAD`` share one merge base, and so for a fast-forward,
+        whose one base is ``HEAD``. With several bases (each side merged the other) git
+        diffs against one of them while the merge starts from all of them, so the
+        prediction both misses and over-counts: it stands aside and the staged result is
+        judged alone.
+        """
+        if len(self.merge_bases("HEAD", branch)) == 1:
+            refused = _refusals(self.incoming_entries("HEAD", branch))
+            if refused:
+                raise MachineRecordMergeError(branch, refused)
+
+    def _refuse_staged_merge(self, branch: str | None = None) -> None:
+        """Abort the merge in progress and raise when what it would commit is refused."""
+        if not self.is_merge_in_progress():
+            return
+        refused = _refusals(self.staged_entries())
+        if refused:
+            merging = branch or self.ref_sha("MERGE_HEAD")
+            self.abort_merge()
+            raise MachineRecordMergeError(merging, refused)
 
     def is_merge_in_progress(self) -> bool:
         """Return whether a merge is in progress (``MERGE_HEAD`` exists)."""
@@ -436,10 +545,35 @@ class VaultVcs:
         self._run(["checkout", f"--{side}", "--", path], retry_index_lock=True)
         self._run(["add", "--", path], retry_index_lock=True)
 
-    def continue_merge(self) -> str:
-        """Complete an in-progress merge with the default merge message."""
-        self._run(["commit", "--no-edit"], retry_index_lock=True)
+    def continue_merge(
+        self,
+        *,
+        principal: Principal,
+        operation: MergeOperation,
+    ) -> str:
+        """Complete an in-progress merge with git's prepared merge message.
+
+        The trailer block naming ``principal`` and ``operation`` follows that message.
+        What the caller's resolution staged is judged as :meth:`merge_branch` judges a merge.
+
+        Raises:
+            MachineRecordMergeError: If the merge would change a protected location; the
+                merge is then aborted.
+        """
+        self._refuse_staged_merge()
+        self._commit_prepared_merge(render_trailer_block(principal, operation))
         return self.head_sha()
+
+    def _commit_prepared_merge(self, block: str) -> None:
+        """Commit the merge in progress: git's prepared message, then the block.
+
+        ``-F -`` applies the same ``whitespace`` cleanup ``--no-edit`` does, so git's
+        message stays byte for byte above the block.
+        """
+        path = self._run(["rev-parse", "--git-path", "MERGE_MSG"], optional_locks=False)
+        prepared = (self._root / path.stdout.strip()).read_text(encoding="utf-8")
+        message = f"{prepared.rstrip()}\n\n{block}\n"
+        self._run(["commit", "-F", "-"], retry_index_lock=True, input_text=message)
 
     def abort_merge(self) -> None:
         """Abort an in-progress merge and restore ``HEAD``."""
@@ -574,117 +708,6 @@ class VaultVcs:
         for path in paths:
             (self._root / path).unlink(missing_ok=True)
 
-    def file_exists_at(self, ref: str, path: str) -> bool:
-        """Return whether ``path`` exists as a blob at ``ref`` (read-only)."""
-        return self._exists_at_ref(ref, path)
-
-    def read_file_at(self, ref: str, path: str) -> str | None:
-        """Return file contents at ``ref:path``, or ``None`` when absent.
-
-        One subprocess, not two. ``git show`` already fails on a missing path,
-        so probing with ``cat-file -e`` first doubled the process count of the
-        hottest read in the notes layer -- anchor resolution calls this once per
-        anchor, and process spawn dominates that path's wall-clock.
-
-        Collapsing any non-zero exit to ``None`` matches the previous behaviour
-        exactly: the probe ran with ``check=False``, so a bad ref or a broken
-        repository already produced ``None`` here rather than raising.
-        """
-        result = self._run(["show", f"{ref}:{path}"], check=False, optional_locks=False)
-        return result.stdout if result.returncode == 0 else None
-
-    def diff_between(
-        self,
-        base: str,
-        head: str,
-        path: str,
-        *,
-        triple_dot: bool = False,
-    ) -> str:
-        """Return unified diff for ``path`` between ``base`` and ``head`` (read-only)."""
-        sep = "..." if triple_dot else ".."
-        result = self._run(
-            ["diff", f"{base}{sep}{head}", "--", path],
-            check=False,
-            optional_locks=False,
-        )
-        return result.stdout
-
-    def path_commit_shas(self, path: str, limit: int = 2) -> list[str]:
-        """Return up to ``limit`` newest commit SHAs that touched ``path``."""
-        if limit < 1:
-            return []
-        result = self._run(
-            ["log", f"-{limit}", "--format=%H", "--", path],
-            check=False,
-            optional_locks=False,
-        )
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
-
-    def merge_parents(self, commit: str) -> tuple[str, str] | None:
-        """Return ``(first_parent, second_parent)`` for a merge commit, else ``None``."""
-        result = self._run(
-            ["rev-list", "--parents", "-n", "1", commit],
-            check=False,
-            optional_locks=False,
-        )
-        parts = result.stdout.strip().split()
-        if len(parts) >= 3:
-            return parts[1], parts[2]
-        return None
-
-    def find_merge_commit_for_branch(self, branch_name: str) -> str | None:
-        """Best-effort: newest merge commit whose message mentions ``branch_name``."""
-        needle = f"Merge branch '{branch_name}'"
-        result = self._run(
-            [
-                "log",
-                "--merges",
-                f"--grep={needle}",
-                "-1",
-                "--format=%H",
-            ],
-            check=False,
-            optional_locks=False,
-        )
-        sha = result.stdout.strip()
-        return sha or None
-
-    def list_compile_merge_commits(
-        self,
-        topic: str,
-        *,
-        limit: int = 20,
-    ) -> list[tuple[str, str]]:
-        """Return ``(branch_name, merge_sha)`` pairs from ``--no-ff`` compile promotes."""
-        prefix = f"compile/{topic.strip().strip('/')}/"
-        needle = f"Merge branch '{prefix}"
-        result = self._run(
-            ["log", f"-{limit}", "--merges", "--format=%H %s"],
-            check=False,
-            optional_locks=False,
-        )
-        rows: list[tuple[str, str]] = []
-        for line in result.stdout.splitlines():
-            if not line.strip():
-                continue
-            merge_sha, _, subject = line.partition(" ")
-            if needle not in subject:
-                continue
-            start = subject.find("'") + 1
-            end = subject.find("'", start)
-            if start <= 0 or end <= start:
-                continue
-            branch = subject[start:end]
-            if branch.startswith(prefix):
-                rows.append((branch, merge_sha))
-        return rows
-
-    def _exists_at_ref(self, ref: str, path: str) -> bool:
-        """Return whether ``path`` exists as a blob at ``ref``."""
-        result = self._run(["cat-file", "-e", f"{ref}:{path}"], check=False)
-        return result.returncode == 0
-
     def _run(
         self,
         arguments: Sequence[str],
@@ -692,6 +715,7 @@ class VaultVcs:
         check: bool = True,
         retry_index_lock: bool = False,
         optional_locks: bool = True,
+        input_text: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run git in the vault root; retry on transient concurrent-git contention.
 
@@ -708,6 +732,7 @@ class VaultVcs:
                 command,
                 cwd=self._root,
                 env=env,
+                input=input_text,
                 capture_output=True,
                 text=True,
                 timeout=_GIT_COMMAND_TIMEOUT_SECONDS,
@@ -752,6 +777,15 @@ def discarded_clone(clone_root: Path) -> Iterator[None]:
         yield
     finally:
         shutil.rmtree(clone_root, ignore_errors=True)
+
+
+def _refusals(entries: Sequence[IncomingEntry]) -> list[tuple[str, str]]:
+    """Each entry no merge may leave, with what it is (``vault_layout.merge_refusal``)."""
+    return [
+        (entry.path, what)
+        for entry in entries
+        if (what := merge_refusal(entry.path, entry.landing)) is not None
+    ]
 
 
 def _normalize_paths(paths: Sequence[str | PurePath]) -> list[str]:

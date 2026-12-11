@@ -75,6 +75,7 @@ from pathlib import PurePath
 from types import TracebackType
 from typing import Literal, NoReturn
 
+from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.lock import (
     DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
@@ -83,6 +84,8 @@ from knotica.core.lock import (
     vault_lock,
     vault_span_lock,
 )
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import format_commit_subject
 from knotica.okf.log_fmt import prepend_operation_log
 from knotica.core.scrub import RedactedSpan, scrub
@@ -129,6 +132,27 @@ def neutralize_wikilinks(title: str) -> str:
     flattened = _WIKILINK_RE.sub(lambda match: match.group("target").rpartition("|")[2], title)
     flattened = _RESIDUAL_WIKILINK_BRACKETS_RE.sub("", flattened)
     return flattened if flattened.strip() else _UNTITLED
+
+
+def _refuse_instrument_to_a_non_person(
+    operation: TransactionOperation, principal: Principal
+) -> None:
+    """Refuse an instrument commit whose principal is not a person.
+
+    The last line of the access decision, placed where every commit of vault
+    history is made so a path that never asked the decision is still refused.
+    """
+    if operation not in INSTRUMENT_OPERATIONS or principal.kind == "human":
+        return
+    raise KnoticaError(
+        ErrorCode.ACCESS_DENIED,
+        f"{operation.trailer} is an instrument commit, which a principal of kind"
+        f" {principal.kind} may not make.",
+        fix=(
+            "The instrument (a baseline set by hand, the golden set) is a person's act:"
+            " ask the person who owns this vault to make the change."
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -191,7 +215,7 @@ class VaultTransaction:
 
     Usage::
 
-        with VaultTransaction(store, vault_root, op, topic, title) as txn:
+        with VaultTransaction(store, vault_root, operation, topic, title, principal=who) as txn:
             txn.write("agentic-systems/react.md", page_content)
             txn.write("index.md", updated_index)
         result = txn.result   # changed / commit_sha / touched_paths / redactions
@@ -207,13 +231,16 @@ class VaultTransaction:
         vault_root: The already-resolved vault root directory. The transaction
             has no config knowledge; callers resolve the vault first. Must be
             the same root ``store`` is confined to.
-        op: The operation name for the log entry and commit subject
-            (lowercase letters/underscores, e.g. ``"write_page"``).
+        operation: The ``TransactionOperation`` member for the log entry and
+            commit subject: its ``subject_op`` names the subject and the log
+            entry, and the member itself is recorded in the trailer block.
         topic: The topic slot of the log entry and commit subject.
         title: The human-readable title slot. Free caller prose, so wikilink
             syntax in it is flattened to display text before it reaches either
             the commit subject or the log (:func:`neutralize_wikilinks`);
             callers do not de-link it themselves.
+        principal: Who acted; recorded with the member in the commit's trailer
+            block.
         lock_timeout: Maximum seconds to wait for the vault lock before
             failing with the retryable lock-busy error.
         work_dir: When set, redirects commit and rollback to a git worktree
@@ -225,6 +252,9 @@ class VaultTransaction:
             argument entirely.
 
     Raises:
+        KnoticaError: With code ``ACCESS_DENIED`` at construction, when an
+            instrument operation is committed by a principal that is not a
+            person -- whatever route reached the writer, before anything else.
         ValueError: At construction, when ``op``/``topic``/``title`` violate
             the frozen commit-subject grammar (fail fast, before any lock).
         KnoticaError: With code ``LOCK_BUSY`` when the lock is contended past
@@ -235,13 +265,15 @@ class VaultTransaction:
         self,
         store: VaultStore,
         vault_root: str | PurePath,
-        op: str,
+        operation: TransactionOperation,
         topic: str,
         title: str,
         *,
+        principal: Principal,
         lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
         work_dir: str | PurePath | None = None,
     ) -> None:
+        _refuse_instrument_to_a_non_person(operation, principal)
         self._store = store
         canonical_vcs = VaultVcs(vault_root)
         # The lock always brackets the canonical vault, regardless of which
@@ -258,10 +290,12 @@ class VaultTransaction:
         # Neutralize before rendering: the subject and the log entry must carry
         # the same title, and neither may carry live wikilink syntax.
         self._title = neutralize_wikilinks(title)
-        # Rendering the subject now validates op/topic/title against the
+        # Rendering the subject now validates operation/topic/title against the
         # frozen grammar before any lock is taken or byte is written.
-        self._commit_subject = format_commit_subject(op, topic, self._title)
-        self._op = op
+        self._commit_subject = format_commit_subject(operation.subject_op, topic, self._title)
+        self._op = operation.subject_op
+        self._principal = principal
+        self._operation = operation
         self._topic = topic
         self._lock_timeout = lock_timeout
         self._writes: dict[str, str] = {}
@@ -440,7 +474,7 @@ class VaultTransaction:
                 touched.append(path)
             self._store.write_text_atomic(LOG_PATH, log_content)
             touched.append(LOG_PATH)
-            commit_sha = self._vcs.commit_paths(touched, self._commit_subject)
+            commit_sha = self._commit(touched)
         except BaseException as error:
             self._rollback_and_raise(touched, pre_head, error)
         return TransactionResult(
@@ -448,6 +482,15 @@ class VaultTransaction:
             commit_sha=commit_sha,
             touched_paths=tuple(changed) + tuple(deletes),
             redactions=redactions,
+        )
+
+    def _commit(self, touched: list[str]) -> str:
+        """The one scoped commit, naming who acted and which operation."""
+        return self._vcs.commit_paths(
+            touched,
+            self._commit_subject,
+            principal=self._principal,
+            operation=self._operation,
         )
 
     def _rollback_and_raise(

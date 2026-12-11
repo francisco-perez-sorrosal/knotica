@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import (
     SourceProvenance,
     body_sha256,
@@ -21,6 +23,7 @@ from knotica.core.records import (
     render_source_document,
 )
 from knotica.core.operations.candidate_scope import resolve_candidate_scope
+from knotica.core.schema import validated_topic
 from knotica.core.scrub import scrub
 from knotica.core.text_reflow import reflow_pdf_markdown
 from knotica.core.transaction import VaultTransaction
@@ -47,6 +50,8 @@ def store_source(
     source_url: str,
     source_type: str = _DEFAULT_SOURCE_TYPE,
     candidate: str = "",
+    *,
+    principal: Principal,
 ) -> dict[str, object]:
     """Persist a raw source immutably under ``sources/<topic>/<citation_key>.md``.
 
@@ -63,6 +68,7 @@ def store_source(
             omitting it), or the WIP branch handle of an open ingest session --
             the store then lands on that candidate's private worktree, never the
             default branch.
+        principal: Who acted, recorded in the commit's trailer block.
 
     Returns:
         A success envelope with pointer ``{path, commit_sha, changed}`` (plus any
@@ -79,7 +85,9 @@ def store_source(
             return conflict
         provenance = _build_provenance(topic, citation_key, source_url, source_type, scrubbed_body)
         document = render_source_document(provenance, scrubbed_body)
-        return _commit_source(write_store, vault_root, topic, title, path, document, work_dir)
+        return _commit_source(
+            write_store, vault_root, topic, title, path, document, work_dir, principal
+        )
     except KnoticaError as error:
         return error.envelope()
 
@@ -92,11 +100,15 @@ def _prepare_source_body(content: str, source_type: str) -> str:
 
 
 def _source_path(topic: str, citation_key: str) -> str:
-    """Build the vault-relative source path, rejecting empty or path-bearing keys."""
-    cleaned_topic = topic.strip()
+    """Build the vault-relative source path, rejecting a non-topic name or a bad key.
+
+    Only the topic name's shape is checked (a bare folder name): a topic with no pages
+    yet still gets its folder under ``sources/``.
+    """
+    cleaned_topic = validated_topic(topic)
     cleaned_key = citation_key.strip()
-    if not cleaned_topic or not cleaned_key:
-        raise ValueError("store_source requires a non-empty topic and citation_key.")
+    if not cleaned_key:
+        raise ValueError("store_source requires a non-empty citation_key.")
     if "/" in cleaned_key or "\\" in cleaned_key or cleaned_key.startswith("."):
         raise ValueError(f"citation_key must be a bare filename stem, got: {citation_key!r}")
     return f"{_SOURCES_DIR}/{cleaned_topic}/{cleaned_key}.md"
@@ -149,6 +161,7 @@ def _commit_source(
     path: str,
     document: str,
     work_dir: PurePath | None,
+    principal: Principal,
 ) -> dict[str, object]:
     """Open the transaction, declare the source write, and envelope the result.
 
@@ -157,7 +170,13 @@ def _commit_source(
     default-branch path.
     """
     with VaultTransaction(
-        store, vault_root, "store_source", topic, title, work_dir=work_dir
+        store,
+        vault_root,
+        TransactionOperation.STORE_SOURCE,
+        topic,
+        title,
+        principal=principal,
+        work_dir=work_dir,
     ) as txn:
         txn.write(path, document)
     result = txn.result

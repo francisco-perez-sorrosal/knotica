@@ -39,10 +39,12 @@ from knotica.cli.common import (
     Console,
     common_parent,
     console_from_args,
+    principal_from_args,
 )
 from knotica.core import config_write, vault_scaffold
 from knotica.core.config import config_file_path
 from knotica.core.errors import KnoticaError
+from knotica.core.principal import Principal
 from knotica.core.template import TEMPLATE_DIRNAME
 
 #: ``knotica.cli.desktop`` reuses this module's Desktop-config seam so the
@@ -120,9 +122,10 @@ def configure(
 def run(args: argparse.Namespace) -> int:
     """Resolve inputs, scaffold the vault, wire the channels, and summarize."""
     console = console_from_args(args)
+    principal = principal_from_args(args)
     try:
         inputs = _resolve_inputs(console, args)
-        _scaffold_and_wire(console, inputs)
+        _scaffold_and_wire(console, inputs, principal)
     except _InitError as failure:
         console.error(str(failure))
         return failure.exit_code
@@ -130,10 +133,10 @@ def run(args: argparse.Namespace) -> int:
     return EXIT_SUCCESS
 
 
-def _scaffold_and_wire(console: Console, inputs: _Inputs) -> None:
+def _scaffold_and_wire(console: Console, inputs: _Inputs, principal: Principal) -> None:
     """Run every wizard stage in order (config resolved fresh, never cached)."""
     from_source = mcp_from_source()
-    result = _run_scaffold(inputs.vault_path, inputs.topic)
+    result = _run_scaffold(inputs.vault_path, inputs.topic, principal)
     _report_scaffold(console, inputs, result)
     _setup_remote(console, inputs.vault_path, inputs.remote)
     _write_config(console, _DEFAULT_VAULT_NAME, inputs.vault_path)
@@ -183,7 +186,9 @@ def _resolve_vault_path(console: Console, args: argparse.Namespace, interactive:
     return _expand(_prompt(console, "Vault path", _DEFAULT_VAULT_PATH) or _DEFAULT_VAULT_PATH)
 
 
-def _run_scaffold(vault_path: Path, topic: str | None) -> vault_scaffold.ScaffoldResult:
+def _run_scaffold(
+    vault_path: Path, topic: str | None, principal: Principal
+) -> vault_scaffold.ScaffoldResult:
     """Scaffold the vault via :mod:`knotica.core.vault_scaffold`, in wizard grammar.
 
     Translates the shared scaffolder's plain-fact ``KnoticaError`` into the
@@ -192,7 +197,7 @@ def _run_scaffold(vault_path: Path, topic: str | None) -> vault_scaffold.Scaffol
     grammar.
     """
     try:
-        return vault_scaffold.scaffold_vault(vault_path, topic=topic)
+        return vault_scaffold.scaffold_vault(vault_path, topic=topic, principal=principal)
     except KnoticaError as failure:
         raise _InitError(
             f"init failed because {failure.message} To fix: {failure.fix}"

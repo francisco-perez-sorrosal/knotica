@@ -25,8 +25,10 @@ from typing import Any, Protocol
 from knotica.core import branch_namespaces
 from knotica.core.arena import ArenaState, ScoreFn, ScorerInfo, VariantSpec
 from knotica.core.arena_resolve import run_arena_and_resolve
+from knotica.core.band import band_status
 from knotica.core.best_effort import best_effort
 from knotica.core.loop_state import (
+    SINGLE_RUN,
     LoopDecision,
     LoopStage,
     LoopState,
@@ -37,6 +39,8 @@ from knotica.core.loop_state import (
     refuse_unreachable,
     write_loop_state,
 )
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.core.vault_layout import SCORED_FAMILIES, family_of
 from knotica.core.vcs import VaultVcs
@@ -143,6 +147,7 @@ class LoopRunner:
         eval_min_interval_hours: float = 0.0,
         eval_window: tuple[_time_of_day, _time_of_day] | None = None,
         now_fn: Callable[[], datetime] = _local_now,
+        principal: Principal,
     ) -> None:
         self._root = Path(vault_root).resolve()
         self._topic = topic.strip().strip("/")
@@ -179,6 +184,14 @@ class LoopRunner:
         self._eval_min_interval_hours = eval_min_interval_hours
         self._eval_window = eval_window
         self._now_fn = now_fn
+        # Held for the whole pass: every commit the runner makes records who
+        # started it, whichever leg of the pass makes the commit.
+        self._principal = principal
+
+    @property
+    def principal(self) -> Principal:
+        """Who started this pass; the gate, observe and promote legs record it."""
+        return self._principal
 
     def set_baseline(
         self,
@@ -199,19 +212,30 @@ class LoopRunner:
         from knotica.core.gate_inputs import current_harness_version
 
         instrument = harness_version if harness_version is not None else current_harness_version()
-        refuse_unreachable(float(scalar), newest_eval_scalar(self._store, self._topic, instrument))
         state = read_loop_state(self._store, self._topic) or empty_loop_state(self._topic)
+        golden = self._golden_manifest_sha()
+        refuse_unreachable(
+            float(scalar),
+            newest_eval_scalar(self._store, self._topic, instrument),
+            baseline_runs=SINGLE_RUN,
+            status=band_status(state.band, instrument, golden),
+        )
         state = state.model_copy(
             update={
                 "baseline_scalar": float(scalar),
                 "baseline_harness_version": instrument,
                 "baseline_corpus_ref": corpus_ref,
-                "baseline_golden_manifest_sha": self._golden_manifest_sha(),
+                "baseline_golden_manifest_sha": golden,
                 "stage": LoopStage.idle,
             }
         )
         return write_loop_state(
-            self._store, self._root, state, title=f"freeze baseline {scalar:.4f}"
+            self._store,
+            self._root,
+            state,
+            title=f"freeze baseline {scalar:.4f}",
+            operation=TransactionOperation.REBASELINE,
+            principal=self._principal,
         )
 
     def observe_default(
@@ -272,7 +296,12 @@ class LoopRunner:
                 return
         body = (existing.rstrip() + "\n" if existing.strip() else "") + _LOG_UNION_RULE + "\n"
         with VaultTransaction(
-            self._store, self._root, "loop", self._topic, "union-merge attribute for log.md"
+            self._store,
+            self._root,
+            TransactionOperation.MERGE_ATTRIBUTE,
+            self._topic,
+            "union-merge attribute for log.md",
+            principal=self._principal,
         ) as txn:
             txn.write(_GITATTRIBUTES_PATH, body)
 
@@ -299,6 +328,7 @@ class LoopRunner:
                 }
             ).mark_processed(default, head),
             title=f"mark observed at {head[:12]}",
+            principal=self._principal,
         )
 
     def _content_changed_since(self, base: str, head: str) -> bool:
@@ -350,6 +380,8 @@ class LoopRunner:
             self._root,
             state.model_copy(update={"baseline_policy": cleaned}),
             title=f"baseline policy {cleaned}",
+            operation=TransactionOperation.BASELINE_POLICY,
+            principal=self._principal,
         )
 
     def rebaseline(self, mode: str = "best") -> LoopState:
@@ -379,8 +411,12 @@ class LoopRunner:
         chosen = (
             max(comparable, key=lambda r: float(r.scalar)) if cleaned == "best" else comparable[-1]
         )
-        refuse_unreachable(float(chosen.scalar), float(comparable[-1].scalar))
         state = read_loop_state(self._store, self._topic) or empty_loop_state(self._topic)
+        golden = self._golden_manifest_sha()
+        status = band_status(state.band, chosen.harness_version, golden)
+        refuse_unreachable(
+            chosen.scalar, comparable[-1].scalar, baseline_runs=SINGLE_RUN, status=status
+        )
         return write_loop_state(
             self._store,
             self._root,
@@ -389,11 +425,13 @@ class LoopRunner:
                     "baseline_scalar": float(chosen.scalar),
                     "baseline_harness_version": chosen.harness_version,
                     "baseline_corpus_ref": chosen.corpus_ref,
-                    "baseline_golden_manifest_sha": self._golden_manifest_sha(),
+                    "baseline_golden_manifest_sha": golden,
                     "stage": LoopStage.idle,
                 }
             ),
             title=f"rebaseline {cleaned} at {float(chosen.scalar):.4f}",
+            operation=TransactionOperation.REBASELINE,
+            principal=self._principal,
         )
 
     def poll_once(self) -> LoopCycleResult:
@@ -431,6 +469,7 @@ class LoopRunner:
                 }
             ),
             title=f"arena racing after {branch}",
+            principal=self._principal,
         )
 
         def _drop_candidate() -> None:
@@ -459,6 +498,7 @@ class LoopRunner:
                         }
                     ).mark_processed(branch, sha),
                     title=f"arena healed {branch}",
+                    principal=self._principal,
                 )
             return LoopCycleResult(
                 acted=True,
@@ -487,6 +527,7 @@ class LoopRunner:
                         }
                     ).mark_processed(branch, sha),
                     title=f"arena no-winner; reverted {branch}",
+                    principal=self._principal,
                 )
             return LoopCycleResult(
                 acted=True,
@@ -509,6 +550,7 @@ class LoopRunner:
             baseline=baseline,
             on_win=_on_win,
             on_lose=_on_lose,
+            principal=self._principal,
         )
 
     def _mutation_span(self) -> AbstractContextManager[None]:
@@ -563,6 +605,8 @@ def harness_evaluate(
     topic: str,
     source_root: Path,
     ref: str | None,
+    *,
+    principal: Principal,
     **overrides: object,
 ) -> EvalOutcome:
     """Production evaluate callable — imports evals lazily (keeps MCP cold path clean).
@@ -572,6 +616,8 @@ def harness_evaluate(
 
     The base run config resolves from ``[models]``, so an operator's worker/judge
     snapshots reach every eval, unattended ones included; ``**overrides`` still wins.
+    ``principal`` is recorded on the eval commit the run makes in its clone, which
+    the pass fetches home.
     """
     from knotica.core.loop_progress import clear_progress, write_progress
     from knotica.core.models_config import resolve_models_config
@@ -661,6 +707,7 @@ def harness_evaluate(
             on_example=_on_example,
             on_substage=_on_substage,
             on_outcome=_on_outcome,
+            principal=principal,
             # mypy resolves this open passthrough against ``run_eval``'s *named*
             # keyword params rather than its own ``**overrides: object`` catch-all.
             **overrides,  # type: ignore[arg-type]

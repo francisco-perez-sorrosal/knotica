@@ -20,13 +20,16 @@ a fixture source vault for a fully offline, deterministic run.
 """
 
 import logging
+import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Unpack
 
 from knotica.core.config import resolve
+from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, body_sha256
 from knotica.core.vcs import VaultVcs
 from knotica.evals import golden
@@ -49,7 +52,11 @@ from knotica.evals.harness.evaluate import (
     _run_evaluate,
     _with_example_progress,
 )
-from knotica.evals.harness.scoring import _compose_scalar, _per_example_breakdown
+from knotica.evals.harness.scoring import (
+    _compose_scalar,
+    _ExampleBreakdown,
+    _per_example_breakdown,
+)
 from knotica.evals.llm import AnthropicClient, LLMClient
 from knotica.evals.program import BaselineProgram
 from knotica.evals.runner import MessagesApiRunner
@@ -64,6 +71,17 @@ _CACHE_DIRNAME = "knotica-eval-cache"
 
 
 @dataclass(frozen=True, slots=True)
+class ExampleAnswer:
+    """One golden example's answer text beside the scores it earned, in memory only."""
+
+    id: str
+    answer: str
+    qa_accuracy: float
+    citation_validity: float
+    quality: float
+
+
+@dataclass(frozen=True, slots=True)
 class EvalRunResult:
     """One ``run_eval`` outcome: the appended record plus the clone it landed on.
 
@@ -73,10 +91,18 @@ class EvalRunResult:
     the manifest at ``clone_root / record.artifact_ref`` and (b) point a human at
     the clone to review the eval commit -- the frozen corpus and this run's manifest
     live only there. The live source vault is untouched.
+
+    ``answers`` holds each golden example's answer text beside its scores, in the
+    golden set's order; none of it is written to the manifest or the metrics line.
+    ``scratch_root`` is the directory ``run_eval`` itself made to hold the clone, so
+    :func:`discard_run_clone` can release it; ``None`` when the caller chose the clone
+    destination (or built this result by hand), in which case only the clone is released.
     """
 
     record: MetricsRecord
     clone_root: Path
+    answers: tuple[ExampleAnswer, ...] = ()
+    scratch_root: Path | None = None
 
 
 def run_eval(
@@ -92,6 +118,7 @@ def run_eval(
     on_substage: Callable[[str, int, int], None] | None = None,
     on_outcome: OnOutcome | None = None,
     instructions_override: str | None = None,
+    principal: Principal,
     **overrides: Unpack[HarnessOverrides],
 ) -> EvalRunResult:
     """Evaluate ``topic`` against its frozen golden set and append one metrics record.
@@ -103,6 +130,10 @@ def run_eval(
     ``<topic>/.knotica/metrics.jsonl`` via a single
     :class:`~knotica.core.transaction.VaultTransaction`. The source vault is left
     byte-identical.
+
+    A run that raises after it began to clone releases what it made -- the temporary
+    directory it chose, or the clone it made at the caller's ``work_root`` -- so no
+    caller holds, or has to find, a clone path from a run that failed.
 
     Args:
         topic: The topic to evaluate; its golden set and ``query.md`` are read
@@ -141,6 +172,8 @@ def run_eval(
             candidate prompt on the same instrument as the gate baseline
             (:mod:`knotica.core.arena_eval`); ``None`` evaluates the vault's own
             prompt, which is every other caller.
+        principal: Who acted, recorded in the trailer block of the eval commit made
+            in the clone (the commit is fetched home, so the block travels with it).
         **overrides: CLI-flag-style config overrides (e.g. ``max_total_tokens=1``)
             re-validated onto ``config``.
 
@@ -162,97 +195,138 @@ def run_eval(
 
     run_config = config.with_overrides(**overrides) if overrides else config
     source = _resolve_source(source_root)
-    clone_dest = _clone_destination(work_root)
+    clone_dest, scratch_root = _clone_destination(work_root)
     _guard_not_live_vault(clone_dest, source)
-    clone_vcs = VaultVcs(source).clone_to(clone_dest, ref)
-    corpus_sha = clone_vcs.head_sha()
-    clone_store = LocalFSStore(clone_vcs.root)
-    _LOGGER.info(
-        "eval clone for topic %r at corpus git:%s -> %s", topic, corpus_sha, clone_vcs.root
-    )
-
-    records = golden.load(clone_store, topic)
-    golden.verify_disjoint_from_trainset(clone_store, topic, records)
-    if not records:
-        raise EvalRunError(topic, "the golden set loaded zero examples")
-    dataset_sha256 = body_sha256(clone_store.read_text(golden.golden_dataset_path(topic)))
-
-    run_cache = cache if cache is not None else _default_cache(corpus_sha)
-    client = _UsageAccountingClient(llm_client if llm_client is not None else AnthropicClient())
-    program = BaselineProgram(
-        clone_store,
-        topic,
-        MessagesApiRunner(
-            client,
-            run_config.worker_snapshot,
-            cache=run_cache,
-            instructions_override=instructions_override,
-        ),
-    )
-    question_id_map = _question_id_map(records)
-    metric = build_metric(
-        client,
-        run_config.judge_snapshot,
-        clone_store,
-        topic,
-        cache=run_cache,
-        w_qa=run_config.w_qa,
-        w_cite=run_config.w_cite,
-        threshold=run_config.threshold,
-        n_judge_samples=run_config.n_judge_samples,
-        on_substage=on_substage,
-        on_outcome=(
-            None
-            if on_outcome is None
-            else _remap_scorer_outcome_by_question(on_outcome, records, question_id_map)
-        ),
-    )
-
-    scored_program = (
-        program
-        if on_example is None and on_substage is None and on_outcome is None
-        else _with_example_progress(
-            dspy,
-            program,
-            len(records),
-            on_example,
-            on_substage,
-            on_outcome,
-            question_id_map,
+    with _released_if_it_raises(scratch_root or _path_unless_present(clone_dest)):
+        clone_vcs = VaultVcs(source).clone_to(clone_dest, ref)
+        corpus_sha = clone_vcs.head_sha()
+        clone_store = LocalFSStore(clone_vcs.root)
+        _LOGGER.info(
+            "eval clone for topic %r at corpus git:%s -> %s", topic, corpus_sha, clone_vcs.root
         )
-    )
-    results = _run_evaluate(dspy, records, scored_program, metric, run_config)
-    _reject_on_failures(topic, results)
-    _enforce_spend_ceilings(topic, client, run_config)
 
-    breakdown = _per_example_breakdown(client, clone_store, topic, run_cache, run_config, results)
-    scalar_value, components, budget = _compose_scalar(clone_store, topic, breakdown, run_config)
-    generation = _next_generation(clone_store, topic)
-    record = _build_record(
-        topic, generation, corpus_sha, scalar_value, components, len(records), run_config
+        records = golden.load(clone_store, topic)
+        golden.verify_disjoint_from_trainset(clone_store, topic, records)
+        if not records:
+            raise EvalRunError(topic, "the golden set loaded zero examples")
+        dataset_sha256 = body_sha256(clone_store.read_text(golden.golden_dataset_path(topic)))
+
+        run_cache = cache if cache is not None else _default_cache(corpus_sha)
+        client = _UsageAccountingClient(llm_client if llm_client is not None else AnthropicClient())
+        program = BaselineProgram(
+            clone_store,
+            topic,
+            MessagesApiRunner(
+                client,
+                run_config.worker_snapshot,
+                cache=run_cache,
+                instructions_override=instructions_override,
+            ),
+        )
+        question_id_map = _question_id_map(records)
+        metric = build_metric(
+            client,
+            run_config.judge_snapshot,
+            clone_store,
+            topic,
+            cache=run_cache,
+            w_qa=run_config.w_qa,
+            w_cite=run_config.w_cite,
+            threshold=run_config.threshold,
+            n_judge_samples=run_config.n_judge_samples,
+            on_substage=on_substage,
+            on_outcome=(
+                None
+                if on_outcome is None
+                else _remap_scorer_outcome_by_question(on_outcome, records, question_id_map)
+            ),
+        )
+
+        scored_program = (
+            program
+            if on_example is None and on_substage is None and on_outcome is None
+            else _with_example_progress(
+                dspy,
+                program,
+                len(records),
+                on_example,
+                on_substage,
+                on_outcome,
+                question_id_map,
+            )
+        )
+        results = _run_evaluate(dspy, records, scored_program, metric, run_config)
+        _reject_on_failures(topic, results)
+        _enforce_spend_ceilings(topic, client, run_config)
+
+        breakdown = _per_example_breakdown(
+            client, clone_store, topic, run_cache, run_config, results
+        )
+        scalar_value, components, budget = _compose_scalar(
+            clone_store, topic, breakdown, run_config
+        )
+        generation = _next_generation(clone_store, topic)
+        record = _build_record(
+            topic, generation, corpus_sha, scalar_value, components, len(records), run_config
+        )
+        held_out_delta = _compute_held_out_delta(
+            clone_store, topic, generation, record.scalar, breakdown
+        )
+        manifest = _build_manifest(
+            topic,
+            generation,
+            corpus_sha,
+            dataset_sha256,
+            record,
+            held_out_delta,
+            breakdown,
+            budget,
+            client,
+            run_cache,
+            run_config,
+        )
+        _persist(
+            clone_store,
+            clone_vcs.root,
+            topic,
+            generation,
+            record,
+            manifest,
+            budget,
+            run_config,
+            principal,
+        )
+        # The verdict, on the operator's channel. The clone line above announced the
+        # run; without this its *result* reached only the vault and the UI, so a
+        # terminal watching a minutes-long eval never learned what it scored.
+        _LOGGER.info("eval done topic=%r gen=%d scalar=%.4f", topic, generation, record.scalar)
+        return EvalRunResult(
+            record=record,
+            clone_root=clone_vcs.root,
+            answers=tuple(_example_answer(item) for item in breakdown),
+            scratch_root=scratch_root,
+        )
+
+
+def discard_run_clone(result: EvalRunResult) -> None:
+    """Remove the clone ``run_eval`` made, and the temporary directory it made for it.
+
+    Releases only what the run itself created: the directory it chose for the clone
+    when no ``work_root`` was given, else just the clone it made inside the caller's
+    ``work_root`` -- never the caller's directory around it, and never the source
+    vault, which no result points at. Safe to call again once the clone is gone.
+    """
+    shutil.rmtree(result.scratch_root or result.clone_root, ignore_errors=True)
+
+
+def _example_answer(item: _ExampleBreakdown) -> ExampleAnswer:
+    return ExampleAnswer(
+        id=item.id,
+        answer=item.answer,
+        qa_accuracy=item.qa_accuracy,
+        citation_validity=item.citation_validity,
+        quality=item.quality,
     )
-    held_out_delta = _compute_held_out_delta(
-        clone_store, topic, generation, record.scalar, breakdown
-    )
-    manifest = _build_manifest(
-        topic,
-        generation,
-        corpus_sha,
-        dataset_sha256,
-        record,
-        held_out_delta,
-        breakdown,
-        budget,
-        client,
-        run_cache,
-        run_config,
-    )
-    _persist(clone_store, clone_vcs.root, topic, generation, record, manifest, budget, run_config)
-    # The verdict, on the operator's channel. The clone line above announced the
-    # run; without this its *result* reached only the vault and the UI, so a
-    # terminal watching a minutes-long eval never learned what it scored.
-    _LOGGER.info("eval done topic=%r gen=%d scalar=%.4f", topic, generation, record.scalar)
-    return EvalRunResult(record=record, clone_root=clone_vcs.root)
 
 
 def _resolve_source(source_root: str | PurePath | None) -> Path:
@@ -269,15 +343,37 @@ def _resolve_source(source_root: str | PurePath | None) -> Path:
     return resolve().path
 
 
-def _clone_destination(work_root: str | Path | None) -> Path:
-    """The clone destination -- the given ``work_root``, or a fresh temp path.
+def _clone_destination(work_root: str | Path | None) -> tuple[Path, Path | None]:
+    """The clone destination, and the directory made for it (``None`` if the caller chose).
 
     ``git clone`` requires the destination not to pre-exist, so a ``None``
-    ``work_root`` resolves to a not-yet-created ``clone`` under a fresh temp dir.
+    ``work_root`` resolves to a not-yet-created ``clone`` under a fresh temp dir,
+    which is the directory a later discard releases.
     """
     if work_root is not None:
-        return Path(work_root)
-    return Path(tempfile.mkdtemp(prefix="knotica-eval-")) / "clone"
+        return Path(work_root), None
+    scratch_root = Path(tempfile.mkdtemp(prefix="knotica-eval-"))
+    return scratch_root / "clone", scratch_root
+
+
+def _path_unless_present(path: Path) -> Path | None:
+    """``path`` when nothing is there yet, else ``None``: only a path the run will make is its to remove."""
+    return None if path.exists() else path
+
+
+@contextmanager
+def _released_if_it_raises(made: Path | None) -> Iterator[None]:
+    """Remove ``made`` -- the directory or clone this run is about to create -- if the block raises.
+
+    ``None`` (a caller's pre-existing destination, which ``git clone`` refuses) removes
+    nothing: a directory the run did not make is never the run's to delete.
+    """
+    try:
+        yield
+    except BaseException:
+        if made is not None:
+            shutil.rmtree(made, ignore_errors=True)
+        raise
 
 
 def _guard_not_live_vault(clone_dest: Path, source_root: Path) -> None:

@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import vault_layout, vault_scaffold
+from knotica.core import vault_layout
 from knotica.core.errors import ErrorCode, KnoticaError
+from support import bound as vault_scaffold
 from support.vault import git_commit_count, git_status_porcelain
 
 

@@ -67,6 +67,7 @@ def maybe_redirect_to_gaps(
             runner._root,
             state.model_copy(update={"last_error": f"gap classification skipped: {exc}"}),
             title="gap classification failed; falling through to arena heal",
+            principal=runner.principal,
         )
 
     with best_effort(on_error=_record_classification_failure) as attempt:
@@ -94,6 +95,7 @@ def maybe_redirect_to_gaps(
             update={"stage": LoopStage.failed, "last_decision": LoopDecision.fail}
         ).mark_processed(default, gap_head),
         title=f"regression redirected to {len(records)} knowledge gaps at gen-{generation}",
+        principal=runner.principal,
     )
     return LoopCycleResult(
         acted=True,
@@ -151,7 +153,9 @@ def classify_and_persist_gaps(
         baseline_scalar=baseline,
         prior_generation=prior_generation_of(manifest),
     )
-    write_gap_records(runner._store, runner._root, runner._topic, records)
+    write_gap_records(
+        runner._store, runner._root, runner._topic, records, principal=runner.principal
+    )
     maybe_discover_for_gaps(runner)
     return classification, records
 
@@ -183,4 +187,5 @@ def maybe_discover_for_gaps(runner: "LoopRunner") -> None:
             runner._topic,
             service=service,
             max_gaps=runner._gapfill_max_gaps,
+            principal=runner.principal,
         )

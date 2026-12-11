@@ -41,7 +41,7 @@ JSONL record to an **opt-in** sink, enabled by pointing
 * **Best effort, always.** A sink failure is logged and swallowed. Telemetry
   never fails a tool call.
 
-Records carry a five-value ``outcome`` (:data:`ROUTING_OUTCOMES`) — the closest
+Records carry a six-value ``outcome`` (:data:`ROUTING_OUTCOMES`) — the closest
 available proxy for "did the client route this call correctly". The vocabulary is
 closed by construction: a caller may pass a raw knotica error code and the sink
 buckets it. Two blind spots are structural and must not be papered over when
@@ -65,6 +65,7 @@ __all__ = [
     "OUTCOME_CONFIRMED",
     "OUTCOME_PREVIEW",
     "OUTCOME_STALE_CONFIRM",
+    "ROUTING_DENIED",
     "ROUTING_ERROR",
     "ROUTING_INVALID_ARGUMENT",
     "ROUTING_NOT_FOUND",
@@ -92,8 +93,13 @@ ROUTING_NOT_FOUND = "NOT_FOUND"
 #: single most diagnostic sign that a description change moved the client's model
 #: of the vault.
 ROUTING_TOPIC_NOT_FOUND = "TOPIC_NOT_FOUND"
+#: The call was understood and refused because its principal lacks the capability
+#: class the operation needs. Broken out of :data:`ROUTING_ERROR` on purpose: a
+#: refusal is a decision, not a failure, and a denial count that hides inside
+#: "error" cannot show a client reaching for an operation it was never granted.
+ROUTING_DENIED = "denied"
 #: Any other failure — house errors, git failures, an unconfigured server. Not a
-#: routing signal; kept so the five buckets partition every call.
+#: routing signal; kept so the six buckets partition every call.
 ROUTING_ERROR = "error"
 
 #: The closed vocabulary every persisted record's ``outcome`` belongs to.
@@ -102,6 +108,7 @@ ROUTING_OUTCOMES = (
     ROUTING_INVALID_ARGUMENT,
     ROUTING_NOT_FOUND,
     ROUTING_TOPIC_NOT_FOUND,
+    ROUTING_DENIED,
     ROUTING_ERROR,
 )
 
@@ -114,6 +121,7 @@ _CODE_OUTCOMES = MappingProxyType(
         "PAGE_NOT_FOUND": ROUTING_NOT_FOUND,
         "SUGGESTION_NOT_FOUND": ROUTING_NOT_FOUND,
         "NOTE_NOT_FOUND": ROUTING_NOT_FOUND,
+        "ACCESS_DENIED": ROUTING_DENIED,
     }
 )
 

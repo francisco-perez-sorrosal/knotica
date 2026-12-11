@@ -17,13 +17,14 @@ from typing import Any
 
 from knotica.core.arena import read_arena_state
 from knotica.core.compiled import load_compiled
-from knotica.core.compile_state import CompileState, empty_compile_state, read_compile_state
+from knotica.core.compile_state import empty_compile_state, read_compile_state
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.lint import LOG_PATH, lint_vault, topic_of_violation
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX
 from knotica.core.loop_heartbeat import read_runner_liveness
 from knotica.core.loop_progress import read_progress
-from knotica.core.loop_state import LoopState, compute_gate, read_loop_state
+from knotica.core.loop_state import LoopState, decide_gate, read_loop_state
 from knotica.core.metrics import last_eval_summary, read_last_metrics
 from knotica.core.notes.store import ResolvedNote, list_notes
 from knotica.core.notes_config import resolve_notes_config
@@ -34,7 +35,14 @@ from knotica.core.records import (
 )
 from knotica.core.status_counts import gap_block, golden_count, page_count, suggestion_block
 from knotica.core.status_lanes import lanes_block
+from knotica.core.status_noise import (
+    _baseline_unreachable,
+    _last_known_scalar,
+    band_of,
+    banded_readouts,
+)
 from knotica.core.topics import is_topic, topic_directories
+from knotica.core.touch_metric import read_touch_metric, touch_metric_payload
 from knotica.core.trainset import count_query_train_examples
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.golden import EVAL_MIN_GOLDEN
@@ -98,6 +106,7 @@ class TopicStatus:
     gaps: dict[str, Any]
     notes: dict[str, int]
     lanes: dict[str, tuple[dict[str, Any], ...]]
+    band: dict[str, object]
 
     @property
     def to_compile_ready(self) -> int:
@@ -121,6 +130,7 @@ class TopicStatus:
             "gaps": self.gaps,
             "notes": self.notes,
             "lanes": self.lanes,
+            "band": self.band,
         }
 
 
@@ -176,7 +186,9 @@ def gather_wiki_status(
     topics, vault_lint = _topic_statuses(store, vcs, vault_path, scope=scope or None)
     last_lint = _last_lint(store)
     unpushed = _unpushed(vault_path)
-    gate, loop = _gate_and_loop(store, vault_path, topics)
+    gate, loop = banded_readouts(
+        store, vault_path, topics, *_gate_and_loop(store, vault_path, topics)
+    )
     compile_info = _compile_info(store, topics)
     path = str(vault_path)
     return {
@@ -206,6 +218,7 @@ def gather_wiki_status(
         },
         "last_lint": last_lint,
         "unpushed": unpushed,
+        "human_touch": _human_touch(vcs),
         "gate": gate,
         "loop": loop,
         "compile": compile_info,
@@ -284,9 +297,9 @@ def _attention_status(store: VaultStore, vault_path: Path, vault_name: str) -> d
       lint date and whether it has gone stale; no ``lint_vault`` pass runs.
     * **No note-anchor resolution.** The drift row is a marker only, with no
       computed count -- it pays for itself on expansion, not on every poll.
-    * **No git subprocess at all**, and nothing that scales with topic count:
-      every field is a small file read, so the whole-vault cost grows only in
-      the number of topics, never in git process spawns.
+    * **One git subprocess, whatever the topic count**: the single history read
+      behind ``human_touch``. Every other field is a small file read, so the
+      whole-vault cost grows only in the number of topics, never in git spawns.
 
     Runner liveness reads :func:`~knotica.core.loop_heartbeat.read_runner_liveness`
     per topic -- the same producer ``service.manager.status()`` uses -- rather
@@ -311,6 +324,7 @@ def _attention_status(store: VaultStore, vault_path: Path, vault_name: str) -> d
             "runners_alive": sum(1 for row in rows if row["runner"]["alive"]),
         },
         "last_lint": _last_lint_status(store),
+        "human_touch": _human_touch(VaultVcs(vault_path)),
         # Marker, never a count: resolving drift means resolving every note's
         # anchor, which is exactly the cost this view exists to avoid.
         "drift": {"default_collapsed": True, "count": None},
@@ -321,8 +335,9 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
     """One topic's attention row -- small file reads only, no git, no lint.
 
     ``gaps`` and ``arena`` add **one small file read each** (``gaps.jsonl`` and
-    the arena state file), and ``gate`` two more (loop state + the metrics
-    tail), taking the row from four reads to eight. All stay inside the
+    the arena state file), and ``gate`` three more (loop state, the metrics
+    tail and the golden manifest the band's margin is read against), taking the
+    row from four reads to nine. All stay inside the
     dec-092 budget: no git subprocess, no lint walk, no note-anchor
     resolution, and cost still linear in topic count.
 
@@ -363,6 +378,7 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
                 topic,
                 last_eval_summary(read_last_metrics(store, topic)),
                 read_loop_state(store, topic),
+                read_golden_manifest_sha(store, topic),
             )
         },
     }
@@ -443,6 +459,7 @@ def _topic_status(
     last_eval = last_eval_summary(read_last_metrics(store, name))
     return TopicStatus(
         topic=name,
+        band=band_of(read_loop_state(store, name), read_golden_manifest_sha(store, name)),
         pages=page_count(store, name),
         # ``curated`` is the legacy status column; it now means query-train count
         # (ingest-style qa lines are excluded — same as ``trainset_n``).
@@ -549,6 +566,7 @@ def _gate_and_loop(
                 "baseline": None,
                 "last_scalar": None,
                 "baseline_unreachable": None,
+                "verdict": None,
             },
             {
                 "runner": {
@@ -573,14 +591,24 @@ def _gate_and_loop(
     compile_state = read_compile_state(store, row.topic)
     last_scalar = _last_known_scalar(row, state, compile_state)
     last_harness = str(row.last_eval["harness_version"]) if row.last_eval else None
+    golden_in_force = read_golden_manifest_sha(store, row.topic)
+    decision = decide_gate(
+        state,
+        last_scalar=last_scalar,
+        last_harness_version=last_harness,
+        golden_in_force=golden_in_force,
+    )
     gate = {
-        **compute_gate(state, last_scalar=last_scalar, last_harness_version=last_harness),
+        **decision.gate,
         # Null in the healthy case; an object naming both scalars when the bar
         # outranks the corpus. A condition that refuses every future candidate
         # must not have to be inferred by comparing `baseline_scalar` against a
         # metrics record on another surface. It hangs off `gate` because it is a
         # gate finding -- the parent `view="attention"` has always used.
-        "baseline_unreachable": _baseline_unreachable(row.topic, row.last_eval, state),
+        "baseline_unreachable": _baseline_unreachable(
+            row.topic, row.last_eval, state, golden_in_force
+        ),
+        "verdict": decision.verdict.value if decision.verdict is not None else None,
     }
     arena = read_arena_state(store, row.topic)
     pending = _pending_loop_candidates(vault_path, state)
@@ -618,77 +646,6 @@ def _gate_and_loop(
         "metrics_hint": metrics_hint,
     }
     return gate, loop
-
-
-def _baseline_unreachable(
-    topic: str, last_eval: dict[str, Any] | None, state: LoopState | None
-) -> dict[str, Any] | None:
-    """A bar the default branch's own corpus cannot clear -- always a misconfiguration.
-
-    When the baseline sits above the default branch's *measured* scalar, nothing
-    can pass the gate: not a candidate under test, not a perfect source, not an
-    arena variant. Every refusal's diff then blames the content being evaluated
-    for a shortfall the bar created, and ``gate.state: "fail"`` describes the
-    topic rather than anything submitted to it -- which is exactly why this has
-    to be said out loud rather than left to be inferred from two numbers.
-
-    Read from the newest metrics record only, never from ``state.last_scalar``:
-    a refusal writes the *candidate's* scalar there (see
-    ``source_gate._record_refusal_state``), so the fallback chain
-    :func:`_last_known_scalar` walks would report a perfectly healthy topic as
-    unreachable for as long as its last candidate happened to score low.
-
-    Two conditions withhold the finding rather than assert it:
-
-    * **Cross-instrument.** Mirrors :func:`~knotica.core.loop_state.compute_gate`
-      -- scalars from different harness versions are not orderable, so a
-      mismatch is unknown, not unreachable.
-    * **Probe anchors.** A ``baseline-probe`` record carries ``n_examples: 0``
-      and measures nothing; ranking a real baseline against it is meaningless.
-    """
-    if state is None or state.baseline_scalar is None or last_eval is None:
-        return None
-    if not int(last_eval.get("n_examples") or 0):
-        return None
-    harness = last_eval.get("harness_version")
-    if state.baseline_harness_version and harness and harness != state.baseline_harness_version:
-        return None
-    baseline = float(state.baseline_scalar)
-    measured = float(last_eval["scalar"])
-    if baseline <= measured:
-        return None
-    return {
-        "baseline": baseline,
-        "last_scalar": measured,
-        "generation": last_eval.get("generation"),
-        "message": (
-            f"gate baseline {baseline:.4f} exceeds the default branch's own scalar "
-            f"{measured:.4f}, so no candidate and no arena variant can pass the gate"
-        ),
-        "fix": (
-            f"Lower the bar to what the corpus actually measures: "
-            f"`improve action=loop loop_action=rebaseline mode=latest topic={topic}`."
-        ),
-    }
-
-
-def _last_known_scalar(
-    row: TopicStatus,
-    state: LoopState | None,
-    compile_state: CompileState | None,
-) -> float | None:
-    """Best-effort scalar for gate readout when no baseline is frozen yet."""
-    if row.last_eval is not None:
-        return float(row.last_eval["scalar"])
-    if state is not None and state.last_scalar is not None:
-        return float(state.last_scalar)
-    if compile_state is not None and compile_state.scalar_after is not None:
-        return float(compile_state.scalar_after)
-    if row.compiled is not None and row.compiled.get("scalar") is not None:
-        return float(row.compiled["scalar"])
-    if compile_state is not None and compile_state.scalar_before is not None:
-        return float(compile_state.scalar_before)
-    return None
 
 
 def _pending_loop_candidates(
@@ -761,6 +718,11 @@ def _anthropic_installed() -> bool:
         return find_spec("anthropic") is not None
     except (ImportError, ValueError):
         return False
+
+
+def _human_touch(vcs: VaultVcs) -> dict[str, Any]:
+    """The human-touch block; an unreadable history reports itself, never raises."""
+    return touch_metric_payload(read_touch_metric(vcs))
 
 
 def _unpushed(vault_path: Path) -> int | None:

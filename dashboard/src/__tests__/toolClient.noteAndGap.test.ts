@@ -114,6 +114,7 @@ describe("putting note_capture on the wire", () => {
     expect(host.calls).toHaveLength(1);
     expect(host.calls[0].name).toBe("note_capture");
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       topic: "agentic-systems",
       note: "MIPROv2 bootstraps demonstrations from the trainset.",
       quote: "How does MIPROv2 pick demonstrations?",
@@ -128,6 +129,7 @@ describe("putting note_capture on the wire", () => {
     await asExtended(host.client).noteCapture("agentic-systems", "A note.");
 
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       topic: "agentic-systems",
       note: "A note.",
       quote: "",
@@ -158,6 +160,7 @@ describe("putting gap_report on the wire", () => {
     expect(host.calls).toHaveLength(1);
     expect(host.calls[0].name).toBe("gap_report");
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       topic: "agentic-systems",
       question: "How does MIPROv2 pick demonstrations?",
       reason: "the answer never mentioned bootstrapping",
@@ -173,6 +176,7 @@ describe("putting gap_report on the wire", () => {
     );
 
     expect(wireArgs(host.calls[0])).toEqual({
+      principal_surface: "dashboard",
       topic: "agentic-systems",
       question: "How does MIPROv2 pick demonstrations?",
       reason: "",

@@ -44,7 +44,9 @@ from knotica.core.operations.promote_note import (
     promote_note,
 )
 from knotica.core.operations.reanchor_note import archive, detach, reanchor
+from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
+from knotica.mcp_server.envelope import raise_if_error
 from knotica.mcp_server.tools_dispatch_notes_common import _drift_live_quote, _validate_mode
 from knotica.store import VaultStore
 
@@ -112,6 +114,7 @@ def _reanchor_payload(
     mode: str,
     page: str,
     quote: str,
+    principal: Principal,
     guess_threshold: float,
     complete_orphan_threshold: float,
 ) -> dict[str, Any]:
@@ -120,7 +123,15 @@ def _reanchor_payload(
             topic,
             _REANCHOR_ACTION,
             lambda: reanchor(
-                store, vault_path, vcs, topic, note_id, anchor_index, page=page, quote=quote
+                store,
+                vault_path,
+                vcs,
+                topic,
+                note_id,
+                anchor_index,
+                page=page,
+                quote=quote,
+                principal=principal,
             ),
         )
     anchor, projection = _resolve_live_anchor(
@@ -158,6 +169,7 @@ def _detach_payload(
     note_id: str,
     anchor_index: int,
     mode: str,
+    principal: Principal,
     guess_threshold: float,
     complete_orphan_threshold: float,
 ) -> dict[str, Any]:
@@ -165,7 +177,7 @@ def _detach_payload(
         return _apply_action(
             topic,
             _DETACH_ACTION,
-            lambda: detach(store, vault_path, vcs, topic, note_id, anchor_index),
+            lambda: detach(store, vault_path, vcs, topic, note_id, anchor_index, principal),
         )
     anchor, projection = _resolve_live_anchor(
         store,
@@ -204,6 +216,7 @@ def _promote_payload(
     question: str,
     answer: str,
     verdict: str,
+    principal: Principal,
     guess_threshold: float,
     complete_orphan_threshold: float,
 ) -> dict[str, Any]:
@@ -230,6 +243,7 @@ def _promote_payload(
                 question=resolved_question,
                 answer=answer,
                 verdict=cleaned_verdict,
+                principal=principal,
             ),
         )
     return _promote_preview(
@@ -334,12 +348,15 @@ def _archive_payload(
     *,
     note_id: str,
     mode: str,
+    principal: Principal,
     guess_threshold: float,
     complete_orphan_threshold: float,
 ) -> dict[str, Any]:
     if _validate_mode(mode) == "apply":
         return _apply_action(
-            topic, _ARCHIVE_ACTION, lambda: archive(store, vault_path, vcs, topic, note_id)
+            topic,
+            _ARCHIVE_ACTION,
+            lambda: archive(store, vault_path, vcs, topic, note_id, principal),
         )
     note = _resolve_note(
         store,
@@ -374,7 +391,7 @@ def _apply_action(
     commit on success and carry no such flag.
     """
     result = dict(mutate())
-    _raise_if_error(result)
+    raise_if_error(result)
     return {
         "mode": "apply",
         "topic": topic,
@@ -572,20 +589,3 @@ def _validate_verdict(verdict: str) -> str:
             fix=f"Pass verdict as one of: {', '.join(_PROMOTE_VERDICTS)}.",
         )
     return cleaned
-
-
-def _raise_if_error(result: dict[str, Any]) -> None:
-    """Re-raise a returned failure envelope so the adapter renders ``isError=True``.
-    ``reanchor``/``detach``/``promote``/``archive`` return typed failures as
-    envelopes rather than raising -- mirrors ``tools_notes._raise_if_error``
-    exactly (kept local, not imported: that one is private to its own
-    module)."""
-    error = result.get("error")
-    if not isinstance(error, dict):
-        return
-    raise KnoticaError(
-        ErrorCode(error["code"]),
-        str(error["message"]),
-        fix=str(error["fix"]),
-        retryable=bool(error["retryable"]),
-    )

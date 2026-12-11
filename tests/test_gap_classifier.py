@@ -56,7 +56,7 @@ def _freeze_golden_question(
     vault: Path, *, query: str, answer: str, pages_used: tuple[str, ...]
 ) -> str:
     """Freeze one held-out question and return its deterministic golden id."""
-    from knotica.evals.golden import freeze, load, GoldenSetFloorWarning
+    from support.bound import freeze, load, GoldenSetFloorWarning
 
     store = LocalFSStore(vault)
     with pytest.warns(GoldenSetFloorWarning):
@@ -675,7 +675,7 @@ def test_two_consecutive_classifications_of_the_same_regression_write_one_gap_re
     template_vault: Path,
 ):
     """The dedup guard: re-detecting the same open (qa_id, fault_class) is a no-op write."""
-    from knotica.core.gap_classifier import gaps_path, write_gap_records
+    from support.bound import gaps_path, write_gap_records
 
     store = LocalFSStore(template_vault)
     records = _build_records("golden-repeat")
@@ -694,7 +694,7 @@ def test_gap_record_write_lands_in_exactly_one_commit_touching_only_the_gaps_fil
     template_vault: Path,
 ):
     """The write is its own commit -- never piggybacked on the loop-state or metrics commit."""
-    from knotica.core.gap_classifier import gaps_path, write_gap_records
+    from support.bound import gaps_path, write_gap_records
 
     store = LocalFSStore(template_vault)
     before_count = git_commit_count(template_vault)

@@ -43,18 +43,17 @@ later steps in this wave).
 import shutil
 from pathlib import Path
 
+from support.bound import archive, capture_note, detach, promote_note, reanchor
+from support.vault import git_commit_subjects, run_git
+
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.lint import LintCheck, Violation, lint_vault
-from knotica.core.operations.capture_note import capture_note
 from knotica.core.operations.create_topic import qa_dataset_path
-from knotica.core.operations.promote_note import promote_note
-from knotica.core.operations.reanchor_note import archive, detach, reanchor
 from knotica.core.records import parse_qa_jsonl
 from knotica.core.status import gather_wiki_status
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import _count_content_pages
 from knotica.store import LocalFSStore
-from support.vault import git_commit_subjects, run_git
 
 TOPIC = "agentic-systems"
 

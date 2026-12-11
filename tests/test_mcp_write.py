@@ -311,7 +311,7 @@ def test_create_topic_tool_matches_direct_core_commit_and_log(
 
     assert_success(call_tool("create_topic", {"topic": "robotics"}))
 
-    from knotica.core.operations.create_topic import create_topic
+    from support.bound import create_topic
     from knotica.store.local import LocalFSStore
 
     create_topic(store=LocalFSStore(twin), vault_root=twin, topic="robotics")
@@ -347,7 +347,7 @@ def test_write_page_tool_matches_direct_core_commit_and_log(
     }
     assert_success(call_tool("write_page", args))
 
-    from knotica.core.operations.write_page import write_page
+    from support.bound import write_page
     from knotica.store.local import LocalFSStore
 
     write_page(store=LocalFSStore(twin), vault_root=twin, **args)
@@ -544,10 +544,10 @@ def test_write_page_with_a_secret_succeeds_and_warns(
 def _approved_suggestion(vault: Path, store) -> str:
     """Build one gap-fill suggestion and drive it to ``approved`` through the
     real decision state machine (never hand-forged), returning its id."""
-    from knotica.core import gapfill
+    from support.bound import gapfill
     from knotica.core.records import GapEvidence, GapRecord
-    from knotica.core.transaction import VaultTransaction
     from knotica.discovery.records import SourceCandidate
+    from support.bound import VaultTransaction
 
     evidence = GapEvidence(
         quality_delta=-0.5,

@@ -293,6 +293,7 @@ selectors:
       - tests/test_query_retrieval.py
       - tests/test_search.py
       - tests/test_store.py
+      - tests/test_store_links.py
       - tests/test_vault_layout.py
 file_dependencies:
   - "src/knotica/store/**"
@@ -318,12 +319,18 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_decision.py
       - tests/test_architecture_boundaries.py
+      - tests/test_band.py
       - tests/test_baseline_probe.py
+      - tests/test_bound_helpers.py
+      - tests/test_capability_classification.py
       - tests/test_config.py
       - tests/test_config_write.py
       - tests/test_core_jsonl.py
       - tests/test_core_metrics.py
+      - tests/test_commit_argv_boundary.py
+      - tests/test_comparison_decision.py
       - tests/test_core_topics.py
       - tests/test_datasets_inventory.py
       - tests/test_errors.py
@@ -334,28 +341,39 @@ selectors:
       - tests/test_lint.py
       - tests/test_lint_citation_wikilinks.py
       - tests/test_lock.py
+      - tests/test_noise_record_schema.py
+      - tests/test_noise_stats.py
       - tests/test_op_create_topic.py
       - tests/test_op_curate_example.py
       - tests/test_op_store_source.py
       - tests/test_op_write_page.py
+      - tests/test_operation_classes.py
       - tests/test_page.py
+      - tests/test_principal.py
       - tests/test_process_model.py
       - tests/test_process_model_predicates.py
       - tests/test_prompts.py
+      - tests/test_record_noise.py
       - tests/test_records.py
       - tests/test_schema.py
       - tests/test_scrub.py
       - tests/test_status_attention_budget.py
       - tests/test_status_attention_view.py
+      - tests/test_status_human_touch.py
       - tests/test_status_lanes_block.py
       - tests/test_text_reflow.py
+      - tests/test_touch_metric.py
       - tests/test_transaction.py
       - tests/test_vault_metadata_tree.py
       - tests/test_vault_scaffold.py
       - tests/test_vcs.py
+      - tests/test_vcs_merge_trailers.py
+      - tests/test_vcs_history.py
+      - tests/test_vcs_trailers.py
 file_dependencies:
   - "src/knotica/core/__init__.py"
   - "src/knotica/core/baseline_probe.py"
+  - "src/knotica/core/capabilities.py"
   - "src/knotica/core/config.py"
   - "src/knotica/core/config_write.py"
   - "src/knotica/core/datasets_inventory.py"
@@ -369,7 +387,10 @@ file_dependencies:
   - "src/knotica/core/lint.py"
   - "src/knotica/core/lock.py"
   - "src/knotica/core/metrics.py"
+  - "src/knotica/core/noise_stats.py"
+  - "src/knotica/core/operation_classes.py"
   - "src/knotica/core/page.py"
+  - "src/knotica/core/principal.py"
   - "src/knotica/core/process_model.py"
   - "src/knotica/core/prompts.py"
   - "src/knotica/core/records/"
@@ -380,10 +401,12 @@ file_dependencies:
   - "src/knotica/core/template.py"
   - "src/knotica/core/text_reflow.py"
   - "src/knotica/core/topics.py"
+  - "src/knotica/core/touch_metric.py"
   - "src/knotica/core/transaction.py"
   - "src/knotica/core/vault_metadata_tree.py"
   - "src/knotica/core/vault_scaffold.py"
   - "src/knotica/core/vcs.py"
+  - "src/knotica/core/vcs_history.py"
   - "src/knotica/core/operations/__init__.py"
   - "src/knotica/core/operations/create_topic.py"
   - "src/knotica/core/operations/curate_example.py"
@@ -454,6 +477,8 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_edges.py
+      - tests/test_access_unclassed_units.py
       - tests/test_architecture_boundaries.py
       - tests/test_decision_envelope.py
       - tests/test_dispatch_arena.py
@@ -462,6 +487,7 @@ selectors:
       - tests/test_dispatch_datasets.py
       - tests/test_dispatch_golden.py
       - tests/test_dispatch_loop.py
+      - tests/test_dispatch_loop_adopt_band.py
       - tests/test_dispatch_telemetry_census.py
       - tests/test_dispatch_telemetry_sink.py
       - tests/test_dispatch_vault.py
@@ -485,6 +511,16 @@ selectors:
       - tests/test_mcp_guide.py
       - tests/test_mcp_notes.py
       - tests/test_mcp_notes_drift_cause.py
+      - tests/test_mcp_principal_params.py
+      - tests/test_principal_pages.py
+      - tests/test_principal_notes.py
+      - tests/test_principal_vault_health.py
+      - tests/test_principal_evals.py
+      - tests/test_principal_compile.py
+      - tests/test_principal_arena.py
+      - tests/test_principal_loop_runner.py
+      - tests/test_principal_loop_callers.py
+      - tests/test_principal_gates.py
       - tests/test_mcp_prompt_diff.py
       - tests/test_mcp_prompts.py
       - tests/test_mcp_query.py
@@ -537,17 +573,22 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_edges_cli.py
       - tests/test_architecture_boundaries.py
       - tests/test_cli_desktop.py
       - tests/test_cli_doctor.py
       - tests/test_cli_eval.py
+      - tests/test_cli_eval_band.py
+      - tests/test_cli_eval_repeats.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
       - tests/test_cli_lane_rail.py
       - tests/test_cli_lanes.py
       - tests/test_cli_loop.py
+      - tests/test_cli_loop_adopt_band.py
       - tests/test_cli_mcp.py
       - tests/test_cli_migrate.py
+      - tests/test_cli_principal_flags.py
       - tests/test_cli_prompt.py
       - tests/test_cli_status.py
       - tests/test_file_size_ratchet.py
@@ -583,6 +624,10 @@ selectors:
       - tests/test_evals_error_capture.py
       - tests/test_evals_golden.py
       - tests/test_evals_harness.py
+      - tests/test_evals_run_answers.py
+      - tests/test_repeat_plan.py
+      - tests/test_repeat_run.py
+      - tests/test_evals_pricing.py
       - tests/test_evals_judge.py
       - tests/test_judge_truncation_resilience.py
       - tests/test_evals_llm.py
@@ -618,6 +663,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_equality_compile_acceptance.py
       - tests/test_file_size_ratchet.py
       - tests/test_models_config.py
       - tests/test_phase3a_compile.py
@@ -664,7 +710,11 @@ selectors:
       - tests/test_best_effort_characterization.py
       - tests/test_branch_namespaces_characterization.py
       - tests/test_branch_scoreboard.py
+      - tests/test_candidate_gate_baseline_moved.py
       - tests/test_candidate_gate_characterization.py
+      - tests/test_comparison_fitness.py
+      - tests/test_equality_arena_clearance.py
+      - tests/test_equality_candidate_gate.py
       - tests/test_file_size_ratchet.py
       - tests/test_loop_attempt.py
       - tests/test_loop_billed_reporting.py
@@ -674,19 +724,41 @@ selectors:
       - tests/test_loop_cadence_config.py
       - tests/test_loop_content_classification.py
       - tests/test_loop_merge_conflict_recovery.py
+      - tests/test_merge_incoming_paths_characterization.py
+      - tests/test_merge_guard.py
+      - tests/test_merge_guard_control_files.py
+      - tests/test_merge_guard_golden_set.py
+      - tests/test_merge_guard_history_shapes.py
+      - tests/test_merge_guard_root_machine_folder.py
+      - tests/test_machine_record_writers.py
       - tests/test_loop_eval_error_visibility.py
       - tests/test_loop_factory_cadence_wiring.py
       - tests/test_loop_flock_contention.py
       - tests/test_loop_noop_attempt_characterization.py
+      - tests/test_loop_observe_baseline_moved.py
       - tests/test_loop_observe_characterization.py
       - tests/test_loop_progress.py
       - tests/test_loop_rebaseline.py
+      - tests/test_equality_high_water_raise.py
+      - tests/test_equality_loop_verdict.py
+      - tests/test_equality_scoreboard_beats.py
+      - tests/test_equality_scoreboard_compile_row.py
+      - tests/test_equality_status_gate.py
+      - tests/test_equality_unreachable_finding.py
+      - tests/test_equality_unreachable_refusal.py
       - tests/test_loop_runner.py
       - tests/test_loop_runner_factory_characterization.py
+      - tests/test_baseline_write_guard.py
+      - tests/test_band_adopt_writer.py
+      - tests/test_adopt_band.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_state.py
       - tests/test_loop_state_additive_fields.py
+      - tests/test_loop_state_band_fields.py
+      - tests/test_loop_state_locked_read.py
       - tests/test_status_baseline_unreachable.py
+      - tests/test_status_band_report.py
+      - tests/test_metrics_read_band.py
       - tests/test_td011_eval_rearm.py
 file_dependencies:
   - "src/knotica/core/loop.py"
@@ -765,15 +837,18 @@ selectors:
       - tests/test_gapfill.py
       - tests/test_gapfill_topic_guard.py
       - tests/test_gapfill_discovery_default.py
+      - tests/test_equality_source_gate.py
       - tests/test_gapfill_integration.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_gapfill_hook.py
       - tests/test_mcp_gaps_read.py
       - tests/test_mcp_source_ingest.py
       - tests/test_mcp_suggestions.py
+      - tests/test_principal_gapfill.py
       - tests/test_records_gap.py
       - tests/test_records_suggestion.py
       - tests/test_source_gate.py
+      - tests/test_source_gate_baseline_moved.py
       - tests/test_source_ingest.py
       - tests/test_source_ingest_rework.py
       - tests/test_source_inventory.py
@@ -885,6 +960,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/test_access_edges_scheduled.py
       - tests/test_cli_service.py
       - tests/test_file_size_ratchet.py
       - tests/test_service_daemon_env.py
@@ -1057,6 +1133,21 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_topology_runner.py` | 10 | `scripts/test_group.py` | Dev tooling outside `src/knotica/` — the very runner documented above. |
 | `test_adr_health.py` | 9 | `scripts/check_adr_health.py` | Dev tooling outside `src/knotica/`, same constraint. |
 | `test_architecture_coverage.py` | 11 | `scripts/check_architecture_coverage.py` | Dev tooling outside `src/knotica/`, same constraint. Its subject is the architecture record itself (td-038), which §3 does not model as a component. |
+| `test_noise_floor_analysis.py` | 22 | `scripts/noise_floor_analysis.py` | Dev tooling outside `src/knotica/`, same constraint. It also pins the one declaration of the records' folder in `core/vault_layout.py`, which three readers share. |
+| `test_principal_trailers.py` | 38 | `tests/acceptance/` — principal trailers on vault commits | Outer-loop acceptance tests: black-box across the MCP server, the CLI, the dashboard and the loop, so no single subsystem group owns them. |
+| `test_human_touch_metric.py` | 22 | `tests/acceptance/` — the human-touch metric on status and the inbox | Outer-loop acceptance tests, same reason: they span `core`, the CLI and the MCP status surfaces. |
+| `test_instrument_refusals.py` | 54 | `tests/acceptance/` — an instrument act refused to a principal that is not a person | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI, and read a vault's history and files from outside. |
+| `test_access_grants.py` | 35 | `tests/acceptance/` — what the access check lets through, and how a caller declares itself | Outer-loop acceptance tests, same reason: they span every published MCP tool, the CLI and a loop pass. |
+| `test_capability_census.py` | 105 | `tests/acceptance/` — the census of capability classes in `docs/reference.md` | Outer-loop acceptance tests: their subject is the reference documentation and the published surface, which no subsystem group owns. |
+| `test_portability_ratchet.py` | 55 | `tests/acceptance/` — the portability ratchet and the server's lean import | Outer-loop acceptance tests: the ratchet reads the whole package tree, so no single group's `file_dependencies` covers it. |
+| `test_noise_measurement.py` | 14 | `tests/acceptance/` — a repeat measurement of a topic's scalar and the record it leaves | Outer-loop acceptance tests, same reason: they drive the eval command against a scripted model and read the vault's history and files from outside. |
+| `test_noise_measurement_isolation.py` | 6 | `tests/acceptance/` — what a repeat measurement never touches | Outer-loop acceptance tests, same reason: they compare a vault's metrics history, loop state and manifests before and after a run of the command. |
+| `test_noise_repeat_spend.py` | 25 | `tests/acceptance/` — the repeat mode's cost preview, confirmation and ceilings | Outer-loop acceptance tests, same reason: they cross the CLI, the reference documentation and the published MCP surface. |
+| `test_band_adoption.py` | 38 | `tests/acceptance/` — putting measurements into use as a topic's band | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI and read the commit each leaves. |
+| `test_band_access.py` | 33 | `tests/acceptance/` — who may measure and who may put a band into use | Outer-loop acceptance tests, same reason: they cross every entry point, the census in `docs/reference.md` and the vault's history. |
+| `test_band_gate.py` | 16 | `tests/acceptance/` — a loop pass and the status gate with and without a band | Outer-loop acceptance tests, same reason: they span the loop, the status summary and the vault's loop state. |
+| `test_band_reports.py` | 19 | `tests/acceptance/` — the scalar reported with its band | Outer-loop acceptance tests, same reason: they span the status summary, the metrics reader and the eval command's output. |
+| `test_portability_scan.py` | 124 | `tests/support/portability.py` — the scan that finds process and OS coupling in a package's own source | Test infrastructure; no group's `file_dependencies` covers `tests/support/` (Note 3). Runs on sample packages in `tmp_path`, so it is cheap (about 1 s). |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing

@@ -27,7 +27,7 @@ from typing import Any
 import anyio
 import pytest
 
-from knotica.core.transaction import VaultTransaction
+from support.bound import VaultTransaction, apply_gate_outcome
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -358,7 +358,6 @@ def test_suggestions_read_surfaces_the_full_gate_outcome_after_a_gate_verdict_is
     vault_config: Path, template_vault: Path
 ) -> None:
     del vault_config
-    from knotica.core.gapfill import apply_gate_outcome
     from knotica.store import LocalFSStore
 
     _seed_suggestions(

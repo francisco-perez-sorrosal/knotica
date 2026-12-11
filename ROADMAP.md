@@ -1,0 +1,1010 @@
+# Roadmap — the self-improving memory core
+
+<!-- Plan of record for turning knotica's careful but human-heavy loop into one autonomous core that
+     runs both topic wikis and agent memory, and that can later be deployed and driven by a remote
+     personal agent. Tool-agnostic on purpose: plain Markdown, readable and updatable with or
+     without any pipeline. The design canon stays .ai-state/DESIGN.md; decisions stay ADRs. This
+     file says what is built in which order, how each step is proven, and where it stands. -->
+
+| Field | Value |
+|---|---|
+| **Status** | Plan of record. Steps 0.1, 0.2, 1.1, 1.2 and 1.3 landed; step 1.5 is being built ahead of step 1.4, on a side branch; step 0.3 waits for the second machine |
+| **Created** | 2026-11-22 |
+| **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
+| **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
+| **Origin** | The proposal "Knotica: a self-improving memory core" (2026-11), reviewed against the code and its four source posts on 2026-11-22 — see [§ 6](#6-what-changed-from-the-proposal) |
+| **Evidence base** | Private vault `knotica-memory` (repo `francisco-perez-sorrosal/knotica-memory`), the knotica project's own vault, with two topics, `memory-core` for reference knowledge and `build-journal` for build experience: a knotica knowledge base about building this feature, updated at the end of every step |
+
+## 1. Goal
+
+Today knotica improves itself only while a person keeps feeding it: ten kinds of step need a human
+(ingest, curation, golden review, compile promotion, re-baselining, source approval, the ingest
+handshake, guillotine verdicts, note drift, billed confirms). The goal is one core in which a person
+owns **direction** (the charter and the goal list) and the **instrument** (judge, rubric, golden,
+canary), and everything between the two runs on its own, measured, budgeted and reversible. The same
+core serves two profiles — a topic wiki and an agent's memory — and can run locally or behind an
+authenticated remote endpoint that a personal agent operates.
+
+Knowledge is held in one vault per project. A generated catalog tells an agent which vault covers a
+question, and a vault is shared — across the owner's machines, with remote agents and with named
+collaborators — through one sync protocol in which the gate is the only writer to a vault's main
+line. Self-improvement belongs to the memory profile exactly as it does to a wiki topic: whatever
+the loop improves is versioned, measured and gated.
+
+Done means all of these hold on the evidence base:
+
+- Human touches per merged change fall from the baseline recorded in step 0.2 to four kinds only:
+  charter, instrument, escalations, audits.
+- The canary scalar stays flat or rises while the main scalar rises.
+- Goals close without a human in the loop, and audited merges agree with the human at least 90% of
+  the time.
+- A remote personal agent can read, write and operate a vault through an authenticated endpoint,
+  restricted to an allowlist of principals.
+- An agent on any machine finds the right vault through the catalog, and a change it makes reaches
+  every other copy only through the gate.
+- The owner watches the whole memory system from one control center: every vault, connected to
+  the catalog or managed on its own, with its state and what needs attention.
+
+Non-goals: changing model weights; a multi-tenant hosted product (named collaborators on the
+owner's own deployment are in scope, self-serve tenants are not); letting the system edit its own
+instrument; replacing Obsidian as the reading surface, where it is read-only.
+
+## 2. How to use this file
+
+- **The tracker in [§ 3](#3-progress-tracker) is the single place progress is recorded.** The commits
+  that land a step update its row in the same change.
+- **One integration branch, one commit range per step.** Every step lands as direct commits on
+  `docs/memory-core-roadmap`, which is kept rebased on `main` and stays open as a draft pull request
+  so that CI runs on every push. The branch merges into `main` at each stage boundary, so decision
+  records receive their permanent numbers stage by stage. A step that moves an invariant starts
+  with its ADR draft and the `DESIGN.md` amendment, before code.
+- **Step ids are stable.** Never renumber; a new step takes the next free number in its stage. Code
+  and tests never cite a step id — the id-citation gate treats them as ephemeral. They cite ADRs.
+- **Changing the plan is a commit to this file** plus an entry in
+  [§ 4](#4-decisions). Reordering inside a stage is free; moving a step across a dependency named in
+  its block is not.
+- **Each step begins by re-reading its block** and restating its falsifier. A step whose falsifier
+  fires is recorded as such and the plan is revised, not the measurement.
+
+## 3. Progress tracker
+
+Status values: `planned` · `in progress` · `landed` · `dropped`.
+
+| Id | Step | Proposal | Bills | Status | Commits | ADRs |
+|---|---|---|---|---|---|---|
+| 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
+| 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
+| 0.3 | Second-machine baseline | — | no | planned | | |
+| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
+| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
+| 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
+| 1.4 | Canary holdout | PR 2 | yes | planned | | |
+| 1.5 | Retrieval diagnostics | — | no | in progress | on the side branch `wip/retrieval-diagnostics`; built, its verification in rework | |
+| 1.6 | Control center: the cross-vault view | — | no | planned | | |
+| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
+| 2.2 | Session protocol | PR 4 | no | planned | | |
+| 2.3 | Charters and the vault catalog | — | no | planned | | |
+| 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | planned | | |
+| 3.2 | Real arena | PR 5 | yes | planned | | |
+| 3.3 | Budgets and adaptive depth | — | no | planned | | |
+| 3.4 | Worker seam and the headless-client worker | PR 7 | yes | planned | | |
+| 3.5 | Rubric evaluator | PR 6 (half) | yes | planned | | |
+| 3.6 | Scale benchmark | — | no | planned | | |
+| 3.7 | Sync protocol for shared vaults | — | no | planned | | |
+| 4.1 | Autonomy levels and escalation | PR 8 | yes | planned | | |
+| 4.2 | Sampled audits and circuit breaker | PR 9 | no | planned | | |
+| 4.3 | Screener-assisted instrument review | PR 10 | yes | planned | | |
+| 5.1 | Episodes and capture | PR 11 | no | planned | | |
+| 5.2 | Profiles and memory tools | PR 14 | replay grading only | planned | | |
+| 5.3 | Dream passes and claim status | PR 12, PR 13 | yes | planned | | |
+| 5.4 | Outer loop | PR 15 | yes | planned | | |
+| 6.1 | Ref-targeted transactions and the version-control port | — | no | planned | | |
+| 6.2 | Remote spike on Wasmer Edge | — | no | planned | | |
+| 6.3 | Edge version-control adapter | — | no | planned | | |
+| 6.4 | Stateless runtime state | — | no | planned | | |
+| 6.5 | Authentication and authorization | — | no | planned | | |
+| 6.6 | Jobs and the worker plane | — | yes | planned | | |
+| 6.7 | Deploy and connect agents | — | no | planned | | |
+| 6.8 | Database tier | — | no | planned | | |
+
+"Bills" means the step cannot be demonstrated without an LLM credential
+(`CLAUDE_CODE_OAUTH_TOKEN` preferred, `ANTHROPIC_API_KEY` as the metered fallback).
+
+## 4. Decisions
+
+### Made
+
+| Date | Decision |
+|---|---|
+| 2026-11-22 | The worker is a **headless client first**: a non-interactive Claude Code (or other agent) session that fulfils the existing `handoff` stage through the MCP surface, behind a `Worker` seam. A server-side generator may follow as a second adapter. Client-as-brain is not amended |
+| 2026-11-22 | The evidence base is the private repo `knotica-meta-memory`, vault name `meta-memory`, first topic `memory-core`, built with knotica 0.4.0 as it is so the starting state is on record. Renamed on 2026-12-05 |
+| 2026-11-22 | One branch and one pull request per step. Superseded on 2026-12-04 |
+| 2026-11-22 | The LLM credential is supplied on request, at the first step that bills |
+| 2026-11-22 | This file is the plan of record and lives at the repository root |
+| 2026-11-22 | The remote target is Wasmer Edge, driven by a remote personal agent, behind authorization. Everything runs locally first; the architecture is kept deployable from step 1.2 on ([§ 8](#8-deployment-readiness-rules)) |
+| 2026-12-04 | Every step lands as direct commits on the integration branch `docs/memory-core-roadmap`, one commit range per step, with no pull request per step. The branch is kept rebased on `main` and stays open as a draft pull request, which is what runs CI on each push. It is developed from two machines, which meet only in the remote. Supersedes the 2026-11-22 decision of one branch and one pull request per step |
+| 2026-12-05 | The integration branch merges into `main` at each stage boundary. Closes O-10 |
+| 2026-12-05 | Step 0.1 fixes only the timing-dependent test that reddens CI. The two tests that fail only on the second machine move to step 0.3, done when that machine is in use |
+| 2026-12-05 | Audiences: the owner and their agents on two machines, remote personal agents, named collaborators, and other projects. Sharing with people means named collaborators granted rights per vault on the owner's deployment |
+| 2026-12-05 | One vault per project. A catalog, generated from each vault's own charter, tells an agent which vault covers a question. Vault repositories live on a git forge; the hosted app holds the catalog and never the repositories |
+| 2026-12-05 | The storage rule: whatever the loop improves, measures against or gates lives in git; what it learns from (session notes, episodes) and whatever can be rebuilt from git may live in a database; evaluations read frozen exports of database content. A plain local vault needs no database |
+| 2026-12-05 | The sync protocol: an agent finds the vault in the catalog, clones or pulls it, works on a branch, pushes that branch, and the gate merges or quarantines it. Only the gate writes a shared vault's main line. Related micro-edits share one work-item branch. Until step 3.7 lands, a shared vault has one writing machine at a time, handed over by a push and a pull |
+| 2026-12-05 | Self-improvement is part of the memory profile: its capture and consolidation prompts are evolvable substrate in the vault and pass the same gate as a wiki topic's |
+| 2026-12-05 | Capture is two-tier: a session note only when a session produced a decision, a correction, a surprise or a measurement, and one retrospective per step distilled from those notes |
+| 2026-12-05 | Obsidian is read-only on these vaults. The owner's own thoughts enter through note capture |
+| 2026-12-05 | Wasmer Edge stays the remote target. The evidence for what it carries is the owner's two deployment ledgers and Wasmer's own Edge skill ([§ 13](#13-sources)), which outrank vendor posts |
+| 2026-12-05 | The review and the three research reports of 2026-11-22 no longer exist. Their conclusions survive in [§ 6](#6-what-changed-from-the-proposal) and [§ 11](#11-remote-target), and step 0.2 ingests the sources that replace them. Research reports are ingested as sources from now on |
+| 2026-12-05 | The evidence base starts with two topics: `memory-core` for reference knowledge and `build-journal` for build experience. Each keeps its own score, and the second becomes the memory profile at step 5.2. Closes O-11 |
+| 2026-12-05 | NVIDIA Auto Ontology is not adopted: it models database schemas and single chat transcripts, detects no topics, builds no hierarchy, and runs as a multi-service stack. Three ideas stay as candidates, each built only when a measurement asks for it: closed relations between claims (supersedes, contradicts, refines, precedes), computed where possible and each carrying a quoted source; a coverage score for the catalog's answerability check; and aliases in a page's frontmatter that search matches. Closes O-12 |
+| 2026-12-05 | The hosted memory uses Wasmer's free plan for the experiment and for read-only hosting, and the paid plan from the moment a hosted vault holds episodes that exist nowhere else. Closes O-13 |
+| 2026-12-05 | Ephemeral knowledge is recognized when it enters, and retiring it rewrites no pointers. A source declares its lifetime at ingest — durable, or ephemeral with a review date — and may name the source it supersedes. Retirement shrinks a source in place, under the same citation key, to the passages pages cite, a short abstract and the commit that holds the full text. Staleness travels as claim status: a claim resting only on ephemeral or superseded sources is flagged and re-grounded one at a time, when the verify pass reaches it or something contradicts it, never in bulk. Closes O-15 |
+| 2026-12-05 | A visual control center covers the whole memory system: every vault, whether connected to the catalog or managed on its own. It is the existing dashboard generalized by one level, not a second application. It is built in parallel with the system — each step adds its view in the same commit range — so the memory can be watched from it as it grows |
+| 2026-12-05 | The evidence base is named `knotica-memory`, vault and repository alike: it is the knotica project's own vault. "Meta-memory" now names the general layer, the catalog and the control center. Supersedes the names in the 2026-11-22 decision |
+| 2026-12-05 | Vaults come in three kinds, which the catalog records. A subject vault holds knowledge about a subject, like the owner's `agentic-systems` and `decision-making` vaults. A project vault holds what one project draws on and the journal of building it; `knotica-memory` is the first. A personal vault holds what follows the owner across projects; it is wanted and not yet scheduled |
+| 2026-12-05 | The proposal's four source posts and the LLM-wiki gist are ingested into the subject vault `agentic-systems`, which already covers agent memory and self-improving agents. `knotica-memory` keeps what is specific to the project; its pages report the posts' claims as the proposal used them. Closes O-16 |
+| 2026-12-05 | The baseline is taken with the system as it is, false lint findings included. A later fix to the linter is an instrument change and is recorded as one, not as an improvement of the knowledge |
+| 2026-12-05 | The actor of each vault operation is recorded as git commit trailers on the vault commit, naming the principal's kind, id and surface. Git history is the audit trail, and the `log.md` grammar is unchanged: the log keeps only the latest entry per page (td-078), so it cannot be one. Closes O-2 |
+| 2026-12-06 | The timing-dependent watch-mode test is fixed now and leaves step 0.3: it failed CI on a documents-only push, so it was never a second-machine problem. Step 0.3 keeps the `uvx` test. Amends the 2026-12-05 decision that moved both tests to step 0.3 |
+| 2026-12-06 | A call that declares no principal is the owner's: it records `human` / `owner` on the command line, over MCP and from the dashboard. A worker or a script declares itself an `agent`, the loop on its schedule records `policy` / `loop`, and a gate's verdict records `gate`. A forgotten declaration can then only over-count the owner. Tool and flag descriptions tell a caller to leave the declaration empty unless told to declare |
+| 2026-12-06 | A merged change is each commit on a vault's default branch, following first parents; a merge counts once and holds the commits it brought in. A human touch is a commit a person made whose operation is a decision; run records and vault upkeep never count. The metric counts commits, not messages, so it does not continue the hand count of step 0.2 |
+| 2026-12-06 | A fourth trailer, `Knotica-Operation`, names the exact operation from a closed set that can only grow, and the classifier reads it. Commit subjects reuse one name for several things (`loop` covers a re-baseline and loop bookkeeping), so reading the subject would have meant matching title wording. Amends the 2026-12-05 decision, which named three trailers |
+| 2026-12-06 | In a long pipeline the whole suite is run at three or four strategic checkpoints, not at every commit; each step is gated on its own targeted check. The final state still passes the full verification chain |
+| 2026-12-06 | The access check of step 1.2 binds every entry point: an MCP tool call, a command of the command line and a loop pass on its schedule. The step's text named one seam, `vault_ctx.py`, which does not carry every call |
+| 2026-12-06 | Any baseline set by hand is an `instrument` act, in either direction: setting it, re-freezing it from history, and choosing its policy. Replaces "lowering a baseline" in the class list of step 1.2 |
+| 2026-12-06 | An arena promotion inside a loop pass is the gate's commit, like any other verdict. The code changes at step 3.2, which rebuilds the promotion path. Closes O-17 |
+| 2026-12-06 | The coordinator's writes to `build-journal` name the principal `agent` / `coordinator`, every one. An unnamed write counts as the owner's, and the journal is a standing instruction the owner does not review before it lands |
+| 2026-12-06 | Answers to the intent questions of step 1.2. Every published MCP tool but `home` takes the principal declaration. The shipped policy grants `agent`, `gate` and `policy` every class but `instrument`. "Never `instrument`" binds every policy and covers `gate`. A pass started by a call is one `operate` act and keeps its own baseline bookkeeping. The trainset is not part of the instrument. CI checks only the lean import on Python 3.13; the whole suite stays on 3.12. Only the shipped policy exists, and nothing selects another. For the portability ratchet a use is the act, not the import |
+| 2026-12-07 | Where the access check runs was decided by a criterion the owner set: more quality and flexibility, even at more refactoring. One decision is called at each entry point's edge, over a request that carries the unit, the whole principal, the vault and the topic, so that a richer policy later changes no call site. Behind the edges the vault writer refuses an instrument change recorded for a principal that is not a person, on any path. The classification lives in a module of its own, so rule D3 names no file |
+| 2026-12-07 | A refusal never tells a caller to name itself as a different principal. Its fix says whose act it is and to ask them. On a self-declared principal, any other wording coaches an honest agent to claim to be a person |
+| 2026-12-07 | A loop pass whose reading its caller supplies (`improve loop` with the hidden `--fake-scalar` flag) is an `instrument` act: the caller chooses the value, so it is a baseline set by hand. Verification found an agent able to re-freeze a person's baseline through it; the owner's decisions of 2026-12-06 on hand-set baselines and on a pass's own bookkeeping already covered the case |
+| 2026-12-07 | A record of the loop's own state changes a baseline only when it carries the reading the baseline was taken from. Without one the stored baseline is kept and the rest of the record is written; a reading that does not match is refused; and such a record never changes the baseline's policy, which only the hand-set act changes. A first version refused every unmeasured change, and was dropped before it was committed: it turned a baseline set by hand during a pass into a failed pass |
+| 2026-12-07 | Step 1.3 changes every comparison of a scalar with a baseline, and not only the loop's verdict. The intake counted 11 in 6 modules; the code research found more (the arena's clearance of its best variant and the "baseline unreachable" finding among them), and the spec lists them as a closed set. One decision gives a three-way verdict (better, worse, within noise) and each site states which verdicts pass. A topic with no band in use behaves as before. The owner chose the widest of three scopes. The reason is in the history of `decision-making`: the loop there recorded 15 verdicts, 11 of them regressions, one 0.0002 under its baseline with no file changed, and two of the arena races that followed promoted the same sentence into the query prompt |
+| 2026-12-07 | Putting a measured spread into use for a topic is an `instrument` act, a person's alone: thresholds are multiples of the spread, so whoever sets it sets how strict the gate is. Measuring is `operate`; a measurement an agent ran is recorded and waits |
+| 2026-12-07 | Step 1.3 also closes td-086 and corrects the eval's price table. It rewrites the decision td-086 sits in, and its repeat mode previews a cost that the table overstates 2.9 times: the table still holds the prices of the models pinned before |
+| 2026-12-07 | A person may set a topic's baseline as the mean of a repeat measurement. A one-run baseline carries its own noise into every later comparison, so a lucky reading makes later runs look like regressions; with ten repeats the noise of a comparison falls from 1.41 spreads to about 1.05. A pass's own first reading stays a one-run baseline. This changes what a baseline is, and the reading rule of step 1.2 grows with it |
+| 2026-12-07 | The arena's best variant must beat the baseline beyond noise from step 1.3 on. Picking the best of several noisy scores still promotes an unchanged prompt in about 7% of races by the step's research, so step 3.2, which rebuilds the arena, also confirms the winner with a fresh run before promotion. Step 1.3 adds no billed call to a race |
+| 2026-12-07 | Step 1.3 leaves the three per-question comparisons as they are (td-087). It gives every scalar-level comparison a band, which stops the cascade from starting on noise; the research gives a sound rule for the scalar and none for a single question. The repeat measurement keeps each question's flip rate for the step that takes them on |
+| 2026-12-07 | Design review of step 1.3. Each margin is a multiple of the standard error of its comparison, which depends on the spread and on how many runs each side averages: 2 for a gate, 3 for a comparison made on every pass (the loop's verdict, the status gate and the raise under the `best` policy). "Multiples of the spread" would have hidden a factor of the square root of two. An independent statistics review raised four challenges; three changed the design and the fourth, a shift shared by a whole day, waits for the step's own measurement (td-088) |
+| 2026-12-07 | A band can be taken out of use by the same person's act that puts one into use, with no new unit: what raises autonomy is switched on per topic and must be switchable off without a new billed measurement. A band also stops applying at once when the golden set in force differs from the one it was measured on; a topic with no band behaves as before |
+| 2026-12-07 | The evidence base is measured in two sessions of five repeats on different days, so that day-to-day drift is inside the band, with the stopping rule and the falsifier's rule fixed in the plan before the first billed run. Step 1.3 therefore lands no earlier than the day after its code is green. `decision-making` is not measured before the stage merge: each measurement commit there would trigger a billed observation by the installed daemon |
+| 2026-12-08 | The code of step 1.3 is complete: the measurement mode (`improve eval --repeats`), the noise record, the band and its adoption by a person (`band-adopt`, `improve loop --adopt-band`, `loop action=adopt_band`), the one comparison decision at its twelve members, the guards on the loop state and on a merge, td-086 closed, and the scalar reported with its band. The step is not landed: the second session of five repeats on a later day, the report `.ai-state/measurements/NOISE_FLOOR.md` and the falsifier's verdict are pending, and td-087 and td-088 stay open |
+| 2026-12-09 | Step 1.3's merge guard also protects a topic's frozen golden set. The step's final verification showed that a merged change to the golden set's manifest made a band stale, so a non-person took a band out of use. A merge that would change a topic's `golden.jsonl` or `MANIFEST.json` is now refused, and a golden set reaches the default branch only by a person's freeze. The review's staging files stay outside the guard (td-092). |
+| 2026-12-09 | Step 1.3's merge guard is a list, and the list is the limit. Three verification rounds each got something past it with a branch built by raw git outside knotica (a link standing in for a folder, a criss-cross history, a link under the vault's own machine folder, a `.gitattributes` line), and nothing with knotica's own tools. The step fixes each finding, states plainly that a hand-built branch can still disturb a vault in ways the list does not name, as a commit made by hand can, and leaves the complete answer to step 3.7, where branches from other machines arrive: there the gate admits a candidate by an allowlist of what knotica's own flows write (td-094). Two rules the rounds produced hold on every vault: the store never writes or deletes through a symbolic link, and the guard judges what a merge would commit, not a prediction of it. |
+| 2026-12-09 | Step 1.5 (retrieval diagnostics) is built before step 1.4 (canary holdout). Step 1.3 had to wait a day for its second billed session, and of the stage's remaining steps 1.5 is the one that does not depend on the noise band, where the canary's alarm is measured in it. Reordering inside a stage is free by § 2; step 1.4 stays next in order after 1.3. Step 1.5 is built on a side branch of the integration branch and rebased onto step 1.3's landing. |
+| 2026-12-10 | Step 1.3's falsifier reads **cannot tell**, by the rule fixed before the first billed repeat. Ten repeats of `memory-core` in two sessions on different days give a pooled spread of 0.002881 at 42 questions; scaled to 20 questions that is 0.004174, with one-sided 95% bounds of 0.001351 and 0.005936, on both sides of the roadmap's 0.005. The decision that replaces the fixed margins by multiples of the measured spread is not refuted: that needs an upper bound under 0.00354. The roadmap's sentence for the falsifier is left as it is. |
+| 2026-12-10 | The owner put the measured band into use on `memory-core`, with the baseline set to the mean of the ten repeats: the evidence base now reads 0.9641 ± 0.0029, its baseline an average of 10 runs where it was one run at 0.9644. A later reading is called better or worse beyond 0.0060 and raises the recurring alarm beyond 0.0091. Set aside: keeping the one-run baseline, with thresholds of 0.0081 and 0.0122; not putting a band into use yet. |
+
+### Open
+
+| Id | Question | Recommendation | Needed by |
+|---|---|---|---|
+| O-1 | Install Praxion on the second machine, and by which route? The laptop already has it | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | the first ADR written on that machine |
+| O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
+| O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach | 4.3 |
+| O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
+| O-6 | Are episodes captured on every `query`, or only on an explicit call? | Explicit — `query` commits nothing today and should stay a read. Batched where episodes are files in the vault, unbatched where they are rows in the database tier | 5.1 |
+| O-7 | Where does claim status live: page frontmatter or inline markup? | Decide with a spike on the guillotine's passage model | 5.3 |
+| O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
+| O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
+| O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
+| O-18 | Five billed actions bill in a single call while two guides call billed actions two-phase (td-084). Make them two-phase, or correct the guides? | Decide with the budgets: a preview for the four that start long work, and `query` described as the billed single call it is by nature. No billed unit added before then ships without a preview | 3.3 |
+
+## 5. Where knotica stands
+
+Verified against the code on 2026-11-22. The design canon is
+[`.ai-state/DESIGN.md`](.ai-state/DESIGN.md); the code-verified guide is
+[`docs/architecture.md`](docs/architecture.md).
+
+**Already in place, and the reason this is feasible:** one mutation path (`VaultTransaction`), git
+as the only durable state, a frozen held-out golden set with a content-addressed manifest, a hashed
+judge prompt, candidate branches, a gate that keeps or discards, and a stateless server whose lean
+launch path needs only `mcp` and `pydantic`.
+
+**Missing for autonomy:**
+
+- No worker acts without a chat: ingest and lint are client-driven.
+- No goal list says what done means; the loop only defends a baseline.
+- No handoff file carries state between sessions.
+- No policy decides when a change may merge on its own.
+- The reactive heal is inert by default: the arena's default scorer is a keyword heuristic that
+  aborts the race, and its default mutator appends a fixed sentence
+  (`src/knotica/core/arena.py`).
+- The outer loop is planned only; `src/knotica/agent/` does not exist.
+- Nothing is an agent memory: only the `page` and `source` families are scored, and there is no
+  episodic store.
+
+**Missing for remote operation:** the HTTP transport exists (`knotica mcp --http`) but binds to
+`127.0.0.1`, allows every origin, and has no authentication. The write path depends on the `git`
+binary, `fcntl.flock`, git worktrees on local disk and runtime files under `.knotica/locks/`
+([§ 11](#11-remote-target)).
+
+**Missing for sharing:** nothing synchronizes a vault with its own remote — the loop pushes only
+from its clone back to the live vault. The list of vaults is a configuration file on each machine.
+A vault can list its topic names, but nothing describes what it covers. A normal ingest commits
+straight to the main line, so two machines writing the same vault diverge.
+
+**Measured on 2026-12-05,** as a rough probe on synthetic vaults, not the benchmark of step 3.6.
+Search has no index and its cost grows with the bytes scanned: about 25 ms over a topic of 100
+pages and their sources, 0.2 s over a topic of 1,000, and 2 s over a whole vault of 10,000, with
+the pure-Python engine as fast as ripgrep on broad queries. A local commit takes 34 to 67 ms. The
+answer path searches one topic and keeps the top five lexical hits, so what limits it is topic
+size and a question that uses different words than the page, not vault size.
+
+## 6. What changed from the proposal
+
+The proposal holds up: every repository path it cites exists, every file it calls new is absent, and
+of 38 claims about its four source posts none is contradicted. Three are overstated — the memory
+post says memory is only "occasionally" a prediction; it floats the volatility and cadence idea as an
+open question; and the harness-design author later dropped sprint contracts and per-sprint evaluation
+with a stronger model. The roadmap differs from it in these ways:
+
+1. **Margins are expressed in noise units.** On a 20-question golden set one answer flipping moves
+   the scalar by about 0.03, more than the proposal's 0.01 and 0.02 margins. Step 1.3 measures the
+   noise before any threshold is set.
+2. **The canary is a separate frozen set**, not a slice of golden, which would make both noisier.
+3. **Goal pass rate is treated as coverage, not generalization.** The generator sees the goals. A
+   closed goal proposes a sibling held-out question so the instrument grows with the wiki, and the
+   meaning of "answers correctly" for a goal with no reference answer is fixed by an ADR.
+4. **The instrument keeps a human signature.** The proposal's own layer table reserves the
+   instrument for the human, while its PR 10 lets a screener review golden candidates. Here the
+   screener pre-sorts and the human signs the freeze (open decision O-4).
+5. **The worker is a client first**, which leaves client-as-brain intact.
+6. **Four things the proposal describes but never schedules get steps:** budgets, the charter
+   planner, claim status, and a third candidate kind — today any candidate that is not a source is
+   raced through the arena when it fails.
+7. **Pruning gets a deterministic floor.** A small golden set cannot see a deleted claim, so a
+   candidate fails if a cited source drops out without a guillotine trial.
+8. **Episodes are captured explicitly**, not on the query path (open decision O-6).
+9. **Contract negotiation is deferred and the reviewer starts advisory.** The goal record is the
+   contract; the source post reports the evaluator talking itself into approving work.
+10. **The actor becomes a principal with capabilities**, because the remote target needs both.
+11. **A remote stage is added** for Wasmer Edge, authorization and a worker plane.
+12. **Two measurement steps are added** — retrieval diagnostics and a scale benchmark — so quality
+    as the vault grows is measured rather than assumed.
+
+## 7. Quality bar
+
+A step is done when all of these hold.
+
+1. **Decision first.** Any change to a seam, an invariant or a record schema starts as an ADR draft
+   under `.ai-state/decisions/drafts/`. If an invariant moves, `DESIGN.md` § 7 is amended before
+   code. Each ADR names the measurement that would refute it.
+2. **Tests carry the behavior.** New behavior is specified by tests; every new invariant gets a
+   fitness test that was seen to fail; no test touches the network (`FakeLLMClient`, a scripted fake
+   worker); every new test file is registered in `.ai-state/TEST_TOPOLOGY.md`.
+3. **The gate is green.** `make verify` locally and CI on the push that lands the step; the 800-line
+   file ceiling holds; the dashboard artifact is rebuilt when its source changes.
+4. **Docs match the code.** `DESIGN.md` § 3 inventory and `docs/architecture.md` for structure;
+   `docs/reference.md` for every verb and flag, each with its default; the feature page for the
+   mechanism.
+5. **Off by default.** Anything that raises autonomy or spend ships disabled and is switched on per
+   topic.
+6. **Evidence on the evidence base.** Before and after are measured on `knotica-memory`; a measurement
+   an ADR names as its falsifier is written under `.ai-state/measurements/`; a retrospective is
+   stored in the knowledge base.
+7. **Reversible.** One step's commit range is one revertable unit; every vault effect is a commit or
+   a branch.
+8. **Deployable.** The rules in [§ 8](#8-deployment-readiness-rules) hold.
+9. **Tracked.** The tracker row changes in the same commit range.
+10. **Visible.** Whatever a step adds that an operator would watch — a metric, a queue, a state —
+    appears in the control center in the same commit range, read through tools alone (rule D7).
+    This applies from step 1.6 on.
+
+## 8. Deployment-readiness rules
+
+Everything runs locally first. These rules keep the architecture deployable while it does, and apply
+to all new code from step 1.2 on. Step 1.2 turned D2, D3 and D6 into checks.
+
+| Rule | Statement |
+|---|---|
+| D1 | **No new local state.** Whatever must outlive a call is a commit or a ref in the vault, a row in the database tier of step 6.8, or goes through the runtime-state seam of step 6.4 |
+| D2 | **No new process or OS coupling.** No new use of `subprocess`, `fcntl`, the home directory or the temp directory outside the modules that use them today |
+| D3 | **Every unit of work is classified.** Each tool, action, command, mode and the scheduled loop pass has one capability class, stated once in `core` (setting a baseline by hand is `instrument`, in either direction); an unclassified unit fails the build, and access is denied by default |
+| D4 | **Every commit names its principal** |
+| D5 | **Nothing on the MCP surface outlives a call.** Long or billed work is requested and then observed, never awaited. Target: a call returns within 60 seconds |
+| D6 | **The lean path stays lean.** In an installation with only the two runtime dependencies (`mcp` and `pydantic`), on Python 3.12 and on 3.13, the server imports, lists its tools, answers `NOT_CONFIGURED` when unconfigured, and loads no third-party distribution outside what those two require. CI checks all four on both versions |
+| D7 | **Tools are sufficient.** No capability is reachable only through MCP prompts, resources or the MCP App, because a personal agent may support tools alone |
+| D8 | **Time, randomness and identity are injected**, so audits and samples are reproducible |
+| D9 | **The loop's substrate is in git.** Pages, sources, the instrument, prompts and schemas — whatever the loop improves, measures against or gates — are versioned in the vault. A database holds only experience and data that can be rebuilt from git, and an evaluation reads database content only through a frozen, content-addressed export |
+
+## 9. Metrics
+
+The baseline column was filled in at step 0.2, on the topic `memory-core` of `knotica-memory`, and
+is never rewritten; later values go in the knowledge base. A dash marks a metric that cannot be
+measured until its step lands.
+
+| Metric | Measures | Direction | First available | Baseline, 2026-12-05 |
+|---|---|---|---|---|
+| Human touches per merged change | The headline goal | down | 1.1 (hand count at 0.2) | 9 owner messages to land step 0.2, counted by hand |
+| Main scalar, with its noise band | Answer quality on the golden set | up | 0.2, band at 1.3 | 0.9644 on 42 questions: answers 0.985, citations 0.944, 4 lint findings on 48 pages |
+| Canary scalar | Improvement that is not overfitting | flat or up | 1.4 | — |
+| Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 | — |
+| Goal pass rate | Coverage of the charter | up | 2.1 | — |
+| Catalog routing accuracy | Whether an agent is sent to the vault that holds the answer | up | 2.3 | — |
+| Tokens per answered question | Memory efficiency | down | 0.2 | 15,927 median, 16,850 mean |
+| Spend per merged change | Cost of autonomy | bounded | 3.3 | — |
+| Audit agreement | Whether autonomy is trustworthy | at least 90% | 4.2 | — |
+| Rollback rate after merge | Bad merges that got through | down | 4.2 | — |
+| Verified-claim share, staleness | Knowledge health | up, down | 5.3 | — |
+| Wiki-to-source size ratio | No map as large as the territory | under the profile cap | 3.1 | — |
+
+## 10. Steps
+
+Each block gives why the step exists, what lands, what you will see on the evidence base, and the
+measurement that would prove the step wrong.
+
+### Stage 0 — Ground
+
+No behavior changes.
+
+#### 0.1 Timing-independent baseline
+
+- **Why.** CI runs on every push to the integration branch and is the gate for each step, so a test
+  that fails at random makes every red run ambiguous.
+  `test_lane_action_matches_the_flat_tool_for_a_verb_that_stays_flat[learn-ingest_progress]`
+  compares the payloads of two successive calls, and the event timestamp inside them (`event.ts`,
+  one-second resolution) is not among the fields it treats as volatile; it fails whenever the two
+  calls straddle a second, as it did in CI on 2026-12-05 (UTC).
+- **Lands.** That test made independent of the clock.
+- **See.** The test passes with the two calls forced a second apart, and CI stays green.
+- **Landed.** 2026-12-05. A second test steps the clock one second per read; it failed on both
+  lanes before the fix. Of the six verbs the test covers, only this one carried an unlisted
+  clock-derived field. The retrospective is stored when step 0.2 creates the evidence base.
+
+#### 0.2 Knotica project vault, version 0
+
+- **Why.** The starting state has to be on record before anything changes, and every later step
+  needs somewhere real to be demonstrated.
+- **Lands.** The private repo and vault, built with knotica 0.4.0 as it is, with two topics,
+  `memory-core` and `build-journal`. Sources ingested by a normal client-driven session: the
+  proposal, this roadmap, the owner's two Wasmer deployment ledgers, Wasmer's Edge skill, and the
+  research of 2026-12-05 on Wasmer, on hosted reading surfaces and on Auto Ontology. The proposal's
+  four source posts and the LLM-wiki gist go to the subject vault `agentic-systems`. Pages;
+  a golden set that the owner reviews and freezes; the first eval. Capture starts in its two tiers,
+  with session records stored as sources in `build-journal`: note capture is reserved for the
+  owner's own words, so an agent has no unscored channel to write to.
+- **See.** A browsable vault, a baseline scalar, and a hand count of every human touch it took.
+- **Needs.** The LLM credential for the golden bootstrap and the first eval; the owner's review of
+  the golden candidates.
+- **Sharing, until step 3.7.** One machine writes the vault at a time: the other pulls before it
+  starts, and the writer pushes when it stops. Obsidian only reads.
+- **Landed.** 2026-12-05. The vault and its private repository hold eleven project sources as 164
+  records, every body identical to its original, 48 pages in `memory-core`, and the journal in
+  `build-journal`. The owner approved a golden set of 42 questions, screened from 48 candidates,
+  and the first eval set the baseline: scalar 0.9644 for 2.97 US dollars ([§ 9](#9-metrics)). The
+  five general sources went to `agentic-systems` as 46 records, with 8 new pages and 10 extended.
+  The step took nine owner messages and exposed six defects in knotica, filed as td-073 to td-078
+  and left unfixed so the record shows the system as it is. `build-journal` gets its golden set
+  when it has the 20 pages the floor asks for. All three of the owner's vaults are now private
+  repositories on a git forge. The retrospective is in the vault.
+
+#### 0.3 Second-machine baseline
+
+- **Why.** One test is tied to the machine it was written on, so `make verify` cannot be relied on
+  there. `test_uvx_missing_skips_the_nudge_entirely` strips every `PATH` directory holding `uvx`,
+  which removes `sh` when uv is system-installed; it fails every time on such a machine.
+- **Lands.** That test made independent of machine layout.
+- **See.** `make verify` green on Fedora.
+- **When.** The first job on the second machine, before any other step is worked on there.
+- **Moved out, 2026-12-06.** `test_watch_mode_observes_once_the_quiet_window_elapses` was planned
+  here as a second-machine failure. It failed CI on a push that changed only documents, so it was
+  fixed at once. It replaced `time.sleep` on the shared module, which counted the standard
+  library's own subprocess polling as loop ticks. The five watch-mode tests now replace only the
+  loop module's reference, and a test that forces a library sleep during a tick failed before the
+  fix.
+
+### Stage 1 — Measure and identify
+
+#### 1.1 Principals, audit trail, human-touch metric
+
+- **Why.** Less human work cannot be shown until it is counted, and the remote target needs to know
+  who acted.
+- **Lands.** A `Principal` — kind (`human`, `agent`, `gate`, `policy`), id, and surface — resolved at
+  the adapter edge and carried into `VaultTransaction`; recorded on every vault commit as git
+  commit trailers, with a fourth trailer naming the exact operation; a classification of which
+  operations are human decisions; the metric, in a module of its own, and the status payload.
+- **See.** Touches per merged change in `knotica status` and the `home` inbox, computed over the
+  evidence base's own history. Commits older than this step read as `unknown`.
+- **Limit, stated honestly.** Locally the principal is self-declared; it becomes authenticated only
+  in step 6.5.
+- **Falsifier.** If the metric cannot separate a human-driven ingest from a worker-driven one on
+  real history, the classification is wrong.
+- **Landed.** 2026-12-06. Every commit knotica makes in a vault ends with four trailers (kind, id,
+  surface, exact operation), written by the commit writer from a principal that is a required
+  argument at every seam. The operation comes from a closed set of 35 values, 18 of them
+  decisions. `knotica status`, `wiki_status` and `knotica home` report human touches per merged
+  change from one history read (0.154 s on 10,003 commits). Built by a 37-step plan from a spec of
+  18 requirements, with acceptance tests written before the design; verified with no failure and
+  eight warnings, each closed or recorded. The falsifier held on `knotica-memory`: an
+  owner-steered ingest raised the count by its 3 commits, a worker's 25 declared commits did not
+  move it, and all 245 earlier commits read as unknown
+  ([measurement](.ai-state/measurements/PRINCIPALS_FALSIFIER.md)). Still open: whether a model
+  fills in the declaration unprompted, to be checked on the first sessions after the branch
+  merges (td-079), and O-17. The metric counts commits, not messages; the step took five owner
+  messages. The installed server runs the older build until the merge, so commits made through
+  it keep reading as unknown.
+
+#### 1.2 Capabilities, access seam, portability ratchet
+
+- **Why.** Every verb added from here on should be born classified, and the instrument guardrail
+  should be mechanical rather than a convention.
+- **Lands.** A capability class per unit of work — `read`, `write`, `operate` (bills or runs a
+  loop), `admin` (vault registry and configuration), `instrument` (golden, canary, rubric, judge,
+  setting a baseline). One access decision, called at the edge of every entry point: an MCP tool
+  call, a command of the command line, and a loop pass on its schedule. The local policy grants
+  the owner everything; principals of kind `agent`, `gate` or `policy` are never granted
+  `instrument`. A ratchet test freezes today's set of modules that start a program, take a file
+  lock, resolve the home directory, reach the temp directory or name `.knotica/locks/`. A check
+  that the server import path stays lean, on Python 3.12 and 3.13.
+- **See.** A census test listing every verb with its class; a refusal envelope exercised by a test
+  policy; the ratchet in `make verify`.
+- **Falsifier.** A verb that needs two classes depending on its arguments and cannot be expressed
+  through the process model's existing discriminator.
+- **Landed.** 2026-12-07. Each of 113 units of work (74 over MCP, 38 commands and modes, and the
+  scheduled pass) has one of five classes, stated as data in `core` and held complete against
+  the live server and the live command-line parser by the suite; ten units are `instrument`.
+  One pure decision is called once at each entry point's edge, before anything else happens: in
+  the MCP server's `call_tool`, in the command line's `main`, and at each scheduled tick of the
+  service and the watch. A refusal is `ACCESS_DENIED` with telemetry outcome `denied` over MCP
+  and exit status 6 on the command line, and its fix never tells a caller to name itself as a
+  different principal. A unit nobody classified is refused at each edge, to a person too.
+  Behind the edges two rules hold in `core` for a path that skips the check: the vault writer
+  refuses the four hand-set instrument operations to a principal that is not a person, and a
+  record of the loop's own state changes a baseline only with the reading it was taken from,
+  and never its policy.
+  Neither stops code inside the process that fabricates an evaluation; nothing in-process can.
+  Every published tool but `home` takes the principal declaration. Process and
+  OS coupling is frozen at 5, 1, 9, 3 and 5 modules for the five couplings, and a CI job checks
+  the lean installation on Python 3.12 and 3.13. Built by a plan of 36 steps, 30 of them driven
+  by a step loop, from a spec of 25 requirements, with 45 acceptance scenarios written before
+  the design; the suite holds 5,212 tests on the final commit. **Verification failed the first
+  time.** An independent
+  verifier changed a person's baseline as an agent, through a hidden flag of `improve loop`
+  that supplies a pass's reading, and found the writer's rule trusted the label its caller
+  passed. Six of the 30 driven steps are that rework, and the second verification found no failure:
+  four warnings, each closed or recorded. **The falsifier fired**
+  ([measurement](.ai-state/measurements/CAPABILITIES_FALSIFIER.md)): eight units need more than
+  the action says. Three vary by arguments (`loop cadence`, the modes of `improve loop`, and
+  its supplied reading), and the plan answered by giving the unit's key a part beyond the
+  action; five vary by vault state (a loop pass may write a baseline inside an `operate` act),
+  which the classification does not express, by the owner's decision that a pass is one act
+  whoever starts it. Limit, stated in the reference: a
+  local principal is self-declared, so the check stops an honest agent's mistakes and is not a
+  security boundary until step 6.5. Still open: the loop daemon's first tick under the new
+  check, to be watched after the stage merge; the arena promotion's attribution, decided and due
+  at step 3.2; five billed actions that the guides call two-phase and that bill in a single call
+  (td-084); and a measured baseline write that can still replace one set by hand during the
+  same pass (td-086). The step took five owner messages.
+
+#### 1.3 Noise floor of the scalar
+
+- **Why.** Every later threshold — canary alarm, merge margin, escalation band — is meaningless
+  below the instrument's resolution.
+- **Lands.** A repeated-eval mode that bypasses the caches and records the spread and the
+  per-question flip rate; the scalar reported with its band; thresholds configured as multiples of
+  the measured spread.
+- **See.** "0.74 ± x" for the evidence base, and an ADR that replaces the proposal's fixed margins.
+- **Falsifier.** A spread under 0.005 at 20 questions would mean the fixed margins were fine.
+- **Landed.** 2026-12-10. `improve eval --repeats K` evaluates a topic K times cold at one commit,
+  previews its cost for free, runs only against an amount the caller confirms, and leaves one
+  immutable record per measurement with every question's scores and answers; it writes no
+  metrics, no manifest and no loop state. Only a person puts measurements into use as a
+  topic's band (`improve loop --adopt-band`, an `instrument` act refused to an agent, a gate
+  and a policy at each edge and by the vault writer), optionally setting the baseline to the
+  mean of the repeats; the same act takes a band out of use. Every comparison of a scalar with
+  a baseline, twelve members in all, goes through one decision in `core/comparison.py` that
+  answers better, worse or within noise at a multiple of the comparison's standard error (2, 2
+  and 3 by default), and a fitness test fails the build on a comparison made anywhere else.
+  With no band in use every member behaves as before, except that the arena no longer clears a
+  variant exactly equal to its baseline and a reading that is not a finite number is decided
+  worse. Every report shows the scalar with its band. The census has 116 units, 12 of them
+  `instrument`. The step also closed td-086 (a person's baseline survives a pass that was
+  evaluating), corrected the eval's price table, and gave the store one rule: it never writes
+  or deletes through a symbolic link or a path with a parent segment. Built by a plan of 53
+  steps, 42 of them driven by a step loop in 84 runs, from a spec of 28 requirements, with 100
+  acceptance test functions written before the code they test, 92 of them before the design;
+  6,425 tests pass on the final commit. **Verification failed three times**, each time on the merge guard: a branch
+  built with raw git outside knotica carried a forged state past it through a link standing in
+  for a folder, then undid a person's act through a history with two merge bases, then broke a
+  loop state with one line of `.gitattributes`. Each was fixed, and the owner then decided the
+  boundary: the guard is a list of what a merge by knotica refuses, a hand-built branch can
+  still disturb a vault in ways the list does not name, and an allowlist replaces it at step
+  3.7 (td-094). A fresh verifier's fourth round passed with findings. **The falsifier's
+  verdict is cannot tell** ([measurement](.ai-state/measurements/NOISE_FLOOR.md)): ten repeats
+  of `memory-core` in two sessions on different days give a pooled spread of 0.002881 at 42
+  questions (95% interval 0.000801 to 0.004398, 22.59 effective degrees of freedom), which is
+  0.004174 at 20 questions with one-sided bounds of 0.001351 and 0.005936, on both sides of
+  0.005. The decision that replaces the fixed margins is not refuted. The second session moved
+  the estimate threefold: that day the worker's answers changed on a few questions, where on
+  the first day only the judge's grades had. The owner put the band into use with the baseline
+  at the mean of the ten repeats: `memory-core` reads 0.9641 ± 0.0029. Limits, stated in the
+  docs: an MCP call that declares no principal counts as the owner; the band holds almost
+  none of a shift shared by a whole session (td-088); the three comparisons of one question's
+  score still use no margin (td-087). Still open: a baseline that is not a finite number is
+  accepted where it is set (td-089); a second session has to name the first's commit (td-090);
+  td-091 to td-093; and the allowlist (td-094). The billed runs cost $10.42, all of them the
+  owner's, and the step took 19 owner messages.
+
+#### 1.4 Canary holdout
+
+- **Why.** Once the arena selects prompts by golden score, golden is no longer an unbiased measure.
+- **Lands.** A second frozen set with its own manifest (`split: canary`), disjoint from golden and
+  from the trainset, written from sources rather than from pages, loadable only by the canary eval
+  (fitness test), frozen only with the `instrument` capability. An alarm when the main scalar rises
+  and the canary falls by more than the noise band.
+- **See.** Two lines on the chart and an attention row when they diverge.
+- **Falsifier.** If canary and golden never diverge across the arena runs of step 3.2, the canary is
+  not buying anything and its eval cost should be cut.
+
+#### 1.5 Retrieval diagnostics
+
+- **Why.** As more information enters the vault, answers fail for three different reasons —
+  the knowledge is absent, the right page is not retrieved, or the synthesis is wrong. Only the first
+  is fixed by ingesting more.
+- **Lands.** Recall at k and reciprocal rank per golden question, computed from the retrieval trace
+  the eval manifest already records against the pages each golden answer cites. Diagnostics only: no
+  change to the scalar or the harness fingerprint, so no baseline re-freezes.
+- **See.** The share of failures by cause over time.
+- **Falsifier.** If recall is at ceiling on every topic, the diagnostic can wait for step 3.6.
+
+#### 1.6 Control center: the cross-vault view
+
+- **Why.** The dashboard works on one vault at a time, so nothing shows the memory system as a
+  whole. The owner wants to watch it grow from one place, starting now and not after the remote
+  stage.
+- **Lands.** One level above the vault in the existing dashboard: a landing view that lists every
+  vault this machine knows, each with its topics, its score and trend, its last activity, what
+  needs attention, and whether it is managed on its own or connected to the catalog. Selecting a
+  vault opens the six lanes on it, as today. The view reads only through tools, so an agent can
+  ask for the same overview. It is not a second application: one codebase, one design language
+  and, later, one login.
+- **Grows with the plan.** From here on a step adds its own view in the same commit range
+  (quality bar, item 10): the human-touch metric of step 1.1, the noise band of 1.3, the canary
+  of 1.4, the catalog of 2.3, the sync state of 3.7. On the hosted plane the catalog app opens on
+  this view (step 6.7).
+- **See.** One screen showing the evidence base beside the owner's other vaults, their states side
+  by side.
+- **Order.** May run first in its stage, so the steps after it have somewhere to show their work.
+- **Falsifier.** If the owner still opens each vault in turn to learn its state, the overview is
+  not carrying the right information.
+
+### Stage 2 — Harness
+
+Still client-driven. No invariant changes.
+
+#### 2.1 Goals, progress, hot layer, charter
+
+- **Why.** A goal list turns the loop from defending a baseline into closing named goals; a handoff
+  file lets a fresh session get its bearings; a small injected layer carries what every session
+  must know.
+- **Lands.** `<topic>/.knotica/goals.json` as a versioned record family, with one operation that
+  flips `passes` and that only the gate principal may call. `progress.md`, one entry per session.
+  `HOT.md` with a hard cap (open decision O-3). A charter step, client-driven: the owner writes a few
+  sentences, the client drafts goals and coverage areas, the owner approves the list. The charter is
+  also the topic's self-description — what it covers and what it leaves out — which step 2.3 reads.
+  The goal check defined by an ADR: answered through the real `query` path, citing a source that matches
+  `must_cite`, with full citation validity. A rule that a closed goal proposes a sibling held-out
+  question into the instrument's staging area.
+- **See.** A goal pass rate starting at 0 of N; the hot layer printed at session start.
+- **Falsifier.** If goals close while the canary does not move, goals are being answered by rote and
+  the check is too weak.
+
+#### 2.2 Session protocol
+
+- **Why.** The two harness posts name the failures an unattended run hits: doing too much at once,
+  declaring victory early, leaving half-done state. The cure is a protocol backed by tools, not more
+  prompt.
+- **Lands.** A deterministic `begin` that returns bearings — the tail of `progress.md`, recent
+  commits, failing goals by priority, open gaps, the hot layer, budget left, a quick health check —
+  and exactly one recommended work item. A deterministic `end` that refuses an unclean exit, appends
+  the progress entry and makes one commit. The claim on a work item is the existence of its
+  work-in-progress branch, so two sessions cannot take the same item and no new local state is
+  needed. Related micro-edits are commits on that one branch, so the gate judges them once, as a
+  group.
+- **See.** One `progress.md` entry per working session on the evidence base — the build journal of
+  this feature.
+- **Falsifier.** Sessions that routinely need information the bearings do not carry.
+
+#### 2.3 Charters and the vault catalog
+
+- **Why.** With one vault per project and an open-ended number of topics, an agent first has to
+  find where an answer lives. Today the list of vaults is a configuration file on each machine, and
+  nothing describes what a vault covers.
+- **Lands.** A charter at the vault root, beside the topic charters of step 2.1: what the vault
+  covers, in the owner's words, and which kind it is — subject, project or personal. A catalog generated mechanically from those charters and from each
+  vault's index — never edited by hand, so it cannot drift — listing every vault with its
+  repository, its topics and what each covers. An answerability check over the catalog: for a
+  question, the vaults and topics that cover it, how well, and what nothing covers, which is filed
+  as a gap. Locally the catalog is a small generated vault that the existing search reads; its
+  hosted form arrives with step 6.8.
+- **See.** An agent asked about something it has no vault open for names the right vault before
+  opening any, and a question nothing covers comes back as a gap, not a guess.
+- **Falsifier.** If routing through the catalog is no more accurate than searching every vault
+  directly at the sizes of step 3.6, the catalog is overhead and only the shared list of vaults
+  should be kept.
+
+### Stage 3 — Generate and evaluate
+
+#### 3.1 Deterministic floors and content candidates
+
+- **Why.** The cheapest reliable checks should run first and always, and candidates that carry
+  content must never be raced through the prompt arena.
+- **Lands.** A third candidate kind in `src/knotica/core/branch_namespaces.py`, for work that
+  originates from a goal or a dream pass. Floors as pure functions over the candidate: grounding of
+  new claims, verbatim quote fidelity against `sources/`, structure (topic lint not worse),
+  compression (pages over sources, under the profile cap), and source preservation (no cited source
+  lost without a guillotine trial). The gate verdict becomes a record listing each floor.
+- **See.** A refused candidate names the floor it failed. No model call, so no cost.
+- **Falsifier.** Floors that refuse candidates a human audit would have accepted more than one time
+  in ten.
+
+#### 3.2 Real arena
+
+- **Why.** The only reactive heal knotica has does nothing by default.
+- **Lands.** A model-backed mutator that reads the regressed examples and chooses to refine or to
+  pivot. The eval scorer when a credential and budget allow. The winner confirmed on the canary,
+  and by a fresh run against the baseline before promotion (decided at step 1.3). A
+  configuration switch that also covers the daemon, which today has none (td-050).
+- **See.** A regression planted in the evidence base's `query.md` heals without a human, with the
+  diff and its rationale in the arena history.
+- **Falsifier.** If model-written variants do not beat the fixed tweak over ten planted regressions,
+  the mutator is not worth its cost.
+
+#### 3.3 Budgets and adaptive depth
+
+- **Why.** Every autonomous step bills, and nothing in the proposal's roadmap stops a runaway.
+- **Lands.** Ceilings per session and per day in tokens and dollars, on top of the existing per-run
+  ceilings. Spend is derived from committed eval manifests and metrics, so the ledger needs no local
+  file. Adaptive depth: floors always; a scoped pre-check on the questions whose retrieval trace
+  touches the changed pages plus a random sample; the full eval before a merge.
+- **See.** Spend and remaining budget in the status payload, and a hard stop demonstrated.
+- **Falsifier.** A scoped verdict that disagrees with the full verdict on more than one candidate in
+  twenty, replayed over history.
+
+#### 3.4 Worker seam and the headless-client worker
+
+- **Why.** This is the step that removes the human from ingest.
+- **Lands.** A `Worker` protocol in core with no model imports. The first adapter launches a
+  non-interactive Claude Code session restricted to the knotica MCP tools — no shell, no web access;
+  source text is fetched beforehand by `store_source` — under a spend cap, following the session
+  protocol and the vault's own ingest prompt. A scripted fake worker for tests. Level L1: a content
+  candidate merges only when every floor passes with margin; otherwise it is escalated. An ADR that
+  states autonomous clients are sanctioned workers.
+- **See.** One goal on the evidence base closed with zero human touches, and the metric of step 1.1
+  dropping.
+- **Remote note.** A second adapter for another agent — omp in print mode, for example — is the same
+  seam.
+- **Falsifier.** Worker candidates that pass the floors but that audits reject more than one time in
+  ten.
+
+#### 3.5 Rubric evaluator
+
+- **Why.** Floors cannot judge whether an answer addresses its goal.
+- **Lands.** A packaged, hashed rubric with its own fingerprint, separate from the harness
+  fingerprint so existing baselines do not re-freeze. A control set of known-good and known-bad
+  answers that the evaluator must sort correctly before its verdict counts. Calibration examples
+  drawn from the owner's own corrected answers. A diff reviewer that starts advisory.
+- **See.** Control-set accuracy, and evaluator agreement with human audits.
+- **Falsifier.** A reviewer whose advisory findings do not predict audit disagreements should not be
+  promoted to a gate.
+
+#### 3.6 Scale benchmark
+
+- **Why.** Search is a live BM25 pass with no index, and the eval grows with the golden set. Both are
+  fine today; neither has a measured limit.
+- **Lands.** Synthetic vaults at 100, 1,000 and 10,000 pages; latency of the read tools and of
+  search; eval cost growth; and thresholds, recorded in an ADR, at which an index or hybrid retrieval
+  is introduced behind the existing `SearchBackend` seam.
+- **See.** A measurement report and a go or no-go on a retrieval upgrade.
+
+#### 3.7 Sync protocol for shared vaults
+
+- **Why.** A vault is now worked on from several machines and by several principals. A normal
+  ingest commits straight to the main line, so two writers diverge, and nothing synchronizes a
+  vault with its own remote.
+- **Lands.** The candidate path the loop already uses on one machine, extended across machines. An
+  agent finds the vault in the catalog, clones or pulls it, and works on a work-item branch. It
+  pushes that branch to the vault's remote under the candidate namespace, never the main line. The
+  gate, on the worker plane, takes the candidate against the latest main line and merges or
+  quarantines it; a candidate that conflicts returns to its author, and nothing is resolved
+  automatically except the append-only log. The gate admits a candidate by an allowlist: a merge may
+  bring in only regular files at the paths knotica's own flows write, and everything else is
+  refused, which replaces the list of refused shapes that step 1.3 built for one machine (td-094). On a merge, derived data is rebuilt from the new head
+  and stamped with the commit it was built from, and batched session notes are uploaded under
+  unique ids, so a repeated upload changes nothing. The vault's `index.md` is regenerated at merge
+  rather than edited page by page. Every edit takes this path, interactive ones included; the
+  deterministic floors of step 3.1 and the adaptive depth of step 3.3 keep a small edit from
+  costing a full evaluation.
+- **Amends.** "One git commit per mutating vault operation" holds on the work-item branch. The
+  main line of a shared vault gains one rule: only the gate writes it.
+- **See.** Two machines edit the same vault in the same hour, and both changes reach both machines
+  through the gate with no manual merge.
+- **Depends on.** Steps 2.2, 3.1 and 3.3. Until it lands, the one-writer rule of step 0.2 holds.
+- **Falsifier.** Any sequence of pushes that leaves two copies with different main lines, found by
+  a planted-divergence test; or interactive edits whose wait at the gate makes people bypass it.
+
+### Stage 4 — Autonomy
+
+#### 4.1 Autonomy levels and escalation
+
+- **Lands.** A level per topic, L0 to L4 as in the proposal, earned from audit records and never
+  assumed. Escalation rules in noise units: a criterion near its floor, judge samples that disagree,
+  a retraction or deletion, a contradiction with a high-confidence page, a low-reputability source,
+  any instrument change. At L2 a discovered source above the reputability floor is approved without a
+  human.
+- **See.** The `fill` lane running end to end at L2 on the evidence base.
+
+#### 4.2 Sampled audits and circuit breaker
+
+- **Lands.** A share of autonomous merges sent to the `home` inbox for review, sampled
+  deterministically from the commit id so an audit is reproducible. Disagreement lowers the level.
+  The rollback-rate metric.
+- **See.** Audit rows; a level dropping after planted disagreements.
+
+#### 4.3 Screener-assisted instrument review
+
+- **Lands.** An independent screener pre-sorts golden, canary and trainset candidates; the owner
+  approves batches instead of every item (open decision O-4). Auto-accepted trainset rows are tagged
+  and never promoted to golden.
+- **See.** The human time to grow the instrument falls while its size grows.
+
+### Stage 5 — Memory
+
+#### 5.1 Episodes and capture
+
+- **Lands.** An unscored, append-only, secret-scrubbed `episodes` family: experience as it happened —
+  task outcomes, corrections, session summaries. It sits behind an experience-store seam with two
+  adapters: files in the vault, which is all a plain local wiki needs, and rows in the database
+  tier of step 6.8. Capture is explicit (open decision O-6). The plugin gains a hook that records a
+  session summary. A retention rule: episodes age out after they are distilled. The session notes
+  kept since step 0.2 move into it.
+- **Reproducible.** An evaluation that reads episodes reads a frozen export named by its content
+  hash (rule D9).
+- **See.** The sessions that build this feature land in the evidence base as raw experience.
+- **Care.** Episodes can hold private text and are pushed to the vault's remote.
+
+#### 5.2 Profiles and memory tools
+
+- **Lands.** A `Profile` protocol with two implementations, `wiki` and `memory`: inputs, planner
+  goals, rubric, dream passes, retention, hot-layer cap. Tools `remember`, `recall` and
+  `hot_context`. Grading for the memory profile by replay: build memory from episodes up to a point
+  in time and test it on what came after.
+- **Self-improving.** The memory profile's capture and consolidation prompts live in the vault's
+  prompt directory beside the wiki ones, so the arena and the gate improve them the same way, with
+  replay as their instrument.
+- **See.** A memory-profile topic beside the wiki one in the evidence base.
+
+#### 5.3 Dream passes and claim status
+
+- **Lands.** Consolidation passes, each emitting a content candidate through the gate, in this
+  order: link repair, driven by lint's unresolved links; verify, which re-grounds claims against
+  sources and episodes and records a status and an evidence pointer (open decision O-7); dedupe;
+  promote and demote for the hot layer, verified claims only; prune. Guillotine trials for
+  retractions. Source lifetime: a source declares at ingest whether it is durable or ephemeral,
+  with a review date, and may name the source it supersedes. Retiring a source shrinks it in
+  place, under the same citation key, to the passages pages cite, an abstract and the commit that
+  holds the full text, so no citation is rewritten. A claim that rests only on ephemeral or
+  superseded sources is flagged and re-grounded one at a time, never in bulk. A budgeted
+  scheduler: after sessions and nightly.
+- **See.** Dangling links and stale claims fixed overnight as reviewable candidates.
+- **Falsifier.** Passes whose candidates the gate refuses more often than it keeps.
+
+#### 5.4 Outer loop
+
+- **Lands.** Reflection on gate failures proposes changes to `ingest.md` and to the topic schema,
+  rebuilds on a clone and goes through the gate. L4: every such change needs the owner's approval to
+  land. This is the `src/knotica/agent/` package `DESIGN.md` already lists as planned.
+
+### Stage 6 — Remote
+
+Runs after the local stages, except step 6.2, which is a spike worth doing early. The target design
+is [§ 11](#11-remote-target).
+
+#### 6.1 Ref-targeted transactions and the version-control port
+
+- **Lands.** The write path restated as "commit these changes onto this ref, given this base
+  commit", with the current behavior as its first adapter (the `git` binary, `flock`, a worktree).
+  A conformance suite any second adapter must pass. No behavior change.
+- **Amends.** The "one git commit per mutating operation, flock-guarded" invariant becomes "one
+  commit per mutating operation, serialized" — by `flock` locally, by ref compare-and-swap remotely.
+
+#### 6.2 Remote spike on Wasmer Edge
+
+- **Why.** Several facts about the platform are unknown and decide the design of step 6.3.
+- **Lands.** A time-boxed experiment, not a feature: the lean server booted on Python 3.13 on the
+  platform; read tools against a snapshot; a commit and a push attempted two ways, through a forge's
+  HTTP API and through a pure-Python git; a Postgres round trip with a pure-Python driver; token
+  validation without `cryptography`; request timeout, memory ceiling and cold start measured.
+- **See.** A measurement report and the answers to open decisions O-8 and O-14.
+- **Needs.** A Wasmer account and CLI, both of which the owner has. The platform has no local
+  emulator, so every run is a real deploy. May run any time after step 1.2.
+
+#### 6.3 Edge version-control adapter
+
+- **Lands.** The second adapter chosen in step 6.2, with compare-and-swap commits and bounded retry;
+  a snapshot cache keyed by commit id, which is safe because a commit id is immutable; search through
+  the pure-Python path that already exists.
+
+#### 6.4 Stateless runtime state
+
+- **Lands.** Confirmation tokens signed by the server and bound to the principal, the action, the
+  vault and its head commit, replacing the nonce files. Ingest sessions held as remote branches
+  rather than local worktrees. No use of `.knotica/locks/` on the control plane. Switching the
+  default vault disabled in remote mode, where every call names its vault.
+
+#### 6.5 Authentication and authorization
+
+- **Lands.** The server as an OAuth 2.1 resource server: protected-resource metadata, a 401
+  challenge that points to it, audience validation, no token passthrough. A second credential type
+  for agents without a browser: pre-issued tokens, stored hashed, revocable. Identity mapped to a
+  principal, deny by default; grants per vault and capability held in deployment configuration,
+  never in the vault. Origin and host checks in place of the wildcard; rate limits per principal.
+- **See.** A principal outside the allowlist receives no data; a read-only principal cannot write; an
+  agent principal cannot touch the instrument.
+
+#### 6.6 Jobs and the worker plane
+
+- **Lands.** Every `operate` verb becomes request-then-observe in remote mode. Workers that reach the
+  vault only through its git remote: the local daemon, and scheduled or dispatched CI runs on the
+  vault repository. Budgets per principal.
+- **See.** An eval requested by a remote agent, executed by a worker, observed through the status
+  payload.
+
+#### 6.7 Deploy and connect agents
+
+- **Lands.** The app configuration, secrets and domain; a runbook; connections from Claude Code, omp
+  and Grok Bot; the dashboard on the remote mount. One app per vault and one catalog app, because
+  the platform gives each app one database. The catalog app is the hub: it opens on the control
+  center of step 1.6 and lists every vault with its repository and current head. A local Obsidian
+  copy stays current by pulling the vault's repository.
+- **See.** A personal agent that checks the `home` inbox on a schedule and acts on it.
+
+#### 6.8 Database tier
+
+- **Why.** On the hosted plane a commit is several web requests, so frequent small writes are slow
+  there, and search without an index reads every file. Rule D9 says what may leave git.
+- **Lands.** Managed Postgres, one database per app, reached with a pure-Python driver. Three
+  uses, each behind a seam with a file-backed counterpart, so a plain local vault needs none of
+  them: the experience store of step 5.1; derived data — the search index and the catalog of step
+  2.3 — rebuilt from git and stamped with the commit it came from; and runtime state such as jobs
+  and ingest staging. Hosted writes to git are batched: one commit per ingest or consolidation,
+  made by the worker plane.
+- **See.** A hosted vault answers a search from its index, records an episode in milliseconds, and
+  is rebuilt in full from its repository after its database is dropped — losing only episodes not
+  yet distilled, which is why the paid plan and its backups start when hosted episodes do.
+- **Falsifier.** If the index and the repository disagree after the planted-divergence test of
+  step 3.7, derived data is not being rebuilt from the right commit.
+
+## 11. Remote target
+
+Researched on 2026-11-22 and revised on 2026-12-05 against first-hand evidence: the owner's two
+Wasmer deployment ledgers and Wasmer's own Edge skill ([§ 13](#13-sources)). Each fact names its
+ground — *run*: the owner deployed it; *skill*: Wasmer's skill file, verified by its authors
+against CLI 7.2.1; *docs*: vendor documentation only. Facts marked *unverified* are settled by
+step 6.2.
+
+### Five planes
+
+| Plane | Does | Runs on | Requires |
+|---|---|---|---|
+| Control | MCP tools, authorization, dashboard, catalog | Wasmer Edge, one app per vault and one catalog app; or any ASGI host | `mcp` and `pydantic`; no `git` binary; no local state outside its database |
+| Data | The vaults | A git forge, private repositories | It is the source of truth and, through ref compare-and-swap, the lock |
+| Database | Episodes, search index, catalog, job state | Managed Postgres, one per app | Rebuildable from git, except episodes not yet distilled (rule D9) |
+| Worker | Evals, gate, arena, compile, worker sessions, dream passes | The owner's machine and CI on the vault repository | git, Python, an LLM credential |
+| Agents | Reading, writing, operating | Claude, omp, Grok Bot | HTTPS and a bearer credential |
+
+Workers and the control plane never share a filesystem. They meet only in git: candidates are
+branches, results are commits. That is already an invariant — loops work on a clone and return
+branches — so the remote design extends the current one rather than replacing it.
+
+### What the platform allows
+
+| Fact about Wasmer Edge | Ground | Consequence |
+|---|---|---|
+| A stateless MCP server over Streamable HTTP runs there. It must bind `0.0.0.0` on the injected port and accept the platform's host header | run | The transport needs no change; bind and host handling are deployment configuration |
+| Managed Postgres and MySQL: one database per app, in a database-capable region to which the app is then pinned. Credentials arrive as five `DB_*` variables, and TLS uses a private CA | run, skill | One app per vault and one catalog app (step 6.8) |
+| From Python, `pg8000` works; `psycopg-binary` crashed the instance and `asyncpg` took 17 seconds to connect | run | The database tier uses a pure-Python driver |
+| Native wheels come from a platform index that lags PyPI. A rebuild under an unchanged version has changed a wheel's ABI, and `cryptography` has failed to import through `cffi` | run | Native pins on the lean path are explicit and checked on every deploy; token validation does not assume `cryptography` (O-14) |
+| The Python image ships no CA certificate store | run | Outbound HTTPS carries its own certificate bundle |
+| A native-extension crash surfaces as a bare HTTP 500 with no traceback or log line, and there is no local emulator | run | A health endpoint reports what is loaded; every end-to-end check is a real deploy |
+| Python apps were announced as beta and no general-availability notice was found; the registry's Python is 3.13 | docs | The lean path is tested on 3.13 (rule D6) |
+| There is no `git` program, and running child processes has open defects | docs | The control plane cannot shell out to git (steps 6.1, 6.3) |
+| `flock` is very likely unavailable | docs | Exclusion is by ref compare-and-swap |
+| Instances are stateless, stop after minutes idle and live about an hour. A warmed snapshot removes most of the cold-start cost | skill | No local state on the control plane (rule D1, step 6.4) |
+| Volumes are persistent and S3-accessible, but a write reaches other instances seconds later | skill | The vault is not kept on a volume |
+| Cron jobs call the app or run a command in its image, at a uniform interval of five minutes or more. A run's output is readable only through the GraphQL API | run, skill | Short maintenance runs as a job; long work runs on the worker plane (step 6.6) |
+| Each deploy is a version with its own URL, and an earlier version can be reactivated | skill | A deploy is checked on its own URL before it serves, and is reversible |
+| There is no built-in access control | docs | Authorization is in the app (step 6.5) |
+| The Wasmer SDK runs sandboxes on the host. It cannot run on Edge and does not deploy to it | run, docs | It plays no part in hosting |
+| *Unverified:* request timeout, memory ceiling, cold-start time for this server, and whether a pure-Python git or a forge commit over HTTPS works from an app | — | Step 6.2 |
+
+The documentation page first cited for this target (`docs.wasmer.io/runtime/python/`) describes
+embedding the runtime inside a Python program. Deploying Python apps is documented under
+`docs.wasmer.io/edge`.
+
+**Fallback.** Any container host with a disk runs the same server with the current adapter
+unchanged. If step 6.2 shows the platform cannot carry the vault layer, only the host changes.
+
+### Authorization
+
+- **Standard.** The MCP specification's current revision is 2026-07-28; the SDK line knotica uses
+  (`mcp` 1.x) implements 2025-11-25. That is the target for now. The 2.x SDK is reported to drop
+  the `mcp.server.fastmcp` module the server is built on — knotica already bounds the dependency
+  below 2 — so that migration is its own piece of work and is tracked as a risk.
+- **Two ways to obtain a credential, one way to present it.** Every request carries
+  `Authorization: Bearer`. Interactive users obtain a token through the authorization-code flow with
+  PKCE at an external authorization server. Agents without a browser use a pre-issued token.
+- **What the authorization server must support.** Client-ID metadata documents, which the
+  specification now prefers, and dynamic client registration, which it deprecates but which omp and
+  Grok Bot use today. Redirects for Claude's hosted clients, for loopback on any port (Claude Code,
+  omp) and for Grok Bot's callback addresses, including its custom-scheme one.
+- **Where the allowlist lives.** In two places: at the authorization server, so a stranger gets no
+  token; and in the server, as a deny-by-default map from verified identity to principal and grants,
+  resolved per call. Token scopes are an upper bound, never the check itself.
+- **What an agent can never do.** Hold the `instrument` capability.
+
+### What personal agents need
+
+| Agent | Connects from | Credential | Design consequence |
+|---|---|---|---|
+| Claude Code | The user's machine | OAuth, or a static header | Either path works |
+| Claude hosted clients | Anthropic's cloud | OAuth; static headers are a limited beta | The endpoint must be public |
+| omp | The user's machine | OAuth with dynamic registration, or a header read from the environment | A scheduled run uses print mode and a header |
+| Grok Bot | Its vendor's cloud, address ranges unpublished | OAuth with dynamic registration, a static client id and secret, or headers | The endpoint must be public; no reliance on network location; calls return within two minutes; routines can poll the `home` inbox |
+
+Lowest common denominator: one public HTTPS Streamable HTTP endpoint, tools only, bearer
+credential, short calls. Rules D5 and D7 exist because of this table.
+
+## 12. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Cost. A full harness run in the source post cost about twenty times a solo run | Budgets (3.3), adaptive depth, floors before any model call |
+| Goodhart. A small golden set is a narrow target | Canary (1.4), goals as coverage only, held-out growth rule (2.1) |
+| Judge leniency between models of one family | Control set (3.5), audits (4.2), a different model for the evaluator where possible |
+| Silent knowledge loss from pruning | Source-preservation floor (3.1), guillotine trials (5.3) |
+| A wrong entry in the hot layer is carried into every session | Verified claims only, hard cap, higher audit rate for promotions |
+| Prompt injection through ingested sources | The worker has no shell and no web tool; its writes are confined to a candidate branch |
+| Auto-ingested web sources and licensing | Reputability floor, human approval below L2 |
+| Episodes holding private text | Unscored, scrubbed, explicit capture, private remote |
+| The platform cannot carry the vault layer | Early spike (6.2), container fallback |
+| The 1.x SDK line ends before the remote stage ships | Keep the `mcp<2` bound; schedule the migration as its own step when 6.5 starts. The owner's two Edge servers already run the 2.x line, so the migration has a worked example |
+| Unattended prompt mutation with no off switch (td-050) | The switch lands with step 3.2, before the arena is made real |
+| The platform's index changes a native wheel under an unchanged version and the app stops starting | Explicit native pins, a health endpoint that reports what loaded, a new version checked on its own URL before it serves |
+| Two stores with different guarantees drift apart | Rule D9; derived data stamped with its commit; the planted-divergence test of step 3.7 |
+| Episodes not yet distilled exist only in the database | Backups on the paid plan, which starts when hosted episodes do; short distillation cycles |
+| A shared vault's copies diverge before step 3.7 lands | One writing machine at a time, handed over by a push and a pull |
+| The gate makes a small interactive edit slow or costly, and people bypass it | Floors before any model call (3.1), adaptive depth (3.3), related micro-edits judged once as a group (2.2) |
+
+## 13. Sources
+
+- The proposal: <https://knotica-a-self-improving-memory-core-wmed.pages.grok.bot/>
+- Its sources: [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory) ·
+  [Effective harnesses for long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) ·
+  [Harness design for long-running application development](https://www.anthropic.com/research/harness-design-long-running-apps) ·
+  [When AI builds itself](https://www.anthropic.com/institute/recursive-self-improvement) ·
+  [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
+- MCP authorization: <https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization> ·
+  <https://claude.com/docs/connectors/building/authentication> · <https://code.claude.com/docs/en/mcp>
+- Wasmer Edge: <https://docs.wasmer.io/edge> ·
+  <https://docs.wasmer.io/edge/learn/supported-frameworks-and-languages> ·
+  <https://docs.wasmer.io/edge/learn/volumes>
+- Personal agents: <https://docs.x.ai/grok-bot/computer-and-apps> · <https://omp.sh/docs/mcp>
+- First-hand Wasmer evidence: the deployment ledgers (`FEEDBACK.md`) in the owner's `cv-forge` and
+  `wasmer-sandbox-mcp` repositories, and Wasmer's Edge skill:
+  <https://github.com/wasmerio/docs.wasmer.io/blob/main/.agents/skills/wasmer-edge/SKILL.md>
+- Auto Ontology, studied on 2026-12-05 and not adopted: <https://github.com/NVIDIA/auto-ontology>
+- Wasmer's own MCP server, pointed out by the owner on 2026-12-06 and not yet evaluated:
+  <https://wasmer.io/wasmer/wasmer-mcp>. By its own page it inspects apps and packages and deploys
+  apps (29 tools: deploy a repository, follow a build, read runtime logs, set environment variables,
+  manage domains), over local stdio or authenticated remote HTTP, and can itself be hosted on
+  Edge. It bears on stage 6 twice: as the way an agent operates the deployment (steps 6.2, 6.6,
+  6.7), and as a worked example of a remote MCP endpoint on Edge (a bearer token on every request,
+  protected-resource metadata, tool annotations marking read-only and destructive tools), which
+  is evidence for step 6.5 and open decisions O-9 and O-14. Its page lists no database, volume or
+  cron tool
+
+The review and the three research reports of 2026-11-22 no longer exist. The research of
+2026-12-05 — on Wasmer Edge, the Wasmer SDK, hosted reading surfaces and Auto Ontology — was
+ingested into the evidence base at step 0.2 with the project's own sources above. The proposal's
+four source posts and the LLM-wiki gist are in the subject vault `agentic-systems`.

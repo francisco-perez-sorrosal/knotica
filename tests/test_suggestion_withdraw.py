@@ -14,8 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from support.bound import gapfill
 
-from knotica.core import gapfill
 from knotica.core.errors import KnoticaError
 from knotica.core.records import parse_suggestions_jsonl
 from knotica.store import LocalFSStore
@@ -68,7 +68,7 @@ def _candidate():
 
 @pytest.fixture
 def approved(template_vault: Path) -> tuple[LocalFSStore, Path, str]:
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     store = LocalFSStore(template_vault)
     records = gapfill.build_suggestion_records(
@@ -140,7 +140,7 @@ def test_withdraw_records_an_optional_reason(
 
 def test_withdraw_is_illegal_from_pending(template_vault: Path) -> None:
     """``withdraw`` exits ``approved`` only; it is not a general reset."""
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     store = LocalFSStore(template_vault)
     records = gapfill.build_suggestion_records(

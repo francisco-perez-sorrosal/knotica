@@ -8,6 +8,8 @@ AI-maintained, compounding knowledge wiki (Karpathy's llm-wiki pattern) living i
 
 **[`.ai-state/DESIGN.md`](.ai-state/DESIGN.md) is the design canon** (invariants, rationale, design target). **[`docs/architecture.md`](docs/architecture.md) is the code-verified developer guide** (what exists now). Read the guide for current state, DESIGN for intent; update both when a structural change lands — `make verify` gates their package inventory and every `src/knotica/...` path they cite. The original pre-plan is archived at `.ai-state/design-history/PRE_PLAN.md`: historical only, never cite it as current.
 
+**[`ROADMAP.md`](ROADMAP.md) is the plan of record** for the self-improving memory core: the step order, the quality bar every step meets, the deployment-readiness rules, and the progress tracker. Read a step's block before starting it; update its tracker row in the commits that land it.
+
 Invariants — do not violate without updating `DESIGN.md` first:
 
 - **Client-as-brain**: the MCP server exposes deterministic tools; the client's LLM does the cognitive work (ingest/query/lint) guided by vault schemas. `query` is the one *flat* tool that calls a server-side LLM; the dispatchers `compile action=run`, `datasets action=bootstrap|bootstrap_train`, and `loop action=run_eval|run_once` also call one **in the server process**, each behind a gate or two-phase confirm. The arena is not one of them — its only wired scorer is a keyword heuristic.
@@ -28,6 +30,7 @@ The six process lanes — `home`, `learn`, `answer`, `improve`, `fill`, `tend` �
 
 - Python 3.12+, **uv-managed** (`uv sync --extra evals`, `uv run`); src layout under `src/knotica/`.
 - Dual-role repo: Python package + a Claude plugin (`.claude-plugin/`, `commands/`, `hooks/`, `skills/`, `.mcp.json`). The repo is **not** a marketplace — it ships *through* the external `francisco-perez-sorrosal/bit-agora` marketplace.
+- Every unit of work (tool, action, command, mode, the scheduled pass) has one capability class, declared in `core/capabilities.py`; `core/access.py::decide` is called once at each entry point's edge and refuses what the principal's kind is not granted — a unit added without a class is refused and fails `make verify` ([`DESIGN.md` § 7](.ai-state/DESIGN.md)).
 - MCP server on FastMCP; CLI entry point `knotica`. The subcommand set is declared once, in `src/knotica/cli/__init__.py::COMMAND_NAMES` — read it there rather than trusting a copy.
 - Build/tooling output to `/dev/null` or `tmp/` — never commit artifacts.
 
@@ -46,7 +49,7 @@ Each directory below carries its own `CLAUDE.md` with the conventions that apply
 | Plugin slash commands | [`commands/`](commands/CLAUDE.md) | [install](docs/install.md) |
 | Tests | [`tests/`](tests/CLAUDE.md) | — |
 
-Feature docs not tied to one directory: [gap-fill](docs/gap-fill.md) · [notes](docs/notes.md) · [guillotine](docs/guillotine.md) · [configuration](docs/configuration.md) · [tutorial](docs/tutorial.md) · [new knowledge base](docs/new-knowledge-base.md) · [OKF](docs/okf.md) · [Claude Desktop](docs/CLAUDE_DESKTOP.md).
+Feature docs not tied to one directory: [gap-fill](docs/gap-fill.md) · [notes](docs/notes.md) · [guillotine](docs/guillotine.md) · [configuration](docs/configuration.md) · [tutorial](docs/tutorial.md) · [new knowledge base](docs/new-knowledge-base.md) · [OKF](docs/okf.md) · [who acted: trailers and the human-touch metric](docs/reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric) · [Claude Desktop](docs/CLAUDE_DESKTOP.md).
 
 ## Verification
 

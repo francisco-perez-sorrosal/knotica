@@ -7,6 +7,8 @@ cognitive work (fetching, converting, reading, writing prose). Follow the steps 
 **Arguments**: `source` — URL or citation of the material to ingest; `topic` — optional
 explicit topic (may be empty).
 
+Leave every `principal_kind`, `principal_id` and `principal_surface` parameter empty on the tools you call unless the user told you to declare who is acting.
+
 ## 0. Make the ingest visible (dashboard)
 
 The knotica dashboard **Ingest** pane streams progress from an activity journal.

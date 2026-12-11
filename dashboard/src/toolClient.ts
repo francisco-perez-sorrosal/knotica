@@ -20,6 +20,19 @@ import type { PaneId } from "./types";
  *  in a `let` across the try/catch below without falling back to implicit any. */
 type CallToolResult = Awaited<ReturnType<Client["callTool"]>>;
 
+/** Every call declares its surface; the server records it, and an undeclared call reads as an MCP caller. */
+const DASHBOARD_SURFACE = "dashboard";
+
+/**
+ * Attached where a call leaves the client, so no lane method can omit it.
+ * Read-only tools get it too (the server ignores an argument a tool does not
+ * use), which spares a mutating-tool list to keep in step with the server.
+ */
+const declareSurface = (args: Record<string, unknown>) => ({
+  principal_surface: DASHBOARD_SURFACE,
+  ...args,
+});
+
 /**
  * The single client type every lane component holds.
  *
@@ -189,7 +202,7 @@ export class HttpToolClient extends BaseToolClient {
     let result: CallToolResult;
     try {
       result = await this.client.callTool(
-        { name, arguments: args },
+        { name, arguments: declareSurface(args) },
         undefined,
         timeoutMs === undefined ? undefined : { timeout: timeoutMs },
       );
@@ -277,7 +290,7 @@ export class BridgeToolClient extends BaseToolClient {
   ): Promise<T> {
     await this.ready;
     const result = await this.app.callServerTool(
-      { name, arguments: args },
+      { name, arguments: declareSurface(args) },
       timeoutMs === undefined ? undefined : { timeout: timeoutMs },
     );
     return extractToolPayload<T>(result, name);

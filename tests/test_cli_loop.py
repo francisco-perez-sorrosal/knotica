@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from knotica.cli import main
 from knotica.core.loop_heartbeat import (
@@ -15,6 +18,23 @@ from knotica.core.loop_state import read_loop_state
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
+
+
+class LoopOnlyTime:
+    """Stands in for the ``time`` module as ``knotica.cli.loop`` alone sees it.
+
+    Replacing ``sleep`` on the shared ``time`` module also catches sleeps made by
+    other code: ``subprocess`` polls a child with ``time.sleep`` while it waits
+    under a timeout. Each of those then counted as a watcher tick, so a slow git
+    call could end a watch before it observed. Replacing the loop module's own
+    reference keeps the fake to the watcher's sleep.
+    """
+
+    def __init__(self, sleep: Callable[[float], None]) -> None:
+        self.sleep = sleep
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
 
 
 def test_set_baseline_then_once_observes_and_gates(template_vault: Path, capsys) -> None:
@@ -126,7 +146,7 @@ def test_watcher_resolves_the_arena_scorer_from_config_not_a_hardcode(
 
     sentinel_info = object()
 
-    def fake_eval_scorer(store, topic, *, num_threads):  # noqa: ANN001, ANN202
+    def fake_eval_scorer(store, topic, *, num_threads, principal=None):  # noqa: ANN001, ANN202
         return (lambda _topic, _root, _body: 0.9), sentinel_info
 
     monkeypatch.setattr(arena_eval, "build_eval_scorer", fake_eval_scorer)
@@ -181,7 +201,7 @@ def test_watch_mode_keeps_one_runner_while_the_loop_config_is_unchanged(
             raise KeyboardInterrupt
 
     monkeypatch.setattr(loop_cli, "_build_runner", counting_build)
-    monkeypatch.setattr(loop_cli.time, "sleep", fake_sleep)
+    monkeypatch.setattr(loop_cli, "time", LoopOnlyTime(fake_sleep))
     monkeypatch.setattr(loop_cli, "_tick", lambda runner, observe: False)
 
     assert (
@@ -232,7 +252,7 @@ def test_watch_mode_rebuilds_when_the_loop_config_changes(
 
     monkeypatch.setattr(loop_cli, "_build_runner", counting_build)
     monkeypatch.setattr(loop_cli, "resolve_loop_cadence_config", changing_config)
-    monkeypatch.setattr(loop_cli.time, "sleep", fake_sleep)
+    monkeypatch.setattr(loop_cli, "time", LoopOnlyTime(fake_sleep))
     monkeypatch.setattr(loop_cli, "_tick", lambda runner, observe: False)
 
     assert (
@@ -276,7 +296,7 @@ def test_a_transient_config_error_does_not_kill_the_watcher(
             raise KeyboardInterrupt
 
     monkeypatch.setattr(loop_cli, "resolve_loop_cadence_config", broken_config)
-    monkeypatch.setattr(loop_cli.time, "sleep", fake_sleep)
+    monkeypatch.setattr(loop_cli, "time", LoopOnlyTime(fake_sleep))
     monkeypatch.setattr(loop_cli, "_tick", lambda runner, observe: False)
 
     assert (
@@ -328,7 +348,7 @@ def test_watch_mode_observes_once_the_quiet_window_elapses(
             raise KeyboardInterrupt
 
     monkeypatch.setattr(loop_cli, "_build_runner", clocked_build)
-    monkeypatch.setattr(loop_cli.time, "sleep", fake_sleep)
+    monkeypatch.setattr(loop_cli, "time", LoopOnlyTime(fake_sleep))
 
     assert (
         main(
@@ -353,3 +373,64 @@ def test_watch_mode_observes_once_the_quiet_window_elapses(
     state = read_loop_state(LocalFSStore(template_vault), TOPIC)
     assert state is not None, "the watcher never observed"
     assert state.last_scalar == 0.61, "a later tick must proceed, not decline forever"
+
+
+def test_watch_mode_observes_even_when_a_library_sleeps_during_a_tick(
+    template_vault: Path, monkeypatch
+) -> None:
+    """A sleep made by other code during a tick is not a watcher tick.
+
+    The standard library sleeps on the shared ``time`` module: ``subprocess`` polls
+    a child with ``time.sleep`` while it waits under a timeout. Here the runner's
+    clock makes such a sleep on every read, which stands in for a slow git call.
+    The watcher must still reach its observation.
+    """
+    import knotica.cli.loop as loop_cli
+
+    now = {"t": 0.0}
+    real_build = loop_cli._build_runner
+
+    def clock_that_sleeps_like_a_library() -> float:
+        time.sleep(0)
+        return now["t"]
+
+    def clocked_build(args, vault):  # noqa: ANN001, ANN202
+        runner = real_build(args, vault)
+        runner._clock = clock_that_sleeps_like_a_library
+        return runner
+
+    ticks = {"n": 0}
+
+    def fake_sleep(_seconds):  # noqa: ANN001, ANN202
+        ticks["n"] += 1
+        now["t"] += 60.0
+        if ticks["n"] >= 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(loop_cli, "_build_runner", clocked_build)
+    monkeypatch.setattr(loop_cli, "time", LoopOnlyTime(fake_sleep))
+
+    assert (
+        main(
+            [
+                "loop",
+                "--topic",
+                TOPIC,
+                "--vault",
+                str(template_vault),
+                "--no-arena",
+                "--fake-scalar",
+                "0.61",
+                "--interval",
+                "0",
+                "--observe-quiet",
+                "1",
+            ]
+        )
+        == 0
+    )
+
+    state = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert state is not None, "the watcher never observed"
+    assert state.last_scalar == 0.61, "a library's sleep must not end the watch early"
+    assert ticks["n"] == 3, "only the watcher's own sleeps count as ticks"

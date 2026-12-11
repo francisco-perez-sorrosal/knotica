@@ -24,6 +24,7 @@ from knotica.cli.common import (
     EXIT_SUCCESS,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.config import diagnose
@@ -84,6 +85,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _run_bootstrap_train(console: Any, args: argparse.Namespace) -> int:
+    principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return unconfigured(console)
@@ -105,6 +107,7 @@ def _run_bootstrap_train(console: Any, args: argparse.Namespace) -> int:
             on_page=lambda current, total, page: console.info(
                 f"synthesizing {current}/{total} — {page}"
             ),
+            principal=principal,
         )
     except KnoticaError as error:
         console.error(str(error))
@@ -123,6 +126,7 @@ def _run_bootstrap_train(console: Any, args: argparse.Namespace) -> int:
 
 
 def _run_freeze(console: Any, args: argparse.Namespace) -> int:
+    principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return unconfigured(console)
@@ -130,7 +134,7 @@ def _run_freeze(console: Any, args: argparse.Namespace) -> int:
     vault = diagnosis.vault
     store = LocalFSStore(vault.path)
     try:
-        result = freeze_reviewed_dataset(store, vault.path, args.topic)
+        result = freeze_reviewed_dataset(store, vault.path, args.topic, principal)
     except (KnoticaError, GoldenSetContaminationError, GoldenCandidateError) as error:
         console.error(str(error))
         fix = getattr(error, "fix", None)

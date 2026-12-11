@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from knotica.core.arena import (
+from support.bound import (
     PROMPTS_DIR,
     ScorerInfo,
     ArenaStage,
@@ -189,7 +189,7 @@ def test_supplied_variants_race_without_the_vault_prompt_defaults(template_vault
     prompt defaults, so an absent ``query.md`` must degrade to absent change
     fields (what ``race_variants`` documents) rather than abort the race --
     which is how a regression heal was left un-dispositioned."""
-    from knotica.core.arena_resolve import run_arena_and_resolve
+    from support.bound import run_arena_and_resolve
 
     store = LocalFSStore(template_vault)
     topic = "agentic-systems"

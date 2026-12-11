@@ -1,10 +1,10 @@
 """Tests for OKF check and export against the template vault."""
 
 import pytest
+from support.bound import RepairOptions, repair_vault
 
 from knotica.okf.check import check_vault
 from knotica.okf.export import ExportOptions, export_bundle
-from knotica.okf.repair import RepairOptions, repair_vault
 from knotica.store import LocalFSStore
 
 

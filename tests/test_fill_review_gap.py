@@ -51,8 +51,8 @@ import pytest
 from knotica.core.errors import DEFAULT_FIX, ErrorCode
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.records import GapEvidence, GapRecord, parse_gaps_jsonl
-from knotica.core.transaction import VaultTransaction
 from knotica.store import LocalFSStore
+from support.bound import VaultTransaction
 from support.dispatch import TOPIC, build_full_server, call_tool, list_tools, payload_of
 
 # ---------------------------------------------------------------------------

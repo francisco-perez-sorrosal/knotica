@@ -40,9 +40,9 @@ import pytest
 
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.lock import vault_lock
-from knotica.core.transaction import LOG_PATH, VaultTransaction
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import LOG_PATH, VaultTransaction
 from support.vault import (
     git_commit_count,
     git_head_sha,
@@ -252,7 +252,7 @@ def test_foreign_edit_survives_a_rollback(
 
     # Inject a crash between the writes and the commit: the commit step raises,
     # so the transaction rolls back exactly its own paths.
-    def boom(self: VaultVcs, paths, message: str) -> str:  # noqa: ANN001
+    def boom(self: VaultVcs, paths, message: str, **_: object) -> str:  # noqa: ANN001
         raise RuntimeError("simulated failure after writes, before commit")
 
     monkeypatch.setattr(VaultVcs, "commit_paths", boom)
@@ -278,7 +278,7 @@ def test_rollback_removes_a_new_page_and_makes_no_commit(
     before_count = git_commit_count(template_vault)
     before_log = store.read_text(LOG_PATH)
 
-    def boom(self: VaultVcs, paths, message: str) -> str:  # noqa: ANN001
+    def boom(self: VaultVcs, paths, message: str, **_: object) -> str:  # noqa: ANN001
         raise RuntimeError("commit failed")
 
     monkeypatch.setattr(VaultVcs, "commit_paths", boom)
@@ -331,7 +331,7 @@ def test_rollback_restores_a_modified_tracked_page(
     store = _store(template_vault)
     original = store.read_text(TRACKED_PAGE_A)
 
-    def boom(self: VaultVcs, paths, message: str) -> str:  # noqa: ANN001
+    def boom(self: VaultVcs, paths, message: str, **_: object) -> str:  # noqa: ANN001
         raise RuntimeError("commit failed")
 
     monkeypatch.setattr(VaultVcs, "commit_paths", boom)
@@ -349,7 +349,7 @@ def test_lock_released_after_rollback_lets_next_transaction_succeed(
 ) -> None:
     store = _store(template_vault)
 
-    def boom(self: VaultVcs, paths, message: str) -> str:  # noqa: ANN001
+    def boom(self: VaultVcs, paths, message: str, **_: object) -> str:  # noqa: ANN001
         raise RuntimeError("commit failed")
 
     monkeypatch.setattr(VaultVcs, "commit_paths", boom)
@@ -472,7 +472,7 @@ def test_git_failure_maps_to_git_error_and_rolls_back(
     store = _store(template_vault)
     before_count = git_commit_count(template_vault)
 
-    def raise_git_error(self: VaultVcs, paths, message: str) -> str:  # noqa: ANN001
+    def raise_git_error(self: VaultVcs, paths, message: str, **_: object) -> str:  # noqa: ANN001
         raise GitError("simulated git commit failure")
 
     monkeypatch.setattr(VaultVcs, "commit_paths", raise_git_error)

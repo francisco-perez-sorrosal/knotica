@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.loop import LoopRunner
+from support.bound import LoopRunner
 from knotica.core.vault_layout import NOTES_DIR, SOURCES_DIR
 from knotica.core.vcs import VaultVcs
 from support.vault import run_git

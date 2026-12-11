@@ -25,13 +25,13 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import gapfill, gate_inputs, source_ingest
+from knotica.core import gate_inputs, source_ingest
 from knotica.core.branch_namespaces import quarantine_branch_name
-from knotica.core.loop import LoopRunner, wrap_harness_result
+from knotica.core.loop import wrap_harness_result
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
-from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import LoopRunner, VaultVcs, gapfill
 
 TOPIC = "agentic-systems"
 HARNESS = "fake-source-gate"
@@ -91,7 +91,7 @@ def _candidate_source():
 
 
 def _approved_suggestion(vault: Path, store: LocalFSStore) -> str:
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     gap = _gap_record(gap_id="gap-rework", qa_id="qa-rework")
     records = gapfill.build_suggestion_records(

@@ -9,6 +9,11 @@ topic's entity pages and stages them (uncommitted) for human review -- freezing 
 accepted subset into the held-out set is a separate, human-gated act, so the command
 never auto-accepts a pair.
 
+With ``--repeats`` or ``--confirm-usd`` it hands the whole run to
+:mod:`knotica.cli.eval_repeats` -- the spend-gated noise measurement, which documents
+its own preview, confirmation and exit statuses; the statuses below are those of the
+single evaluation and the bootstrap.
+
 This adapter is thin by design. It does exactly one piece of config work --
 resolve the source vault (mirroring ``status``'s ``diagnose()`` shape) -- then
 delegates the whole evaluation to :func:`knotica.evals.harness.run_eval` and
@@ -23,8 +28,8 @@ boundary lives in ``evals.llm``), **OAuth-first**: a ``CLAUDE_CODE_OAUTH_TOKEN``
 (subscription; no metered spend) is preferred, falling back to the metered
 ``ANTHROPIC_API_KEY`` only when it is absent. This adapter never reads, passes, or
 echoes either credential; it does surface the library's metered-fallback warning
-as a visible ``WARNING:`` stderr line (on both the eval and the ``--bootstrap``
-path) so metered spend is never silent. Neither credential set surfaces as the
+as a visible ``WARNING:`` stderr line (on the eval, the ``--bootstrap`` and the
+``--repeats`` path) so metered spend is never silent. Neither credential set surfaces as the
 clean "eval is not configured" error naming both variables.
 
 Exit codes (documented interface -- hooks and scripts branch on these):
@@ -58,12 +63,18 @@ from knotica.cli.common import (
     Console,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
+from knotica.core.band import BandStatus, InUse, Stale, render_band
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
+from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, RecordParseError
+from knotica.core.status_noise import band_status_of
 from knotica.evals.config import HarnessConfig
 from knotica.evals.golden import (
     GoldenCandidateError,
@@ -152,8 +163,32 @@ def configure(
         help="generate and stage golden-set candidates for human review (does not freeze)",
     )
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    _add_repeat_flags(parser)
     _add_override_flags(parser)
     return parser
+
+
+def _add_repeat_flags(parser: argparse.ArgumentParser) -> None:
+    """Add the two flags of the repeat mode; with neither, one evaluation runs as before."""
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        metavar="K",
+        help=(
+            "measure the scalar's run-to-run noise: evaluate K times cold at one commit and "
+            "record one measurement (default: none, one evaluation); without --confirm-usd "
+            "it previews the cost and bills nothing"
+        ),
+    )
+    parser.add_argument(
+        "--confirm-usd",
+        type=float,
+        metavar="USD",
+        help=(
+            "the most a --repeats run may spend; no repeat is started that would pass it "
+            "(default: none, preview only)"
+        ),
+    )
 
 
 def _add_override_flags(parser: argparse.ArgumentParser) -> None:
@@ -195,14 +230,27 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Resolve the source vault, then evaluate the topic (or bootstrap its set)."""
+    """Resolve the source vault, then evaluate the topic, bootstrap its set, or run repeats."""
+    # Imported here, not at the top: only an evaluation that reaches this command pays for it.
+    from knotica.cli import eval_repeats
+
     console = console_from_args(args)
+    principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
+    # Before the bootstrap branch, so that ``--repeats`` with ``--bootstrap`` is refused
+    # by the repeat flow rather than quietly running the bootstrap.
+    if eval_repeats.requested(args):
+        run_config = _config_or_report_misuse(console, args)
+        if run_config is None:
+            return EXIT_MISUSE
+        # A repeat run bills like any evaluation, so it surfaces a metered fallback too.
+        with _surfacing_metered_fallback(console):
+            return eval_repeats.run(console, diagnosis.vault.path, args, principal, run_config)
     if args.bootstrap:
         return _run_bootstrap(console, diagnosis.vault, args)
-    return _run_eval(console, diagnosis.vault, args)
+    return _run_eval(console, diagnosis.vault, args, principal)
 
 
 def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
@@ -215,18 +263,24 @@ def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
     return EXIT_NOT_CONFIGURED
 
 
-def _run_eval(console: Console, vault: ResolvedVault, args: argparse.Namespace) -> int:
+def _run_eval(
+    console: Console, vault: ResolvedVault, args: argparse.Namespace, principal: Principal
+) -> int:
     """Build the config, run the harness, and render the record (or a clean error)."""
-    try:
-        run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
-    except ValueError as bad_override:
-        console.error(str(bad_override))
+    run_config = _config_or_report_misuse(console, args)
+    if run_config is None:
         return EXIT_MISUSE
 
     previous_version = _previous_harness_version(vault.path, args.topic)
     try:
         with _surfacing_metered_fallback(console):
-            result = run_eval(args.topic, source_root=vault.path, ref=args.ref, config=run_config)
+            result = run_eval(
+                args.topic,
+                source_root=vault.path,
+                ref=args.ref,
+                config=run_config,
+                principal=principal,
+            )
     except GoldenSetMissingError as missing:
         _emit_error(console, missing)
         return EXIT_NO_GOLDEN_SET
@@ -251,7 +305,7 @@ def _run_eval(console: Console, vault: ResolvedVault, args: argparse.Namespace) 
         return EXIT_ERROR
 
     _warn_instrument_drift(console, previous_version, result.record)
-    _emit_record(console, args, result)
+    _emit_record(console, args, result, _band_in_use(vault.path, args.topic))
     return EXIT_SUCCESS
 
 
@@ -267,10 +321,8 @@ def _run_bootstrap(console: Console, vault: ResolvedVault, args: argparse.Namesp
     eval-not-configured envelope as the metrics path (exit 3), never a stack trace;
     the key value is never echoed.
     """
-    try:
-        run_config = _resolve_config(resolve_models_config().to_harness_base(), args)
-    except ValueError as bad_override:
-        console.error(str(bad_override))
+    run_config = _config_or_report_misuse(console, args)
+    if run_config is None:
         return EXIT_MISUSE
 
     try:
@@ -311,6 +363,18 @@ def _resolve_config(base: HarnessConfig, args: argparse.Namespace) -> HarnessCon
         if getattr(args, field, None) is not None
     }
     return base.with_overrides(**overrides) if overrides else base
+
+
+def _config_or_report_misuse(console: Console, args: argparse.Namespace) -> HarnessConfig | None:
+    """The models config with the override flags applied, or ``None`` after reporting why not.
+
+    ``None`` is a misuse (an unsafe override), which every caller answers with ``EXIT_MISUSE``.
+    """
+    try:
+        return _resolve_config(resolve_models_config().to_harness_base(), args)
+    except ValueError as bad_override:
+        console.error(str(bad_override))
+        return None
 
 
 def _previous_harness_version(vault_path: Path, topic: str) -> str | None:
@@ -425,12 +489,31 @@ def _render_bootstrap(
     console.data("  into the held-out golden set -- a human-gated step; nothing is auto-accepted.")
 
 
-def _emit_record(console: Console, args: argparse.Namespace, result: EvalRunResult) -> None:
-    """Render the appended record as a table or a stable ``--json`` envelope."""
+def _emit_record(
+    console: Console, args: argparse.Namespace, result: EvalRunResult, band: BandStatus
+) -> None:
+    """Render the appended record, with the band in use, as a table or a ``--json`` envelope."""
     if args.json:
-        console.data(_json_payload(result.record, result.clone_root))
+        console.data(_json_payload(result.record, result.clone_root, band))
     else:
-        _render_table(console, result.record, result.clone_root)
+        _render_table(console, result.record, result.clone_root, band)
+
+
+def _band_in_use(vault_path: Path, topic: str) -> BandStatus:
+    """The topic's band as the live vault's loop state and golden set in force leave it."""
+    store = LocalFSStore(vault_path)
+    return band_status_of(read_loop_state(store, topic), read_golden_manifest_sha(store, topic))
+
+
+def _scalar_with_band(scalar: float, band: BandStatus) -> str:
+    """The scalar to four decimals, then the band it reads within or why there is none."""
+    match band:
+        case InUse(in_use):
+            return f"{scalar:.4f} ± {in_use.spread:.4f}"
+        case Stale():
+            return f"{scalar:.4f} (no band in use: the adopted band is stale)"
+        case _:
+            return f"{scalar:.4f} (no band in use)"
 
 
 def _resolved_manifest_path(clone_root: Path, record: MetricsRecord) -> str | None:
@@ -446,7 +529,7 @@ def _resolved_manifest_path(clone_root: Path, record: MetricsRecord) -> str | No
     return str(clone_root / record.artifact_ref)
 
 
-def _json_payload(record: MetricsRecord, clone_root: Path) -> str:
+def _json_payload(record: MetricsRecord, clone_root: Path, band: BandStatus) -> str:
     """Build the stable ``--json`` envelope for one eval record.
 
     Carries the record's own fields (scalar, the four components, ``corpus_ref``,
@@ -455,7 +538,7 @@ def _json_payload(record: MetricsRecord, clone_root: Path) -> str:
     (``clone_root`` + ``artifact_ref``) -- the absolute file where the full
     reproducibility detail (exact token/USD totals, the judge cache hit-rate, the
     per-example breakdown) is written, and the clone a human reviews the eval commit
-    from.
+    from. ``band`` is the topic's band in use, or its state alone when it has none.
     """
     import json
 
@@ -467,6 +550,7 @@ def _json_payload(record: MetricsRecord, clone_root: Path) -> str:
         "generation": record.generation,
         "harness_version": record.harness_version,
         "scalar": record.scalar,
+        "band": render_band(band),
         "components": {
             "qa_accuracy": components.qa_accuracy,
             "citation_validity": components.citation_validity,
@@ -482,12 +566,14 @@ def _json_payload(record: MetricsRecord, clone_root: Path) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-def _render_table(console: Console, record: MetricsRecord, clone_root: Path) -> None:
+def _render_table(
+    console: Console, record: MetricsRecord, clone_root: Path, band: BandStatus
+) -> None:
     """Print the human-readable scalar + components table for one eval record."""
     components = record.components
     console.data(f"knotica eval    topic: {record.topic}")
     console.data("")
-    console.data(f"  scalar             {record.scalar:.4f}")
+    console.data(f"  scalar             {_scalar_with_band(record.scalar, band)}")
     console.data(f"  qa accuracy        {components.qa_accuracy:.4f}")
     console.data(f"  citation validity  {components.citation_validity:.4f}")
     console.data(f"  lint violations    {components.lint_violations:.0f}")

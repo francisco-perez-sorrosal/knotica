@@ -35,6 +35,7 @@ from knotica.core.loop_state import LoopStage, empty_loop_state, read_loop_state
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
 from support.vault import run_git
+from support.principal import TEST_PRINCIPAL
 
 TOPIC = "agentic-systems"
 CONFLICTED = f"{TOPIC}/.knotica/metrics.jsonl"
@@ -97,7 +98,7 @@ def test_a_conflicting_merge_leaves_the_vault_clean(diverged: tuple[_Runner, str
     state = empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.5})
 
     with pytest.raises(KnoticaError):
-        _merge_or_leave_clean(runner, state, "loop/c/x", result_branch)
+        _merge_or_leave_clean(runner, state, "loop/c/x", result_branch, principal=TEST_PRINCIPAL)
 
     assert runner._vcs.is_merge_in_progress() is False, "the vault must not be left mid-merge"
     assert runner._vcs.unmerged_paths() == [], "no path may be left conflicted"
@@ -119,7 +120,7 @@ def test_the_error_names_the_conflicted_paths_and_the_way_out(
     state = empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.5})
 
     with pytest.raises(KnoticaError) as caught:
-        _merge_or_leave_clean(runner, state, "loop/c/x", result_branch)
+        _merge_or_leave_clean(runner, state, "loop/c/x", result_branch, principal=TEST_PRINCIPAL)
 
     error = caught.value
     assert error.code is ErrorCode.GIT_ERROR
@@ -140,7 +141,7 @@ def test_the_failed_cycle_is_recorded_rather_than_left_mid_merge(
     )
 
     with pytest.raises(KnoticaError):
-        _merge_or_leave_clean(runner, state, "loop/c/x", result_branch)
+        _merge_or_leave_clean(runner, state, "loop/c/x", result_branch, principal=TEST_PRINCIPAL)
 
     recorded = read_loop_state(runner._store, TOPIC)
     assert recorded is not None
@@ -163,7 +164,7 @@ def test_a_clean_merge_is_untouched(template_vault: Path) -> None:
     runner = _Runner(template_vault)
     state = empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": 0.5})
 
-    _merge_or_leave_clean(runner, state, "loop/c/x", "loop/r/cleanmerge")
+    _merge_or_leave_clean(runner, state, "loop/c/x", "loop/r/cleanmerge", principal=TEST_PRINCIPAL)
 
     assert (template_vault / TOPIC / "new-page.md").exists(), "the merge must have landed"
     assert runner._vcs.is_merge_in_progress() is False

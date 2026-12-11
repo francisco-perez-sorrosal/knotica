@@ -82,6 +82,7 @@ from knotica.mcp_server.tools_dispatch_datasets import register_dispatch_dataset
 from knotica.mcp_server.tools_dispatch_golden import register_dispatch_golden_tools
 from knotica.mcp_server.tools_dispatch_loop import register_dispatch_loop_tools
 from knotica.mcp_server.tools_dispatch_notes import register_dispatch_notes_tools
+from knotica.mcp_server.tools_dispatch_vault import register_dispatch_vault_tools
 from knotica.mcp_server.tools_dispatch_vault_health import register_dispatch_vault_health_tools
 from knotica.mcp_server.tools_gaps import register_gaps_lane_tools, register_gaps_tools
 from knotica.mcp_server.tools_ingest import register_ingest_lane_tools, register_ingest_tools
@@ -94,7 +95,15 @@ from knotica.mcp_server.tools_status import register_status_lane_tools, register
 from knotica.mcp_server.tools_suggestions import register_suggestions_tools
 from knotica.mcp_server.tools_write import register_write_lane_tools, register_write_tools
 
-__all__ = ["lane_actions", "register_lane_dispatcher", "register_verb_handlers"]
+__all__ = [
+    "lane_actions",
+    "published_actions",
+    "register_lane_dispatcher",
+    "register_verb_handlers",
+    "route",
+    "verb_actions",
+    "verb_handler",
+]
 
 ToolResult = CallToolResult
 
@@ -210,6 +219,50 @@ def lane_actions(lane: str) -> tuple[str, ...]:
     """
     narrations = _lane_narrations(lane)
     return tuple(sorted(narrations, key=lambda verb: (narrations[verb][0][0], verb)))
+
+
+def _vault_handler() -> Callable[..., ToolResult]:
+    """The handler of ``vault``, which is published flat and so absent from the lane capture."""
+    capture = _HandlerCapture()
+    register_dispatch_vault_tools(cast(FastMCP, capture))
+    return capture.handlers["vault"]
+
+
+def published_actions(handler: Callable[..., ToolResult]) -> tuple[str, ...] | None:
+    """The actions a handler's ``action`` parameter publishes through ``tool_params.grounded``.
+
+    ``None`` when the handler takes no such parameter or publishes no ``enum`` on it: it is
+    a flat unit. Read off the handler itself, never off the classification, so a verb whose
+    actions nobody classed is still seen to have them.
+    """
+    parameter = inspect.signature(handler, eval_str=True).parameters.get(_SELECTOR)
+    if parameter is None:
+        return None
+    _base, metadata = _split_annotation(parameter.annotation)
+    for item in metadata:
+        extra = getattr(item, "json_schema_extra", None)
+        if isinstance(extra, dict) and "enum" in extra:
+            return tuple(extra["enum"])
+    return None
+
+
+def verb_handler(verb: str) -> Callable[..., ToolResult] | None:
+    """The handler the live server runs for ``verb``, or ``None`` when no verb of that name exists."""
+    return _vault_handler() if verb == "vault" else _flat_handlers().get(verb)
+
+
+def verb_actions(verb: str) -> tuple[str, ...]:
+    """The actions ``verb`` takes on the live server, as its own ``action`` parameter publishes them.
+
+    Read off the grounded ``enum`` the verb's handler carries, so the set a caller reads
+    and the set the edge derives a unit from are one thing. A verb whose handler publishes
+    none is a ``ValueError``, never an empty set a caller could mistake for "no actions yet".
+    """
+    handler = verb_handler(verb)
+    actions = published_actions(handler) if handler is not None else None
+    if actions is None:
+        raise ValueError(f"{verb!r} is not a verb that takes actions")
+    return actions
 
 
 def _action_lines(lane: str) -> str:
@@ -403,15 +456,40 @@ def _reject(lane: str, raw_action: str, actions: tuple[str, ...]) -> ToolResult:
     )
 
 
+def _requested_action(arguments: Mapping[str, Any]) -> str:
+    """The verb the caller named, spelled the one way routing compares it."""
+    return str(arguments.get(_SELECTOR, "") or "").strip().lower()
+
+
+def route(lane: str, arguments: Mapping[str, Any]) -> str | None:
+    """The live verb ``arguments`` select in ``lane``, or ``None`` when none does.
+
+    The one place an action string becomes a verb: stripped, lower-cased,
+    a declared superseded name replaced by its live successor, then checked
+    against the lane's action table. The edge that decides who may call and
+    the dispatcher that runs the call both ask here, so the two can never
+    disagree about which verb a call names.
+    """
+    requested = _requested_action(arguments)
+    live = _superseded_actions(lane).get(requested, requested)
+    return live if live in lane_actions(lane) else None
+
+
 def _dispatch(lane: str, actions: tuple[str, ...], arguments: dict[str, Any]) -> ToolResult:
+    verb = route(lane, arguments)
+    requested = _requested_action(arguments)
     raw_action = str(arguments.pop(_SELECTOR, "") or "")
-    verb = raw_action.strip().lower()
-    replacement = _superseded_actions(lane).get(verb)
-    if replacement is not None:
-        result = _dispatch(lane, actions, {**arguments, _SELECTOR: replacement})
-        return envelope.with_deprecation_note(result, replacement)
-    if verb not in actions:
+    if verb is None:
         return _reject(lane, raw_action, actions)
+    result = _run_verb(lane, actions, verb, arguments)
+    if verb != requested:
+        return envelope.with_deprecation_note(result, verb)
+    return result
+
+
+def _run_verb(
+    lane: str, actions: tuple[str, ...], verb: str, arguments: Mapping[str, Any]
+) -> ToolResult:
     handler = _flat_handlers().get(verb)
     if handler is None:
         return envelope.error_envelope(

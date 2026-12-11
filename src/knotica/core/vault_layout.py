@@ -36,13 +36,19 @@ from pathlib import PurePosixPath
 from typing import Literal
 
 __all__ = [
+    "NOISE_RECORDS_FOLDER",
     "NOTES_DIR",
     "RESERVED_TOP_LEVEL_NAMES",
     "SCORED_FAMILIES",
     "SOURCES_DIR",
     "TOP_LEVEL_FAMILY_DIRS",
     "Family",
+    "Landing",
+    "MachineRecord",
     "family_of",
+    "is_protected_machine_record",
+    "machine_record_kind",
+    "merge_refusal",
     "topic_of",
 ]
 
@@ -110,6 +116,141 @@ def topic_of(rel_path: str) -> str:
     ``".."`` and propagate it into a scored surface.
     """
     return _classify(rel_path)[1]
+
+
+#: A topic's machine folder, and the records in it that only knotica writes on the
+#: default branch -- each by its own writer, under the vault lock. If either name
+#: moves, ``core.loop_state`` moves with it; every reader of the measurement records
+#: reads :data:`NOISE_RECORDS_FOLDER`.
+_MACHINE_DIR = ".knotica"
+_LOOP_STATE_FILENAME = "loop-state.json"
+_NOISE_DIR = "noise"
+#: The topic's frozen golden set: its questions and its manifest, in the datasets folder,
+#: written only by a person's freeze. If a name moves, ``evals.golden.contract`` moves
+#: with it (``tests/test_vault_layout.py`` pins the two against each other). Case-folded,
+#: as every name here is compared.
+_DATASETS_DIR = "datasets"
+_GOLDEN_SET_FILENAMES = frozenset({"golden.jsonl", "manifest.json"})
+
+#: Where a topic's measurement records live, relative to the topic's folder.
+NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
+
+
+#: Which record only knotica writes a path is: a topic's loop state, a measurement record,
+#: or one of the two files of its frozen golden set.
+MachineRecord = Literal["loop-state", "measurement", "golden-set"]
+
+
+def is_protected_machine_record(rel_path: str) -> bool:
+    """Return whether ``rel_path`` is a topic's loop state, a measurement record or golden set.
+
+    ``<topic>/.knotica/loop-state.json``, any path under ``<topic>/.knotica/noise/``, and
+    ``golden.jsonl`` and ``MANIFEST.json`` in ``<topic>/.knotica/datasets/``. No merge may
+    bring one in: a branch built outside knotica could otherwise carry a baseline, a band
+    or a measurement past every writer's guard, or replace the golden set a band in use
+    was measured on, which takes that band out of use with no person's act. The other
+    files of the datasets folder (the review's staging files, the training set) are not
+    protected.
+
+    Names compare case-folded: on a case-insensitive filesystem (the macOS default)
+    ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
+
+    Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
+    """
+    return machine_record_kind(rel_path) is not None
+
+
+def machine_record_kind(rel_path: str) -> MachineRecord | None:
+    """Return which protected record ``rel_path`` is (see :func:`is_protected_machine_record`).
+
+    Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
+    """
+    parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
+    match parts:
+        case (_, folder, name) if folder == _MACHINE_DIR and name == _LOOP_STATE_FILENAME:
+            return "loop-state"
+        case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
+            return "measurement"
+        case (_, folder, subfolder, name) if (
+            folder == _MACHINE_DIR and subfolder == _DATASETS_DIR and name in _GOLDEN_SET_FILENAMES
+        ):
+            return "golden-set"
+        case _:
+            return None
+
+
+#: What a merge leaves at a path: nothing (the branch deletes the entry), a regular
+#: file, or a link -- a symbolic link or a gitlink, which the store reads through to
+#: wherever it points rather than as the path it stands at.
+Landing = Literal["nothing", "file", "link"]
+
+_RECORD_NAMES: dict[MachineRecord, str] = {
+    "loop-state": "a topic's loop state",
+    "measurement": "a measurement record",
+    "golden-set": "a topic's frozen golden set",
+}
+_TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
+_LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
+_LINK_IN_ROOT_MACHINE_FOLDER = "a link inside the vault's machine folder"
+#: Git's own control files, by name at any depth: each changes how git reads, writes and
+#: tracks the files around it (an attribute can re-encode the loop state on its next
+#: write, an ignore rule can keep a record from its first commit).
+_GIT_CONTROL_FILES = frozenset({".gitattributes", ".gitignore", ".gitmodules"})
+_GIT_CONTROL_FILE = (
+    "one of git's own control files, which change how git reads, writes and tracks "
+    "the vault's files"
+)
+#: The folders the records are read through, by their segments below a topic's
+#: machine folder: nothing but a folder may stand at any of them.
+_FOLDERS_READ_THROUGH = {
+    (): "machine folder",
+    (_NOISE_DIR,): "records folder",
+    (_DATASETS_DIR,): "datasets folder",
+}
+
+
+def merge_refusal(rel_path: str, landing: Landing) -> str | None:
+    """Return what no merge may leave at ``rel_path``, or ``None`` when ``landing`` may land.
+
+    Beyond the records themselves (:func:`is_protected_machine_record`, whatever lands
+    there, a deletion included), a merge may leave no stand-in for a folder they are read
+    through: a link at the vault's top level (where a topic's folder belongs), at a
+    topic's machine folder or anywhere in it, or a file where the machine folder, its
+    records folder or its datasets folder belongs. Nor a link anywhere under the vault
+    root's own machine folder: the ingest journal, the loop's markers and the nonces are
+    written there directly, not through the store, and such a write follows a link. Through a link the store reads a
+    forged state or record kept under a name no guard protects; a file there leaves the
+    writers nowhere to write. A link elsewhere in a topic's pages still merges, though it
+    may point at a record: what keeps that safe is that the store never writes or deletes
+    through a link (``store.local.LocalFSStore``), so writing the page cannot reach the
+    record. Nor may a merge add, change or delete one of git's own control files
+    (``.gitattributes``, ``.gitignore``, ``.gitmodules``) anywhere in the vault: they change
+    how git reads, writes and tracks every other file. They are written on the default
+    branch directly, never by a merge: by a person's own commit, by the scaffold and the
+    migration that install the vault template's, and by the loop's own repair of the log's
+    ``merge=union`` rule in ``.gitattributes`` (``LoopRunner._ensure_union_log_merge``).
+    Names compare case-folded, as in :func:`is_protected_machine_record`.
+
+    Raises ``ValueError`` if ``rel_path`` is not a legitimate vault-relative path.
+    """
+    record = machine_record_kind(rel_path)
+    if record is not None:
+        return _RECORD_NAMES[record]
+    parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
+    if parts[-1] in _GIT_CONTROL_FILES:
+        return _GIT_CONTROL_FILE
+    if landing == "nothing":
+        return None
+    if len(parts) == 1:
+        return _TOP_LEVEL_LINK if landing == "link" else None
+    if parts[0] == _MACHINE_DIR:
+        return _LINK_IN_ROOT_MACHINE_FOLDER if landing == "link" else None
+    if parts[1] != _MACHINE_DIR:
+        return None
+    folder = _FOLDERS_READ_THROUGH.get(parts[2:])
+    if folder is not None:
+        return f"a {landing} where a topic's {folder} belongs"
+    return _LINK_IN_MACHINE_FOLDER if landing == "link" else None
 
 
 def _classify(rel_path: str) -> tuple[Family, str]:

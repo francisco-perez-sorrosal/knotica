@@ -62,14 +62,14 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import gapfill, source_ingest
+from knotica.core import source_ingest
 from knotica.core.branch_namespaces import quarantine_branch_name
-from knotica.core.loop import LoopRunner, wrap_harness_result
-from knotica.core.loop_state import empty_loop_state, write_loop_state
+from knotica.core.loop import wrap_harness_result
+from knotica.core.loop_state import empty_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
-from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
+from support.bound import LoopRunner, VaultVcs, gapfill, seed_baseline
 from support.vault import git_status_porcelain
 
 TOPIC = "agentic-systems"
@@ -155,7 +155,7 @@ def _candidate_source():
 
 def _approved_suggestion(vault: Path, store: LocalFSStore, *, gap_id: str, qa_id: str) -> str:
     """An approved suggestion, driven through the real decision state machine."""
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     gap = _gap_record(gap_id=gap_id, qa_id=qa_id)
     records = gapfill.build_suggestion_records(
@@ -173,7 +173,7 @@ def _approved_suggestion(vault: Path, store: LocalFSStore, *, gap_id: str, qa_id
 def _freeze_baseline(vault: Path, store: LocalFSStore, *, scalar: float = BASELINE) -> None:
     """Freeze a gate baseline directly (no ``LoopRunner`` needed) -- every
     state's implicit "a baseline exists" precondition except ``blocked``'s."""
-    write_loop_state(
+    seed_baseline(
         store, vault, empty_loop_state(TOPIC).model_copy(update={"baseline_scalar": scalar})
     )
 

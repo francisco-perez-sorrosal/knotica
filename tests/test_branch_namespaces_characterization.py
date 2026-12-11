@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import compile_promote, gapfill, loop, source_gate, source_ingest
+from knotica.core import compile_promote, loop, source_gate, source_ingest
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
 
@@ -160,8 +160,8 @@ def _gap_record(*, gap_id: str, qa_id: str):
 
 
 def _approved_suggestion(template_vault: Path, store) -> str:
-    from knotica.core.transaction import VaultTransaction
     from knotica.discovery.records import SourceCandidate
+    from support.bound import VaultTransaction, gapfill
 
     gap = _gap_record(gap_id="gap-namespace-char", qa_id="golden-namespace-char")
     candidate = SourceCandidate(

@@ -25,8 +25,11 @@ while the module under test is still in flight.
 """
 
 import json
+from pathlib import Path
 
 import pytest
+
+REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "reference.md"
 
 # ---------------------------------------------------------------------------
 # The contract table, mirrored verbatim.
@@ -67,6 +70,9 @@ RETRYABLE_BY_CODE = {
     # Notes overlay: a read targeted a note_id the topic does not hold --
     # final, the caller must list the topic's notes to find a real id.
     "NOTE_NOT_FOUND": False,
+    # Capability seam: the call's principal lacks the class the operation needs --
+    # final, retrying the same call as the same principal can never succeed.
+    "ACCESS_DENIED": False,
 }
 
 ERROR_CODE_NAMES = frozenset(RETRYABLE_BY_CODE)
@@ -262,6 +268,39 @@ def test_lock_busy_fix_tells_the_model_to_retry():
     errors = _errors_module()
     err = _make_error(errors, "LOCK_BUSY", "write_page failed because the vault lock is held.")
     assert "retry" in err.fix.lower()
+
+
+def test_access_denied_fix_names_the_principal_and_the_class_and_no_tool():
+    """The fix is a recovery instruction that holds on every surface, so it speaks of
+    the principal and the capability class and names no tool or command."""
+    errors = _errors_module()
+    err = _make_error(errors, "ACCESS_DENIED", "tend failed because the caller is a stranger.")
+    fix = err.fix.lower()
+    assert "principal" in fix and "capability class" in fix
+    assert err.retryable is False
+    assert "`" not in err.fix, f"the fix must name no tool or command: {err.fix!r}"
+
+
+def test_access_denied_fix_is_pinned_in_full_and_asks_rather_than_coaches():
+    """A fix says what the call needs and whose act it is. It never tells a refused
+    caller to declare, become or name another principal; it says to ask one."""
+    errors = _errors_module()
+    err = _make_error(errors, "ACCESS_DENIED", "tend failed because the caller is a stranger.")
+    assert err.fix == (
+        "The call needs a principal that has been granted this capability class;"
+        " ask a principal that holds it to make the call."
+    )
+
+
+def test_the_documented_access_denied_fix_cell_is_the_default_fix_of_the_code():
+    """The error table in the reference and the code's default fix are one text."""
+    errors = _errors_module()
+    documented = ""
+    for line in REFERENCE.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells[0] == "`ACCESS_DENIED`" and len(cells) >= 3:
+            documented = cells[2]
+    assert documented == errors.DEFAULT_FIX[_code(errors, "ACCESS_DENIED")]
 
 
 # ---------------------------------------------------------------------------

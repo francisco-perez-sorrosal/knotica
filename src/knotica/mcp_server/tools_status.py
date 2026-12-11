@@ -24,7 +24,8 @@ Result shapes (the observable contract; feed TS type generation in M3):
   compile_ready, runner}`` -- every topic in the vault, no lint walk, no
   note-anchor resolution.
 * ``metrics_read`` -> ``{topic, records, has_more, next_before_generation,
-  skipped_malformed}``
+  skipped_malformed, band}`` where ``band`` is the topic's band in use
+  (``{"state": "none"}`` alone when it has none)
 * ``baseline_probe`` -> ``{topic, scalar, harness_version, runner_mode, …}``
   after appending one naive zero cold-start line to ``metrics.jsonl``.
 """
@@ -38,6 +39,8 @@ from mcp.types import CallToolResult
 from knotica.core.baseline_probe import run_baseline_probe
 from knotica.core.config import list_vaults
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.loop_state import read_loop_state
 from knotica.core.metrics import (
     DEFAULT_METRICS_LIMIT,
     MAX_METRICS_LIMIT,
@@ -45,8 +48,9 @@ from knotica.core.metrics import (
 )
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import VALID_STATUS_VIEWS, gather_wiki_status
+from knotica.core.status_noise import band_of
 from knotica.mcp_server import envelope, tool_params
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 _WIKI_STATUS_DESCRIPTION = (
@@ -116,6 +120,11 @@ def register_status_tools(mcp: FastMCP) -> None:
         topic: tool_params.Topic = "",
         vault: tool_params.Vault = "",
         view: _View = "summary",
+        # The server's edge reads the three principal_* declarations before this handler
+        # runs; the handler discards them, so they are not dead parameters.
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
@@ -151,10 +160,21 @@ def register_status_lane_tools(mcp: FastMCP) -> None:
         )
 
     @mcp.tool(name="baseline_probe", description=_BASELINE_PROBE_DESCRIPTION)
-    def baseline_probe(topic: tool_params.Topic, vault: tool_params.Vault = "") -> ToolResult:
+    def baseline_probe(
+        topic: tool_params.Topic,
+        vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
+    ) -> ToolResult:
         return with_resolved_vault(
             vault,
-            lambda store, resolved: run_baseline_probe(store, resolved.path, topic).render(),
+            lambda store, resolved: run_baseline_probe(
+                store,
+                resolved.path,
+                topic,
+                principal=resolve_principal(principal_kind, principal_id, principal_surface),
+            ).render(),
         )
 
 
@@ -210,9 +230,11 @@ def _metrics_payload(
             ),
             fix="Pass a non-negative before_generation, or omit it to read the newest window.",
         )
-    return render_metrics_window(
+    window = render_metrics_window(
         store,
         cleaned,
         limit=limit,
         before_generation=before_generation,
     )
+    band = band_of(read_loop_state(store, cleaned), read_golden_manifest_sha(store, cleaned))
+    return {**window, "band": band}

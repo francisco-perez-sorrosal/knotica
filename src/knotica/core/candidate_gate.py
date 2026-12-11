@@ -11,6 +11,12 @@ explicit first parameter, mirroring the precedent set by
 delegator methods on the class itself: ``poll_once`` is the runner's public
 API, and ``_keep`` is called directly by
 :func:`knotica.core.source_gate.handle_source_pass` as ``runner._keep(...)``.
+
+A verdict's own commit -- the merge of a kept candidate, the record of a
+rejected one -- names the gate (:func:`gate_principal`), never whoever started
+the run, so what the gate decided is not counted as that person's decision. The
+bookkeeping around the verdict (stage changes, the merge-conflict record) stays
+the run's.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ from knotica.core.branch_namespaces import (
     WIP_BRANCH_PREFIX,
 )
 from knotica.core.best_effort import best_effort
+from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
@@ -31,20 +38,34 @@ from knotica.core.loop_state import (
     LoopState,
     empty_loop_state,
     read_loop_state,
+    verdict_against,
     write_loop_state,
 )
-from knotica.core.vcs import discarded_clone
+from knotica.core.operation_classes import MergeOperation
+from knotica.core.principal import Principal
+from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
 __all__ = [
+    "GATE_ID",
     "discard",
+    "gate_principal",
     "keep",
     "next_candidate",
     "poll_once",
     "process_candidate",
 ]
+
+#: The id every gate verdict records. One word for knotica's loop gate, which
+#: judges prompt and source candidates alike; history depends on it, so it never changes.
+GATE_ID = "loop-gate"
+
+
+def gate_principal(run: Principal) -> Principal:
+    """The principal of a verdict commit: the gate, on the surface ``run`` came through."""
+    return Principal("gate", GATE_ID, run.surface)
 
 
 def poll_once(runner: "LoopRunner") -> LoopCycleResult:
@@ -76,7 +97,12 @@ def poll_once(runner: "LoopRunner") -> LoopCycleResult:
 
 
 def _merge_or_leave_clean(
-    runner: "LoopRunner", state: LoopState, branch: str, result_branch: str
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    result_branch: str,
+    *,
+    principal: Principal,
 ) -> None:
     """Merge the eval tip onto the default branch, or leave no wreckage behind.
 
@@ -99,10 +125,21 @@ def _merge_or_leave_clean(
     failed, and a typed error raised naming the cause and the way out. The
     candidate branch is left intact and unhandled, so nothing is lost -- a
     refreshed candidate can be re-submitted.
+
+    The merge is the gate's verdict and names the gate; the failure record names
+    ``principal``, the run's.
     """
+    gate = gate_principal(principal)
     try:
-        runner._vcs.merge_branch(result_branch, ff_only=False)
+        runner._vcs.merge_branch(
+            result_branch,
+            principal=gate,
+            operation=MergeOperation.GATE_MERGE,
+            ff_only=False,
+        )
         return
+    except MachineRecordMergeError as exc:
+        raise _record_refusal(runner, state, branch, exc, principal=principal) from exc
     except Exception as exc:
         conflicted = _abort_and_report(runner)
         write_loop_state(
@@ -116,6 +153,7 @@ def _merge_or_leave_clean(
                 }
             ),
             title=f"merge conflict on {branch}",
+            principal=principal,
         )
         raise KnoticaError(
             ErrorCode.GIT_ERROR,
@@ -129,6 +167,51 @@ def _merge_or_leave_clean(
                 "default branch and re-submit."
             ),
         ) from exc
+
+
+#: The way out of a guard refusal, recorded in the loop state and raised alike.
+_REFUSAL_WAY_OUT = (
+    "Rebuild the candidate from the default branch without changing a topic's loop "
+    "state, its measurement records or its frozen golden set, or putting a link where "
+    "they are read, and re-submit."
+)
+
+
+def _record_refusal(
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    refusal: MachineRecordMergeError,
+    *,
+    principal: Principal,
+) -> KnoticaError:
+    """Record the guard's refusal as a failed cycle; return the error naming what it refused.
+
+    A refused merge is never left in progress (the guard aborts any merge it began), so
+    there is nothing to abort here.
+    """
+    refused = "; ".join(f"{path} ({what})" for path, what in refusal.refused)
+    write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": LoopStage.failed,
+                "last_decision": LoopDecision.fail,
+                "last_error": f"merge of {refusal.branch} refused: it brings in {refused}. "
+                + _REFUSAL_WAY_OUT,
+            }
+        ),
+        title=f"merge refused on {branch}",
+        principal=principal,
+    )
+    return KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"refused to merge {refusal.branch!r} onto the default branch: it brings in {refused}, "
+        "which only knotica's own writers change, on the default branch. Nothing was merged; "
+        "the candidate branch is untouched and still pending.",
+        fix=_REFUSAL_WAY_OUT,
+    )
 
 
 def _abort_and_report(runner: "LoopRunner") -> str:
@@ -210,31 +293,13 @@ def process_candidate(
             }
         ),
         title=f"evaluating {branch}",
+        principal=runner.principal,
     )
 
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
-        write_loop_state(
-            runner._store,
-            runner._root,
-            state.model_copy(
-                update={
-                    "stage": LoopStage.failed,
-                    "last_error": str(exc),
-                    "last_decision": LoopDecision.fail,
-                }
-            ).mark_processed(branch, sha),
-            title=f"eval error on {branch}",
-        )
-        return LoopCycleResult(
-            acted=True,
-            branch=branch,
-            sha=sha,
-            decision=LoopDecision.fail,
-            scalar=None,
-            message=f"eval failed: {exc}",
-        )
+        return _record_eval_failure(runner, state, branch, sha, exc)
 
     with discarded_clone(outcome.clone_root):
         # A source candidate (an ingested gap-fill source, named
@@ -245,18 +310,69 @@ def process_candidate(
         from knotica.core import source_gate
 
         if source_gate.classify_candidate(branch) == "source":
-            return source_gate.gate_source_candidate(runner, state, branch, sha, outcome)
+            return source_gate.gate_source_candidate(runner, branch, sha, outcome)
 
-        stale = _stale_baseline_instrument(state, outcome)
-        if stale is not None:
-            return _refuse_stale_baseline(runner, state, branch, sha, outcome, stale)
+        # Decide against the baseline stored now, under the lock, not the one read before
+        # the evaluation: a person may have set one meanwhile. The refusal, the keep and
+        # the discard record inside this span; a race holds no lock for minutes, so it runs
+        # after the span, held to the state captured in it.
+        with runner._mutation_span():
+            stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
+                runner._topic
+            )
+            # A reading under another instrument than the baseline's is not compared
+            # with it at all: cross-instrument scalars are incomparable.
+            stale = _stale_baseline_instrument(stored_now, outcome)
+            if stale is not None:
+                return _refuse_stale_baseline(runner, stored_now, branch, sha, outcome, stale)
+            if _holds_the_baseline(runner, stored_now, outcome):
+                return runner._keep(stored_now, branch, sha, outcome)
+            if not (runner._arena_enabled and runner._arena_score is not None):
+                return discard(runner, stored_now, branch, sha, outcome)
+        return runner._race_then_resolve(stored_now, branch, sha, outcome)
 
-        passed = float(outcome.scalar) >= float(state.baseline_scalar or 0.0)
-        if passed:
-            return runner._keep(state, branch, sha, outcome)
-        if runner._arena_enabled and runner._arena_score is not None:
-            return runner._race_then_resolve(state, branch, sha, outcome)
-        return discard(runner, state, branch, sha, outcome)
+
+def _holds_the_baseline(runner: "LoopRunner", stored: LoopState, outcome: "EvalOutcome") -> bool:
+    """Whether the candidate's reading is not worse than the stored baseline.
+
+    The golden set in force is read here, inside the span that decides, so the band's
+    applicability is judged on it; a baseline that is cleared compares as zero.
+    """
+    verdict = verdict_against(
+        Member.PROMPT_CANDIDATE_GATE,
+        stored,
+        reading=float(outcome.scalar),
+        reference=float(stored.baseline_scalar or 0.0),
+        golden_in_force=runner._golden_manifest_sha(),
+    )
+    return passes(Member.PROMPT_CANDIDATE_GATE, verdict)
+
+
+def _record_eval_failure(
+    runner: "LoopRunner", state: LoopState, branch: str, sha: str, exc: Exception
+) -> LoopCycleResult:
+    """Record the failed evaluation and mark the tip processed, so it costs one eval, not one per tick."""
+    write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": LoopStage.failed,
+                "last_error": str(exc),
+                "last_decision": LoopDecision.fail,
+            }
+        ).mark_processed(branch, sha),
+        title=f"eval error on {branch}",
+        principal=runner.principal,
+    )
+    return LoopCycleResult(
+        acted=True,
+        branch=branch,
+        sha=sha,
+        decision=LoopDecision.fail,
+        scalar=None,
+        message=f"eval failed: {exc}",
+    )
 
 
 def _stale_baseline_instrument(state: LoopState, outcome: "EvalOutcome") -> str | None:
@@ -314,6 +430,8 @@ def _refuse_stale_baseline(
             }
         ).mark_processed(branch, sha),
         title=f"gate refused {branch}: stale baseline instrument",
+        # The only record of a gate refusal is the gate's verdict, as in ``discard``.
+        principal=gate_principal(runner.principal),
     )
     return LoopCycleResult(
         acted=True,
@@ -343,13 +461,14 @@ def keep(
             runner._root,
             state.model_copy(update={"stage": LoopStage.merging}),
             title=f"merging {branch}",
+            principal=runner.principal,
         )
         default = runner._vcs.default_branch()
         result_branch = f"{RESULT_BRANCH_PREFIX}{sha[:12]}"
         # Pull the clone tip (includes the eval metrics commit) onto the source.
         runner._vcs.fetch_ref_from(outcome.clone_root, "HEAD", result_branch)
         runner._vcs.checkout_branch(default)
-        _merge_or_leave_clean(runner, state, branch, result_branch)
+        _merge_or_leave_clean(runner, state, branch, result_branch, principal=runner.principal)
         # Candidate is consumed; drop it so the watch does not re-fire.
         runner._safe_delete_branch(branch)
         if runner._push_remote:
@@ -373,6 +492,7 @@ def keep(
                 }
             ).mark_processed(branch, sha),
             title=f"kept {branch} scalar={outcome.scalar:.4f}",
+            principal=runner.principal,
         )
     return LoopCycleResult(
         acted=True,
@@ -396,6 +516,7 @@ def discard(
             runner._root,
             state.model_copy(update={"stage": LoopStage.reverting}),
             title=f"reverting {branch}",
+            principal=runner.principal,
         )
         default = runner._vcs.default_branch()
         if runner._vcs.current_branch() == branch:
@@ -418,6 +539,8 @@ def discard(
                 }
             ).mark_processed(branch, sha),
             title=f"reverted {branch} scalar={outcome.scalar:.4f}",
+            # The record of a rejected candidate is the gate's verdict, not the run's.
+            principal=gate_principal(runner.principal),
         )
     return LoopCycleResult(
         acted=True,

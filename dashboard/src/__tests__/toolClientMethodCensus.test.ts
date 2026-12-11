@@ -291,7 +291,14 @@ describe("the three shell methods still dispatch through the shell with their or
     await client.vaultUse("research");
 
     expect(calls).toEqual([
-      { name: "vault", args: { action: "use", name: "research" } },
+      {
+        name: "vault",
+        args: {
+          action: "use",
+          name: "research",
+          principal_surface: "dashboard",
+        },
+      },
     ]);
   });
 
@@ -310,6 +317,7 @@ describe("the three shell methods still dispatch through the shell with their or
           path: "/vaults/research",
           topic: "",
           make_default: true,
+          principal_surface: "dashboard",
         },
       },
     ]);
@@ -329,6 +337,7 @@ describe("the three shell methods still dispatch through the shell with their or
           topic: "physics",
           description: "",
           vault: "",
+          principal_surface: "dashboard",
         },
       },
     ]);

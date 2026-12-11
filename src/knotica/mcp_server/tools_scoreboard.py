@@ -12,6 +12,7 @@ from typing import Any
 
 from knotica.core.branch_delete import branch_delete
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.mcp_server import envelope
 from knotica.store import VaultStore
 
@@ -49,6 +50,7 @@ def _delete_payload(
     topic: str,
     branch: str,
     mode: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     cleaned = mode.strip().lower().replace("_", "-")
     if cleaned not in {"dry-run", "apply"}:
@@ -57,7 +59,9 @@ def _delete_payload(
             message=f"branch_delete mode must be 'dry-run' or 'apply', got {mode!r}",
             fix="Pass mode='dry-run' to preview or mode='apply' to delete after review.",
         )
-    result = branch_delete(store, vault_path, topic, branch, apply=cleaned == "apply")
+    result = branch_delete(
+        store, vault_path, topic, branch, apply=cleaned == "apply", principal=principal
+    )
     error = result.get("error")
     if isinstance(error, dict):
         raise KnoticaError(

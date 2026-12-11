@@ -35,10 +35,10 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import gapfill
+from support.bound import gapfill
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import VaultVcs
 
 TOPIC = "agentic-systems"
 
@@ -112,7 +112,7 @@ def _candidate(**overrides):
 
 
 def _seed_suggestions(store, root, topic: str, records) -> None:
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     path = gapfill.suggestions_path(topic)
     body = "\n".join(record.to_json_line() for record in records) + "\n"

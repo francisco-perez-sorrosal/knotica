@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from knotica.core.arena import EVAL_SCORER_ID, HEURISTIC_SCORER_ID
-from knotica.core.arena_eval import build_eval_scorer, estimated_race_calls
+from support.bound import build_eval_scorer, estimated_race_calls
 from knotica.core.errors import KnoticaError
 from knotica.core.loop_cadence_config import resolve_loop_cadence_config
 from knotica.store import LocalFSStore
@@ -156,7 +156,7 @@ def test_the_factory_builds_the_heuristic_scorer_by_default(
     vault_config: Path, template_vault: Path
 ) -> None:
     del vault_config
-    from knotica.core.loop import build_loop_runner
+    from support.bound import build_loop_runner
 
     runner = build_loop_runner(template_vault, TOPIC, evaluate=lambda *_a: None)
 
@@ -170,7 +170,7 @@ def test_the_factory_builds_the_eval_scorer_when_configured(
 ) -> None:
     del vault_config
     from knotica.core.config import config_file_path
-    from knotica.core.loop import build_loop_runner
+    from support.bound import build_loop_runner
 
     _freeze_golden(template_vault, n=5)
     path = config_file_path()
@@ -196,7 +196,7 @@ def test_an_unbuildable_eval_scorer_falls_back_without_claiming_comparability(
     """
     del vault_config
     from knotica.core.config import config_file_path
-    from knotica.core.loop import build_loop_runner
+    from support.bound import build_loop_runner
 
     path = config_file_path()
     path.write_text(

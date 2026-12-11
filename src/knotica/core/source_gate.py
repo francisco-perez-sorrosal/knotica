@@ -52,10 +52,20 @@ from knotica.core.branch_namespaces import (
     suggestion_id_from_branch,
 )
 from knotica.core.best_effort import best_effort
+from knotica.core.candidate_gate import gate_principal
+from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import INPUTS_KEY, capture as capture_gate_inputs
 from knotica.core.loop import LoopCycleResult
-from knotica.core.loop_state import LoopDecision, LoopStage, write_loop_state
+from knotica.core.loop_state import (
+    LoopDecision,
+    LoopStage,
+    empty_loop_state,
+    read_loop_state,
+    verdict_against,
+    write_loop_state,
+)
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.transaction import VaultTransaction
 
 if TYPE_CHECKING:
@@ -79,9 +89,6 @@ __all__ = [
 #: and suggestions).
 _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
 
-#: Op slot for the best-effort quarantine-diff commit (the loop's own op name).
-_QUARANTINE_OP = "loop"
-
 #: Newest quarantine branches kept per topic (mirrors ``_prune_result_branches``).
 _QUARANTINE_KEEP = 5
 
@@ -99,7 +106,6 @@ _SCHEMA_OVERLAY_FILENAME = "SCHEMA.md"
 
 def gate_source_candidate(
     runner: "LoopRunner",
-    state: "LoopState",
     branch: str,
     sha: str,
     outcome: "EvalOutcome",
@@ -109,11 +115,42 @@ def gate_source_candidate(
     The single delegation entry ``loop.py``'s ``_process_candidate`` calls. A
     source candidate is **never** routed through the arena on either outcome --
     that is the load-bearing reward-hacking guard.
+
+    A person may set the baseline by hand while the candidate evaluates, so the gate
+    reads the stored state under the lock and decides against that; the merge or the
+    quarantine records inside the same span. The trainset grower may call a model for
+    minutes and runs after it.
     """
-    passed = float(outcome.scalar) >= float(state.baseline_scalar or 0.0)
-    if passed:
-        return handle_source_pass(runner, state, branch, sha, outcome)
-    return handle_source_refuse(runner, state, branch, sha, outcome)
+    topic, _id8 = _parse_candidate_branch(branch)
+    with runner._mutation_span():
+        stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
+            runner._topic
+        )
+        if not _holds_the_baseline(runner, stored_now, outcome):
+            return handle_source_refuse(runner, stored_now, branch, sha, outcome)
+        # The default branch's tip before the merge: what the grower diffs from.
+        merge_base = runner._vcs.ref_sha(runner._vcs.default_branch())
+        result = handle_source_pass(runner, stored_now, branch, sha, outcome)
+    _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
+    return result
+
+
+def _holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
+    """Whether the source's reading is not worse than the stored baseline.
+
+    Any reading is compared, whatever its instrument: unlike the prompt candidate's gate,
+    this one has never exempted a reading taken under another instrument than the
+    baseline's. The golden set in force is read here, inside the span that decides, so the
+    band's applicability is judged on it; a baseline that is cleared compares as zero.
+    """
+    verdict = verdict_against(
+        Member.SOURCE_CANDIDATE_GATE,
+        stored,
+        reading=float(outcome.scalar),
+        reference=float(stored.baseline_scalar or 0.0),
+        golden_in_force=runner._golden_manifest_sha(),
+    )
+    return passes(Member.SOURCE_CANDIDATE_GATE, verdict)
 
 
 def handle_source_pass(
@@ -132,10 +169,9 @@ def handle_source_pass(
     merge, so neither a missing record nor one another writer moved out of
     ``approved`` (a dismiss cascade, a heal) can leave a merged-but-unstamped
     source behind: ``apply_gate_outcome``'s own status check runs after the
-    fast-forward and would refuse too late. After the stamp, a
-    best-effort trainset grower (:func:`_grow_trainset_from_merge`) seeds
-    examples for exactly the pages this merge landed -- never load-bearing for
-    the merge itself.
+    fast-forward and would refuse too late. The best-effort trainset grower
+    (:func:`_grow_trainset_from_merge`) is the caller's to run, once the lock
+    is released.
     """
     from knotica.core.gapfill import (
         GATE_VERDICT_MERGED,
@@ -145,13 +181,9 @@ def handle_source_pass(
 
     topic, id8 = _parse_candidate_branch(branch)
     suggestion_id = _resolve_suggestion_id(runner, topic, id8)
-    # Read-only: the default branch's tip *before* the merge, independent of
-    # whatever is currently checked out (``_keep`` checks out default itself).
-    merge_base = runner._vcs.ref_sha(runner._vcs.default_branch())
     # One atomic span brackets the merge and the load-bearing gate-outcome commit
     # so a concurrent pass cannot change the checked-out branch between them
-    # (``_keep`` opens its own span, which reuses this one reentrantly). The
-    # best-effort trainset grower may call an LLM and runs *outside* the span.
+    # (``_keep`` opens its own span, which reuses this one reentrantly).
     with runner._mutation_span():
         # Inside the span so the status the merge is authorized against cannot
         # change between the check and the fast-forward.
@@ -174,8 +206,8 @@ def handle_source_pass(
             suggestion_id,
             verdict=GATE_VERDICT_MERGED,
             gate_outcome=gate_outcome,
+            principal=gate_principal(runner.principal),
         )
-    _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result
 
 
@@ -205,7 +237,7 @@ def handle_source_refuse(
     # One atomic span brackets the whole refusal git sequence (rename ->
     # quarantine-diff commit -> gate-outcome commit -> prune -> record) so a
     # concurrent pass cannot interleave its checkout/merge and misroute the
-    # load-bearing commits. The clone-manifest read above stays outside it.
+    # load-bearing commits. Called by the gate, it nests in the gate's span.
     with runner._mutation_span():
         runner._vcs.publish_branch(branch, quarantine)
         _commit_quarantine_diff(runner, quarantine, topic, id8, regressed)
@@ -230,6 +262,7 @@ def handle_source_refuse(
                 # landed there, and that ref is what a rework resumes from.
                 INPUTS_KEY: _gate_inputs(runner, topic, quarantine, state).to_dict(),
             },
+            principal=gate_principal(runner.principal),
         )
         _prune_quarantine_branches(runner, topic)
         _record_refusal_state(runner, state, branch, sha, outcome)
@@ -301,6 +334,7 @@ def _grow_trainset_from_merge(
             AnthropicClient(),
             WORKER_SNAPSHOT,
             pages=changed_pages,
+            principal=runner.principal,
         )
 
 
@@ -517,7 +551,12 @@ def _commit_quarantine_diff(
                 + "\n"
             )
             with VaultTransaction(
-                runner._store, runner._root, _QUARANTINE_OP, topic, f"quarantine diff {id8}"
+                runner._store,
+                runner._root,
+                TransactionOperation.QUARANTINE_RECORD,
+                topic,
+                f"quarantine diff {id8}",
+                principal=gate_principal(runner.principal),
             ) as txn:
                 txn.write(_quarantine_diff_path(topic, id8), body)
     finally:
@@ -589,4 +628,6 @@ def _record_refusal_state(
             }
         ).mark_processed(branch, sha),
         title=f"source refused {branch} scalar={outcome.scalar:.4f}",
+        # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
+        principal=gate_principal(runner.principal),
     )

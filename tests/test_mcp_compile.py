@@ -7,11 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-
-from knotica.core.compile_promote import compile_promote
-from knotica.core.compile_run import run_compile
-from knotica.core.errors import ErrorCode
+from support.bound import compile_promote, run_compile
 from support.trainset import populate_query_trainset
+
+from knotica.core.errors import ErrorCode
 from knotica.programs.query import bootstrap_query_artifact
 from knotica.store import LocalFSStore
 

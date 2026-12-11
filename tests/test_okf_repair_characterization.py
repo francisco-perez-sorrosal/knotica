@@ -19,12 +19,7 @@ from pathlib import Path
 from shutil import copytree
 
 import pytest
-
-from knotica.core.lock import LOCK_RELATIVE_PATH
-from knotica.core.status import gather_wiki_status
-from knotica.okf.log_fmt import canonicalize_log
-from knotica.okf.repair import RepairOptions, repair_vault
-from knotica.store import LocalFSStore
+from support.bound import RepairOptions, repair_vault
 from support.vault import (
     git_commit_count,
     git_head_sha,
@@ -33,6 +28,11 @@ from support.vault import (
     parse_frontmatter,
     run_git,
 )
+
+from knotica.core.lock import LOCK_RELATIVE_PATH
+from knotica.core.status import gather_wiki_status
+from knotica.okf.log_fmt import canonicalize_log
+from knotica.store import LocalFSStore
 
 #: Vault-relative flock file the single-writer transaction creates lazily.
 VAULT_LOCK_RELPATH = LOCK_RELATIVE_PATH.as_posix()

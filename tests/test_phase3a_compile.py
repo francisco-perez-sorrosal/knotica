@@ -17,9 +17,6 @@ from knotica.core.compiled import (
     load_compiled,
 )
 from knotica.core.metrics import read_last_metrics
-from knotica.core.compile_promote import compile_branch_prefix, compile_promote
-from knotica.core.compile_run import compile_status_payload, run_compile
-from knotica.core.compile_state import CompileStage, CompileState, write_compile_state
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.query_engine import answer_question, select_runner
 from support.trainset import populate_query_trainset
@@ -31,6 +28,9 @@ from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from knotica.evals.runner import MessagesApiRunner
 from knotica.programs.query import bootstrap_query_artifact
 from knotica.store import LocalFSStore
+from support.bound import CompileStage, CompileState, write_compile_state
+from support.bound import compile_status_payload, run_compile
+from support.bound import compile_branch_prefix, compile_promote
 
 TOPIC = "agentic-systems"
 
@@ -65,7 +65,7 @@ def test_golden_overlap_with_trainset_is_detected(template_vault: Path) -> None:
     # Force contamination: append a golden question into qa.jsonl via raw rewrite.
     from knotica.core.operations.create_topic import qa_dataset_path
     from knotica.core.records import QARecord, parse_qa_jsonl
-    from knotica.core.transaction import VaultTransaction
+    from support.bound import VaultTransaction
 
     golden = load_golden(store, TOPIC)[0]
     path = qa_dataset_path(TOPIC)

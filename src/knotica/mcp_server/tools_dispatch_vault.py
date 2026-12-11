@@ -24,9 +24,11 @@ from mcp.types import CallToolResult
 from knotica.core import config_write, vault_scaffold
 from knotica.core.config import ConfigState, config_file_path, diagnose, list_vaults
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.evals.llm import API_KEY_ENV_VAR, OAUTH_TOKEN_ENV_VAR
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
+from knotica.mcp_server.vault_ctx import resolve_principal
 
 __all__ = ["register_dispatch_vault_tools"]
 
@@ -101,10 +103,18 @@ def register_dispatch_vault_tools(mcp: FastMCP) -> None:
         path: _VaultPath = "",
         make_default: _MakeDefault = False,
         topic: tool_params.Topic = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
         try:
             payload = _dispatch(
-                action, name=name, path=path, make_default=make_default, topic=topic
+                action,
+                name=name,
+                path=path,
+                make_default=make_default,
+                topic=topic,
+                declaration=(principal_kind, principal_id, principal_surface),
             )
         except KnoticaError as error:
             return envelope.error_envelope(error)
@@ -112,7 +122,13 @@ def register_dispatch_vault_tools(mcp: FastMCP) -> None:
 
 
 def _dispatch(
-    action: str, *, name: str, path: str, make_default: bool, topic: str
+    action: str,
+    *,
+    name: str,
+    path: str,
+    make_default: bool,
+    topic: str,
+    declaration: tuple[str, str, str],
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "list":
@@ -122,7 +138,7 @@ def _dispatch(
     if cleaned_action == "use":
         return _use_payload(name)
     if cleaned_action == "create":
-        return _create_payload(name, path, topic, make_default)
+        return _create_payload(name, path, topic, make_default, resolve_principal(*declaration))
     return _add_payload(name, path, make_default)
 
 
@@ -233,7 +249,13 @@ def _add_payload(name: str, path: str, make_default: bool) -> dict[str, Any]:
     )
 
 
-def _create_payload(name: str, path: str, topic: str, make_default: bool) -> dict[str, Any]:
+def _create_payload(
+    name: str,
+    path: str,
+    topic: str,
+    make_default: bool,
+    principal: Principal,
+) -> dict[str, Any]:
     cleaned = _vault_name("create", name)
     cleaned_path = path.strip()
     if not cleaned_path:
@@ -243,7 +265,9 @@ def _create_payload(name: str, path: str, topic: str, make_default: bool) -> dic
             fix="Pass path=<filesystem path> for the new vault.",
         )
     expanded = Path(os.path.expandvars(cleaned_path)).expanduser()
-    result = vault_scaffold.scaffold_vault(expanded, topic=topic.strip() or None)
+    result = vault_scaffold.scaffold_vault(
+        expanded, topic=topic.strip() or None, principal=principal
+    )
     config_write.upsert_vault(config_file_path(), cleaned, expanded, make_default=make_default)
     diagnosis = diagnose(vault=cleaned)
     return envelope.read_ok(

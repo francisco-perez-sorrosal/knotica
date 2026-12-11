@@ -19,6 +19,7 @@ from knotica.core.compile_state import (
     write_compile_state,
 )
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.principal import Principal
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -32,6 +33,7 @@ def branch_delete(
     branch: str,
     *,
     apply: bool,
+    principal: Principal,
 ) -> dict[str, Any]:
     """Plan or apply deleting a local ``compile/<topic>/…`` branch.
 
@@ -41,6 +43,7 @@ def branch_delete(
         topic: Topic slug — ``branch`` must start with ``compile/<topic>/``.
         branch: Local compile branch to delete.
         apply: ``False`` = dry-run preview; ``True`` = ``git branch -D``.
+        principal: Who deletes; the compile-state records it writes carry it.
     """
     root = Path(vault_root)
     try:
@@ -162,6 +165,7 @@ def branch_delete(
         head_sha=head_sha,
         base_sha=base_sha,
         merge_sha=merge_sha,
+        principal=principal,
     )
 
     compile_state_cleared = False
@@ -173,6 +177,7 @@ def branch_delete(
                 root,
                 refreshed.model_copy(update={"branch": None}),
                 title="clear compile branch pointer",
+                principal=principal,
             )
             compile_state_cleared = True
 

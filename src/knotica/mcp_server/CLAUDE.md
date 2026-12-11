@@ -15,15 +15,17 @@ The package is named `mcp_server`, not `mcp`, to avoid shadowing the `mcp` SDK (
 - **Resolve config per call** through `vault_ctx.with_resolved_vault`. That seam *is* the concrete form of the stateless-server invariant — there is no session state to read.
 - **Return an envelope, never raise.** `envelope.py` holds the read/write mapper split; house errors map to structured codes (`NOT_CONFIGURED`, `INVALID_ARGUMENT`, `INVALID_CURSOR`, …).
 - **Delegate every mutation to `core.operations.*`.** This layer is an adapter; it owns no write logic.
+- **Publish the principal declaration through `tool_params`** (`PrincipalKind`, `PrincipalId`, `PrincipalSurface`) on every tool but `home`; the access decision runs once in `RecordingServer.call_tool`, so a handler never decides access itself.
 - **Take `topic` and `vault` explicitly.** The one sanctioned exception is `read_protocol`, which resolves the default vault per call.
 - The server must boot cleanly **unconfigured** — tools return "not configured", they do not crash.
 
 ## Adding a dispatcher action
 
 1. Extend that dispatcher's `_ACTIONS` tuple — it is the single declaration, and the dispatcher validates `action` against it, returning `INVALID_ARGUMENT` for anything else.
-2. Mutating actions take `mode=dry-run|apply`. Dry-run must be genuinely side-effect-free.
-3. Telemetry needs nothing from you. `recording_server.py` overrides `call_tool`, so every tool and every action is recorded automatically, *after* the handler, with the real outcome — do **not** add a `record_dispatch` call, it would double-count and `tests/test_dispatch_telemetry_census.py` will fail. The one thing still wired by hand is `record_rejected_action`, because only your validator knows the valid set.
-4. If the action spends money, it is **two-phase**: a bare call mints a single-use nonce and returns a preview; only a second call passing that nonce as `confirm` executes. Nonces are per-action and the nonce file is deleted unconditionally on read, so one action's nonce can never confirm another's. Do not add a billed action without this.
+2. Classify it in `core/capabilities.py`; an action with no class is refused to every principal, and `tests/test_capability_classification.py` fails until it has one.
+3. Mutating actions take `mode=dry-run|apply`. Dry-run must be genuinely side-effect-free.
+4. Telemetry needs nothing from you. `recording_server.py` overrides `call_tool`, so every tool and every action is recorded automatically, *after* the handler, with the real outcome — do **not** add a `record_dispatch` call, it would double-count and `tests/test_dispatch_telemetry_census.py` will fail. The one thing still wired by hand is `record_rejected_action`, because only your validator knows the valid set.
+5. If the action spends money, it is **two-phase**: a bare call mints a single-use nonce and returns a preview; only a second call passing that nonce as `confirm` executes. Nonces are per-action and the nonce file is deleted unconditionally on read, so one action's nonce can never confirm another's. Do not add a billed action without this.
 
 ## Billed actions
 

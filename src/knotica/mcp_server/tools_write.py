@@ -22,8 +22,9 @@ from mcp.types import CallToolResult
 from knotica.core import operations
 from knotica.core.config import resolve
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 from knotica.core.ingest_activity import append_ingest_event
-from knotica.mcp_server import envelope, tool_params
+from knotica.mcp_server import envelope, tool_params, vault_ctx
 from knotica.store import LocalFSStore, VaultStore
 
 # --- verbatim tool descriptions (the executable interface; do not paraphrase) ---
@@ -155,9 +156,13 @@ def register_write_tools(mcp: FastMCP) -> None:
         index_entry: _IndexEntry = "",
         candidate: tool_params.Candidate = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return _write(
-            lambda store, root: operations.write_page(
+        return _write_as(
+            (principal_kind, principal_id, principal_surface),
+            lambda store, root, principal: operations.write_page(
                 store,
                 root,
                 topic,
@@ -166,6 +171,7 @@ def register_write_tools(mcp: FastMCP) -> None:
                 summary,
                 index_entry=index_entry or None,
                 candidate=candidate,
+                principal=principal,
             ),
             vault=vault,
             activity=lambda result: {
@@ -190,9 +196,13 @@ def register_write_tools(mcp: FastMCP) -> None:
         source_type: _SourceType = _DEFAULT_SOURCE_TYPE,
         candidate: tool_params.Candidate = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return _write(
-            lambda store, root: operations.store_source(
+        return _write_as(
+            (principal_kind, principal_id, principal_surface),
+            lambda store, root, principal: operations.store_source(
                 store,
                 root,
                 topic,
@@ -202,6 +212,7 @@ def register_write_tools(mcp: FastMCP) -> None:
                 source_url,
                 source_type,
                 candidate=candidate,
+                principal=principal,
             ),
             vault=vault,
             activity=lambda result: {
@@ -226,9 +237,13 @@ def register_write_tools(mcp: FastMCP) -> None:
         pages_used: _PagesUsed = None,
         notes: _CurationNotes = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return _write(
-            lambda store, root: operations.curate_example(
+        return _write_as(
+            (principal_kind, principal_id, principal_surface),
+            lambda store, root, principal: operations.curate_example(
                 store,
                 root,
                 topic,
@@ -237,6 +252,7 @@ def register_write_tools(mcp: FastMCP) -> None:
                 answer,
                 verdict,
                 notes=notes or None,
+                principal=principal,
             ),
             vault=vault,
             activity=lambda result: {
@@ -269,10 +285,14 @@ def register_write_lane_tools(mcp: FastMCP) -> None:
         topic: tool_params.Topic,
         description: _TopicDescription = "",
         vault: tool_params.Vault = "",
+        principal_kind: tool_params.PrincipalKind = "",
+        principal_id: tool_params.PrincipalId = "",
+        principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return _write(
-            lambda store, root: operations.create_topic(
-                store, root, topic, description=description or None
+        return _write_as(
+            (principal_kind, principal_id, principal_surface),
+            lambda store, root, principal: operations.create_topic(
+                store, root, topic, description=description or None, principal=principal
             ),
             vault=vault,
             activity=lambda result: {
@@ -287,6 +307,27 @@ def register_write_lane_tools(mcp: FastMCP) -> None:
                 "commit_sha": str(result.get("commit_sha") or ""),
             },
         )
+
+
+def _write_as(
+    declaration: tuple[str, str, str],
+    operation: Callable[[VaultStore, Path, Principal], dict[str, Any]],
+    *,
+    vault: str = "",
+    activity: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> ToolResult:
+    """Parse the call's declaration once, before any vault is opened, then run ``operation``.
+
+    A malformed declaration is refused as ``INVALID_ARGUMENT`` with no lock taken
+    and no commit made.
+    """
+    try:
+        principal = vault_ctx.resolve_principal(*declaration)
+    except KnoticaError as error:
+        return envelope.error_envelope(error)
+    return _write(
+        lambda store, root: operation(store, root, principal), vault=vault, activity=activity
+    )
 
 
 def _write(

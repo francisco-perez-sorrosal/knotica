@@ -12,6 +12,7 @@ from knotica.cli.common import (
     Console,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.config import ConfigState, diagnose
@@ -102,6 +103,7 @@ def configure(
 def run(args: argparse.Namespace) -> int:
     """Execute a guillotine trial."""
     console = console_from_args(args)
+    principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return _report_unconfigured(
@@ -143,7 +145,7 @@ def run(args: argparse.Namespace) -> int:
     summary = _short_summary(result.claim)
     if dry_run:
         envelope = persist_guillotine_artifacts(
-            store, vault_path, result, diff_text, summary=summary
+            store, vault_path, result, diff_text, summary=summary, principal=principal
         )
         if "error" in envelope:
             console.error(str(envelope["error"]))
@@ -151,7 +153,9 @@ def run(args: argparse.Namespace) -> int:
         artifacts = artifact_paths_for(result)
         report = build_report(result, artifacts, dry_run=True)
     else:
-        envelope = apply_guillotine(store, vault_path, result, diff_text, summary=summary)
+        envelope = apply_guillotine(
+            store, vault_path, result, diff_text, summary=summary, principal=principal
+        )
         if "error" in envelope:
             console.error(str(envelope["error"]))
             return EXIT_APPLY_FAILED

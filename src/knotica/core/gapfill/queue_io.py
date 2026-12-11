@@ -46,14 +46,6 @@ _KNOTICA_DIR = ".knotica"
 #: Subdir + basename of the per-topic human-approval suggestion queue.
 _SUGGESTIONS_DIRNAME = "suggestions"
 _SUGGESTIONS_FILENAME = "suggestions.jsonl"
-#: Op slot of the drain's suggestion-propose commit (own transaction, one commit).
-_PROPOSE_OP = "suggestion_propose"
-#: Op slot of the approve/reject/defer/mark-ingested commit. Also the slot of the
-#: machine gate stamp, whose merged verdict closes the originating gap in the
-#: same commit -- one operation, one commit, however many files it touches.
-_REVIEW_OP = "suggestion_review"
-#: Op slot of the human dismiss/reopen gap commit (own transaction, one commit).
-_GAP_REVIEW_OP = "gap_review"
 
 
 def suggestions_path(topic: str) -> str:

@@ -19,9 +19,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from knotica.core.metrics import append_metrics_record
+from support.bound import append_metrics_record, seed_baseline
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.loop_state import empty_loop_state, write_loop_state
+from knotica.core.loop_state import empty_loop_state
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
 
@@ -70,7 +70,7 @@ def _seed(
             "baseline_harness_version": baseline_harness,
         }
     )
-    write_loop_state(store, vault, state, title="seed baseline")
+    seed_baseline(store, vault, state, title="seed baseline")
     return store
 
 
@@ -140,7 +140,7 @@ def test_reads_the_corpus_scalar_not_a_refused_candidates_score(
 ) -> None:
     """``state.last_scalar`` holds the *candidate's* scalar after a refusal.
 
-    Reading the fallback chain :func:`status._last_known_scalar` walks would
+    Reading the fallback chain :func:`status_noise._last_known_scalar` walks would
     report a healthy topic as unreachable for as long as its last candidate
     happened to score below the bar. Here the corpus (0.97) clears the bar
     (0.95) while the last refused candidate (0.50) does not -- the finding must
@@ -163,7 +163,7 @@ def test_reads_the_corpus_scalar_not_a_refused_candidates_score(
             "last_harness_version": HARNESS,
         }
     )
-    write_loop_state(store, template_vault, state, title="refused candidate")
+    seed_baseline(store, template_vault, state, title="refused candidate")
 
     assert _unreachable(template_vault, store) is None
 

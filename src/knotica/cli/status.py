@@ -38,6 +38,7 @@ from knotica.core.status import (
     STATUS_SCHEMA_VERSION,
     gather_wiki_status,
 )
+from knotica.core.touch_metric import render_touch_metric, touch_metric_from_payload
 from knotica.store import LocalFSStore
 
 __all__ = [
@@ -118,7 +119,7 @@ def _report_unconfigured(
 
 
 def _cli_json(payload: dict[str, Any]) -> str:
-    """CLI ``--json`` keeps the status-v1 field set (no gate/loop extras required)."""
+    """CLI ``--json``: the status-v1 field set, plus the gate and the loop with their band."""
     cli_payload = {
         "schema_version": payload["schema_version"],
         "vault": payload["vault"],
@@ -129,6 +130,7 @@ def _cli_json(payload: dict[str, Any]) -> str:
                 "pages": t["pages"],
                 "curated": t["curated"],
                 "to_compile_ready": t["to_compile_ready"],
+                "band": t["band"],
             }
             for t in payload["topics"]
         ],
@@ -139,6 +141,9 @@ def _cli_json(payload: dict[str, Any]) -> str:
         },
         "last_lint": payload["last_lint"],
         "unpushed": payload["unpushed"],
+        "human_touch": payload["human_touch"],
+        "gate": payload["gate"],
+        "loop": payload["loop"],
     }
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
@@ -222,6 +227,7 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
         items.append(f"{running} runner(s) running")
     if items:
         console.data("Needs attention: " + ", ".join(items))
+    _render_human_touch(console, payload)
 
     last_lint = payload.get("last_lint")
     if isinstance(last_lint, dict) and last_lint.get("stale"):
@@ -276,6 +282,14 @@ def _render_footer(console: Console, payload: dict[str, Any]) -> None:
         console.data("unpushed commits: n/a (no upstream configured)")
     else:
         console.data(f"unpushed commits: {unpushed}")
+    _render_human_touch(console, payload)
+
+
+def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
+    """Print the metric line; a payload without the block (an older shape) prints none."""
+    block = payload.get("human_touch")
+    if block is not None:
+        console.data(render_touch_metric(touch_metric_from_payload(block)))
 
 
 def _columns(wide: bool) -> int:

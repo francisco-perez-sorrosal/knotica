@@ -45,7 +45,10 @@ from knotica.core.vault_layout import (
     SCORED_FAMILIES,
     SOURCES_DIR,
     TOP_LEVEL_FAMILY_DIRS,
+    Landing,
     family_of,
+    is_protected_machine_record,
+    merge_refusal,
     topic_of,
 )
 
@@ -186,3 +189,273 @@ def test_bare_root_level_filename_with_no_reserved_name_significance_has_no_topi
     # that business logic lives in lint._check_reserved_names, not here.
     assert family_of("scratch.md") == "page"
     assert topic_of("scratch.md") == ""
+
+
+# ---------------------------------------------------------------------------
+# Machine records only knotica writes on the default branch: no merge brings one in.
+# ---------------------------------------------------------------------------
+
+#: Case-folds to an ASCII ``k``, so ``.<KELVIN SIGN>notica`` is ``.knotica`` on a
+#: case-insensitive filesystem.
+KELVIN_SIGN = "\N{KELVIN SIGN}"
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/.knotica/loop-state.json", id="a-topics-loop-state"),
+        pytest.param(
+            "agentic-systems/.knotica/noise/20261208T101500Z-0a1b2c3d.json",
+            id="a-topics-noise-record",
+        ),
+        pytest.param("agentic-systems/.knotica/noise/nested/stray.json", id="deeper-under-noise"),
+    ),
+)
+def test_a_topics_loop_state_and_anything_under_its_noise_folder_are_protected(
+    rel_path: str,
+) -> None:
+    assert is_protected_machine_record(rel_path)
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/loop-state.json", id="vault-root-machine-folder"),
+        pytest.param("agentic-systems/.knotica/noise", id="the-noise-folder-itself"),
+        pytest.param("agentic-systems/.knotica/metrics.jsonl", id="the-evaluations-record"),
+        pytest.param("agentic-systems/.knotica/eval-runs/gen-1/manifest.json", id="a-run-manifest"),
+        pytest.param("agentic-systems/.knotica/compiled/query_v1.json", id="a-compiled-artifact"),
+        pytest.param("agentic-systems/loop-state.json", id="a-page-named-like-the-state"),
+        pytest.param("agentic-systems/noise/page.md", id="a-page-folder-named-noise"),
+        pytest.param("agentic-systems/sub/.knotica/loop-state.json", id="nested-below-a-topic"),
+        pytest.param(".knotica/prompts/query.md", id="a-root-prompt"),
+    ),
+)
+def test_every_other_path_a_merge_brings_in_is_not_protected(rel_path: str) -> None:
+    assert not is_protected_machine_record(rel_path)
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/.knotica/LOOP-STATE.JSON", id="upper-case-state-name"),
+        pytest.param("agentic-systems/.KNOTICA/loop-state.json", id="upper-case-machine-folder"),
+        pytest.param("agentic-systems/.knotica/Noise/n1.json", id="capitalized-noise-folder"),
+        pytest.param(
+            f"agentic-systems/.{KELVIN_SIGN}notica/loop-state.json", id="kelvin-sign-for-k"
+        ),
+    ),
+)
+def test_a_spelling_a_case_insensitive_filesystem_folds_onto_a_record_is_protected(
+    rel_path: str,
+) -> None:
+    # On the macOS default filesystem each of these lands on the real record.
+    assert is_protected_machine_record(rel_path)
+
+
+@pytest.mark.parametrize("rel_path", INVALID_VAULT_RELATIVE_PATHS)
+def test_is_protected_machine_record_raises_on_a_path_that_is_not_vault_relative(
+    rel_path: str,
+) -> None:
+    with pytest.raises(ValueError):
+        is_protected_machine_record(rel_path)
+
+
+# ---------------------------------------------------------------------------
+# What a merge may not leave behind: the records, and anything standing in for
+# the folders they are read through.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing"),
+    (
+        pytest.param("agentic-systems", "link", id="a-link-for-an-existing-topic"),
+        pytest.param("new-topic", "link", id="a-link-for-a-new-topic"),
+        pytest.param(".knotica", "link", id="a-link-for-the-vaults-machine-folder"),
+        pytest.param("agentic-systems/.knotica", "link", id="a-link-for-the-machine-folder"),
+        pytest.param("agentic-systems/.knotica", "file", id="a-file-for-the-machine-folder"),
+        pytest.param("agentic-systems/.knotica/noise", "link", id="a-link-for-the-records"),
+        pytest.param("agentic-systems/.knotica/noise", "file", id="a-file-for-the-records"),
+        pytest.param("agentic-systems/.knotica/metrics.jsonl", "link", id="a-link-in-the-folder"),
+        pytest.param("agentic-systems/.knotica/datasets", "link", id="a-link-for-a-subfolder"),
+        pytest.param("agentic-systems/.KNOTICA", "link", id="upper-case-machine-folder"),
+        pytest.param("agentic-systems/.Knotica/NOISE", "link", id="mixed-case-records-folder"),
+        pytest.param(f"agentic-systems/.{KELVIN_SIGN}notica", "link", id="kelvin-sign-for-k"),
+        pytest.param("agentic-systems/.knotica/loop-state.json", "nothing", id="a-deleted-state"),
+        pytest.param("agentic-systems/.knotica/loop-state.json", "link", id="a-linked-state"),
+        pytest.param("agentic-systems/.knotica/noise/n1.json", "file", id="a-record"),
+    ),
+)
+def test_a_merge_may_not_leave_a_record_or_a_stand_in_for_the_folders_it_is_read_through(
+    rel_path: str, landing: Landing
+) -> None:
+    assert merge_refusal(rel_path, landing) is not None
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing"),
+    (
+        pytest.param("agentic-systems/figures/plot.png", "link", id="a-link-among-pages"),
+        pytest.param("sources/agentic-systems", "link", id="a-link-for-a-sources-folder"),
+        pytest.param("index.md", "file", id="a-file-at-the-top-level"),
+        pytest.param("agentic-systems/.knotica/metrics.jsonl", "file", id="an-evaluations-record"),
+        pytest.param("agentic-systems/.knotica", "nothing", id="a-removed-stand-in"),
+        pytest.param("agentic-systems/.knotica/noise", "nothing", id="a-removed-records-stand-in"),
+        pytest.param("agentic-systems/sub/.knotica", "link", id="a-link-below-a-pages-folder"),
+    ),
+)
+def test_a_merge_may_leave_anything_else(rel_path: str, landing: Landing) -> None:
+    assert merge_refusal(rel_path, landing) is None
+
+
+def test_a_refusal_says_a_link_stands_where_the_machine_folder_belongs() -> None:
+    assert merge_refusal("agentic-systems/.knotica", "link") == (
+        "a link where a topic's machine folder belongs"
+    )
+
+
+# ---------------------------------------------------------------------------
+# A topic's frozen golden set: only a person's freeze writes it, so no merge may
+# change it -- and nothing else in its datasets folder is held back.
+# ---------------------------------------------------------------------------
+
+GOLDEN_SET_REFUSAL = "a topic's frozen golden set"
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing"),
+    (
+        pytest.param("agentic-systems/.knotica/datasets/golden.jsonl", "file", id="the-questions"),
+        pytest.param("agentic-systems/.knotica/datasets/MANIFEST.json", "file", id="the-manifest"),
+        pytest.param("agentic-systems/.knotica/datasets/golden.jsonl", "nothing", id="deleted"),
+        pytest.param("agentic-systems/.knotica/datasets/MANIFEST.json", "link", id="a-link"),
+        pytest.param("agentic-systems/.knotica/datasets/manifest.json", "file", id="lower-case"),
+        pytest.param("agentic-systems/.KNOTICA/Datasets/GOLDEN.JSONL", "file", id="upper-case"),
+        pytest.param("new-topic/.knotica/datasets/golden.jsonl", "file", id="a-topic-with-none"),
+    ),
+)
+def test_a_merge_may_not_change_a_topics_frozen_golden_set(rel_path: str, landing: Landing) -> None:
+    assert merge_refusal(rel_path, landing) == GOLDEN_SET_REFUSAL
+
+
+def test_the_golden_set_the_freeze_writes_is_the_one_a_merge_may_not_change() -> None:
+    from knotica.evals.golden.contract import golden_dataset_path, golden_manifest_path
+
+    refusals = {
+        merge_refusal(path("agentic-systems"), "file")
+        for path in (
+            golden_dataset_path,
+            golden_manifest_path,
+        )
+    }
+
+    assert refusals == {GOLDEN_SET_REFUSAL}
+
+
+@pytest.mark.parametrize(
+    ("landing", "refusal"),
+    (
+        pytest.param("link", "a link where a topic's datasets folder belongs", id="a-link"),
+        pytest.param("file", "a file where a topic's datasets folder belongs", id="a-file"),
+    ),
+)
+def test_nothing_but_a_folder_may_stand_where_a_topics_datasets_folder_belongs(
+    landing: Landing, refusal: str
+) -> None:
+    assert merge_refusal("agentic-systems/.knotica/DATASETS", landing) == refusal
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/.knotica/datasets/golden.staging.jsonl", id="staging"),
+        pytest.param(
+            "agentic-systems/.knotica/datasets/golden.staging.reviewed.jsonl", id="reviewed"
+        ),
+        pytest.param("agentic-systems/.knotica/datasets/qa.jsonl", id="the-training-set"),
+        pytest.param("agentic-systems/.knotica/compiled/MANIFEST.json", id="a-compiles-manifest"),
+        pytest.param("agentic-systems/datasets/golden.jsonl", id="a-page-folder-named-datasets"),
+        pytest.param(".knotica/datasets/golden.jsonl", id="vault-root-machine-folder"),
+        pytest.param("agentic-systems/sub/.knotica/datasets/golden.jsonl", id="nested"),
+    ),
+)
+def test_every_other_file_beside_or_named_like_the_golden_set_may_merge(rel_path: str) -> None:
+    assert merge_refusal(rel_path, "file") is None
+
+
+# ---------------------------------------------------------------------------
+# The vault root's own machine folder: the ingest journal, the loop's markers and the
+# nonces are written there directly, following a link, so no merge may leave one there.
+# ---------------------------------------------------------------------------
+
+ROOT_MACHINE_FOLDER_LINK = "a link inside the vault's machine folder"
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/ingest-activity.jsonl", id="the-journal"),
+        pytest.param(".knotica/locks", id="the-markers-folder"),
+        pytest.param(".knotica/locks/run_once-nonce-agentic-systems.json", id="a-nonce"),
+        pytest.param(".knotica/prompts", id="the-root-prompts-folder"),
+        pytest.param(".knotica/prompts/query.md", id="a-root-prompt"),
+        pytest.param(".KNOTICA/Ingest-Activity.JSONL", id="upper-case"),
+    ),
+)
+def test_a_merge_may_not_leave_a_link_under_the_vault_roots_machine_folder(rel_path: str) -> None:
+    assert merge_refusal(rel_path, "link") == ROOT_MACHINE_FOLDER_LINK
+
+
+@pytest.mark.parametrize("landing", ("file", "nothing"))
+def test_a_merge_may_change_a_root_prompt(landing: Landing) -> None:
+    assert merge_refusal(".knotica/prompts/query.md", landing) is None
+
+
+def test_a_link_at_the_vault_roots_machine_folder_is_refused_as_a_top_level_link() -> None:
+    assert merge_refusal(".knotica", "link") == (
+        "a link at the vault's top level, where a topic's folder belongs"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Git's own control files: they change how git reads, writes and tracks every file of
+# the vault, so no merge may add, change or delete one, at any depth.
+# ---------------------------------------------------------------------------
+
+CONTROL_FILE_REFUSAL = (
+    "one of git's own control files, which change how git reads, writes and tracks "
+    "the vault's files"
+)
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".gitattributes", id="root-attributes"),
+        pytest.param(".gitignore", id="root-ignore"),
+        pytest.param(".gitmodules", id="root-modules"),
+        pytest.param("agentic-systems/.gitattributes", id="a-topics-attributes"),
+        pytest.param("agentic-systems/.knotica/.gitignore", id="in-a-machine-folder"),
+        pytest.param(".knotica/locks/.gitignore", id="in-the-roots-machine-folder"),
+        pytest.param("sources/agentic-systems/.GitAttributes", id="mixed-case"),
+        pytest.param(".GITIGNORE", id="upper-case"),
+    ),
+)
+def test_a_merge_may_not_add_change_or_delete_a_git_control_file(
+    rel_path: str, landing: Landing
+) -> None:
+    assert merge_refusal(rel_path, landing) == CONTROL_FILE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/gitattributes.md", id="a-page-named-after-one"),
+        pytest.param("agentic-systems/.gitattributes/page.md", id="a-folder-named-after-one"),
+        pytest.param("agentic-systems/.gitkeep", id="another-dot-git-name"),
+    ),
+)
+def test_a_name_that_only_resembles_a_git_control_file_still_merges(rel_path: str) -> None:
+    assert merge_refusal(rel_path, "file") is None

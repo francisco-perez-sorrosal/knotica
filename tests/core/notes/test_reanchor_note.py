@@ -55,9 +55,9 @@ from knotica.core.notes.anchor import (
     parse_note,
     serialize_note,
 )
-from knotica.core.operations.capture_note import capture_note
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
+from support.bound import capture_note
 from support.vault import (
     git_commit_count,
     git_commit_subjects,
@@ -83,7 +83,7 @@ def _reanchor(
     vault: Path, topic: str, note_id: str, anchor: int, *, page: str = "", quote: str = ""
 ) -> Mapping[str, object]:
     """Invoke `reanchor`; imported lazily so collection succeeds before the module exists."""
-    from knotica.core.operations.reanchor_note import reanchor
+    from support.bound import reanchor
 
     result = reanchor(
         LocalFSStore(vault), vault, VaultVcs(vault), topic, note_id, anchor, page=page, quote=quote
@@ -93,7 +93,7 @@ def _reanchor(
 
 
 def _detach(vault: Path, topic: str, note_id: str, anchor: int) -> Mapping[str, object]:
-    from knotica.core.operations.reanchor_note import detach
+    from support.bound import detach
 
     result = detach(LocalFSStore(vault), vault, VaultVcs(vault), topic, note_id, anchor)
     assert isinstance(result, Mapping), f"expected an envelope mapping, got {result!r}"
@@ -101,7 +101,7 @@ def _detach(vault: Path, topic: str, note_id: str, anchor: int) -> Mapping[str, 
 
 
 def _archive(vault: Path, topic: str, note_id: str) -> Mapping[str, object]:
-    from knotica.core.operations.reanchor_note import archive
+    from support.bound import archive
 
     result = archive(LocalFSStore(vault), vault, VaultVcs(vault), topic, note_id)
     assert isinstance(result, Mapping), f"expected an envelope mapping, got {result!r}"

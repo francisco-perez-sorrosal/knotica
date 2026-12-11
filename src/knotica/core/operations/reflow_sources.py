@@ -7,6 +7,8 @@ from pathlib import PurePath
 
 from knotica.core.errors import KnoticaError, ok
 from knotica.core.links import iter_page_paths
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
 from knotica.core.records import (
     body_sha256,
     parse_source_document,
@@ -31,7 +33,11 @@ def reflow_stored_source_document(text: str) -> tuple[str, bool]:
     return render_source_document(updated, reflowed), True
 
 
-def repair_pdf_sources(store: VaultStore, vault_root: str | PurePath) -> dict[str, object]:
+def repair_pdf_sources(
+    store: VaultStore,
+    vault_root: str | PurePath,
+    principal: Principal,
+) -> dict[str, object]:
     """Reflow every stored PDF source in the vault and commit changed files."""
     changed_paths: list[str] = []
     for path in iter_page_paths(store):
@@ -51,9 +57,10 @@ def repair_pdf_sources(store: VaultStore, vault_root: str | PurePath) -> dict[st
             with VaultTransaction(
                 store,
                 vault_root,
-                op="repair",
-                topic=provenance.topic,
-                title=f"reflow PDF source {provenance.citation_key}",
+                TransactionOperation.REPAIR,
+                provenance.topic,
+                f"reflow PDF source {provenance.citation_key}",
+                principal=principal,
             ) as tx:
                 tx.write(path, updated)
         except KnoticaError as error:

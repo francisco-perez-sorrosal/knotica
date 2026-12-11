@@ -18,6 +18,7 @@ from unittest.mock import patch
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import LoopDecision
 from knotica.store.local import LocalFSStore
+from support.principal import TEST_PRINCIPAL
 
 TOPIC = "agentic-systems"
 
@@ -70,6 +71,7 @@ def test_a_declined_run_eval_reports_it_did_not_bill(
                 worker="w",
                 judge="j",
                 num_threads=4,
+                principal=TEST_PRINCIPAL,
             )
         )
 
@@ -94,6 +96,7 @@ def test_an_executed_run_eval_still_reports_billed(
                 worker="w",
                 judge="j",
                 num_threads=4,
+                principal=TEST_PRINCIPAL,
             )
         )
 
@@ -114,7 +117,11 @@ def test_a_run_once_where_neither_leg_acted_reports_it_did_not_bill(
     ):
         observe.return_value = _declined("only loop bookkeeping changed since last observation")
         poll.return_value = _declined("no pending loop branches")
-        body = _payload(_execute_run_once(LocalFSStore(template_vault), template_vault, TOPIC))
+        body = _payload(
+            _execute_run_once(
+                LocalFSStore(template_vault), template_vault, TOPIC, principal=TEST_PRINCIPAL
+            )
+        )
 
     assert body["billed"] is False
 
@@ -132,7 +139,11 @@ def test_a_run_once_billing_on_the_candidate_leg_alone(
     ):
         observe.return_value = _declined("default branch unchanged since last observation")
         poll.return_value = _acted(0.71)
-        body = _payload(_execute_run_once(LocalFSStore(template_vault), template_vault, TOPIC))
+        body = _payload(
+            _execute_run_once(
+                LocalFSStore(template_vault), template_vault, TOPIC, principal=TEST_PRINCIPAL
+            )
+        )
 
     assert body["billed"] is True
 
@@ -147,7 +158,13 @@ def test_the_run_once_preview_reports_hold_state(vault_config: Path, template_va
     from knotica.mcp_server.tools_vault import _loop_once_payload
 
     body = _payload(
-        _loop_once_payload(LocalFSStore(template_vault), template_vault, TOPIC, confirm="")
+        _loop_once_payload(
+            LocalFSStore(template_vault),
+            template_vault,
+            TOPIC,
+            confirm="",
+            principal=TEST_PRINCIPAL,
+        )
     )
 
     assert "holds" in body, "an operator must learn about a hold before paying for the confirm"
@@ -160,7 +177,12 @@ def test_the_run_eval_preview_reports_hold_state(vault_config: Path, template_va
 
     body = _payload(
         _loop_run_eval_payload(
-            LocalFSStore(template_vault), template_vault, TOPIC, confirm="", num_threads=None
+            LocalFSStore(template_vault),
+            template_vault,
+            TOPIC,
+            confirm="",
+            num_threads=None,
+            principal=TEST_PRINCIPAL,
         )
     )
 
@@ -181,7 +203,13 @@ def test_a_cadence_hold_is_quoted_with_its_remaining_seconds(
     }
     with patch("knotica.core.loop.LoopRunner.hold_preview", return_value=held):
         body = _payload(
-            _loop_once_payload(LocalFSStore(template_vault), template_vault, TOPIC, confirm="")
+            _loop_once_payload(
+                LocalFSStore(template_vault),
+                template_vault,
+                TOPIC,
+                confirm="",
+                principal=TEST_PRINCIPAL,
+            )
         )
 
     assert body["holds"]["held"] is True
@@ -197,7 +225,13 @@ def test_a_preview_whose_hold_probe_fails_still_quotes_a_cost_and_mints_a_nonce(
 
     with patch("knotica.core.loop.LoopRunner.hold_preview", side_effect=RuntimeError("git down")):
         body = _payload(
-            _loop_once_payload(LocalFSStore(template_vault), template_vault, TOPIC, confirm="")
+            _loop_once_payload(
+                LocalFSStore(template_vault),
+                template_vault,
+                TOPIC,
+                confirm="",
+                principal=TEST_PRINCIPAL,
+            )
         )
 
     assert body["confirm_nonce"]
