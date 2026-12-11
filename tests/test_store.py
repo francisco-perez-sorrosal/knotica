@@ -21,6 +21,7 @@ store module lands).
 """
 
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -158,6 +159,42 @@ def test_exists_tracks_the_write_and_delete_lifecycle(store):
 def test_reading_a_missing_path_raises_file_not_found(store):
     with pytest.raises(FileNotFoundError):
         store.read_text("nowhere/absent.md")
+
+
+def test_reading_a_folder_raises_is_a_directory(store):
+    store.write_text_atomic("topic/page.md", "alive\n")
+
+    with pytest.raises(IsADirectoryError):
+        store.read_text("topic")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the platform has no named pipes")
+@pytest.mark.parametrize("through_a_link", [False, True], ids=["pipe", "link-to-a-pipe"])
+def test_reading_a_pipe_is_refused_at_once_without_naming_the_machine(
+    local_store, vault_root: Path, through_a_link: bool
+):
+    # Opening a pipe for reading waits for a writer for ever, so it must never be opened.
+    os.mkfifo(vault_root / "pipe")
+    if through_a_link:
+        (vault_root / "alias").symlink_to("pipe")
+    asked = "alias" if through_a_link else "pipe"
+    outcome: list[BaseException] = []
+
+    def read() -> None:
+        try:
+            local_store.read_text(asked)
+        except BaseException as error:  # noqa: BLE001 - the thread reports whatever came
+            outcome.append(error)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(timeout=10)
+
+    assert not reader.is_alive(), "reading a pipe waited for a writer"
+    (error,) = outcome
+    assert isinstance(error, OSError)
+    assert f"not a regular file: {asked}" in str(error)
+    assert str(vault_root) not in str(error)
 
 
 def test_deleted_content_is_no_longer_readable(store):

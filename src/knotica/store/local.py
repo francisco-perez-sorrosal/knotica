@@ -21,6 +21,7 @@ Two invariants carry the whole module:
 """
 
 import os
+import stat
 import tempfile
 from pathlib import Path, PurePath
 from typing import Literal
@@ -54,8 +55,21 @@ class LocalFSStore:
         return self._root
 
     def read_text(self, path: str | PurePath) -> str:
-        """Return the UTF-8 content of the vault file at ``path``."""
-        return self._resolve(path).read_text(encoding="utf-8")
+        """Return the UTF-8 content of the vault file at ``path``.
+
+        Anything that exists and is neither a regular file nor a folder (a named pipe, a
+        socket, a device, or a link to one) raises ``OSError`` without being opened:
+        opening a pipe for reading waits for a writer for ever. A missing path and a
+        folder raise what reading them raises.
+        """
+        target = self._resolve(path)
+        try:
+            mode = target.stat().st_mode
+        except OSError:
+            return target.read_text(encoding="utf-8")  # raises what a missing path raises
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise OSError(f"not a regular file: {PurePath(path).as_posix()}")
+        return target.read_text(encoding="utf-8")
 
     def write_text_atomic(self, path: str | PurePath, content: str) -> None:
         """Write ``content`` to ``path`` via a same-directory temp file + ``os.replace``.
