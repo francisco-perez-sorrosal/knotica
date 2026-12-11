@@ -1,7 +1,7 @@
 # Retrieval diagnostics: the roadmap's falsifier, measured on the owner's three vaults
 
 **Date:** 2026-12-10. **Cost:** zero billed calls; no model was reached. **Writes:** none seen: each vault's head and `git status --porcelain` are the same before and after.
-**Build:** knotica at `f03df7bda5dc2258d6e26c7803ac746ceb41e51e` (branch `wip/retrieval-diagnostics`), served from the worktree with
+**Build:** knotica at `f03df7bda5dc2258d6e26c7803ac746ceb41e51e` (branch `wip/retrieval-diagnostics`; the branch was later rebased onto step 1.3's landing, where the same change is `49e36043b0bb32e55472086336dd7f29c9130c5d`), served from the worktree with
 `uv run --extra evals knotica ...`, not an installed copy. The worktree held one uncommitted file, `.ai-state/observations_summary.jsonl`, unrelated to the code that ran.
 **Method:** `knotica improve diagnose --vault <name> --topic <topic> --json` once per topic of the population, and once more with
 `--generation 3` on `decision-making`; each vault's head and `git status --porcelain` read before and after. Nothing else was run against a vault. The three
@@ -153,6 +153,19 @@ Measured around the whole `uv run` command, so it holds the start of the interpr
 | `--vault decision-making --topic decision-making --generation 3 --json` | 0.36 s |
 
 ---
+
+## Read again with the final code
+
+The step's verification led to a rework of the reader after this measurement: existence at a commit is now read exactly for every kind of entry, a generation is read only from a real folder, and a name that cannot be a topic's is refused. On 2026-12-10 the same four calls were made again, read-only, with knotica at `a2a125abb5352487158e68d916b177b45c6d4519`.
+
+| Call | Compared with the answer this record was written from |
+|---|---|
+| `agentic-systems` | equal in every field |
+| `decision-making` | equal in every field |
+| `memory-core` | equal in every field |
+| `decision-making`, generation 3 | equal in every field |
+
+Each vault's head and `git status --porcelain` were read before and after: no head moved during the run and no file was changed. The heads were `329c31f` (`agentic-systems`) and `c0e87d3` (`decision-making`), as at the measurement, and `6791b9e` for `knotica-memory`, which had gained the commits of step 1.3's two noise measurements, its band and the build journal since; none of them adds or changes an evaluation record of `memory-core`. The verdict and every number above stand for the code that ships.
 
 ## What this does not show
 
