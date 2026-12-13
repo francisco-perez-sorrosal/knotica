@@ -2,7 +2,8 @@
 
 A person measures the canary and puts that measurement into use with ``--adopt-band ...
 --canary``; the canary's band and baseline then arm the alarm, which fires when a look's
-canary scalar falls beyond its noise while the main scalar paired with it rose or held.
+canary scalar falls beyond its noise while the answers of the main reading paired with it
+rose or held against the main baseline's.
 These scenarios build a topic whose main band is in use and whose canary is frozen beside
 it, take looks graded by a script, and read the decision each look recorded and what every
 report says of the topic's alarm.
@@ -25,7 +26,7 @@ from drivers.canary_acts import (
     metrics_canary,
     reading_of,
 )
-from drivers.canary_sets import CANARY_STATE, Record, commit_records, head, json_at_head, tree_ids
+from drivers.canary_sets import CANARY_STATE, head, json_at_head, tree_ids
 from drivers.canary_world import (
     CANARY_MEAN,
     FALLEN,
@@ -33,13 +34,14 @@ from drivers.canary_world import (
     armed_world,
     canary_world,
     grade_canary,
+    higher_generation,
+    look,
     wobble_canary,
 )
 from drivers.evaluations import (
     LOOP_STATE_FILE,
     command_text,
     golden_questions,
-    loop_pass,
     run_knotica,
     seed_golden_set,
 )
@@ -48,6 +50,13 @@ from drivers.vault_history import principal_trailers
 
 #: The one-sided normal quantile of probability 0.8 the detectable loss adds to the multiple.
 Z_POWER = 0.8416
+
+LOSS_FIELDS = [
+    "detectable_loss",
+    "detectable_loss_questions",
+    "detectable_loss_upper",
+    "detectable_loss_upper_questions",
+]
 
 
 @pytest.fixture
@@ -58,18 +67,6 @@ def models() -> ScriptedModels:
 @pytest.fixture
 def armed(models: ScriptedModels, vault_config: Path, template_vault: Path) -> World:
     return armed_world(models, template_vault)
-
-
-def _look(models: ScriptedModels, world: World, vault: Path, grade: float, *flags: str) -> dict:
-    grade_canary(models, world, grade)
-    return reading_of(models, vault, *flags)
-
-
-def _higher_generation(models: ScriptedModels, world: World, vault: Path) -> None:
-    """A new main reading at a new commit: a loop pass after an unrelated change."""
-    commit_records(vault, [Record("unrelated-s01-later")], "store an unrelated record")
-    grade_canary(models, world, CANARY_MEAN)
-    assert loop_pass(models, vault, "--no-arena").exit_code == 0
 
 
 # ---------------------------------------------------------------------------
@@ -143,10 +140,10 @@ def test_canary_on_improve_loop_without_adopt_band_exits_2(
 # ---------------------------------------------------------------------------
 
 
-def test_a_look_that_falls_beyond_the_canarys_noise_while_the_main_scalar_held_fires(
+def test_a_look_that_falls_beyond_the_canarys_noise_while_the_main_sets_answers_held_fires(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    record = _look(models, armed, template_vault, FALLEN)
+    record = look(models, armed, template_vault, FALLEN)
 
     alarm = record["alarm"]
     assert alarm["state"] == "fired", alarm
@@ -157,7 +154,7 @@ def test_a_look_that_falls_beyond_the_canarys_noise_while_the_main_scalar_held_f
 def test_a_look_on_the_canarys_baseline_is_quiet(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    record = _look(models, armed, template_vault, CANARY_MEAN)
+    record = look(models, armed, template_vault, CANARY_MEAN)
 
     assert record["alarm"]["state"] == "quiet", record["alarm"]
 
@@ -165,7 +162,7 @@ def test_a_look_on_the_canarys_baseline_is_quiet(
 def test_the_detectable_loss_follows_the_alarm_multiple_the_spread_and_the_baseline_runs(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    record = _look(models, armed, template_vault, CANARY_MEAN)
+    record = look(models, armed, template_vault, CANARY_MEAN)
 
     band = canary_report()["band"]
     multiple = float(band["multiples"]["alarm"])
@@ -174,7 +171,19 @@ def test_the_detectable_loss_follows_the_alarm_multiple_the_spread_and_the_basel
     assert record["detectable_loss_questions"] == pytest.approx(expected * len(armed.canary_texts))
 
 
-def test_without_a_canary_band_a_look_is_unarmed_with_no_band_and_records_no_detectable_loss(
+def test_a_scored_look_also_records_the_conservative_loss_in_scalar_and_in_questions(
+    models: ScriptedModels, armed: World, template_vault: Path
+) -> None:
+    record = look(models, armed, template_vault, CANARY_MEAN)
+
+    upper = record["detectable_loss_upper"]
+    assert isinstance(upper, float) and upper > 0, record
+    assert record["detectable_loss_upper_questions"] == pytest.approx(
+        upper * len(armed.canary_texts)
+    )
+
+
+def test_without_a_canary_band_a_look_is_unarmed_with_no_band_and_records_no_loss_figure(
     models: ScriptedModels, vault_config: Path, template_vault: Path
 ) -> None:
     canary_world(models, template_vault)
@@ -182,13 +191,13 @@ def test_without_a_canary_band_a_look_is_unarmed_with_no_band_and_records_no_det
     record = reading_of(models, template_vault)
 
     assert (record["alarm"]["state"], record["alarm"]["reason"]) == ("unarmed", "no-band")
-    assert record["detectable_loss"] is None
+    assert [record[key] for key in LOSS_FIELDS] == [None] * 4, record
 
 
 def test_a_look_where_no_main_reading_was_taken_is_unarmed_and_unpaired(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    record = _look(models, armed, template_vault, FALLEN, "--ref", head(template_vault))
+    record = look(models, armed, template_vault, FALLEN, "--ref", head(template_vault))
 
     assert record["paired_generation"] is None
     assert (record["alarm"]["state"], record["alarm"]["reason"]) == ("unarmed", "unpaired")
@@ -199,7 +208,7 @@ def test_with_the_main_band_out_of_use_a_look_is_unarmed_main_no_band(
 ) -> None:
     assert not take_band_out_of_use_over_mcp().is_error
 
-    record = _look(models, armed, template_vault, FALLEN)
+    record = look(models, armed, template_vault, FALLEN)
 
     assert (record["alarm"]["state"], record["alarm"]["reason"]) == ("unarmed", "main-no-band")
 
@@ -212,8 +221,8 @@ def test_with_the_main_band_out_of_use_a_look_is_unarmed_main_no_band(
 def test_a_firing_stands_after_a_quiet_look_paired_with_the_same_generation(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, FALLEN)
-    _look(models, armed, template_vault, CANARY_MEAN)
+    look(models, armed, template_vault, FALLEN)
+    look(models, armed, template_vault, CANARY_MEAN)
 
     assert canary_report()["alarm"]["state"] == "fired"
 
@@ -221,9 +230,9 @@ def test_a_firing_stands_after_a_quiet_look_paired_with_the_same_generation(
 def test_a_firing_gives_way_to_a_quiet_look_paired_with_a_higher_main_generation(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, FALLEN)
-    _higher_generation(models, armed, template_vault)
-    later = _look(models, armed, template_vault, CANARY_MEAN)
+    look(models, armed, template_vault, FALLEN)
+    higher_generation(models, armed, template_vault)
+    later = look(models, armed, template_vault, CANARY_MEAN)
 
     assert later["paired_generation"] > armed.main_generation
     assert canary_report()["alarm"]["state"] == "quiet"
@@ -232,8 +241,8 @@ def test_a_firing_gives_way_to_a_quiet_look_paired_with_a_higher_main_generation
 def test_a_firing_stands_after_an_unpaired_look(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, FALLEN)
-    _look(models, armed, template_vault, CANARY_MEAN, "--ref", head(template_vault))
+    look(models, armed, template_vault, FALLEN)
+    look(models, armed, template_vault, CANARY_MEAN, "--ref", head(template_vault))
 
     assert canary_report()["alarm"]["state"] == "fired"
 
@@ -241,7 +250,7 @@ def test_a_firing_stands_after_an_unpaired_look(
 def test_a_new_adoption_of_the_canary_band_ends_a_firing(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, FALLEN)
+    look(models, armed, template_vault, FALLEN)
     wobble_canary(models, armed)
     again = measured(models, template_vault, 5)
     assert (
@@ -259,24 +268,25 @@ def test_a_new_adoption_of_the_canary_band_ends_a_firing(
 def test_a_quiet_alarm_followed_by_an_unarmed_look_reads_unarmed_with_that_looks_reason(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, CANARY_MEAN)
-    _look(models, armed, template_vault, CANARY_MEAN, "--ref", head(template_vault))
+    look(models, armed, template_vault, CANARY_MEAN)
+    look(models, armed, template_vault, CANARY_MEAN, "--ref", head(template_vault))
 
     alarm = canary_report()["alarm"]
 
     assert (alarm["state"], alarm["reason"]) == ("unarmed", "unpaired")
 
 
-def test_a_fired_alarm_reaches_the_attention_view_and_metrics_read_lists_every_look(
+def test_a_fired_alarm_reaches_the_attention_view_saying_the_main_answers_held_and_lists_each_look(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, FALLEN)
+    look(models, armed, template_vault, FALLEN)
     evaluate(models, "--max-total-tokens", "1")
 
     row = attention_alarm()
     readings = metrics_canary()["readings"]
 
     assert row is not None and row != "absent" and row["message"], row
+    assert "held" in row["message"], row["message"]
     assert [reading["outcome"] for reading in readings] == ["scored", "ceiling"]
     assert metrics_canary()["looks"] == len(readings) + 5
 
@@ -284,7 +294,7 @@ def test_a_fired_alarm_reaches_the_attention_view_and_metrics_read_lists_every_l
 def test_a_quiet_alarm_puts_nothing_in_the_attention_view(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
-    _look(models, armed, template_vault, CANARY_MEAN)
+    look(models, armed, template_vault, CANARY_MEAN)
 
     assert attention_alarm() is None
 

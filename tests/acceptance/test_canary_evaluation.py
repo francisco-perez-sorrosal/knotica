@@ -46,7 +46,8 @@ READING_FIELDS = {
     "reading_id", "topic", "principal", "recorded_at", "corpus_ref", "harness_version",
     "judge_samples", "models", "tokens", "cost_usd", "canary_manifest_sha", "questions",
     "outcome", "look", "scalar", "per_question", "paired_generation", "alarm",
-    "detectable_loss",
+    "detectable_loss", "detectable_loss_questions", "detectable_loss_upper",
+    "detectable_loss_upper_questions",
 }  # fmt: skip
 
 

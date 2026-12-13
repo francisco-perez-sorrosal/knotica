@@ -1,4 +1,4 @@
-"""Acceptance: a canary act emits no canary text through any channel, and an interrupted look is counted.
+"""Acceptance: a canary act emits no canary text through any channel, and an interrupted look counts.
 
 Each scenario runs ``improve eval --canary`` in a process of its own with ``--verbose`` and
 the model SDK's debug logging switched on before the SDK is imported, the SDK's real client
@@ -17,6 +17,7 @@ import pytest
 
 from drivers.canary_child import ModelServer, finish, start_canary_evaluation
 from drivers.canary_sets import (
+    MEASUREMENTS_FOLDER,
     READINGS_FOLDER,
     CommittedCanary,
     canary_questions,
@@ -97,3 +98,21 @@ def test_an_interrupted_look_is_recorded_as_interrupted_counted_and_exits_1(
     assert len(readings) == 1, readings
     record = json_at_head(template_vault, readings[0])
     assert (record["outcome"], record["scalar"], record["look"]) == ("interrupted", None, 1)
+
+
+def test_an_interrupted_repeat_of_a_measurement_is_recorded_as_interrupted_counted_and_exits_1(
+    canary: CommittedCanary, tmp_path: Path, template_vault: Path
+) -> None:
+    with ModelServer([q.question for q in canary.questions], "hold") as server:
+        child = start_canary_evaluation(server, tmp_path, "--repeats", "5")
+        assert _first_request(server, child), "the act ended before making a request"
+        child.send_signal(signal.SIGINT)
+        server.release()
+        run = finish(child, tmp_path)
+
+    measurements = tracked_under(template_vault, MEASUREMENTS_FOLDER)
+    assert run.exit_code == 1, run.stderr[-2000:]
+    assert len(measurements) == 1, measurements
+    record = json_at_head(template_vault, measurements[0])
+    assert [(r["look"], r["outcome"]) for r in record["runs"]] == [(1, "interrupted")]
+    assert record["repeats"] == 0
