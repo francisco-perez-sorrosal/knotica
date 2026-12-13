@@ -274,6 +274,11 @@ bodies (`dec-010`).
 envelope constructors every surface returns through. `INVALID_ARGUMENT` signals argument-validation
 failure (bad `action`, `mode`, enum, or range) and is distinct from `INVALID_CURSOR` (`dec-040`).
 Every dispatcher validates its action against its own `_ACTIONS` tuple before doing any work.
+`mcp_server/envelope.py` builds every tool result, in two functions (`success_result`, `_error_result`),
+and both pass the envelope through `core/errors.py::transport_safe` before the structured and the text
+content are made: a text that cannot be encoded as UTF-8 (a lone surrogate parsed from a vault's JSON
+record) travels as its escape written out, so it never fails a call or closes a stdio session, and the
+two forms agree. `knotica improve diagnose` applies the same function before it prints.
 
 **Dispatch telemetry.** `mcp_server/dispatch_telemetry.py` is the sink; `mcp_server/recording_server.py`
 is the single thing that feeds its `dispatch` signal. `RecordingServer` subclasses `FastMCP` and
@@ -366,14 +371,19 @@ cached, so a resolver improvement applies retroactively to every existing note w
 **Retrieval diagnostic read** (`improve action=diagnostics_read`, `knotica improve diagnose`). `read_diagnostics →
 store.is_linked + store.list_dir of eval-runs, then store.is_linked + store.read_text of each generation's
 manifest.json (nothing is read through a link) → one VaultHistoryQueries.read_file_at (corpus_ref, golden set)
-at the evaluated commit, accepted only when body_sha256 of the text, as the evaluation read it (carriage returns
-read as line feeds), equals the manifest's dataset_sha256 → one objects_present_at for the cited pages (a
-line-delimited git cat-file --batch-check read by position, so no particular version of git is needed; a name
-holding a line break is asked about alone) → pure diagnose_question per question → Answer`. A cited page exists
-when the commit's tree holds a file, a symbolic link or a folder at exactly its page path. Each generation costs
-one batched object check and one file read at its own commit: at most two git processes, the golden read and then
-either the batched object check or, when the golden read fails, the commit check, plus one for each cited name
-that cannot travel on a line. No clone and no cache: nothing is stored, so a later freeze or ingest never rewrites an earlier evaluation.
+at the evaluated commit → one VaultHistoryQueries.entry_names_under (a git ls-tree of the topic's folder at that
+commit, names quoted by git and unquoted here, so a name holding a line break arrives whole) → the golden set
+accepted only when body_sha256 of the text, as the evaluation read it (carriage returns read as line feeds),
+equals the manifest's dataset_sha256 → pure diagnose_question per question → Answer`. A cited page exists when
+its page path is one of the listed names, exactly as written: a file, a symbolic link (never followed) or a
+folder; a cited name holding a NUL or text that cannot be encoded as UTF-8 equals no listed name, so no check on
+the cited side is needed. Each generation costs at most three git processes, whatever its questions cite: the
+golden read, the listing, and a commit check only when the golden read finds nothing. Each of the three reads
+(the manifest, the golden set, the listing) turns a failure of the operating system or of git into that
+generation's own skip reason, so one unreadable generation never fails the call and no answer carries a path of
+the machine; the pure steps between them are not guarded. git's text is read and written as UTF-8 whatever the
+locale (`VaultVcs._run`). No clone and no cache: nothing is stored, so a later freeze or ingest never rewrites an
+earlier evaluation.
 
 **Eval op** (headless, no client-brain). `resolve config → VaultVcs.clone_to(tmp) at HEAD
 (corpus_ref = git:<sha>) → load golden.jsonl → per example: baseline runner drives the clone's query.md
@@ -560,12 +570,13 @@ Decisions are cited inline as `dec-NNN` on the § 3, § 4, and § 7 rows they ma
 section is a pointer by design: a summary table drifts against the records it summarizes, and an
 auto-generated index does not.
 
-The retrieval diagnostic's four decisions are proposed drafts. The merge renumbers each one as a `dec-NNN`
+The retrieval diagnostic's five decisions are proposed drafts. The merge renumbers each one as a `dec-NNN`
 record:
 
 - `dec-draft-fbef957c`: the diagnostic is computed on read, by a pure core and a reader with its own parser.
-- `dec-draft-8cf31fd8`: a generation's golden set and cited pages are read at its commit, batched, through `VaultVcs`.
+- `dec-draft-8cf31fd8`: a generation's golden set and page existence are read at its commit through `VaultVcs`, as one text read and one listing of the topic's tree, in UTF-8 whatever the locale.
 - `dec-draft-bcef201a`: the four cause colours are fill-only tokens, held to 3:1 on both themes.
 - `dec-draft-4498bf47`: the lost-marks view is a table with inline bars, not a canvas chart.
+- `dec-draft-0151c844`: every tool answer is made safe for the transport at the two places a result is built.
 
 <!-- aac:end -->
