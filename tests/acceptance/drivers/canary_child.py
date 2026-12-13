@@ -6,8 +6,9 @@ sets ``ANTHROPIC_LOG=debug`` and points the SDK's base address at a server in th
 that answers on the loopback interface in the shape of the Messages API, so the SDK's own
 client, ``httpx`` and ``httpcore`` carry every request. A ``sitecustomize`` module on the
 child's path adds one handler at the root logger that keeps every record it is handed, and
-records the arguments and environment of every process the child starts. Nothing leaves
-the machine and nothing bills.
+records, for every process the child starts, its arguments and the environment variables
+whose value differs from the child's own environment as it started (never the inherited
+rest, which may hold real credentials). Nothing leaves the machine and nothing bills.
 
 Modes of the server: ``answer`` answers every request (one judge sample of one question is
 unusable text); ``fail`` refuses every request with an error message holding the question it
@@ -44,13 +45,18 @@ class _Keep(logging.Handler):
 
 logging.getLogger().addHandler(_Keep(level=logging.DEBUG))
 _init = subprocess.Popen.__init__
+# The environment the child started with. It may hold real credentials of whoever runs the
+# suite, so it is never written: a started process's environment is recorded only where it
+# differs from this, which is all an act could have put there.
+_AT_START = dict(os.environ)
 
 def _recording(self, args, *rest, **options):
     listed = list(args) if isinstance(args, (list, tuple)) else [args]
-    env = options.get("env") or dict(os.environ)
+    env = options.get("env")
+    env = os.environ if env is None else env
+    added = {str(k): str(v) for k, v in env.items() if _AT_START.get(str(k)) != str(v)}
     with open(os.path.join(_DIR, "processes.jsonl"), "a", encoding="utf-8") as out:
-        out.write(json.dumps({"args": [str(a) for a in listed],
-                              "env": {k: str(v) for k, v in env.items()}}) + "\\n")
+        out.write(json.dumps({"args": [str(a) for a in listed], "env": added}) + "\\n")
     _init(self, args, *rest, **options)
 
 subprocess.Popen.__init__ = _recording
