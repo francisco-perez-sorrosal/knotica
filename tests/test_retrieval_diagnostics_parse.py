@@ -395,7 +395,7 @@ class TestParseGolden:
 class TestGenerationOfFolder:
     @pytest.mark.parametrize(
         ("name", "generation"),
-        [("gen-0", 0), ("gen-1", 1), ("gen-7", 7), ("gen-10", 10), ("gen-123456", 123456)],
+        [("gen-1", 1), ("gen-7", 7), ("gen-10", 10), ("gen-123456", 123456)],
     )
     def test_a_canonical_decimal_is_a_generation(self, name: str, generation: int) -> None:
         assert generation_of_folder(name) == generation
@@ -403,6 +403,7 @@ class TestGenerationOfFolder:
     @pytest.mark.parametrize(
         "name",
         [
+            "gen-0",
             "gen-007",
             "gen-00",
             "gen-",

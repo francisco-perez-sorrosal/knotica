@@ -105,10 +105,10 @@ _MIN_TRACE_SCHEMA_VERSION = 2
 #: argument list as an option.
 _CORPUS_REF = re.compile(r"git:([0-9a-f]{40}|[0-9a-f]{64})")
 
-#: ``gen-`` and a whole number in canonical decimal, so a number has one folder.
-#: ``[0-9]`` and ``fullmatch``: ``\d`` accepts other scripts' digits and ``$`` a
-#: trailing newline.
-_GENERATION_FOLDER = re.compile(r"gen-(0|[1-9][0-9]*)")
+#: ``gen-`` and a whole number from 1 in canonical decimal, so a number has one folder;
+#: knotica numbers generations from 1, so ``gen-0`` is none. ``[0-9]`` and
+#: ``fullmatch``: ``\d`` accepts other scripts' digits and ``$`` a trailing newline.
+_GENERATION_FOLDER = re.compile(r"gen-([1-9][0-9]*)")
 
 
 @dataclass(frozen=True, kw_only=True)

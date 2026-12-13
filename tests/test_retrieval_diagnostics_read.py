@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+import os
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -72,11 +73,19 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     original = VaultVcs._run
 
     def spy(self: VaultVcs, arguments: Sequence[str], **options: Any) -> Any:
-        calls.append(arguments[2] if arguments[0] == "-c" else arguments[0])  # past `-c <setting>`
+        calls.append(_subcommand(arguments))
         return original(self, arguments, **options)
 
     monkeypatch.setattr(VaultVcs, "_run", spy)
     return calls
+
+
+def _subcommand(arguments: Sequence[str]) -> str:
+    """The git subcommand, past every ``-c <setting>`` pair before it."""
+    settings = 0
+    while arguments[settings] == "-c":
+        settings += 2
+    return arguments[settings]
 
 
 # --- the arguments ------------------------------------------------------------
@@ -124,7 +133,7 @@ def test_generations_are_ordered_by_number_not_by_folder_name(vault: Path) -> No
 
 def test_folders_not_named_as_a_generation_are_not_listed(vault: Path) -> None:
     corpus = record_simple(vault, 1)
-    for name in ("gen-007", "gen-", "baseline", "gen-1a"):
+    for name in ("gen-0", "gen-007", "gen-", "baseline", "gen-1a"):
         record(vault, name, manifest(corpus, [entry("q1", ["alpha"])]))
 
     assert [e.generation for e in window(vault).entries] == [1]
@@ -195,6 +204,116 @@ def test_a_golden_set_nested_beyond_the_interpreter_limit_hides_no_other_generat
 
     assert [type(e).__name__ for e in entries] == ["Diagnosed", "Skipped"]
     assert skip_reason(vault, 2) == "golden_set_unavailable"
+
+
+# --- one generation whose files or objects cannot be read ------------------------
+
+ONLY_HERE = "only-here"
+
+
+@pytest.fixture
+def permissions_to_restore() -> Iterator[list[Path]]:
+    """Paths whose permissions a test takes away, given back when it ends."""
+    taken: list[Path] = []
+    yield taken
+    for path in taken:
+        path.chmod(0o755)
+
+
+def _permissions_bind() -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("the process runs as root, for whom permissions do not bind")
+
+
+def _loose_object(repo: Path, sha: str) -> Path:
+    stored = repo / ".git" / "objects" / sha[:2] / sha[2:]
+    if not stored.is_file():
+        pytest.skip(f"git keeps object {sha} in a pack here, so it cannot be damaged alone")
+    return stored
+
+
+def _unsearchable_folder(repo: Path, corpus: Corpus, taken: list[Path]) -> None:
+    _permissions_bind()
+    record(repo, 2, manifest(corpus, [entry("q1", ["alpha"])]))
+    folder = repo / f"{TOPIC}/.knotica/eval-runs/gen-2"
+    taken.append(folder)
+    folder.chmod(0o600)
+
+
+def _unreadable_manifest(repo: Path, corpus: Corpus, taken: list[Path]) -> None:
+    _permissions_bind()
+    record(repo, 2, manifest(corpus, [entry("q1", ["alpha"])]))
+    stored = repo / f"{TOPIC}/.knotica/eval-runs/gen-2/manifest.json"
+    taken.append(stored)
+    stored.chmod(0o000)
+
+
+def _damaged_commit(repo: Path, corpus: Corpus, taken: list[Path]) -> None:
+    write_file(repo, f"{TOPIC}/{ONLY_HERE}.md", "# only in this commit\n")
+    named = commit_corpus(repo, {"q1": ["alpha"]})
+    record(repo, 2, manifest(named, [entry("q1", ["alpha"])]))
+    stored = _loose_object(repo, named.sha)
+    stored.chmod(0o644)
+    stored.write_bytes(b"this is not a compressed git object\n")
+
+
+def _object_missing_below_the_topic(repo: Path, corpus: Corpus, taken: list[Path]) -> None:
+    named = commit_corpus(repo, {"q1": ["alpha"]}, pages=[f"{ONLY_HERE}/page"])
+    record(repo, 2, manifest(named, [entry("q1", ["alpha"])]))
+    tree = run_git(repo, "rev-parse", f"{named.sha}:{TOPIC}/{ONLY_HERE}").strip()
+    _loose_object(repo, tree).unlink()
+
+
+Unreadable = Callable[[Path, Corpus, list[Path]], None]
+
+ONE_GENERATION_UNREADABLE = [
+    pytest.param(_unsearchable_folder, "manifest_unreadable", id="a-folder-it-may-not-search"),
+    pytest.param(_unreadable_manifest, "manifest_unreadable", id="a-manifest-it-may-not-read"),
+    pytest.param(_damaged_commit, "commit_unavailable", id="a-damaged-commit"),
+    pytest.param(
+        _object_missing_below_the_topic, "commit_unavailable", id="an-object-missing-below"
+    ),
+]
+
+
+@pytest.mark.parametrize(("unreadable", "reason"), ONE_GENERATION_UNREADABLE)
+def test_a_generation_that_cannot_be_read_is_skipped_for_its_reason_and_hides_no_other(
+    vault: Path, permissions_to_restore: list[Path], unreadable: Unreadable, reason: str
+) -> None:
+    corpus = record_simple(vault, 1, 3)
+    unreadable(vault, corpus, permissions_to_restore)
+
+    entries = window(vault).entries
+
+    assert [(e.generation, type(e).__name__, getattr(e, "reason", None)) for e in entries] == [
+        (1, "Diagnosed", None),
+        (2, "Skipped", reason),
+        (3, "Diagnosed", None),
+    ]
+
+
+def test_a_tree_that_cannot_be_listed_reads_commit_unavailable_whatever_the_golden_set_holds(
+    vault: Path,
+) -> None:
+    named = commit_corpus(vault, {"q1": ["alpha"]}, pages=[f"{ONLY_HERE}/page"])
+    record(vault, 1, manifest(named, [entry("q1", ["alpha"])], dataset_sha256="0" * 64))
+    tree = run_git(vault, "rev-parse", f"{named.sha}:{TOPIC}/{ONLY_HERE}").strip()
+    _loose_object(vault, tree).unlink()
+
+    assert skip_reason(vault, 1) == "commit_unavailable"
+
+
+@pytest.mark.parametrize(("unreadable", "reason"), ONE_GENERATION_UNREADABLE)
+def test_an_answer_listing_a_generation_that_cannot_be_read_holds_no_path_of_the_machine(
+    vault: Path, permissions_to_restore: list[Path], unreadable: Unreadable, reason: str
+) -> None:
+    corpus = record_simple(vault, 1)
+    unreadable(vault, corpus, permissions_to_restore)
+
+    answers = [window(vault), read(vault, generation=2)]
+
+    assert str(vault) not in repr(answers)
+    assert str(vault.resolve()) not in repr(answers)
 
 
 # --- the detail form ----------------------------------------------------------
@@ -389,6 +508,60 @@ def test_a_cited_name_no_utf8_text_can_hold_is_absent_and_hides_no_generation(
     assert row.absent_pages == (name,)
 
 
+def test_a_cited_name_holding_a_nul_is_absent_though_the_page_before_it_exists(
+    vault: Path,
+) -> None:
+    corpus = commit_corpus(vault, {"q1": ["alpha\0beyond"]}, pages=["alpha"])
+    record(vault, 1, manifest(corpus, [entry("q1", [], qa=0.0)]))
+
+    (row,) = diagnosed(vault, 1).rows
+
+    assert (row.absent_pages, row.outcome) == (("alpha\0beyond",), "knowledge_absent")
+
+
+#: Names holding each kind of line break; the first of each pair is committed, the other not.
+NAMES_WITH_LINE_BREAKS = [
+    "held\nlf",
+    "gone\nlf",
+    "held\rcr",
+    "gone\rcr",
+    "held\r\ncrlf",
+    "gone\r\ncrlf",
+]
+
+
+@pytest.fixture
+def cites_names_with_line_breaks(vault: Path) -> Path:
+    cites = {f"q{index}": [name] for index, name in enumerate(NAMES_WITH_LINE_BREAKS)}
+    held = [name for name in NAMES_WITH_LINE_BREAKS if name.startswith("held")]
+    corpus = commit_corpus(vault, cites, pages=held)
+    record(vault, 1, manifest(corpus, [entry(question, [], qa=0.0) for question in cites]))
+    return vault
+
+
+def test_a_cited_name_holding_a_line_break_is_judged_like_any_other(
+    cites_names_with_line_breaks: Path,
+) -> None:
+    rows = diagnosed(cites_names_with_line_breaks, 1).rows
+
+    assert [(row.cited_pages, row.outcome) for row in rows] == [
+        (("held\nlf",), "not_retrieved"),
+        (("gone\nlf",), "knowledge_absent"),
+        (("held\rcr",), "not_retrieved"),
+        (("gone\rcr",), "knowledge_absent"),
+        (("held\r\ncrlf",), "not_retrieved"),
+        (("gone\r\ncrlf",), "knowledge_absent"),
+    ]
+
+
+def test_names_with_line_breaks_cost_one_golden_read_and_one_listing(
+    cites_names_with_line_breaks: Path, git_calls: list[str]
+) -> None:
+    diagnosed(cites_names_with_line_breaks, 1)
+
+    assert git_calls == ["show", "ls-tree"]
+
+
 # --- a topic spelled in another Unicode form than its folder ------------------------
 
 FOLDER_TOPIC = "caf\u00e9"
@@ -483,12 +656,14 @@ def test_a_golden_set_with_carriage_returns_is_unavailable_against_the_digest_of
 # --- what a read costs and never does -------------------------------------------
 
 
-def test_each_generation_costs_at_most_two_git_processes(vault: Path, git_calls: list[str]) -> None:
+def test_each_generation_costs_one_golden_read_and_one_listing(
+    vault: Path, git_calls: list[str]
+) -> None:
     record_simple(vault, 1, 2, 3)
 
     window(vault)
 
-    assert git_calls == ["show", "cat-file"] * 3
+    assert git_calls == ["show", "ls-tree"] * 3
 
 
 def test_a_failed_golden_read_costs_one_process_more(vault: Path, git_calls: list[str]) -> None:
@@ -502,7 +677,7 @@ def test_a_failed_golden_read_costs_one_process_more(vault: Path, git_calls: lis
     assert git_calls == ["show", "cat-file"] * 2
 
 
-def test_a_generation_citing_no_page_asks_git_nothing_about_pages(
+def test_a_generation_citing_no_page_still_lists_its_tree_once(
     vault: Path, git_calls: list[str]
 ) -> None:
     corpus = commit_corpus(vault, {"q1": []})
@@ -511,7 +686,7 @@ def test_a_generation_citing_no_page_asks_git_nothing_about_pages(
 
     found = diagnosed(vault, 1)
 
-    assert (git_calls, found.recall) == (["show"], None)
+    assert (git_calls, found.recall) == (["show", "ls-tree"], None)
 
 
 def test_a_skip_before_the_golden_read_starts_no_process(vault: Path, git_calls: list[str]) -> None:

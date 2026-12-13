@@ -1,10 +1,11 @@
 """Read-only history queries over the vault repository, as a mixin for ``VaultVcs``.
 
-Everything here reads git history, a blob at a ref or the index, and never mutates
+Everything here reads git history, a blob or a tree at a ref or the index, and never mutates
 the repository -- a different reason to change from the write surface in
 ``core.vcs``. ``VaultVcs`` inherits the mixin, so callers see one class.
 """
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -34,45 +35,37 @@ _UNMERGED_STATUS = "U"
 #: the side being merged in.
 _STAGE_FIELDS = 3
 _INCOMING_STAGE = "3"
-#: ``git cat-file --batch-check`` answers one line per input line, in order: ``<oid> <type>
-#: <size>`` for an object, and the name echoed with one of these suffixes for none.
-_BATCH_ABSENT_SUFFIXES = (" missing", " ambiguous")
-_BATCH_ANSWER_FIELDS = 3
 #: The kinds of entry a path may hold and count as a page's place: a file or a link (a
 #: blob, whatever it points to) or a folder (a tree). A submodule is a ``commit``, and
 #: holds no page.
 _PRESENT_KINDS = frozenset({"blob", "tree"})
 #: On macOS git folds the Unicode form of a name given as an argument, so a name asked
-#: about alone is asked about as it is written, never as the filesystem would spell it.
+#: about is asked about as it is written, never as the filesystem would spell it.
 _EXACT_UNICODE = ("-c", "core.precomposeunicode=false")
-#: No entry of a git tree holds a NUL, and git reads a name given to it only up to one:
-#: asked about ``page.md\0x`` it would answer for ``page.md``. Such a path is never asked.
-_NUL = "\0"
-
-
-def _can_name_an_entry(path: str) -> bool:
-    """Whether a git tree could hold ``path``: no NUL, and text that encodes as UTF-8.
-
-    A path that fails either test is absent without a question: a NUL ends a name early,
-    and a lone surrogate cannot be written to a process, so asking would fail the read.
-    """
-    if _NUL in path:
-        return False
-    try:
-        path.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
-
-
-def _travels_on_a_line(path: str) -> bool:
-    """Whether ``path`` can be one line of git's input and one line of its output.
-
-    A line feed ends a name early. A carriage return is dropped from the end of a name
-    on input, and text mode turns one anywhere in the echo of a missing name into a
-    line feed, so it would shift every answer after it.
-    """
-    return "\n" not in path and "\r" not in path
+#: Without ``-z`` git quotes a listed name holding a control character, a quote or a
+#: backslash, and with this setting every byte outside ASCII as well. So the listing is
+#: ASCII whatever the user's configuration, and no name holds a raw carriage return,
+#: which a read of git's output as text would turn into a line feed. (``-z`` keeps names
+#: raw, and that is how a name holding a carriage return would come back altered.)
+_QUOTED_NAMES = ("-c", "core.quotepath=true")
+#: ``git ls-tree`` gives ``<mode> <kind> <object>``, a tab, then the name.
+_LISTING_FIELDS = 3
+_QUOTE = '"'
+_OCTAL_DIGITS = 3
+#: git's C-style escapes in a quoted name: three octal digits for one byte, or a letter.
+#: A backslash at the very end is matched too, so it is refused rather than kept.
+_C_ESCAPE = re.compile(rb"\\([0-7]{3}|.|\Z)", re.DOTALL)
+_C_LETTERS = {
+    b"a": b"\a",
+    b"b": b"\b",
+    b"t": b"\t",
+    b"n": b"\n",
+    b"v": b"\v",
+    b"f": b"\f",
+    b"r": b"\r",
+    b'"': b'"',
+    b"\\": b"\\",
+}
 
 
 @dataclass(frozen=True)
@@ -185,57 +178,36 @@ class VaultHistoryQueries:
         """Return whether ``path`` exists as a blob at ``ref`` (read-only)."""
         return self._exists_at_ref(ref, path)
 
-    def objects_present_at(self, ref: str, paths: "Sequence[str]") -> frozenset[str]:
-        """Return the ``paths`` that hold a file, a symbolic link or a folder at ``ref``.
+    def entry_names_under(self, ref: str, folder: str) -> frozenset[str]:
+        """Return the names, relative to ``folder``, of each file, link and folder below it.
 
-        Each path is taken exactly as written (letter case and Unicode form included);
-        a link is the entry itself, never followed, and a path beyond a link is absent.
-        Anything else is absent: nothing, a submodule, an ambiguous name, a path holding
-        a NUL or text that cannot be encoded as UTF-8 (no tree holds such a name, so it is
-        not asked about). The paths that can travel on a line go in one ``git cat-file
-        --batch-check`` process; each of the others is asked about alone. An empty list
-        starts no process.
-        """
-        askable = [path for path in paths if _can_name_an_entry(path)]
-        on_a_line = [path for path in askable if _travels_on_a_line(path)]
-        alone = [path for path in askable if not _travels_on_a_line(path)]
-        found: set[str] = set()
-        if on_a_line:
-            kinds = self._batch_kinds([f"{ref}:{path}" for path in on_a_line])
-            answered = zip(on_a_line, kinds, strict=True)
-            found.update(path for path, kind in answered if _is_present(kind))
-        found.update(path for path in alone if _is_present(self._kind_of_one(f"{ref}:{path}")))
-        return frozenset(found)
-
-    def commit_present(self, ref: str) -> bool:
-        """Return whether ``ref`` names a commit; a tree, a blob or an unknown name is not."""
-        return self._batch_kinds([f"{ref}^{{commit}}"])[0] == "commit"
-
-    def _batch_kinds(self, names: list[str]) -> list[str | None]:
-        """The kind git reports for each name, in the order given, ``None`` for no object.
-
-        Line-delimited, so it needs no particular version of git. Answers are read by
-        position and never by the name git echoes back: the caller passes only names that
-        travel on a line (:func:`_travels_on_a_line`), so each answer is one line.
+        One ``git ls-tree`` process lists the tree of ``folder`` at ``ref`` in full. A link
+        is an entry of its own, never followed, so nothing below a linked folder is listed;
+        a submodule is left out. Each name is the one the tree holds, letter case and
+        Unicode form included, and a name holding a line break arrives whole. Raises
+        ``GitError`` when git cannot make the listing (``folder`` is not a tree at ``ref``,
+        ``ref`` names no commit, an object below is missing) and ``ValueError`` when the
+        listing does not split into entries or a name is not UTF-8.
         """
         result = self._run(
-            ["cat-file", "--batch-check"],
-            input_text="".join(f"{name}\n" for name in names),
+            [*_EXACT_UNICODE, *_QUOTED_NAMES, "ls-tree", "-r", "-t", f"{ref}:{folder}"],
             optional_locks=False,
         )
-        answers = result.stdout.split("\n")
-        if answers.pop() != "" or len(answers) != len(names):
-            raise ValueError(
-                f"malformed batch check: {len(answers)} answers for {len(names)} names"
-            )
-        return [_kind_in(answer) for answer in answers]
+        records = result.stdout.split("\n")
+        if records.pop() != "":
+            raise ValueError(f"malformed tree listing: {result.stdout[-80:]!r}")
+        entries = (_parse_listed(record) for record in records)
+        return frozenset(name for kind, name in entries if kind in _PRESENT_KINDS)
 
-    def _kind_of_one(self, name: str) -> str | None:
-        """The kind git reports for one ``<ref>:<path>``, or ``None`` when it names nothing."""
+    def commit_present(self, ref: str) -> bool:
+        """Return whether ``ref`` names a commit git can read; any failure answers false.
+
+        A tree, a blob, an unknown name and a damaged commit object are none.
+        """
         result = self._run(
-            [*_EXACT_UNICODE, "cat-file", "-t", name], check=False, optional_locks=False
+            ["cat-file", "-e", f"{ref}^{{commit}}"], check=False, optional_locks=False
         )
-        return result.stdout.strip() if result.returncode == 0 else None
+        return result.returncode == 0
 
     def read_file_at(self, ref: str, path: str, *, exact_unicode: bool = False) -> str | None:
         """Return file contents at ``ref:path``, or ``None`` when absent.
@@ -382,13 +354,29 @@ def _is_unmerged(meta: str) -> bool:
     return meta.split()[-1:] == [_UNMERGED_STATUS]
 
 
-def _kind_in(answer: str) -> str | None:
-    """The kind in one ``--batch-check`` answer line, or ``None`` when it names no object."""
-    if answer.endswith(_BATCH_ABSENT_SUFFIXES):
-        return None
-    fields = answer.split(" ")
-    return fields[1] if len(fields) == _BATCH_ANSWER_FIELDS else None
+def _parse_listed(record: str) -> tuple[str, str]:
+    """Read one ``git ls-tree`` record as its entry's kind and its name as committed."""
+    meta, tab, name = record.partition("\t")
+    fields = meta.split(" ")
+    if not tab or not name or len(fields) != _LISTING_FIELDS:
+        raise ValueError(f"malformed tree listing entry: {record[:80]!r}")
+    return fields[1], _unquoted(name)
 
 
-def _is_present(kind: str | None) -> bool:
-    return kind in _PRESENT_KINDS
+def _unquoted(name: str) -> str:
+    """A listed name with git's quoting undone, its bytes read as UTF-8 (strictly)."""
+    if not name.startswith(_QUOTE):
+        return name
+    body = name.removeprefix(_QUOTE)
+    if not body.endswith(_QUOTE):
+        raise ValueError(f"malformed quoted name: {name[:80]!r}")
+    return _C_ESCAPE.sub(_unescaped, body[:-1].encode("utf-8")).decode("utf-8")
+
+
+def _unescaped(match: "re.Match[bytes]") -> bytes:
+    escape = match.group(1)
+    if len(escape) == _OCTAL_DIGITS:
+        return bytes([int(escape, 8)])
+    if escape in _C_LETTERS:
+        return _C_LETTERS[escape]
+    raise ValueError(f"malformed escape in a quoted name: {escape!r}")

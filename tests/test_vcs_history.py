@@ -6,6 +6,10 @@ is checked against git's own trailer parsing, not against a string the test buil
 
 from __future__ import annotations
 
+import os
+import random
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -132,265 +136,288 @@ def _commit_files(repo: Path, *names: str) -> str:
     return git_head_sha(repo)
 
 
-def test_objects_present_at_names_the_paths_that_exist_and_leaves_out_the_rest(
-    tmp_path: Path,
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", "b.md")
+# --- the names a commit's tree holds below a folder -------------------------------------
 
-    present = VaultVcs(repo).objects_present_at(head, ["a.md", "gone.md", "b.md"])
-
-    assert present == frozenset({"a.md", "b.md"})
-
-
-def test_objects_present_at_is_empty_when_no_path_exists(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md")
-
-    assert VaultVcs(repo).objects_present_at(head, ["x.md", "y/z.md"]) == frozenset()
-
-
-def test_objects_present_at_reads_a_path_with_spaces_and_a_non_ascii_name(
-    tmp_path: Path,
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "topic/a page.md", "topic/café über.md")
-
-    present = VaultVcs(repo).objects_present_at(
-        head, ["topic/a page.md", "topic/café über.md", "topic/a page missing"]
-    )
-
-    assert present == frozenset({"topic/a page.md", "topic/café über.md"})
-
-
-def test_objects_present_at_reads_each_path_at_the_commit_it_is_given(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    first = _commit_files(repo, "old.md")
-    run_git(repo, "rm", "-q", "--", "old.md")
-    second = _commit_files(repo, "new.md")
-
-    vcs = VaultVcs(repo)
-
-    assert vcs.objects_present_at(first, ["old.md", "new.md"]) == frozenset({"old.md"})
-    assert vcs.objects_present_at(second, ["old.md", "new.md"]) == frozenset({"new.md"})
-
-
-def test_objects_present_at_agrees_with_file_exists_at(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "dir/a.md")
-    vcs = VaultVcs(repo)
-    paths = ["dir/a.md", "dir", "nope.md"]
-
-    assert vcs.objects_present_at(head, paths) == frozenset(
-        path for path in paths if vcs.file_exists_at(head, path)
-    )
-
-
-def test_an_empty_list_starts_no_git_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md")
-    vcs = VaultVcs(repo)
-    calls: list[object] = []
-    monkeypatch.setattr(vcs, "_run", lambda *args, **options: calls.append(args))
-
-    assert vcs.objects_present_at(head, []) == frozenset()
-    assert calls == []
-
-
-# One tree, built under a prefix that travels on a line and under one that cannot (it holds
-# a line feed), so each kind of answer is pinned on both routes with the same expectations.
-ROUTE_PREFIXES = [
-    pytest.param("plain", id="asked-in-the-batch"),
-    pytest.param("line\nfeed", id="asked-alone"),
-]
 NO_COMMIT = "f" * 40
+FOLDER = "topic"
 
 
-def _tree_of_every_kind(repo: Path, prefix: str) -> str:
-    """Commit, under ``prefix``, a file, a link to nowhere, a folder and two submodule entries."""
-    folder = repo / prefix
+def _tree_of_every_kind(repo: Path) -> str:
+    """Commit, below ``FOLDER``, every kind of entry a tree holds, and a file beside it."""
+    folder = repo / FOLDER
     (folder / "dir").mkdir(parents=True)
     (folder / "file.md").write_text("page", encoding="utf-8")
     (folder / "dir" / "inner.md").write_text("inner", encoding="utf-8")
-    (folder / "link.md").symlink_to("nowhere.md")
+    (folder / "alias.md").symlink_to("file.md")
+    (folder / "nowhere.md").symlink_to("missing.md")
     (folder / "ln").symlink_to("dir")
-    (folder / "caf\u00e9.md").write_text("nfc", encoding="utf-8")
-    run_git(repo, "add", "--", prefix)
+    (folder / "café 日本.md").write_text("non-ascii", encoding="utf-8")
+    (repo / "beside.md").write_text("outside", encoding="utf-8")
+    run_git(repo, "add", "-A")
     run_git(repo, "commit", "-q", "-m", "tree")
     for name, sha in (("held", git_head_sha(repo)), ("lacking", NO_COMMIT)):
-        run_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},{prefix}/sub-{name}")
+        run_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},{FOLDER}/sub-{name}")
     run_git(repo, "commit", "-q", "-m", "submodules")
     return git_head_sha(repo)
 
 
-@pytest.mark.parametrize("prefix", ROUTE_PREFIXES)
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        pytest.param("file.md", True, id="a-file"),
-        pytest.param("link.md", True, id="a-link-to-nowhere"),
-        pytest.param("dir", True, id="a-folder"),
-        pytest.param("dir/inner.md", True, id="a-file-in-a-folder"),
-        pytest.param("sub-held", False, id="a-submodule-naming-a-commit-the-repository-holds"),
-        pytest.param("sub-lacking", False, id="a-submodule-naming-a-commit-it-lacks"),
-        pytest.param("nothing.md", False, id="nothing"),
-        pytest.param("ln/inner.md", False, id="a-path-beyond-a-folder-that-is-a-link"),
-        pytest.param("FILE.md", False, id="another-letter-case"),
-        pytest.param("cafe\u0301.md", False, id="another-unicode-form"),
-        pytest.param("caf\u00e9.md", True, id="the-unicode-form-as-committed"),
-    ],
-)
-def test_a_path_is_present_only_where_the_commit_holds_a_file_a_link_or_a_folder_at_it(
-    tmp_path: Path, prefix: str, name: str, expected: bool
+def test_the_listing_names_each_file_folder_and_link_below_the_folder_and_no_submodule(
+    tmp_path: Path,
 ) -> None:
     repo = _repo(tmp_path)
-    head = _tree_of_every_kind(repo, prefix)
+    head = _tree_of_every_kind(repo)
 
-    present = VaultVcs(repo).objects_present_at(head, [f"{prefix}/{name}"])
+    names = VaultVcs(repo).entry_names_under(head, FOLDER)
 
-    assert (f"{prefix}/{name}" in present) is expected
+    # a link is listed itself, never followed: nothing below ``ln`` is listed
+    assert names == frozenset(
+        {"file.md", "dir", "dir/inner.md", "alias.md", "nowhere.md", "ln", "café 日本.md"}
+    )
 
 
-@pytest.mark.parametrize("name", ["a\nb.md", "tail\r", "mid\rdle.md", "a\r\nb.md", "trail\n"])
-def test_a_name_holding_a_line_feed_or_a_carriage_return_is_asked_alone_and_read_exactly(
+#: Names git writes out quoted (a control character, a quote, a backslash), and line breaks
+#: that ``str.splitlines`` would split at: each is listed whole, as committed.
+AWKWARD_NAMES = [
+    "line\nfeed.md",
+    "trailing\n",
+    "carriage\rreturn.md",
+    "trailing\r",
+    "both\r\nends.md",
+    "tab\tname.md",
+    'quo"te.md',
+    '"leading-quote.md',
+    "back\\slash.md",
+    "delete\x7f.md",
+    "form\ffeed.md",
+    "vertical\vtab.md",
+    "separator\x1c.md",
+    "next\x85line.md",
+    "line separator.md",
+    "two  spaces .md",
+]
+
+
+@pytest.mark.parametrize("name", AWKWARD_NAMES)
+def test_a_name_holding_a_line_break_or_a_character_git_quotes_is_listed_whole(
     tmp_path: Path, name: str
 ) -> None:
     repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", name)
+    head = _commit_files(repo, f"{FOLDER}/a.md", f"{FOLDER}/{name}")
 
-    present = VaultVcs(repo).objects_present_at(head, ["a.md", name, f"gone-{name}", "b.md"])
-
-    assert present == frozenset({"a.md", name})
+    assert VaultVcs(repo).entry_names_under(head, FOLDER) == frozenset({"a.md", name})
 
 
-def test_answers_are_read_by_position_with_present_and_absent_names_mixed(tmp_path: Path) -> None:
+def test_each_commit_lists_its_own_tree(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", "ends missing", "ends ambiguous", "0 blob 3")
-    asked = ["x.md", "ends missing", "gone missing", "a.md", "0 blob 3", "ends ambiguous", "y"]
+    first = _commit_files(repo, f"{FOLDER}/old.md")
+    run_git(repo, "rm", "-q", "--", f"{FOLDER}/old.md")
+    second = _commit_files(repo, f"{FOLDER}/new.md")
+    vcs = VaultVcs(repo)
 
-    assert VaultVcs(repo).objects_present_at(head, asked) == frozenset(
-        {"ends missing", "a.md", "0 blob 3", "ends ambiguous"}
+    assert (vcs.entry_names_under(first, FOLDER), vcs.entry_names_under(second, FOLDER)) == (
+        frozenset({"old.md"}),
+        frozenset({"new.md"}),
     )
 
 
-def test_the_batch_never_passes_the_nul_option_so_no_minimum_version_of_git_is_needed(
+def _a_folder_the_commit_does_not_hold(repo: Path, head: str) -> tuple[str, str]:
+    return head, "gone"
+
+
+def _a_file_named_as_the_folder(repo: Path, head: str) -> tuple[str, str]:
+    return head, "beside.md"
+
+
+def _the_folder_in_another_letter_case(repo: Path, head: str) -> tuple[str, str]:
+    return head, FOLDER.upper()
+
+
+def _a_tree_in_place_of_a_commit(repo: Path, head: str) -> tuple[str, str]:
+    tree = run_git(repo, "rev-parse", f"{head}^{{tree}}").strip()
+    return f"{tree}^{{commit}}", FOLDER
+
+
+def _an_unknown_commit(repo: Path, head: str) -> tuple[str, str]:
+    return f"{NO_COMMIT}^{{commit}}", FOLDER
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        _a_folder_the_commit_does_not_hold,
+        _a_file_named_as_the_folder,
+        _the_folder_in_another_letter_case,
+        _a_tree_in_place_of_a_commit,
+        _an_unknown_commit,
+    ],
+)
+def test_a_listing_git_cannot_make_raises_the_git_error(
+    tmp_path: Path, asked: Callable[[Path, str], tuple[str, str]]
+) -> None:
+    repo = _repo(tmp_path)
+    ref, folder = asked(repo, _tree_of_every_kind(repo))
+
+    with pytest.raises(GitError):
+        VaultVcs(repo).entry_names_under(ref, folder)
+
+
+def test_a_folder_is_listed_only_in_the_unicode_form_the_tree_holds(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "café/a.md")
+    vcs = VaultVcs(repo)
+
+    assert vcs.entry_names_under(head, "café") == frozenset({"a.md"})
+    with pytest.raises(GitError):
+        vcs.entry_names_under(head, "café")
+
+
+def _git_bytes(repo: Path, *arguments: str, given: bytes) -> bytes:
+    """Run git on bytes, for an entry no text can name; blind to the developer's config."""
+    blind = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+    command = ["git", "-C", str(repo), *arguments]
+    return subprocess.run(command, input=given, capture_output=True, check=True, env=blind).stdout
+
+
+#: What generated names are drawn from: every control character but NUL, the characters
+#: git's quoting is made of, and letters outside ASCII (one of them in decomposed form).
+AWKWARD_ALPHABET = [
+    *(chr(code) for code in range(1, 32)),
+    *"\x7f \"\\'abnrtvf0137x-.",
+    *("é", "ñ", "中", "é", " ", " ", "﻿", "😀"),
+]
+#: A name git refuses in any tree.
+REFUSED_BY_GIT = {".", "..", ".git"}
+
+
+def _generated_names(seed: int, count: int) -> set[str]:
+    drawn = random.Random(seed)
+    names = {
+        "".join(drawn.choice(AWKWARD_ALPHABET) for _ in range(drawn.randint(1, 12)))
+        for _ in range(count)
+    }
+    return {name for name in names if name.lower() not in REFUSED_BY_GIT}
+
+
+def test_the_listing_equals_gits_own_raw_answer_for_generated_awkward_names(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    blob = _git_bytes(repo, "hash-object", "-w", "--stdin", given=b"page").strip()
+    names = _generated_names(seed=20261213, count=300)
+    nested = {f"folder {name}/{name}" for name in sorted(names)[:30]}
+    records = (
+        b"100644 " + blob + b"\t" + f"{FOLDER}/{name}".encode() + b"\0" for name in names | nested
+    )
+    _git_bytes(repo, "update-index", "-z", "--index-info", given=b"".join(records))
+    run_git(repo, "commit", "-q", "-m", "names no filesystem has to hold")
+    head = git_head_sha(repo)
+    raw = _git_bytes(
+        repo, "ls-tree", "-r", "-t", "-z", "--name-only", f"{head}:{FOLDER}", given=b""
+    )
+
+    listed = VaultVcs(repo).entry_names_under(head, FOLDER)
+
+    assert listed == {name.decode() for name in raw.split(b"\0") if name}
+    assert len(listed) > len(names)
+
+
+def test_a_tree_holding_a_name_that_is_not_utf8_cannot_be_listed(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit_files(repo, f"{FOLDER}/a.md")
+    blob = _git_bytes(repo, "hash-object", "-w", "--stdin", given=b"page").strip()
+    path = FOLDER.encode("utf-8") + b"/not-utf8-\xff.md"
+    _git_bytes(
+        repo, "update-index", "-z", "--index-info", given=b"100644 " + blob + b"\t" + path + b"\0"
+    )
+    run_git(repo, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    with pytest.raises(ValueError):
+        VaultVcs(repo).entry_names_under(git_head_sha(repo), FOLDER)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        pytest.param("100644 blob abc name\n", id="no-tab"),
+        pytest.param("100644 blob\tname\n", id="two-fields"),
+        pytest.param("100644 blob abc\t\n", id="no-name"),
+        pytest.param("100644 blob abc\tname", id="no-final-newline"),
+        pytest.param('100644 blob abc\t"unterminated\n', id="an-unterminated-quote"),
+        pytest.param('100644 blob abc\t"bad\\qescape"\n', id="an-unknown-escape"),
+    ],
+)
+def test_a_listing_that_does_not_split_into_records_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> None:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, f"{FOLDER}/a.md")
+    vcs = VaultVcs(repo)
+    real_run = vcs._run
+
+    def forged(arguments, **options):  # type: ignore[no-untyped-def]
+        result = real_run(arguments, **options)
+        result.stdout = output
+        return result
+
+    monkeypatch.setattr(vcs, "_run", forged)
+
+    with pytest.raises(ValueError, match="malformed"):
+        vcs.entry_names_under(head, FOLDER)
+
+
+def test_each_read_is_one_git_process_with_optional_locks_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md")
+    head = _commit_files(repo, f"{FOLDER}/a.md")
     vcs = VaultVcs(repo)
     real_run = vcs._run
-    seen: list[list[str]] = []
+    seen: list[object] = []
 
     def spy(arguments, **options):  # type: ignore[no-untyped-def]
-        seen.append(list(arguments))
+        seen.append(options["optional_locks"])
         return real_run(arguments, **options)
 
     monkeypatch.setattr(vcs, "_run", spy)
 
-    vcs.objects_present_at(head, ["a.md", "b.md", "x\ny.md"])
+    vcs.entry_names_under(head, FOLDER)
     vcs.commit_present(head)
 
-    assert [a for a in seen if "cat-file" in a and "-z" in a] == []
-    assert any("--batch-check" in arguments for arguments in seen)
+    assert seen == [False, False]
 
 
-def test_one_batch_starts_one_process_and_each_name_asked_alone_starts_one_more(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", "b.md")
-    vcs = VaultVcs(repo)
-    real_run = vcs._run
-    counted: list[object] = []
-
-    def spy(arguments, **options):  # type: ignore[no-untyped-def]
-        counted.append(arguments)
-        return real_run(arguments, **options)
-
-    monkeypatch.setattr(vcs, "_run", spy)
-
-    vcs.objects_present_at(head, ["a.md", "b.md", "c.md", "x\ny.md", "tail\r"])
-
-    assert len(counted) == 1 + 2
+# --- whether a name is a commit ---------------------------------------------------------
 
 
-def test_a_path_holding_a_nul_is_absent_and_never_asked_about(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # git reads a name only up to a NUL, so it would answer for the file before it.
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", "line\nfeed.md")
-    vcs = VaultVcs(repo)
-    real_run = vcs._run
-    seen: list[tuple[list[str], str]] = []
-
-    def spy(arguments, **options):  # type: ignore[no-untyped-def]
-        seen.append((list(arguments), options.get("input_text") or ""))
-        return real_run(arguments, **options)
-
-    monkeypatch.setattr(vcs, "_run", spy)
-
-    present = vcs.objects_present_at(head, ["a.md\0x.md", "line\nfeed.md\0x", "a.md"])
-
-    assert present == frozenset({"a.md"})
-    assert all("\0" not in text for call in seen for text in (*call[0], call[1]))
-
-
-def test_a_batch_of_only_names_that_cannot_travel_on_a_line_starts_no_batch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_commit_present_is_true_for_a_commit_and_false_for_any_other_name(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     head = _commit_files(repo, "a.md")
+    tree = run_git(repo, "rev-parse", "HEAD^{tree}").strip()
+    blob = run_git(repo, "rev-parse", "HEAD:a.md").strip()
     vcs = VaultVcs(repo)
-    real_run = vcs._run
-    seen: list[list[str]] = []
+    names = [head, "main", tree, blob, NO_COMMIT, "no-such-ref"]
 
-    def spy(arguments, **options):  # type: ignore[no-untyped-def]
-        seen.append(list(arguments))
-        return real_run(arguments, **options)
-
-    monkeypatch.setattr(vcs, "_run", spy)
-
-    vcs.objects_present_at(head, ["x\ny.md"])
-
-    assert [a for a in seen if "--batch-check" in a] == []
-    assert len(seen) == 1
+    assert {name: vcs.commit_present(name) for name in names} == {
+        head: True,
+        "main": True,
+        tree: False,
+        blob: False,
+        NO_COMMIT: False,
+        "no-such-ref": False,
+    }
 
 
-def test_a_name_asked_alone_is_read_without_folding_the_unicode_form(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "caf\u00e9\n.md")
-
-    present = VaultVcs(repo).objects_present_at(
-        head, ["caf\u00e9\n.md", "cafe\u0301\n.md", "CAF\u00c9\n.md"]
-    )
-
-    assert present == frozenset({"caf\u00e9\n.md"})
-
-
-def test_a_path_no_utf8_text_can_hold_is_absent_beside_a_present_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A lone surrogate cannot be written to a process, so it cannot name a tree entry.
+def test_a_damaged_commit_object_is_not_present_and_raises_nothing(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     head = _commit_files(repo, "a.md")
-    vcs = VaultVcs(repo)
-    real_run = vcs._run
-    seen: list[str] = []
+    stored = repo / ".git" / "objects" / head[:2] / head[2:]
+    stored.chmod(0o644)
+    stored.write_bytes(b"this is not a compressed git object\n")
 
-    def spy(arguments, **options):  # type: ignore[no-untyped-def]
-        seen.append("".join(arguments) + (options.get("input_text") or ""))
-        return real_run(arguments, **options)
+    assert VaultVcs(repo).commit_present(head) is False
 
-    monkeypatch.setattr(vcs, "_run", spy)
 
-    present = vcs.objects_present_at(head, ["pa\ud800ge.md", "a.md", "x\n\udfff.md"])
-
-    assert present == frozenset({"a.md"})
-    assert all("\ud800" not in text and "\udfff" not in text for text in seen)
+# --- a file at a ref --------------------------------------------------------------------
 
 
 def test_a_file_is_read_under_the_exact_unicode_form_when_asked(tmp_path: Path) -> None:
@@ -419,84 +446,3 @@ def test_a_file_is_read_as_before_when_the_unicode_form_is_not_asked_for(
 
     assert vcs.read_file_at(head, "a.md") == "a.md"
     assert seen == [["show", f"{head}:a.md"]]
-
-
-LINE_BREAKS_BUT_NEWLINE = [
-    "\r",
-    "\f",
-    "\v",
-    "\x1c",
-    "\x1d",
-    "\x1e",
-    "\x85",
-    "\u2028",
-    "\u2029",
-]
-
-
-@pytest.mark.parametrize("character", LINE_BREAKS_BUT_NEWLINE)
-def test_a_missing_path_holding_a_line_break_other_than_newline_is_absent_beside_a_present_one(
-    tmp_path: Path, character: str
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md")
-
-    present = VaultVcs(repo).objects_present_at(
-        head, [f"gone{character}x.md", "a.md", f"gone{character}"]
-    )
-
-    assert present == frozenset({"a.md"})
-
-
-@pytest.mark.parametrize("name", ["mid\rdle.md", "tail\r", "line\u2028break.md", "form\ffeed.md"])
-def test_a_tracked_path_holding_a_line_break_other_than_newline_is_present(
-    tmp_path: Path, name: str
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", name)
-
-    present = VaultVcs(repo).objects_present_at(head, ["gone.md", name, "a.md"])
-
-    assert present == frozenset({name, "a.md"})
-
-
-def test_every_batch_read_goes_with_optional_locks_off_and_in_one_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md", "b.md")
-    vcs = VaultVcs(repo)
-    real_run = vcs._run
-    seen: list[dict[str, object]] = []
-
-    def spy(arguments, **options):  # type: ignore[no-untyped-def]
-        seen.append(options)
-        return real_run(arguments, **options)
-
-    monkeypatch.setattr(vcs, "_run", spy)
-
-    vcs.objects_present_at(head, ["a.md", "b.md", "c.md"])
-    vcs.commit_present(head)
-
-    assert [options["optional_locks"] for options in seen] == [False, False]
-
-
-def test_commit_present_is_true_for_a_commit_and_false_for_a_ref_that_names_none(
-    tmp_path: Path,
-) -> None:
-    repo = _repo(tmp_path)
-    head = _commit_files(repo, "a.md")
-    vcs = VaultVcs(repo)
-
-    assert vcs.commit_present(head) is True
-    assert vcs.commit_present("main") is True
-    assert vcs.commit_present("f" * 40) is False
-    assert vcs.commit_present("no-such-ref") is False
-
-
-def test_a_ref_that_names_a_tree_is_not_a_commit(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    _commit_files(repo, "a.md")
-    tree = run_git(repo, "rev-parse", "HEAD^{tree}").strip()
-
-    assert VaultVcs(repo).commit_present(tree) is False
