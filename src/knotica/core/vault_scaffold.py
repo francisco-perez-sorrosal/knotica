@@ -228,7 +228,7 @@ def _run(argv: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             argv,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=check,
             timeout=_SUBPROCESS_TIMEOUT_SECONDS,
         )

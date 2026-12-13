@@ -653,8 +653,15 @@ def _names_git(args: Any) -> bool:
 DIAGNOSE = ("improve", "diagnose")
 
 
-#: A child Python whose locale encoding is ASCII, on macOS and on Linux alike.
-ASCII_LOCALE = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+#: A child Python whose locale encoding is ASCII, on macOS and on Linux alike. Its standard
+#: streams are pinned to UTF-8, so a scenario reads what the command computed under that
+#: locale: what a stream of another encoding can print is the stream's own limit.
+ASCII_LOCALE = {
+    "LC_ALL": "C",
+    "PYTHONUTF8": "0",
+    "PYTHONCOERCECLOCALE": "0",
+    "PYTHONIOENCODING": "utf-8",
+}
 
 
 def diagnose_from_cli(

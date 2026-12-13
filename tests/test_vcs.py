@@ -32,7 +32,10 @@ nothing about git is mocked, and every clone is a local-path clone (zero
 network).
 """
 
+import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -301,6 +304,48 @@ def test_is_dirty_scopes_to_the_given_paths(vcs: VaultVcs, template_vault: Path)
 def test_a_missing_vault_root_is_rejected_at_construction(tmp_path: Path) -> None:
     with pytest.raises(NotADirectoryError):
         VaultVcs(tmp_path / "does-not-exist")
+
+
+#: Reads a commit's ``notes`` folder in a child process: its locale's codec, the folder's
+#: listing (names as git prints them) and the folder's diff from the commit before.
+_READ_UNDER_THE_CHILDS_LOCALE = """\
+import json, locale, sys
+from knotica.core.vcs import VaultVcs
+vcs = VaultVcs(sys.argv[1])
+listing = vcs.read_file_at("HEAD", "notes")
+diff = vcs.diff_between("HEAD~1", "HEAD", "notes")
+print(json.dumps([locale.getpreferredencoding(False), listing, diff]))
+"""
+
+
+def test_gits_text_reads_as_utf8_under_a_locale_whose_codec_is_not(
+    vcs: VaultVcs, template_vault: Path, tmp_path: Path
+) -> None:
+    (template_vault / "notes").mkdir()
+    (template_vault / "notes" / "café.md").write_text("naïve\n", encoding="utf-8")
+    vcs.commit_paths(["notes/café.md"], A_GRAMMAR_MESSAGE)
+    # The name travels in git's output, never as an argument: under this locale on Linux
+    # Python cannot even encode a non-ASCII argument, whatever git's text is read as.
+    child_variables = {
+        "LC_ALL": "C",
+        "PYTHONUTF8": "0",
+        "PYTHONCOERCECLOCALE": "0",
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+    }
+
+    child = subprocess.run(
+        [sys.executable, "-c", _READ_UNDER_THE_CHILDS_LOCALE, str(template_vault)],
+        env=child_variables,
+        capture_output=True,
+        check=False,
+    )
+
+    assert child.returncode == 0, child.stderr.decode("utf-8", "replace")
+    codec, listing, diff = json.loads(child.stdout)
+    assert codec.lower().replace("-", "") != "utf8"
+    assert "café.md" in listing.splitlines()
+    assert "+naïve" in diff.splitlines()
 
 
 # ---------------------------------------------------------------------------

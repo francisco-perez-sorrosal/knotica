@@ -734,7 +734,7 @@ class VaultVcs(VaultHistoryQueries):
                 env=env,
                 input=input_text,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 timeout=_GIT_COMMAND_TIMEOUT_SECONDS,
             )
             if result.returncode == 0 or not check:
