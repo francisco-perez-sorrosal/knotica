@@ -402,3 +402,70 @@ def test_the_warning_type_carries_the_secret_scrubbed_code():
     assert code_name == "SECRET_SCRUBBED", (
         f"warning must identify itself as SECRET_SCRUBBED, got {code!r}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Text a transport can carry
+# ---------------------------------------------------------------------------
+
+LONE_SURROGATE = "\udcff"
+#: The six characters a lone surrogate is written out as.
+WRITTEN_OUT = "\\udcff"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(f"a{LONE_SURROGATE}b", f"a{WRITTEN_OUT}b", id="text"),
+        pytest.param({"k": LONE_SURROGATE}, {"k": WRITTEN_OUT}, id="value-of-a-mapping"),
+        pytest.param({LONE_SURROGATE: 1}, {WRITTEN_OUT: 1}, id="key-of-a-mapping"),
+        pytest.param(
+            {"rows": [{"id": ["x", LONE_SURROGATE]}]},
+            {"rows": [{"id": ["x", WRITTEN_OUT]}]},
+            id="nested-list",
+        ),
+        pytest.param(("x", LONE_SURROGATE), ("x", WRITTEN_OUT), id="tuple"),
+        pytest.param(1.5, 1.5, id="number"),
+        pytest.param(None, None, id="none"),
+    ],
+)
+def test_transport_safe_writes_every_text_that_does_not_encode_as_its_escape(
+    value: object, expected: object
+) -> None:
+    from knotica.core.errors import transport_safe
+
+    safe = transport_safe(value)
+
+    assert (safe, type(safe)) == (expected, type(expected))
+
+
+def test_transport_safe_leaves_the_result_encodable_as_utf8_json() -> None:
+    from knotica.core.errors import transport_safe
+
+    safe = transport_safe({"q": [LONE_SURROGATE, ("\ud800",)]})
+
+    assert json.dumps(safe, ensure_ascii=False).encode("utf-8")
+
+
+def test_transport_safe_returns_a_text_that_encodes_as_the_same_object() -> None:
+    from knotica.core.errors import transport_safe
+
+    clean = "".join(["café", "-page"])
+
+    assert transport_safe(clean) is clean
+
+
+def test_transport_safe_leaves_a_pair_of_surrogates_written_as_two_escapes_alone() -> None:
+    from knotica.core.errors import transport_safe
+
+    parsed = json.loads('"\\ud83d\\ude00"')
+
+    assert transport_safe(parsed) == parsed == "\U0001f600"
+
+
+def test_transport_safe_applied_twice_changes_nothing_more() -> None:
+    from knotica.core.errors import transport_safe
+
+    once = transport_safe({LONE_SURROGATE: [LONE_SURROGATE]})
+
+    assert transport_safe(once) == once

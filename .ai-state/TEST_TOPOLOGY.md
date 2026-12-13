@@ -514,6 +514,7 @@ selectors:
       - tests/test_mcp_compile.py
       - tests/test_mcp_datasets.py
       - tests/test_mcp_diagnostics_read.py
+      - tests/test_mcp_envelope.py
       - tests/test_mcp_golden.py
       - tests/test_mcp_guide.py
       - tests/test_mcp_notes.py

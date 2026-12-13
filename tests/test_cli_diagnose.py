@@ -20,6 +20,7 @@ import pytest
 from knotica.cli import build_parser, main
 from knotica.cli.common import UNCONFIGURED_MESSAGE, columns
 from knotica.cli.diagnose import SKIP_GLOSS, render_detail_table, render_window_table
+from knotica.core.errors import transport_safe
 from knotica.core.retrieval_diagnostics import (
     SKIP_REASONS,
     Detail,
@@ -643,23 +644,24 @@ def lone_surrogate_recorded(recorded: Path) -> Path:
     return recorded
 
 
-def test_json_prints_text_no_stream_can_encode_as_its_escape_and_parses_to_the_answer(
+def test_json_parses_to_the_answer_with_text_utf8_cannot_carry_written_out_as_its_escape(
     lone_surrogate_recorded: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     exit_code, out, err = _run(capsys, "--topic", RECORDED_TOPIC, "--generation", "3", "--json")
 
+    parsed = json.loads(out)
     assert (exit_code, err) == (0, "")
-    assert json.loads(out) == _answer(lone_surrogate_recorded, generation=3)
-    assert "\\ud800" in out
+    assert parsed == transport_safe(_answer(lone_surrogate_recorded, generation=3))
+    assert parsed["generations"][0]["per_question"][0]["id"] == "q\\ud800"
 
 
-def test_the_detail_table_of_text_no_stream_can_encode_still_prints_and_exits_0(
+def test_the_detail_table_writes_text_utf8_cannot_carry_out_as_its_escape_and_exits_0(
     lone_surrogate_recorded: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     exit_code, out, err = _run(capsys, "--topic", RECORDED_TOPIC, "--generation", "3")
 
     assert (exit_code, err) == (0, "")
-    assert out.encode("utf-8")
+    assert "q\\ud800" in out
 
 
 def test_the_window_table_is_printed_for_the_answer_and_a_skipped_generation_still_exits_0(

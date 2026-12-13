@@ -236,6 +236,34 @@ def err(
     }
 
 
+def transport_safe(value: Any) -> Any:
+    """``value`` with every text that does not encode as UTF-8 written out as its escape.
+
+    A JSON record in a vault may hold a lone surrogate as an escape (``"\\udcff"``); the
+    parser returns it as text no UTF-8 stream can carry, and the ``mcp`` library cannot
+    serialize it, so a stdio session closes instead of answering. Such text becomes the
+    six characters of its escape. Mappings (keys included), lists and tuples are
+    descended; a text that encodes is returned as the same object, anything else as it is.
+    """
+    if isinstance(value, str):
+        return _encodable_text(value)
+    if isinstance(value, Mapping):
+        return {transport_safe(key): transport_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [transport_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(transport_safe(item) for item in value)
+    return value
+
+
+def _encodable_text(text: str) -> str:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return text
+
+
 def _reject_warning_only_codes(code: ErrorCode) -> None:
     """Fail fast when a warning-only code is used where an error is built."""
     if code in WARNING_CODES:

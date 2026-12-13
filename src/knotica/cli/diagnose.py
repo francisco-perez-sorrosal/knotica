@@ -24,7 +24,7 @@ from typing import Any
 
 from knotica.cli import common
 from knotica.core.config import ConfigState, diagnose
-from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.errors import ErrorCode, KnoticaError, transport_safe
 from knotica.core.page import TopicNotFoundError
 from knotica.core.retrieval_diagnostics import CAUSES, OUTCOMES, SkipReason, render
 from knotica.core.retrieval_diagnostics_read import (
@@ -132,23 +132,15 @@ def run(args: argparse.Namespace) -> int:
         no_folder = error.code is ErrorCode.INVALID_ARGUMENT
         fix = _NO_GENERATION_FIX.format(topic=args.topic) if no_folder else error.fix
         return _fail(console, error.message, fix, common.EXIT_ERROR)
-    rendered = render(answer)
+    # The same text MCP carries: a character UTF-8 cannot encode, written out as its escape.
+    rendered = transport_safe(render(answer))
     if args.json:
-        _print(console, json.dumps(rendered, ensure_ascii=False, indent=2))
+        console.data(json.dumps(rendered, ensure_ascii=False, indent=2))
     elif args.generation is None:
-        _print(console, render_window_table(rendered))
+        console.data(render_window_table(rendered))
     else:
-        _print(console, render_detail_table(rendered, common.columns(False)))
+        console.data(render_detail_table(rendered, common.columns(False)))
     return common.EXIT_SUCCESS
-
-
-def _print(console: common.Console, text: str) -> None:
-    """The answer on standard output, with any character no stream can encode as its escape.
-
-    Inside the JSON a lone surrogate becomes its ``\\udXXX`` escape, which is valid JSON
-    for the same character, so the output still parses to the answer MCP gives.
-    """
-    console.data(text.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def _fail(console: common.Console, message: str, fix: str, exit_code: int) -> int:

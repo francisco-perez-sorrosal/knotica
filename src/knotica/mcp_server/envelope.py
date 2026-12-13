@@ -25,7 +25,7 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent
 
-from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.errors import ErrorCode, KnoticaError, err, ok, transport_safe
 from knotica.core.page import PageNotFoundError, TopicNotFoundError
 from knotica.search import InvalidCursorError
 
@@ -43,8 +43,10 @@ def success_result(payload: Mapping[str, Any]) -> CallToolResult:
     union return annotation). The payload rides in ``structuredContent`` and,
     mirrored, in the JSON text content -- a success is distinguished from a
     failure exactly by the absence of an ``error`` key and ``isError=False``.
+    Text no UTF-8 stream can carry is written out as its escape first
+    (:func:`~knotica.core.errors.transport_safe`), so both forms carry the same text.
     """
-    envelope = dict(payload)
+    envelope = transport_safe(payload)
     return CallToolResult(
         content=[TextContent(type="text", text=json.dumps(envelope))],
         structuredContent=envelope,
@@ -179,8 +181,10 @@ def _error_result(envelope: dict[str, Any]) -> CallToolResult:
     The envelope rides in ``structuredContent`` (for clients that read it) and,
     mirrored, in the JSON text content (for clients that read only text) -- the
     model sees the actionable ``{code, message, fix, retryable}`` object either
-    way, never a transport-level exception.
+    way, never a transport-level exception. Its text is made safe for the transport
+    first, as :func:`success_result` makes a success's.
     """
+    envelope = transport_safe(envelope)
     return CallToolResult(
         content=[TextContent(type="text", text=json.dumps(envelope))],
         structuredContent=envelope,
