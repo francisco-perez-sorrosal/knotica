@@ -122,6 +122,29 @@ def test_require_topic_rejects_a_name_the_filesystem_cannot_look_up(
     assert str(tmp_path) not in str(refused.value)
 
 
+@pytest.mark.parametrize(
+    "links",
+    [
+        pytest.param({"loopy": "loopy"}, id="a-link-to-itself"),
+        pytest.param({"loopy": "other", "other": "loopy"}, id="two-links-to-each-other"),
+    ],
+)
+def test_require_topic_rejects_a_link_that_loops_as_a_topic_the_vault_does_not_hold(
+    tmp_path: Path, store: LocalFSStore, links: dict[str, str]
+) -> None:
+    _make_links(tmp_path, links)
+
+    with pytest.raises(TopicNotFoundError) as refused:
+        require_topic(store, "loopy")
+
+    assert str(tmp_path) not in str(refused.value)
+
+
+def _make_links(root: Path, links: dict[str, str]) -> None:
+    for name, target in links.items():
+        (root / name).symlink_to(target)
+
+
 def test_require_topic_lets_any_other_filesystem_error_through(
     store: LocalFSStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

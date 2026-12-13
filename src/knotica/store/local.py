@@ -20,9 +20,12 @@ Two invariants carry the whole module:
   atomic swap).
 """
 
+import errno
 import os
 import stat
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePath
 from typing import Literal
 
@@ -60,16 +63,18 @@ class LocalFSStore:
         Anything that exists and is neither a regular file nor a folder (a named pipe, a
         socket, a device, or a link to one) raises ``OSError`` without being opened:
         opening a pipe for reading waits for a writer for ever. A missing path and a
-        folder raise what reading them raises.
+        folder raise what reading them raises; a link that loops raises ``OSError``
+        (``ELOOP``) naming only ``path``.
         """
         target = self._resolve(path)
-        try:
-            mode = target.stat().st_mode
-        except OSError:
-            return target.read_text(encoding="utf-8")  # raises what a missing path raises
-        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
-            raise OSError(f"not a regular file: {PurePath(path).as_posix()}")
-        return target.read_text(encoding="utf-8")
+        with _loop_named_by(path):
+            try:
+                mode = target.stat().st_mode
+            except OSError:
+                return target.read_text(encoding="utf-8")  # raises what a missing path raises
+            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                raise OSError(f"not a regular file: {PurePath(path).as_posix()}")
+            return target.read_text(encoding="utf-8")
 
     def write_text_atomic(self, path: str | PurePath, content: str) -> None:
         """Write ``content`` to ``path`` via a same-directory temp file + ``os.replace``.
@@ -92,12 +97,22 @@ class LocalFSStore:
             raise
 
     def exists(self, path: str | PurePath) -> bool:
-        """Return whether ``path`` exists in the vault (file or directory)."""
-        return self._resolve(path).exists()
+        """Return whether ``path`` exists in the vault (file or directory); a link that loops does not."""
+        try:
+            return self._resolve(path).exists()
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                return False
+            raise
 
     def list_dir(self, path: str | PurePath = "") -> list[str]:
-        """Return sorted entry names of the vault directory at ``path`` (default: root)."""
-        return sorted(entry.name for entry in self._resolve(path).iterdir())
+        """Return sorted entry names of the vault directory at ``path`` (default: root).
+
+        A link that loops raises ``OSError`` (``ELOOP``) naming only ``path``.
+        """
+        target = self._resolve(path)
+        with _loop_named_by(path):
+            return sorted(entry.name for entry in target.iterdir())
 
     def is_linked(self, path: str | PurePath) -> bool:
         """Return whether ``path``, or a folder on the way to it below the root, is a symbolic link.
@@ -128,7 +143,14 @@ class LocalFSStore:
             raise PathOutsideVaultError(
                 f"Vault paths must be relative to the vault root, got absolute path: {path}"
             )
-        resolved = (self._root / candidate).resolve()
+        try:
+            resolved = (self._root / candidate).resolve()
+        except RecursionError:
+            raise
+        except RuntimeError:
+            # Python 3.12 raises this for a link that loops, naming the machine's path;
+            # 3.13 resolves nothing and lets the loop surface as ``ELOOP`` when it is used.
+            raise _loop_error(path) from None
         if not resolved.is_relative_to(self._root):
             raise PathOutsideVaultError(f"Path escapes the vault root ({self._root}): {path}")
         return resolved
@@ -141,7 +163,8 @@ class LocalFSStore:
         outright: through a folder that does not exist, ``missing/..`` is no location the
         check can see, while the resolution folds it away and follows the link beyond.
         The root was resolved at construction, so a vault whose root is reached through
-        a link is not refused. Reads never come here.
+        a link is not refused. Reads never come here. A link that loops is a link on the
+        path: where the resolution stops at it (Python 3.12), the walk still refuses it.
         """
         if _PARENT_SEGMENT in PurePath(path).parts:
             raise PathOutsideVaultError(
@@ -149,7 +172,20 @@ class LocalFSStore:
                 "segment, and knotica writes and deletes only at a path spelled without "
                 "one. Name the file by its own path inside the vault."
             )
-        target = self._resolve(path)
+        try:
+            target = self._resolve(path)
+        except OSError as error:
+            if error.errno != errno.ELOOP:
+                raise
+            self._refuse_a_link_on_the_way(path, verb)
+            raise
+        self._refuse_a_link_on_the_way(path, verb)
+        return target
+
+    def _refuse_a_link_on_the_way(
+        self, path: str | PurePath, verb: Literal["write", "delete"]
+    ) -> None:
+        """Raise the link refusal when ``path``, or a folder on the way to it, is a symbolic link."""
         link = self._first_link(path)
         if link is not None:
             raise PathOutsideVaultError(
@@ -157,7 +193,6 @@ class LocalFSStore:
                 "link inside the vault, and knotica never writes or deletes through a "
                 "link. Replace the link with a real file or folder."
             )
-        return target
 
     def _first_link(self, path: str | PurePath) -> str | None:
         """The first prefix of ``path`` below the root that is a symbolic link, or ``None``.
@@ -183,3 +218,18 @@ class LocalFSStore:
             if walked.is_symlink():
                 return walked.relative_to(self._root).as_posix()
         return None
+
+
+@contextmanager
+def _loop_named_by(path: str | PurePath) -> Iterator[None]:
+    """Re-raise a link loop met on the way to ``path`` naming ``path``, not the machine's path."""
+    try:
+        yield
+    except OSError as error:
+        if error.errno != errno.ELOOP:
+            raise
+        raise _loop_error(path) from None
+
+
+def _loop_error(path: str | PurePath) -> OSError:
+    return OSError(errno.ELOOP, os.strerror(errno.ELOOP), PurePath(path).as_posix())

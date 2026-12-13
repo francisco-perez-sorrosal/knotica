@@ -653,3 +653,90 @@ def test_the_link_query_refuses_a_path_it_cannot_judge(store, path: str):
 
     with pytest.raises(PathOutsideVaultError):
         store.is_linked(path)
+
+
+# ---------------------------------------------------------------------------
+# A symbolic link that leads back to itself: the same answer on every Python
+# ---------------------------------------------------------------------------
+
+#: Each loop as (the path asked about, the links that make it: name -> target).
+LOOPS = [
+    pytest.param("loopy", {"loopy": "loopy"}, id="self-at-the-root"),
+    pytest.param("one", {"one": "two", "two": "one"}, id="two-links-at-the-root"),
+    pytest.param("topic/loopy", {"topic/loopy": "loopy"}, id="self-below-a-topic"),
+    pytest.param(
+        "topic/one", {"topic/one": "two", "topic/two": "one"}, id="two-links-below-a-topic"
+    ),
+]
+
+
+def _make_links(vault_root: Path, links: dict[str, str]) -> None:
+    (vault_root / "topic").mkdir()
+    for name, target in links.items():
+        (vault_root / name).symlink_to(target)
+
+
+def _names_no_path_of_the_machine(error: OSError, vault_root: Path) -> bool:
+    return all(
+        spelling not in str(error) for spelling in {str(vault_root), str(vault_root.resolve())}
+    )
+
+
+@pytest.mark.parametrize(("path", "links"), LOOPS)
+def test_a_link_that_loops_does_not_exist(
+    store, vault_root: Path, path: str, links: dict[str, str]
+):
+    _make_links(vault_root, links)
+
+    assert store.exists(path) is False
+
+
+@pytest.mark.parametrize("operation", ["read_text", "list_dir"])
+@pytest.mark.parametrize(("path", "links"), LOOPS)
+def test_reading_a_link_that_loops_raises_eloop_naming_only_the_vault_relative_path(
+    store, vault_root: Path, path: str, links: dict[str, str], operation: str
+):
+    import errno
+
+    _make_links(vault_root, links)
+
+    with pytest.raises(OSError) as raised:
+        getattr(store, operation)(path)
+
+    assert raised.value.errno == errno.ELOOP
+    assert path in str(raised.value)
+    assert _names_no_path_of_the_machine(raised.value, vault_root), str(raised.value)
+
+
+def test_a_recursion_error_while_resolving_is_not_read_as_a_loop(
+    local_store, monkeypatch: pytest.MonkeyPatch
+):
+    def recurse(_self: Path, strict: bool = False) -> Path:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(Path, "resolve", recurse)
+
+    with pytest.raises(RecursionError):
+        local_store.exists("page.md")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(lambda store, path: store.write_text_atomic(path, "x\n"), id="write"),
+        pytest.param(lambda store, path: store.delete(path), id="delete"),
+    ],
+)
+@pytest.mark.parametrize(("path", "links"), LOOPS)
+def test_a_write_or_a_delete_through_a_link_that_loops_is_refused_as_a_link(
+    store, vault_root: Path, path: str, links: dict[str, str], mutate
+):
+    from knotica.store import PathOutsideVaultError
+
+    _make_links(vault_root, links)
+
+    with pytest.raises(PathOutsideVaultError) as refused:
+        mutate(store, path)
+
+    assert f"{path} is a symbolic link" in str(refused.value)
+    assert _names_no_path_of_the_machine(refused.value, vault_root), str(refused.value)
