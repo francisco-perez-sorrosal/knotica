@@ -24,7 +24,7 @@ dissent: null
 
 A JSON file can hold a lone UTF-16 surrogate as an escape (`"\udcff"`), and Python's parser returns it as text. Such text cannot be encoded as UTF-8. The third verification of the retrieval diagnostic (2026-12-13) drove the server over MCP's real stdio transport for the first time: a detail whose rows held such text never answered, the `mcp` library's writer raised while serializing the structured content, and the session closed, so every later call failed. The two earlier verifications had used the in-memory transport, which never serializes an answer. On the command line the same answer printed.
 
-The defect is not the diagnostic's. Every tool result in the package is built in two functions of `mcp_server/envelope.py` (`success_result` and `_error_result`), unchanged by this step, and any tool that returns text parsed from a vault's JSON records can return such text. A request cannot deliver it: the library refuses a lone surrogate's escape on the way in. So the only source is data already in a vault's files.
+The defect is not the diagnostic's. Every tool result made from an envelope is built in two functions of `mcp_server/envelope.py` (`success_result` and `_error_result`), unchanged by this step, and any tool that returns text parsed from a vault's JSON records can return such text. A request cannot deliver it: the library refuses a lone surrogate's escape on the way in. So the only source is data already in a vault's files.
 
 ## Decision
 
@@ -52,6 +52,7 @@ The override is the one path every call takes, but it receives a result already 
 - No tool can close an MCP session by returning text from a vault's records.
 - Text holding a lone surrogate is shown as its escape written out, so it cannot be told from text that held those six characters. Nothing knotica writes holds such text; it is data made by hand or by another program.
 - Every answer is walked once before it is sent. The walk tries to encode each text and touches nothing that encodes.
+- Two replies do not pass the builders: `open_dashboard` returns its own text, made of the request's text only, which cannot hold such a character (the MCP library refuses one in a request); and an error that no handler maps is rendered by the MCP library from the error's own message. A message holding text from a record would close a stdio session as the answers did; no such case was built, and the ledger records it.
 - Other commands of the command line do not apply the function; one that prints such text to a UTF-8 standard output still fails. MCP resources and prompts are not tool results and are not covered. Both are recorded in the tech-debt ledger.
 
 ## Disconfirmation
