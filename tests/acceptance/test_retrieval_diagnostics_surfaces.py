@@ -276,6 +276,43 @@ def test_a_name_that_cannot_be_a_topics_is_refused_as_topic_not_found_and_writes
     assert (git_head_sha(vault), vault_state(vault)) == (head, before)
 
 
+LOOPING = "looping-topic"
+
+
+@pytest.fixture
+def a_topic_that_is_a_link_leading_back_to_itself(two_generations: Path) -> Path:
+    try:
+        (two_generations / LOOPING).symlink_to(LOOPING)
+    except OSError as error:
+        pytest.skip(f"this platform cannot make a symbolic link: {error}")
+    return two_generations
+
+
+def holds_no_path_of_the_machine(text: str, tmp_path: Path) -> bool:
+    """No spelling of the test's folder, where the vault and the home lie, appears in ``text``."""
+    return all(spelling not in text for spelling in {str(tmp_path), str(tmp_path.resolve())})
+
+
+def test_a_topic_that_is_a_link_leading_back_to_itself_is_refused_as_topic_not_found(
+    a_topic_that_is_a_link_leading_back_to_itself: Path, tmp_path: Path
+) -> None:
+    result = diagnose_over_mcp(LOOPING)
+
+    assert error_code(result) == "TOPIC_NOT_FOUND", result.payload
+    assert LOOPING in error_text(result), result.payload
+    assert holds_no_path_of_the_machine(json.dumps(result.payload), tmp_path), result.payload
+
+
+@pytest.mark.parametrize("output", [(), ("--json",)], ids=["table", "json"])
+def test_a_topic_flag_naming_a_link_leading_back_to_itself_exits_1_with_no_path_of_the_machine(
+    output: tuple[str, ...], a_topic_that_is_a_link_leading_back_to_itself: Path, tmp_path: Path
+) -> None:
+    run = diagnose_from_cli("--topic", LOOPING, *output)
+
+    assert (run.exit_code, run.stdout, LOOPING in run.stderr) == (1, "", True), command_text(run)
+    assert holds_no_path_of_the_machine(run.stderr, tmp_path), command_text(run)
+
+
 def test_with_no_vault_configured_the_call_answers_not_configured(unconfigured_env: Path) -> None:
     assert error_code(diagnose_over_mcp()) == "NOT_CONFIGURED"
 

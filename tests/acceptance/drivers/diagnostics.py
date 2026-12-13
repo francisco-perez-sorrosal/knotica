@@ -27,7 +27,8 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -198,6 +199,15 @@ def golden_set_text(questions: Sequence[Question]) -> str:
     return "".join(line + "\n" for line in lines)
 
 
+def golden_set_text_escaped(questions: Sequence[Question]) -> str:
+    """The golden set's lines with every character past ASCII written as a JSON escape.
+
+    A record can then hold a lone surrogate, which no UTF-8 file holds raw.
+    """
+    lines = golden_set_text(questions).splitlines()
+    return "".join(json.dumps(json.loads(line)) + "\n" for line in lines)
+
+
 def golden_set_text_ending_lines(questions: Sequence[Question], endings: Sequence[str]) -> str:
     """The golden set's lines, each ended by the next of ``endings`` in turn."""
     lines = golden_set_text(questions).splitlines()
@@ -362,16 +372,21 @@ class TreeEntry:
 
 
 def commit_corpus_holding(
-    vault: Path, questions: Sequence[Question], entries: Sequence[TreeEntry]
+    vault: Path,
+    questions: Sequence[Question],
+    entries: Sequence[TreeEntry],
+    *,
+    golden_text: str | None = None,
 ) -> Corpus:
     """Commit the golden set of ``questions`` and ``entries``; no page is written for a cited name.
 
-    Skips the scenario where this platform cannot hold an entry's name as written.
+    ``golden_text`` replaces the golden set's text. Skips the scenario where this
+    platform cannot hold an entry's name as written.
     """
     for entry in entries:
         if entry.kind != "submodule":
             _place(vault / TOPIC / entry.path, entry)
-    text = golden_set_text(questions)
+    text = golden_text if golden_text is not None else golden_set_text(questions)
     _write_golden_set(vault, text, len(questions))
     run_git(vault, "add", "-A")
     for entry in entries:
@@ -502,6 +517,135 @@ def error_text(result: McpResult) -> str:
     return f"{error.get('message', '')} {error.get('fix', '')}"
 
 
+def everything_a_call_brings_back(topic: str = TOPIC, **arguments: Any) -> str:
+    """The whole reply as text, an answer, a refusal or a bare error alike."""
+    from support.dispatch import build_full_server, call_tool
+
+    request = {"action": DIAGNOSTICS_ACTION, "topic": topic, **arguments}
+    result = call_tool(build_full_server(), "improve", request)
+    texts = [block.text for block in result.content if hasattr(block, "text")]
+    return "\n".join([json.dumps(result.structuredContent, ensure_ascii=False), *texts])
+
+
+# ---------------------------------------------------------------------------
+# Over MCP's stdio transport: the server as a child process, one session
+# ---------------------------------------------------------------------------
+
+#: Bounds on one stdio session, so a server that stops answering fails the scenario.
+STDIO_CALL_SECONDS = 30
+STDIO_SESSION_SECONDS = 90
+
+
+@dataclass(frozen=True)
+class StdioReply:
+    """What one call over stdio brought back: the answer in its two forms, or why none came."""
+
+    structured: Any
+    text: str | None
+    is_error: bool
+    failure: str | None = None
+
+
+def diagnostics_request(**arguments: Any) -> tuple[str, dict[str, Any]]:
+    """The tool and arguments of ``improve action=diagnostics_read`` on the scenarios' topic."""
+    return "improve", {"action": DIAGNOSTICS_ACTION, "topic": TOPIC, **arguments}
+
+
+def call_over_stdio(
+    requests: Sequence[tuple[str, dict[str, Any]]], workdir: Path
+) -> list[StdioReply]:
+    """Start ``knotica mcp`` as a child speaking stdio and make ``requests`` in one session.
+
+    The child gets the test's home and configuration, and ``workdir`` as its working and
+    temporary directory; what it writes to standard error lands in ``workdir``.
+    """
+    import anyio
+
+    replies: list[StdioReply] = []
+    try:
+        anyio.run(_stdio_session, requests, workdir, replies)
+    except Exception as error:  # the session closed under the client, or ran out of time
+        reason = f"the session ended: {error!r}"
+        replies += [StdioReply(None, None, True, reason)] * (len(requests) - len(replies))
+    return replies
+
+
+async def _stdio_session(
+    requests: Sequence[tuple[str, dict[str, Any]]], workdir: Path, replies: list[StdioReply]
+) -> None:
+    from datetime import timedelta
+
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    command, *arguments = knotica_command()
+    server = StdioServerParameters(
+        command=command,
+        args=[*arguments, "mcp"],
+        env=child_environment(workdir),
+        cwd=str(workdir),
+    )
+    timeout = timedelta(seconds=STDIO_CALL_SECONDS)
+    with (workdir / "server-stderr.log").open("w", encoding="utf-8") as log:
+        with anyio.fail_after(STDIO_SESSION_SECONDS):
+            async with stdio_client(server, errlog=log) as (read, write):
+                async with ClientSession(read, write, read_timeout_seconds=timeout) as session:
+                    await session.initialize()
+                    for tool, args in requests:
+                        replies.append(await _stdio_reply(session, tool, args))
+
+
+async def _stdio_reply(session: Any, tool: str, arguments: dict[str, Any]) -> StdioReply:
+    try:
+        result = await session.call_tool(tool, arguments)
+    except Exception as error:  # no reply: the call failed at the transport
+        return StdioReply(None, None, True, f"the call got no reply: {error!r}")
+    text = next((block.text for block in result.content if hasattr(block, "text")), None)
+    return StdioReply(result.structuredContent, text, bool(result.isError))
+
+
+def stdio_answer(reply: StdioReply) -> dict[str, Any]:
+    """The structured form of a reply that must be an answer."""
+    assert reply.failure is None and not reply.is_error, reply
+    return dict(_data(reply.structured))
+
+
+def stdio_text_answer(reply: StdioReply) -> dict[str, Any]:
+    """The text form of a reply that must be an answer, parsed."""
+    assert reply.failure is None and not reply.is_error and reply.text is not None, reply
+    return dict(_data(json.loads(reply.text)))
+
+
+# ---------------------------------------------------------------------------
+# Counting the git processes a call starts, from inside the test's process
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def git_processes_started() -> Iterator[list[Any]]:
+    """Yield a list that collects the argument list of every git process started meanwhile."""
+    started: list[Any] = []
+    original = subprocess.Popen
+
+    class Counting(original):  # type: ignore[misc, valid-type]
+        def __init__(self, args: Any, *rest: Any, **options: Any) -> None:
+            if _names_git(args):
+                started.append(args)
+            super().__init__(args, *rest, **options)
+
+    subprocess.Popen = Counting  # type: ignore[misc]
+    try:
+        yield started
+    finally:
+        subprocess.Popen = original  # type: ignore[misc]
+
+
+def _names_git(args: Any) -> bool:
+    first = args if isinstance(args, (str, bytes, os.PathLike)) else next(iter(args), "")
+    return os.path.basename(os.fsdecode(first)) in {"git", "git.exe"}
+
+
 # ---------------------------------------------------------------------------
 # Reading the diagnostic on the command line
 # ---------------------------------------------------------------------------
@@ -509,35 +653,54 @@ def error_text(result: McpResult) -> str:
 DIAGNOSE = ("improve", "diagnose")
 
 
+#: A child Python whose locale encoding is ASCII, on macOS and on Linux alike.
+ASCII_LOCALE = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+
+
 def diagnose_from_cli(
-    *flags: str, temp_dir: Path | None = None, declaration: Declaration | None = None
+    *flags: str,
+    temp_dir: Path | None = None,
+    declaration: Declaration | None = None,
+    locale: Mapping[str, str] | None = None,
 ) -> CliRun:
     """``knotica improve diagnose <flags>`` in a child process with the test's home.
 
-    ``temp_dir`` becomes the child's temporary directory.
+    ``temp_dir`` becomes the child's temporary directory; ``locale`` sets the child's
+    locale variables. What the command prints is read as UTF-8, which it writes.
     """
     declared: list[str] = []
     if declaration is not None and declaration.kind is not None:
         declared += ["--principal-kind", declaration.kind]
     if declaration is not None and declaration.principal_id is not None:
         declared += ["--principal-id", declaration.principal_id]
-    env = {**os.environ, "NO_COLOR": "1"}
-    if temp_dir is not None:
-        env.update({"TMPDIR": str(temp_dir), "TEMP": str(temp_dir), "TMP": str(temp_dir)})
-    console = Path(sys.executable).with_name("knotica")
-    entry = (
-        [str(console)]
-        if console.exists()
-        else [sys.executable, "-c", "import sys; from knotica.cli import main; sys.exit(main())"]
-    )
     completed = subprocess.run(
-        [*entry, *DIAGNOSE, *flags, *declared],
+        [*knotica_command(), *DIAGNOSE, *flags, *declared],
         capture_output=True,
         text=True,
-        env=env,
+        encoding="utf-8",
+        errors="backslashreplace",
+        env=child_environment(temp_dir, locale),
         timeout=180,
     )
     return CliRun(completed.returncode, completed.stdout, completed.stderr)
+
+
+def knotica_command() -> list[str]:
+    """The installed ``knotica`` entry point, or the interpreter running it."""
+    console = Path(sys.executable).with_name("knotica")
+    if console.exists():
+        return [str(console)]
+    return [sys.executable, "-c", "import sys; from knotica.cli import main; sys.exit(main())"]
+
+
+def child_environment(
+    temp_dir: Path | None = None, locale: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The test's environment (its isolated home and configuration) for a child process."""
+    env = {**os.environ, "NO_COLOR": "1", **(locale or {})}
+    if temp_dir is not None:
+        env.update({"TMPDIR": str(temp_dir), "TEMP": str(temp_dir), "TMP": str(temp_dir)})
+    return env
 
 
 @dataclass(frozen=True)

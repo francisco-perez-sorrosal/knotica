@@ -297,6 +297,18 @@ def test_a_folder_not_named_gen_and_a_whole_number_is_not_a_generation(
     assert [entry["generation"] for entry in diagnostics()["generations"]] == [1]
 
 
+@pytest.mark.parametrize(
+    "folder",
+    [pytest.param("gen-0", id="numbered-0"), pytest.param("gen-01", id="with-a-leading-zero")],
+)
+def test_a_folder_numbered_from_0_or_with_a_leading_zero_is_not_a_generation(
+    folder: str, recorded: Recorded
+) -> None:
+    commit_generation(recorded.vault, folder, recorded.sound())
+
+    assert [entry["generation"] for entry in diagnostics()["generations"]] == [1]
+
+
 # ---------------------------------------------------------------------------
 # Only a real folder, reached through no link, is read as a generation
 # ---------------------------------------------------------------------------
