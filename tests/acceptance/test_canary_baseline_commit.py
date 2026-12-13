@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from drivers.bands import take_band_out_of_use_over_mcp
 from drivers.canary_acts import (
     adopt,
     canary_report,
@@ -178,6 +179,29 @@ def test_a_firing_stands_through_a_move_of_the_main_baseline_and_its_record_is_u
     assert (later["alarm"]["state"], later["alarm"]["reason"]) == BASELINE_COMMIT
     assert alarm["state"] == "fired" and reading_id in alarm["rests_on"], alarm
     assert record_blob(template_vault, path) == blob
+
+
+def test_taking_the_main_band_out_of_use_reads_unarmed_before_any_further_look(
+    models: ScriptedModels, armed: World, template_vault: Path
+) -> None:
+    quiet = look(models, armed, template_vault, CANARY_MEAN)
+    assert quiet["alarm"]["state"] == "quiet"
+
+    assert not take_band_out_of_use_over_mcp().is_error
+
+    assert _alarm_of_topic() == ("unarmed", "main-no-band")
+
+
+def test_a_firing_stands_when_the_main_band_is_taken_out_of_use(
+    models: ScriptedModels, armed: World, template_vault: Path
+) -> None:
+    fired = look(models, armed, template_vault, FALLEN)
+    assert fired["alarm"]["state"] == "fired"
+
+    assert not take_band_out_of_use_over_mcp().is_error
+
+    alarm = canary_report()["alarm"]
+    assert alarm["state"] == "fired" and fired["reading_id"] in alarm["rests_on"], alarm
 
 
 # ---------------------------------------------------------------------------

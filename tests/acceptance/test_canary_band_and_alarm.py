@@ -151,6 +151,23 @@ def test_a_look_that_falls_beyond_the_canarys_noise_while_the_main_sets_answers_
     assert alarm["main"]["generation"] == armed.main_generation
 
 
+def test_a_decided_look_records_how_many_standard_errors_each_side_moved(
+    models: ScriptedModels, armed: World, template_vault: Path
+) -> None:
+    alarm = look(models, armed, template_vault, FALLEN)["alarm"]
+    main = alarm["main"]
+
+    canary_error = alarm["spread"] * math.sqrt(1 + 1 / alarm["baseline_runs"])
+    main_error = main["spread"] * math.sqrt(1 + 1 / main["baseline_runs"])
+    assert alarm["standard_errors"] < 0, "a fall is recorded as a negative count"
+    assert alarm["standard_errors"] == pytest.approx(
+        (alarm["scalar"] - alarm["baseline"]) / canary_error, rel=1e-6
+    )
+    assert main["standard_errors"] == pytest.approx(
+        (main["answer_quality"] - main["baseline"]) / main_error, rel=1e-6, abs=1e-9
+    )
+
+
 def test_a_look_on_the_canarys_baseline_is_quiet(
     models: ScriptedModels, armed: World, template_vault: Path
 ) -> None:
