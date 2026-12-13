@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1, 0.2, 1.1, 1.2 and 1.3 landed; step 1.5 is being built ahead of step 1.4, on a side branch; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1, 0.2, 1.1, 1.2, 1.3 and 1.5 landed; step 1.4's specification and design are written in a parallel session and its build follows; step 1.6 starts in the session that landed 1.5; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -79,7 +79,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
 | 1.4 | Canary holdout | PR 2 | yes | planned | | |
-| 1.5 | Retrieval diagnostics | — | no | in progress | on the side branch `wip/retrieval-diagnostics`; built, its verification in rework | |
+| 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | 5 drafts, numbered on merge |
 | 1.6 | Control center: the cross-vault view | — | no | planned | | |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
@@ -173,6 +173,11 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-09 | Step 1.5 (retrieval diagnostics) is built before step 1.4 (canary holdout). Step 1.3 had to wait a day for its second billed session, and of the stage's remaining steps 1.5 is the one that does not depend on the noise band, where the canary's alarm is measured in it. Reordering inside a stage is free by § 2; step 1.4 stays next in order after 1.3. Step 1.5 is built on a side branch of the integration branch and rebased onto step 1.3's landing. |
 | 2026-12-10 | Step 1.3's falsifier reads **cannot tell**, by the rule fixed before the first billed repeat. Ten repeats of `memory-core` in two sessions on different days give a pooled spread of 0.002881 at 42 questions; scaled to 20 questions that is 0.004174, with one-sided 95% bounds of 0.001351 and 0.005936, on both sides of the roadmap's 0.005. The decision that replaces the fixed margins by multiples of the measured spread is not refuted: that needs an upper bound under 0.00354. The roadmap's sentence for the falsifier is left as it is. |
 | 2026-12-10 | The owner put the measured band into use on `memory-core`, with the baseline set to the mean of the ten repeats: the evidence base now reads 0.9641 ± 0.0029, its baseline an average of 10 runs where it was one run at 0.9644. A later reading is called better or worse beyond 0.0060 and raises the recurring alarm beyond 0.0091. Set aside: keeping the one-run baseline, with thresholds of 0.0081 and 0.0122; not putting a band into use yet. |
+| 2026-12-10 | Step 1.5's diagnostic keeps its exact reading of whether a cited page existed at a commit: it asks git, the same on every machine. Its first verification showed that the loop's fault classifier asks the filesystem of its clone instead, which on macOS folds letter case and Unicode form and follows links, so the two named different causes for such a name. The owner chose to state the limit and change neither reader: the agreement is claimed only where each cited name is the exact name of a regular file at the commit or matches nothing at all, and td-095 records that the classifier's own answer depends on the machine it runs on. |
+| 2026-12-10 | A step adds no new minimum version of an external tool unless it buys something important. A fix in step 1.5 read names NUL-delimited, which needs git 2.38; the owner chose to avoid it, and the read went back to a form any git serves. |
+| 2026-12-10 | Step 1.5's falsifier reads **not fired**, by the rule fixed before the product measured (the ceiling is exactly 1.0, at the newest generation of every topic of every configured vault): recall is 1.0000 on `agentic-systems`, 0.8810 on `decision-making` and 0.9762 on `memory-core`. The roadmap's sentence runs one way: recall at the ceiling everywhere would have meant the diagnostic could wait for step 3.6; recall below it on two topics does not by itself show that it could not have. The record takes no decision ([measurement](.ai-state/measurements/RETRIEVAL_FALSIFIER.md)). |
+| 2026-12-10 | Steps of stage 1 run in parallel sessions that share the one worktree. Step 1.4's intake, research and specification started in a fresh session while step 1.5 was finishing, writing only under its own working folder until the tree is handed over; step 1.6's front half starts the same way in the session that landed step 1.5. One working tree serves one branch and one set of running tests at a time, so each hand-over goes through the owner. |
+| 2026-12-13 | Hostile vault data is closed by construction, not by a list of cases. Step 1.5's third verification found seven checks at six sites, each named for the case that broke it, and six new breaks each just outside one of them; over MCP's real stdio transport a record holding a lone surrogate closed the session. The owner chose to close all four places the verifier named, the two in shared code at the shared point: every tool answer is made safe for the transport where a result is built, git's text is UTF-8 whatever the locale, a generation is read in guarded steps, and a cited page exists when one listing of the commit's tree holds its path. The owner also fixed the stop rule before the next look: one bounded verification of the rework, and anything new outside it goes to the ledger unless it is a wrong answer on well-formed data or a regression. |
 
 ### Open
 
@@ -318,7 +323,7 @@ measured until its step lands.
 | Human touches per merged change | The headline goal | down | 1.1 (hand count at 0.2) | 9 owner messages to land step 0.2, counted by hand |
 | Main scalar, with its noise band | Answer quality on the golden set | up | 0.2, band at 1.3 | 0.9644 on 42 questions: answers 0.985, citations 0.944, 4 lint findings on 48 pages |
 | Canary scalar | Improvement that is not overfitting | flat or up | 1.4 | — |
-| Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 | — |
+| Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 | 0.9762 on `memory-core` at generation 2, the baseline's evaluation, over 42 questions (the trace holds 3 pages); mean reciprocal rank 0.913; of the 9 questions that lost marks, 8 are `synthesis_wrong` and 1 `not_retrieved` |
 | Goal pass rate | Coverage of the charter | up | 2.1 | — |
 | Catalog routing accuracy | Whether an agent is sent to the vault that holds the answer | up | 2.3 | — |
 | Tokens per answered question | Memory efficiency | down | 0.2 | 15,927 median, 16,850 mean |
@@ -546,6 +551,58 @@ No behavior changes.
   change to the scalar or the harness fingerprint, so no baseline re-freezes.
 - **See.** The share of failures by cause over time.
 - **Falsifier.** If recall is at ceiling on every topic, the diagnostic can wait for step 3.6.
+- **Landed.** 2026-12-13. `improve action=diagnostics_read` and `knotica improve diagnose` read,
+  with no model and nothing billed, why each golden question of a recorded evaluation lost marks:
+  for each question the pages its golden answer cites, the ones absent at the evaluated commit, the
+  trace, recall, the rank of the first cited page found and its reciprocal, and one of six outcomes,
+  four of them causes (`knowledge_absent`, `not_retrieved`, `synthesis_wrong`, `unclassified`); for
+  each generation a summary with the count and share of each cause. A generation is read as it was
+  scored: its golden set and the existence of its cited pages come from git at the commit its
+  manifest names, and the golden set is verified against the digest the evaluation recorded, so a
+  page ingested later does not rewrite an earlier cause. A generation that cannot be diagnosed is
+  listed as skipped with one of four reasons and hides no other. The Observe stage of the `improve`
+  lane shows `Lost marks by cause`, a table with a bar for each generation. The diagnostic is
+  computed on read: it stores nothing, files nothing, and nothing in the loop reads it; no scalar,
+  baseline, band or harness fingerprint moved. The census has 118 units, the two new ones of class
+  `read`. The step also gave the shared topic check the write side's rule for a name (a dot, two
+  dots, a backslash and a name the filesystem cannot look up are refused as not found, for every
+  caller, the golden freeze and review included), gave the store a read-only query for a link on a
+  path, made its read refuse anything but a regular file, made every tool's answer safe for MCP's
+  transports (text that cannot be encoded is written out as its escape where a result is built), and
+  made git's text UTF-8 whatever the locale. Built by a plan of 30 steps, 18 of them driven by a
+  step loop in 37 runs, from a spec of 17 requirements, with 229 outer-loop test cases written
+  before the design and 82 more before the reworks they test; 7,295 tests pass on the final commit.
+  **Verification failed three times**, each time on defects the verifier's own attacks found. First
+  the diagnostic contradicted the loop's fault classifier where a cited name matched a file only up
+  to letter case or Unicode form, or was a link: the diagnostic asks git, the classifier asks the
+  filesystem of its clone. The owner decided it: the diagnostic keeps its exact reading, the same on
+  every machine, the documents say where the agreement stops, and td-095 records that the
+  classifier's own answer depends on the machine. Then, on macOS, a topic given in another Unicode
+  form found its golden set and missed every page, because git folds a name given as an argument and
+  not one given on standard input, and one cited name holding a lone surrogate failed a whole
+  window. Both were fixed, with three smaller findings. The third round, by a third verifier, was
+  the first to drive the server over MCP's real stdio transport: a record holding a lone surrogate
+  answered in process and closed the session over stdio, git's text followed the locale, and one
+  unreadable generation failed a window. It judged the handling of hostile data a list that does not
+  close, and the owner chose to close it at four places, two of them in shared code (§ 4). The
+  fourth verification, bounded by a stop rule the owner fixed before it ran, passed with findings:
+  every finding of the third round was closed, with no wrong answer on well-formed data and no
+  regression, and its three warnings were sentences wider than the code, since narrowed. **The
+  falsifier's verdict is not fired** ([measurement](.ai-state/measurements/RETRIEVAL_FALSIFIER.md)):
+  at the newest generation recall is 1.0000 on `agentic-systems`, 0.8810 on `decision-making` and
+  0.9762 on `memory-core`, by a rule fixed before the product measured. The roadmap's sentence runs
+  one way, and the record takes no decision. Read again with the final code after each rework, the
+  four answers were equal in every field. At those generations 15 of the 17 questions that lost
+  marks are `synthesis_wrong`, 2 are `not_retrieved` and none is `knowledge_absent`. Limits, stated
+  in the docs: losing marks is a noisy label (td-087); every stored trace holds three pages and two
+  sources, so recall at 4 and 5 equals recall at 3 and precision is not reported; the depth of the
+  trace is outside the harness fingerprint, so a change to retrieval can move recall with no mark in
+  the data; the agreement with the classifier is claimed only for a cited name that is exactly a
+  regular file at the commit or matches nothing; a topic named in another letter case or Unicode
+  form than its folder's reads as skipped on a filesystem that folds them; a commit whose tree holds
+  a name that is not UTF-8 reads as skipped. Still open: td-095, the rule for a topic's name
+  (td-096), and text no transport can carry outside tool results (td-097). Nothing was billed, and
+  the step took 11 owner messages.
 
 #### 1.6 Control center: the cross-vault view
 
