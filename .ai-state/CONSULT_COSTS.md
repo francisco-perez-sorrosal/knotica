@@ -6,6 +6,7 @@ Append-only. One row per consult spawn, written at disposition time alongside th
 
 | timestamp | task-slug | discipline | stage | tokens | model | difficulty | notes |
 |---|---|---|---|---|---|---|---|
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | 209973 | opus | standard | Four challenges, each switch-now by the owner's choice; the blind reader (69557 tokens, not in this figure) called one novel and three matched. The dispositions were taken by questionnaire some hours before these rows; the rows wait for the decision record the ledger cites |
 
 ## Column Definitions
 

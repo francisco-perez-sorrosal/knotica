@@ -6,6 +6,10 @@ Append-only. One row per dispositioned discipline-consultant challenge. **Single
 
 | timestamp | task-slug | discipline | stage | challenge-id | claim | decision-at-stake | disposition | rationale-ref | model | difficulty |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-01 | M14 judges the main side on the full scalar, so a lint or token-cost change alone can fire or silence an alarm meant to compare answers | The main side's member of the alarm and what a decided look records of it | switch-now | dec-draft-2fe8d0be | opus | standard |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-02 | The record's false-alarm method assumes Gaussian noise with a chi-square band and understates the rate when a few questions carry most of the variance | The method by which the measurement record states the false-alarm rate, and the alarm multiple at adoption | switch-now | dec-draft-2fe8d0be | opus | standard |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-03 | The two members measure movement from different commits, so a fall both sets share can read as divergence | The main side's reference and the commit the canary's baseline is measured at | switch-now | dec-draft-2fe8d0be | opus | standard |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-04 | The loss a look could have seen is recorded from the band's point estimate while the size check uses its upper bound, so silence is credited too much | The definition of the loss figure a look records and reports show | switch-now | dec-draft-2fe8d0be | opus | standard |
 
 ## Column Definitions
 

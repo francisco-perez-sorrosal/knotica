@@ -43,6 +43,10 @@ Challenge classification for consults at or after this instant is made by a blin
 | 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-02 | matched | P-08 | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
 | 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-03 | novel |  | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
 | 2026-12-08T04:27:03Z | noise-floor-scalar | statistician | architecture | CH-04 | novel |  | bc8a569a8d0c2e3f4b8852ef0042f721356bdcd6 | 7 |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-01 | novel |  | bda8b28f3bfcf1a9c63d49d02974d0324ef8a9dc | 0 |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-02 | matched | P-04 | bda8b28f3bfcf1a9c63d49d02974d0324ef8a9dc | 0 |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-03 | matched | P-01 | bda8b28f3bfcf1a9c63d49d02974d0324ef8a9dc | 0 |
+| 2026-12-13T23:14:44Z | canary-holdout | statistician | architecture | CH-04 | matched | P-03 | bda8b28f3bfcf1a9c63d49d02974d0324ef8a9dc | 0 |
 
 ## Column Definitions
 
