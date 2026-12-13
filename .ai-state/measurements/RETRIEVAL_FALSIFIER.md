@@ -156,7 +156,7 @@ Measured around the whole `uv run` command, so it holds the start of the interpr
 
 ## Read again with the final code
 
-The step's verification led to three reworks of the reader after this measurement: existence at a commit is now read exactly for every kind of entry, a generation is read only from a real folder and a regular file, the golden set is asked of git under the topic's exact name, and a name that cannot be a topic's is refused. On 2026-12-10 the same four calls were made again, read-only, after the second rework (knotica at `a2a125abb5352487158e68d916b177b45c6d4519`) and after the third (`5f0127830982de5222249b27d7fea33773565c01`), with the same result both times.
+The step's verification led to four reworks of the reader after this measurement: existence at a commit is now read exactly for every kind of entry, from one listing of the topic's tree; a generation is read only from a real folder and a regular file, and a failure to read one is that generation's skip reason; the golden set is asked of git under the topic's exact name; git's text is read as UTF-8 in every locale; and a name that cannot be a topic's is refused. On 2026-12-10 the same four calls were made again, read-only, after the second rework (knotica at `a2a125abb5352487158e68d916b177b45c6d4519`) and after the third (`5f0127830982de5222249b27d7fea33773565c01`), and on 2026-12-13 after the fourth (`ce0251d236801ce7a4f17a8383a002d6ccdc6980`), with the same result each time.
 
 | Call | Compared with the answer this record was written from |
 |---|---|
