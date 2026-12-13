@@ -121,7 +121,7 @@ Cross-cutting features composed from the components above; none owns a single di
 
 **21 MCP tools** — 13 Tier-1 flat tools, the `vault` dispatcher, `open_dashboard`, and 6 process-lane
 dispatchers. Every tool resolves config per call and returns a structured envelope rather than raising.
-`src/knotica/mcp_server/envelope.py` builds every tool result (`success_result`, `_error_result`) and passes
+`src/knotica/mcp_server/envelope.py` builds every tool result made from an envelope (`success_result`, `_error_result`) and passes
 the envelope through `transport_safe` (`src/knotica/core/errors.py`) first, so a text that cannot be encoded
 as UTF-8 travels as its escape written out and never fails a call or closes a stdio session.
 Mutating dispatcher actions take `mode=dry-run|apply`.

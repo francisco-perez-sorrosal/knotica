@@ -274,7 +274,7 @@ bodies (`dec-010`).
 envelope constructors every surface returns through. `INVALID_ARGUMENT` signals argument-validation
 failure (bad `action`, `mode`, enum, or range) and is distinct from `INVALID_CURSOR` (`dec-040`).
 Every dispatcher validates its action against its own `_ACTIONS` tuple before doing any work.
-`mcp_server/envelope.py` builds every tool result, in two functions (`success_result`, `_error_result`),
+`mcp_server/envelope.py` builds every tool result made from an envelope, in two functions (`success_result`, `_error_result`),
 and both pass the envelope through `core/errors.py::transport_safe` before the structured and the text
 content are made: a text that cannot be encoded as UTF-8 (a lone surrogate parsed from a vault's JSON
 record) travels as its escape written out, so it never fails a call or closes a stdio session, and the
