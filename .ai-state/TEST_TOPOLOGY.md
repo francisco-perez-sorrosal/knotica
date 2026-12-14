@@ -323,6 +323,10 @@ selectors:
       - tests/test_access_refusal_fix.py
       - tests/test_architecture_boundaries.py
       - tests/test_band.py
+      - tests/test_canary_band.py
+      - tests/test_canary_records.py
+      - tests/test_canary_measurement_record.py
+      - tests/test_canary_looks.py
       - tests/test_baseline_probe.py
       - tests/test_bound_helpers.py
       - tests/test_capability_classification.py
@@ -662,10 +666,12 @@ selectors:
       - tests/test_canary_raw_writes.py
       - tests/test_canary_isolation.py
       - tests/test_canary_generate_plan.py
+      - tests/test_canary_look_plan.py
       - tests/test_canary_trainset_disjoint.py
       - tests/test_canary_golden_freeze.py
       - tests/test_canary_sheet.py
       - tests/test_evals_harness.py
+      - tests/test_harness_score_set.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py
       - tests/test_repeat_run.py

@@ -94,6 +94,11 @@ ALLOWED: Mapping[str, Allowance] = {
     "evals/canary/freeze.py": _allow(
         "reads the local files, checks the others", PATHS, LOCAL_FILES, HASH, DIGESTS
     ),
+    # A look at the canary: its plan and its records.
+    "evals/canary/look_plan.py": _allow(
+        "plans a look against the set in force", PARSE, HASH, DIGESTS
+    ),
+    "core/records/canary.py": _allow("says where a look's record is kept", PATHS),
     # The canary's command line, and the units that keep its questions out of the other sets.
     "cli/eval_canary.py": _allow("the evaluation and its repeat", PARSE, HASH, DIGESTS),
     "cli/datasets.py": _allow("generation and the freeze", LOCAL_FILES, HASH, DIGESTS),
