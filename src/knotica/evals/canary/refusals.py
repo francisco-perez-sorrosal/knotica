@@ -62,7 +62,8 @@ class Names(NamedTuple):
 
 #: What each fixed-shape sentence names: a commit and the default branch, a branch and the
 #: default, the typed amount and the estimate, the digest given and the staged one, the number
-#: accepted and the size, a count of equal questions, the number of a line.
+#: accepted and the size, the number of a line. (A disjointness refusal's own shape is
+#: :func:`_check_disjointness`'s.)
 _NAMES: dict[RefusalReason, Names] = {
     RefusalReason.BELOW_ESTIMATE: Names(usd=2),
     RefusalReason.UNPRICED_MODEL: Names(ids=1),
@@ -70,7 +71,6 @@ _NAMES: dict[RefusalReason, Names] = {
     RefusalReason.BRANCH_NOT_DEFAULT: Names(ids=2),
     RefusalReason.DIGEST_DIFFERS: Names(ids=2),
     RefusalReason.FEWER_ACCEPTED_THAN_SIZE: Names(counts=2),
-    RefusalReason.DISJOINTNESS: Names(counts=1),
     RefusalReason.STAGING_UNPARSEABLE: Names(counts=1),
 }
 #: The reasons whose sentence names the topic.
@@ -100,11 +100,23 @@ def check_names(refused: Refused) -> None:
         raise ValueError("an ignore-rule refusal names the two lines to add")
     if (reason is RefusalReason.CANARY_UNLOADABLE) != (refused.unloadable is not None):
         raise ValueError("only an unloadable-canary refusal says why it cannot be loaded")
-    equal_text = refused.unloadable is UnloadableReason.EQUAL_TEXT
-    if (equal_text or reason is RefusalReason.DISJOINTNESS) and (
+    if reason is RefusalReason.DISJOINTNESS:
+        _check_disjointness(refused)
+    elif refused.unloadable is UnloadableReason.EQUAL_TEXT and (
         refused.other_set is None or held.counts != 1
     ):
         raise ValueError("equal questions are named by the set they equal and a count")
+
+
+def _check_disjointness(refused: Refused) -> None:
+    """A set of the vault, or the canary in force named by its digest, and a count of equal questions."""
+    held = Names(len(refused.ids), len(refused.usd), len(refused.counts))
+    expected = Names(counts=1) if refused.other_set is not None else Names(ids=1, counts=1)
+    if held != expected:
+        raise ValueError(
+            "a disjointness refusal names a count and the set the questions equal: "
+            "golden, the trainset, itself, or the canary in force by its digest"
+        )
 
 
 def refusal(refused: Refused) -> str:
@@ -160,7 +172,11 @@ def _fewer_accepted(refused: Refused) -> str:
 
 def _disjointness(refused: Refused) -> str:
     (count,) = refused.counts
-    words = _equal_words("the staged questions", count, refused.other_set)
+    if refused.other_set is None:
+        verb = "equals" if count == 1 else "equal"
+        words = f"{count} of the staged questions {verb} a question of the canary in force (sha256 {refused.ids[0]})"
+    else:
+        words = _equal_words("the staged questions", count, refused.other_set)
     return f"{words} (normalised text); the freeze is refused."
 
 

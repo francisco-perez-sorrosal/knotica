@@ -2,8 +2,8 @@
 
 Generating a canary (``improve eval --canary --bootstrap``), freezing it (``improve freeze
 --canary``), evaluating it (``improve eval --canary``) and measuring it (``improve eval --canary
---repeats``) are each a unit of class ``instrument`` of their own. The freeze is a stub for now: a
-person reaches it and is told so (exit 1). Generation's flags and its preview are
+--repeats``) are each a unit of class ``instrument`` of their own. The freeze's own flags and its
+statuses are ``test_cli_freeze_canary``'s, generation's flags and its preview
 ``test_cli_eval_canary``'s. Nothing may carry a ``--canary`` run into golden's bootstrap, golden's
 freeze or the repeat measurement.
 """
@@ -180,8 +180,8 @@ def test_a_principal_that_is_not_a_person_is_refused_each_canary_act_naming_inst
 # --- what a person reaches ---------------------------------------------------------------------
 
 
-def test_a_person_reaches_the_stub_of_the_canary_freeze_and_is_told_it_is_not_ready(
-    no_vault_resolved: None, capsys: pytest.CaptureFixture[str]
+def test_a_person_reaches_the_canary_freeze_and_is_told_what_is_missing_when_nothing_was_generated(
+    vault_config: Path, capsys: pytest.CaptureFixture[str]
 ):
     status = cli_mod.main(FREEZE_ARGV)
 
@@ -232,7 +232,7 @@ def test_a_canary_generation_never_reaches_the_golden_bootstrap(
 
 
 def test_a_canary_freeze_never_reaches_the_golden_freeze(
-    monkeypatch: pytest.MonkeyPatch, no_vault_resolved: None
+    monkeypatch: pytest.MonkeyPatch, vault_config: Path
 ):
     reached: list[str] = []
 

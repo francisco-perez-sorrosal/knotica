@@ -41,10 +41,18 @@ from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.vcs_history import AddedRecord
 from knotica.evals.canary import prompts
 from knotica.evals.canary.checks import equal_text, flags_for
-from knotica.evals.canary.generate import Plan, Tokens, candidate_tokens, usd_of
+from knotica.evals.canary.generate import Plan, Tokens, _sources_at, candidate_tokens, usd_of
 from knotica.evals.canary.output import Refused, TopicName
 from knotica.evals.canary.refusals import RefusalReason
-from knotica.evals.canary.seal import CitationKey, Digest, DropReason, StoppedBy, canary_id
+from knotica.evals.canary.seal import (
+    CitationKey,
+    CommitSha,
+    Digest,
+    DropReason,
+    StoppedBy,
+    canary_id,
+)
+from knotica.evals.canary.select import select_order, source_record
 from knotica.evals.canary.sheet import render_sheet
 from knotica.evals.canary.signing import (
     Provenance,
@@ -68,7 +76,7 @@ from knotica.evals.canary.summary import GenerationSummary, InForce, PrincipalId
 from knotica.evals.llm import LLMClient, TokenUsage
 from knotica.store import VaultStore
 
-__all__ = ["GenerationRun", "run_generation"]
+__all__ = ["GenerationRun", "run_generation", "staged_provenance"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -142,7 +150,7 @@ def run_generation(
     if plan.models.generator != plan.models.reviewer:
         raise ValueError("the walk prices every call at one model: the generator is the reviewer")
     try:
-        provenance = _provenance(vcs, plan)
+        provenance = _provenance(vcs, plan.topic, plan.selection.corpus_ref, plan.selection.order)
     except (GitError, ValueError):
         return Refused(reason=RefusalReason.FAILED)
     ensure_ignored(store, plan.topic)
@@ -336,12 +344,31 @@ def _staging(plan: Plan, principal: PrincipalRef, ledger: _Ledger, spent: Tokens
     )
 
 
-def _provenance(vcs: VaultVcs, plan: Plan) -> Provenance:
+def staged_provenance(vcs: VaultVcs, topic: str, staging: StagingFile) -> Provenance:
+    """Who stored each record a generation could draw, redrawn as the staged generation drew them.
+
+    The selection is the stored sources as they stood at the staged commit, with the staged seed
+    and the documents the generation left out. The records of the canary in force that it also
+    left out are not left out here (the walk reads no canary), so a replacement's coverage counts
+    them as eligible. Raises what :func:`_provenance` does.
+    """
+    stored = _sources_at(vcs, staging.corpus_ref, topic)
+    order = select_order(
+        (source_record(key, text) for key, text in stored.items()),
+        staging.seed,
+        excluded_documents=staging.excluded_documents,
+    )
+    return _provenance(vcs, topic, staging.corpus_ref, order)
+
+
+def _provenance(
+    vcs: VaultVcs, topic: str, corpus_ref: CommitSha, order: Sequence[CitationKey]
+) -> Provenance:
     """Who stored each drawn record, from the commit that added it: ``unknown`` without a trailer block."""
-    folder = f"{SOURCES_DIR}/{plan.topic}"
-    added = {record.path: record for record in vcs.records_added(plan.selection.corpus_ref, folder)}
+    folder = f"{SOURCES_DIR}/{topic}"
+    added = {record.path: record for record in vcs.records_added(corpus_ref, folder)}
     stored: dict[CitationKey, StoredAt] = {}
-    for key in plan.selection.order:
+    for key in order:
         record = added.get(f"{folder}/{key}.md")
         if record is None:
             raise ValueError("a drawn record has no commit that stored it")
