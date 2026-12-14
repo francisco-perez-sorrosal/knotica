@@ -427,7 +427,7 @@ A measurement tells you how much the scalar moves; the **band** is that movement
 
 A band is **in use** only while it rests on the topic's golden set and instrument: when the golden set in force differs from the band's, or the baseline is re-frozen under another instrument, the band reads `stale`, is not applied, and every comparison is decided as with no band.
 
-The decision has twelve members, a closed set declared as data in `core/comparison.py` (`Member`, `MEMBER_RULES`); a test fails the build when knotica's own source compares a scalar with a baseline anywhere else.
+The decision has fourteen members, a closed set declared as data in `core/comparison.py` (`Member`, `MEMBER_RULES`); a test fails the build when knotica's own source compares a scalar with a baseline anywhere else.
 
 | Member | What it decides | Passes, fires or flags on | Multiple |
 |---|---|---|---|
