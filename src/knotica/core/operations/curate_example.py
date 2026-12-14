@@ -11,7 +11,9 @@ carried as a tolerated extra field so no caller input is lost.
 
 A question whose normalised digest is among the digests of the topic's frozen canary
 cannot join the training set: the refusal is made at the act that would append, after the
-duplicate test, from the canary's manifest alone, and quotes no question.
+duplicate test, from the canary's manifest alone, and quotes no question. The digest is
+taken of the question as the vault will store it, after the writer's secret scrub, as the
+canary's own digests are.
 """
 
 import hashlib
@@ -27,6 +29,7 @@ from knotica.core.principal import Principal
 from knotica.core.records import QARecord, parse_qa_jsonl
 from knotica.core.records.qa import Digest, question_digest
 from knotica.core.schema import validated_topic
+from knotica.core.scrub import scrub
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
 
@@ -112,7 +115,7 @@ def curate_example(
     fingerprint = _fingerprint(query, answer, verdict)
     if any(_fingerprint(rec.query, rec.answer, rec.verdict) == fingerprint for rec in existing):
         return ok({"path": dataset_path, "example_count": len(existing), "appended": False})
-    if question_digest(query) in _canary_digests(store, cleaned):
+    if question_digest(scrub(query)[0]) in _canary_digests(store, cleaned):
         return err(ErrorCode.INVALID_ARGUMENT, _CANARY_REFUSAL, fix=_CANARY_REFUSAL_FIX)
 
     try:

@@ -21,11 +21,15 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.records import parse_qa_jsonl
 from knotica.core.records.qa import question_digest
+from knotica.core.scrub import scrub
 from knotica.evals.canary.seal import (
     CanaryQuestion,
+    Frozen,
     canary_body,
     canary_folder,
     canary_id,
+    canary_in_force,
+    other_sets_held,
     parse_canary_line,
 )
 from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
@@ -41,6 +45,9 @@ OTHER_CANARY_QUESTION = "What did the second experiment measure about the pipeli
 ECHO = "which  DESIGN choice did the authors of the study defend on cost grounds"
 NEW_QUESTION = "Where does the retrieval step of the sketch store its zqfresh index?"
 NEAR_DUPLICATE = f"{CANARY_QUESTION[:-1]} and why?"
+# A question the vault writer's secret scrub rewrites: the canary holds it as stored.
+SECRET_QUESTION = "What does password: Vm4Kd9Xt2Qh7Lw5Bn8Rz mean for the zqfresh index?"
+STORED_SECRET_QUESTION = scrub(SECRET_QUESTION)[0]
 
 
 def a_canary_question(text: str, number: int) -> CanaryQuestion:
@@ -92,6 +99,19 @@ def vault(request: pytest.FixtureRequest, template_vault: Path) -> Path:
 def canary_vault(template_vault: Path) -> Path:
     freeze_canary(template_vault, CANARY_QUESTION, OTHER_CANARY_QUESTION)
     return template_vault
+
+
+@pytest.fixture
+def scrubbed_canary_vault(template_vault: Path) -> Path:
+    """A canary that holds, as the vault stores it, a question the scrub rewrites."""
+    assert STORED_SECRET_QUESTION != SECRET_QUESTION
+    freeze_canary(template_vault, STORED_SECRET_QUESTION, OTHER_CANARY_QUESTION)
+    return template_vault
+
+
+def canary_is_still_frozen(vault: Path) -> bool:
+    store = LocalFSStore(vault)
+    return isinstance(canary_in_force(store, TOPIC, other_sets_held(store, TOPIC)), Frozen)
 
 
 def curate(vault: Path, query: str, **fields: Any) -> dict[str, Any]:
@@ -191,10 +211,27 @@ def test_the_bootstrap_appends_and_reports_what_it_reported(vault: Path) -> None
     assert git_commit_count(vault) == before + 1
 
 
-def test_the_bootstrap_reports_no_skipped_canary_question_when_none_was_skipped(
-    vault: Path,
+def test_the_bootstrap_of_a_topic_with_no_canary_returns_what_it_returned_before_the_canary(
+    template_vault: Path,
 ) -> None:
-    result = bootstrap(vault, pairs(NEW_QUESTION))
+    result = bootstrap(template_vault, pairs(NEW_QUESTION))
+
+    assert result == {
+        "topic": TOPIC,
+        "appended": 1,
+        "pages_read": result["pages_read"],
+        "path": TRAINSET,
+        "source": "seed_train",
+        "snapshot": SNAPSHOT,
+    }
+
+
+def test_the_bootstrap_of_a_topic_with_a_canary_counts_what_it_skipped_even_when_none(
+    template_vault: Path,
+) -> None:
+    freeze_canary(template_vault, OTHER_CANARY_QUESTION)
+
+    result = bootstrap(template_vault, pairs(NEW_QUESTION))
 
     assert result["skipped_canary"] == 0
 
@@ -329,3 +366,53 @@ def test_the_bootstrap_never_skips_a_near_duplicate(canary_vault: Path) -> None:
     result = bootstrap(canary_vault, pairs(NEAR_DUPLICATE), target_n=1)
 
     assert (result["appended"], result["skipped_canary"]) == (1, 0)
+
+
+# --- A canary question the scrub rewrote is compared as the writer will store it -------
+
+
+def test_curate_example_refuses_the_raw_form_of_a_canary_question_the_scrub_rewrites(
+    scrubbed_canary_vault: Path,
+) -> None:
+    before, text = git_commit_count(scrubbed_canary_vault), trainset_text(scrubbed_canary_vault)
+
+    result = curate(scrubbed_canary_vault, SECRET_QUESTION)
+
+    assert refusal_of(result)["code"] == ErrorCode.INVALID_ARGUMENT.value
+    assert (git_commit_count(scrubbed_canary_vault), trainset_text(scrubbed_canary_vault)) == (
+        before,
+        text,
+    )
+    assert canary_is_still_frozen(scrubbed_canary_vault)
+
+
+def test_a_refusal_of_a_scrubbed_question_quotes_neither_the_secret_nor_the_question(
+    scrubbed_canary_vault: Path,
+) -> None:
+    rendered = json.dumps(curate(scrubbed_canary_vault, SECRET_QUESTION), ensure_ascii=False)
+
+    for shown in ("Vm4Kd9Xt2Qh7Lw5Bn8Rz", "zqfresh", "REDACTED", "password"):
+        assert shown not in rendered
+
+
+def test_curate_example_appends_a_question_the_scrub_rewrites_when_the_canary_does_not_hold_it(
+    template_vault: Path,
+) -> None:
+    freeze_canary(template_vault, OTHER_CANARY_QUESTION)
+
+    result = curate(template_vault, SECRET_QUESTION)
+
+    assert result["appended"] is True
+    assert [r.query for r in parse_qa_jsonl(trainset_text(template_vault))] == [
+        STORED_SECRET_QUESTION
+    ]
+
+
+def test_the_bootstrap_skips_the_raw_form_of_a_canary_question_the_scrub_rewrites(
+    scrubbed_canary_vault: Path,
+) -> None:
+    result = bootstrap(scrubbed_canary_vault, pairs(SECRET_QUESTION, NEW_QUESTION), target_n=1)
+
+    assert (result["appended"], result["skipped_canary"]) == (1, 1)
+    assert [r.query for r in parse_qa_jsonl(trainset_text(scrubbed_canary_vault))] == [NEW_QUESTION]
+    assert canary_is_still_frozen(scrubbed_canary_vault)

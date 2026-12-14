@@ -21,11 +21,15 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.records import QARecord
 from knotica.core.records.qa import question_digest
+from knotica.core.scrub import scrub
 from knotica.evals.canary.seal import (
     CanaryQuestion,
+    Frozen,
     canary_body,
     canary_folder,
     canary_id,
+    canary_in_force,
+    other_sets_held,
     parse_canary_line,
 )
 from knotica.evals.golden import (
@@ -48,6 +52,9 @@ ECHO = "which  DESIGN choice did the authors of the study defend on cost grounds
 NEW_QUESTION = "Where does the retrieval step of the sketch store its zqfresh index?"
 OTHER_NEW_QUESTION = "What does the zqsecond layer of the sketch add to the index?"
 NEAR_DUPLICATE = f"{CANARY_QUESTION[:-1]} and why?"
+# A question the vault writer's secret scrub rewrites: the canary holds it as stored.
+SECRET_QUESTION = "What does password: Vm4Kd9Xt2Qh7Lw5Bn8Rz mean for the zqfresh index?"
+STORED_SECRET_QUESTION = scrub(SECRET_QUESTION)[0]
 
 
 def a_canary_question(text: str, number: int) -> CanaryQuestion:
@@ -270,6 +277,36 @@ def test_the_freeze_leaves_the_canary_files_as_they_were(canary_vault: Path) -> 
         freeze_in(canary_vault, NEW_QUESTION)
 
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+
+# --- A canary question the scrub rewrote is compared as the writer will store it ------------
+
+
+def test_the_freeze_refuses_the_raw_form_of_a_canary_question_the_scrub_rewrites(
+    template_vault: Path,
+) -> None:
+    assert STORED_SECRET_QUESTION != SECRET_QUESTION
+    freeze_canary(template_vault, STORED_SECRET_QUESTION, OTHER_CANARY_QUESTION)
+
+    refused = refusal_of(template_vault, NEW_QUESTION, SECRET_QUESTION)
+
+    assert refused.code is ErrorCode.INVALID_ARGUMENT
+    shown = str(refused) + (refused.fix or "")
+    for text in ("Vm4Kd9Xt2Qh7Lw5Bn8Rz", "zqfresh", "REDACTED", "password"):
+        assert text not in shown
+    store = LocalFSStore(template_vault)
+    assert isinstance(canary_in_force(store, TOPIC, other_sets_held(store, TOPIC)), Frozen)
+
+
+def test_the_freeze_commits_a_question_the_scrub_rewrites_when_the_canary_does_not_hold_it(
+    template_vault: Path,
+) -> None:
+    freeze_canary(template_vault, OTHER_CANARY_QUESTION)
+
+    with pytest.warns(GoldenSetFloorWarning):
+        freeze_in(template_vault, SECRET_QUESTION)
+
+    assert [r.query for r in load(LocalFSStore(template_vault), TOPIC)] == [STORED_SECRET_QUESTION]
 
 
 # --- A refusal's surfaces -----------------------------------------------------------------------

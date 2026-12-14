@@ -22,7 +22,8 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.principal import Principal
 from knotica.core.records import QARecord, parse_qa_jsonl
-from knotica.core.records.qa import question_digest
+from knotica.core.records.qa import Digest, question_digest
+from knotica.core.scrub import scrub
 from knotica.core.transaction import VaultTransaction
 from knotica.core.page import Page
 from knotica.evals.canary.seal import digests_held
@@ -71,9 +72,11 @@ def bootstrap_trainset(
 
     Every generated question is deduplicated against the existing trainset and
     excluded when it collides with the held-out golden set (contamination guard
-    at generation time, not just read time). A question whose normalised digest is
-    among the topic's canary digests is skipped the same way and counted in the
-    result's ``skipped_canary``; only the digests are read, never a canary question.
+    at generation time, not just read time). A question whose normalised digest, taken of
+    the question as the vault will store it (after the writer's secret scrub), is among the
+    topic's canary digests is skipped the same way; only the digests are read, never a canary
+    question. The result carries ``skipped_canary``, the count of those, only for a topic that
+    has a canary: with none the result is what it was before the canary existed.
     Records land in one
     ``VaultTransaction`` commit with ``source: seed_train`` and the generating
     ``snapshot`` recorded in ``model`` — auditable cold-start provenance.
@@ -129,7 +132,7 @@ def bootstrap_trainset(
             if question.strip() in seen:
                 continue
             seen.add(question.strip())
-            if question_digest(question) in canary_digests:
+            if question_digest(scrub(question)[0]) in canary_digests:
                 skipped_canary += 1
                 continue
             new_records.append(
@@ -153,15 +156,7 @@ def bootstrap_trainset(
             # An explicit page filter matched nothing (including an explicit
             # empty `pages=[]`) — a deliberate zero-page request, not a
             # dedup-exhaustion failure, so it succeeds with nothing appended.
-            return {
-                "topic": cleaned,
-                "appended": 0,
-                "pages_read": 0,
-                "path": dataset_path,
-                "source": SEED_SOURCE,
-                "snapshot": snapshot,
-                "skipped_canary": skipped_canary,
-            }
+            return _result(cleaned, 0, 0, snapshot, canary_digests, skipped_canary)
         raise KnoticaError(
             ErrorCode.NOT_CONFIGURED,
             "trainset bootstrap produced no new records (all candidates duplicated "
@@ -180,15 +175,31 @@ def bootstrap_trainset(
     ) as txn:
         txn.write(dataset_path, body)
 
-    return {
-        "topic": cleaned,
-        "appended": len(new_records),
-        "pages_read": len(selected_pages),
-        "path": dataset_path,
+    return _result(
+        cleaned, len(new_records), len(selected_pages), snapshot, canary_digests, skipped_canary
+    )
+
+
+def _result(
+    topic: str,
+    appended: int,
+    pages_read: int,
+    snapshot: str,
+    canary_digests: frozenset[Digest],
+    skipped_canary: int,
+) -> dict[str, object]:
+    """The bootstrap's result; ``skipped_canary`` joins it only for a topic that has a canary."""
+    result: dict[str, object] = {
+        "topic": topic,
+        "appended": appended,
+        "pages_read": pages_read,
+        "path": qa_dataset_path(topic),
         "source": SEED_SOURCE,
         "snapshot": snapshot,
-        "skipped_canary": skipped_canary,
     }
+    if canary_digests:
+        result["skipped_canary"] = skipped_canary
+    return result
 
 
 def _canary_clause(skipped_canary: int) -> str:

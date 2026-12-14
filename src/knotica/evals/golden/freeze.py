@@ -186,12 +186,14 @@ def _refuse_canary_questions(store: VaultStore, topic: str, records: Sequence[QA
 
     The canary's package reaches this module through the golden contract, so importing
     it at module level is a cycle. The manifest's digests answer the question whatever
-    the state of the canary's own file, and no question of either side is quoted.
+    the state of the canary's own file, and no question of either side is quoted. Each
+    question is compared as the transaction will store it, after the writer's scrub, as
+    the canary's own digests are taken.
     """
     from knotica.evals.canary.seal import digests_held
 
     held = digests_held(store, topic)
-    shared = {question_digest(record.query) for record in records} & held
+    shared = {question_digest(scrub(record.query)[0]) for record in records} & held
     if shared:
         raise KnoticaError(
             ErrorCode.INVALID_ARGUMENT,
