@@ -34,6 +34,7 @@ from knotica.core.notes.store import NotesListing, _PassCache, list_notes, read_
 from knotica.core.notes_config import DEFAULT_COMPLETE_ORPHAN_THRESHOLD, DEFAULT_GUESS_THRESHOLD
 from knotica.core.vault_metadata_tree import gather_vault_metadata_tree
 from knotica.mcp_server.tools_dispatch_notes_common import _drift_live_quote
+from knotica.okf.export import ExportOptions, ExportResult, export_bundle
 from knotica.store import LocalFSStore
 from support.bound import capture_note, reanchor
 from support.named_path_world import (
@@ -581,3 +582,99 @@ def test_the_tree_lists_a_link_into_the_canary_folder_with_nothing_of_what_it_le
     assert not {"size", "mtime"} & set(link)
     assert link.get("children", []) == []
     assert "hidden.md" not in json.dumps(list(nodes.values()))
+
+
+# ---------------------------------------------------------------------------
+# The OKF export: an attachment a page embeds, copied unless it is in a dot location
+# ---------------------------------------------------------------------------
+
+LEAK_BYTES = b"zqleakbytes from a dot location\n"
+FIGURE_BYTES = b"zqfigurebytes of an ordinary figure\n"
+
+
+def _export_a_page_embedding(world: World, target: str) -> tuple[ExportResult, Path]:
+    """Export the world with a page embedding ``target``; its report and the bundle's folder."""
+    canary = world.root / TOPIC / ".knotica" / "canary"
+    # The page walk follows every link to a folder, and none of these can be walked.
+    for unwalkable in (canary / "out", world.root / TOPIC / "loop", world.root / TOPIC / "outlink"):
+        unwalkable.unlink()
+    (canary / "leak.png").write_bytes(LEAK_BYTES)
+    (world.root / "figure.png").write_bytes(FIGURE_BYTES)
+    (world.root / TOPIC / "pages" / "fig.png").write_bytes(FIGURE_BYTES)
+    (world.root / TOPIC / "folder.png").mkdir()
+    page = f"---\ntype: concept\ntitle: Embedder\n---\n\nSee ![x]({target}).\n"
+    (world.root / TOPIC / "embedder.md").write_text(page, encoding="utf-8")
+    bundle = world.root.parent / "bundle"
+    return export_bundle(world.store, ExportOptions(output=bundle)), bundle
+
+
+def _bundle_holds(bundle: Path, data: bytes) -> bool:
+    return any(data in path.read_bytes() for path in bundle.rglob("*") if path.is_file())
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(f"{TOPIC}/.knotica/canary/leak.png", id="direct"),
+        pytest.param(f"{TOPIC}/hiddenlink/leak.png", id="link-on-the-way"),
+    ],
+)
+def test_the_export_copies_no_attachment_in_a_dot_location_and_warns_of_it(
+    world: World, target: str
+) -> None:
+    result, bundle = _export_a_page_embedding(world, target)
+
+    assert not _bundle_holds(bundle, LEAK_BYTES)
+    assert result.attachments_copied == 0
+    assert any(target in warning and "not copy" in warning for warning in result.warnings)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(f"{TOPIC}/.knotica/canary/never-was.png", id="direct"),
+        pytest.param(f"{TOPIC}/hiddenlink/never-was.png", id="link-on-the-way"),
+    ],
+)
+def test_the_export_warns_of_an_attachment_in_a_dot_location_that_never_existed_as_of_one_that_does(
+    world: World, target: str
+) -> None:
+    result, _ = _export_a_page_embedding(world, target)
+
+    assert result.attachments_copied == 0
+    assert any(target in warning and "not copy" in warning for warning in result.warnings)
+
+
+@pytest.mark.parametrize(
+    ("target", "copied_to"),
+    [
+        pytest.param("./figure.png", "figure.png", id="dot-slash-figure"),
+        pytest.param(f"{TOPIC}/ordinarylink/fig.png", f"{TOPIC}/ordinarylink/fig.png", id="link"),
+    ],
+)
+def test_the_export_copies_an_ordinary_attachment_as_today(
+    world: World, target: str, copied_to: str
+) -> None:
+    result, bundle = _export_a_page_embedding(world, target)
+
+    assert (bundle / copied_to).read_bytes() == FIGURE_BYTES
+    assert result.attachments_copied == 1
+    assert not [w for w in result.warnings if "not copy" in w or "missing from vault" in w]
+
+
+def test_the_export_leaves_out_an_attachment_that_never_existed_without_a_warning_of_its_own_as_today(
+    world: World,
+) -> None:
+    result, bundle = _export_a_page_embedding(world, f"{TOPIC}/never-was.png")
+
+    assert result.attachments_copied == 0
+    assert not (bundle / TOPIC / "never-was.png").exists()
+    assert not [w for w in result.warnings if "not copy" in w or "missing from vault" in w]
+
+
+def test_the_export_reports_an_attachment_that_is_no_file_as_missing_as_today(
+    world: World,
+) -> None:
+    result, _ = _export_a_page_embedding(world, f"{TOPIC}/folder.png")
+
+    assert f"referenced attachment missing from vault: {TOPIC}/folder.png" in result.warnings

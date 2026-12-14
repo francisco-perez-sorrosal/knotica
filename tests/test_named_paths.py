@@ -17,6 +17,7 @@ import pytest
 
 from knotica.core.named_paths import (
     is_canary_location,
+    is_dot_location,
     named_commits,
     named_exists,
     read_named,
@@ -261,3 +262,63 @@ def test_a_link_inside_a_dot_folder_that_leads_to_the_canary_folder_is_a_canary_
 )
 def test_any_other_name_is_not_a_canary_location(world: World, name: str) -> None:
     assert is_canary_location(world.store, name) is False
+
+
+# ---------------------------------------------------------------------------
+# Any dot location: asked of a name, never of the file behind it
+# ---------------------------------------------------------------------------
+
+NAMES_THAT_NEVER_EXISTED_IN_A_DOT_LOCATION = (
+    pytest.param(f"{TOPIC}/.knotica/canary/never-was.png", id="in-a-dot-folder"),
+    pytest.param(f"{TOPIC}/hiddenlink/never-was.png", id="through-the-folder-link"),
+    pytest.param(f"{TOPIC}/./.knotica/never-was.png", id="single-dot"),
+    pytest.param(f"{TOPIC}/pages/../.knotica/never-was.png", id="double-dot"),
+)
+
+
+@pytest.mark.parametrize("name", [*HIDDEN_NAMES, *NAMES_THAT_NEVER_EXISTED_IN_A_DOT_LOCATION])
+def test_a_name_in_a_dot_location_is_one_whether_or_not_a_file_is_there(
+    world: World, name: str
+) -> None:
+    assert is_dot_location(world.store, name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(f"{TOPIC}/.knotica/alias/hidden.md", id="a-link-beside-the-canary-folder"),
+        pytest.param(f"{TOPIC}/.other/alias", id="a-link-in-another-dot-folder"),
+        pytest.param(f"{TOPIC}/.knotica/elsewhere", id="a-link-out-of-the-vault-in-a-dot-folder"),
+    ],
+)
+def test_a_name_written_in_a_dot_folder_is_one_though_its_link_leaves_the_vault(
+    world: World, name: str
+) -> None:
+    assert is_dot_location(world.store, name) is True
+
+
+@pytest.mark.parametrize(
+    "name", [*ORDINARY_NAMES, f"{TOPIC}/figure.png", NEVER_WAS, "./figure.png", ""]
+)
+def test_an_ordinary_name_is_not_a_dot_location(world: World, name: str) -> None:
+    assert is_dot_location(world.store, name) is False
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(f"{TOPIC}/loop", id="a-link-that-loops"),
+        pytest.param(f"{TOPIC}/outlink", id="an-ordinary-link-out"),
+        pytest.param(f"{TOPIC}/outlink/x.md", id="a-file-through-it"),
+        pytest.param(
+            f"{TOPIC}/hiddenlink/out/x.md", id="a-file-through-a-link-out-of-the-canary-folder"
+        ),
+        pytest.param("../outside.md", id="a-written-escape"),
+        pytest.param(f"{TOPIC}/../../outside.md", id="a-folded-escape"),
+        pytest.param("/etc/hosts", id="an-absolute-name"),
+    ],
+)
+def test_a_name_that_leads_nowhere_in_the_vault_is_decided_by_its_written_name_and_never_raises(
+    world: World, name: str
+) -> None:
+    assert is_dot_location(world.store, name) is False

@@ -28,13 +28,21 @@ calls the store directly. A reader added for a path a *caller* names goes throug
 from __future__ import annotations
 
 import errno
+from collections.abc import Callable
 from pathlib import PurePath, PurePosixPath
 
 from knotica.core import vault_layout
 from knotica.core.vcs import VaultVcs
 from knotica.store import PathOutsideVaultError, VaultStore
 
-__all__ = ["is_canary_location", "named_commits", "named_exists", "read_named", "read_named_at"]
+__all__ = [
+    "is_canary_location",
+    "is_dot_location",
+    "named_commits",
+    "named_exists",
+    "read_named",
+    "read_named_at",
+]
 
 _CURRENT = "."
 _PARENT = ".."
@@ -103,14 +111,31 @@ def is_canary_location(store: VaultStore, path: str | PurePath) -> bool:
     folder. A link that loops, and a name or a link that leaves the vault, resolve to no
     location in it, so each is one only by its written name.
     """
+    return _written_or_resolved(store, path, _is_canary)
+
+
+def is_dot_location(store: VaultStore, path: str | PurePath) -> bool:
+    """Return whether ``path``, as written or as it resolves, is in a dot location.
+
+    Asked of a name and never of the file behind it: a name in a dot folder that never
+    existed is one as a name that exists is. A link that loops, and a name or a link that
+    leaves the vault, resolve to no location in it, so each is one only by its written
+    name; a path that leaves the vault as written is not one, and does not raise.
+    """
+    return _written_or_resolved(store, path, _is_dot)
+
+
+def _written_or_resolved(
+    store: VaultStore, path: str | PurePath, holds: Callable[[PurePosixPath], bool]
+) -> bool:
     written = _fold(PurePosixPath(path))
-    if written is not None and _is_canary(written):
+    if written is not None and holds(written):
         return True
     try:
         location = _location(store, path)
     except PathOutsideVaultError:
         return False
-    return location is not None and _is_canary(location)
+    return location is not None and holds(location)
 
 
 def _location(store: VaultStore, path: str | PurePath) -> PurePosixPath | None:

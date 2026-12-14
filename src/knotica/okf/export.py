@@ -12,6 +12,7 @@ from knotica.okf.constants import IMAGE_EXTENSIONS
 from knotica.okf.datetime_fmt import now_rfc3339
 from knotica.okf.check import check_vault
 from knotica.core.links import iter_scored_page_paths
+from knotica.core.named_paths import is_dot_location, named_exists
 from knotica.okf.frontmatter import (
     is_concept_file,
     is_reserved_file,
@@ -147,7 +148,8 @@ def export_bundle(store: VaultStore, options: ExportOptions) -> ExportResult:
         dest.write_text(raw, encoding="utf-8")
         result.files_exported += 1
 
-    attachment_paths = _collect_attachment_paths(store, index)
+    attachment_paths, left_out = _collect_attachment_paths(store, index)
+    result.warnings.extend(sorted(left_out))
     for attachment in sorted(attachment_paths):
         source_file = source_root / attachment
         if not source_file.is_file():
@@ -188,8 +190,15 @@ def export_bundle(store: VaultStore, options: ExportOptions) -> ExportResult:
     return result
 
 
-def _collect_attachment_paths(store: VaultStore, index: VaultIndex) -> set[str]:
+def _collect_attachment_paths(store: VaultStore, index: VaultIndex) -> tuple[set[str], set[str]]:
+    """The attachments to copy, and a warning for each one a dot location keeps out.
+
+    A candidate in a dot location is never copied and is always warned of, by the
+    spelling its page wrote, whether or not a file is there: the report says the same of
+    a name that exists as of one that never did. Any other is copied when it exists.
+    """
     paths: set[str] = set()
+    left_out: set[str] = set()
     for path, body in index.body_by_path.items():
         for link in extract_internal_links(path, body):
             if link.is_external:
@@ -198,9 +207,16 @@ def _collect_attachment_paths(store: VaultStore, index: VaultIndex) -> set[str]:
             if suffix in IMAGE_EXTENSIONS or (suffix and suffix != ".md"):
                 resolved = resolve_internal_link(link, index)
                 candidate = resolved.target_path or link.target_ref
-                if store.exists(candidate):
+                if is_dot_location(store, candidate):
+                    left_out.add(_left_out_warning(link.target_ref, candidate))
+                elif named_exists(store, candidate):
                     paths.add(candidate)
-    return paths
+    return paths, left_out
+
+
+def _left_out_warning(written: str, candidate: str) -> str:
+    resolved = "" if candidate == written else f" (resolved as {candidate})"
+    return f"attachment {written}{resolved} is in a dot location: the export does not copy it"
 
 
 def _bundle_markdown_text(output: Path) -> str:
