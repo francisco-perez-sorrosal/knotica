@@ -29,7 +29,7 @@ from knotica.core.records.canary import CanaryReading, LookModels
 from knotica.core.records.canary_measurement import CanaryMeasurement
 from knotica.core.vault_layout import SOURCES_DIR
 from knotica.core.vcs import GitError, VaultVcs
-from knotica.evals.canary.generate import Tokens, UnknownRefError, _commit_named, usd_of
+from knotica.evals.canary.generate import Tokens, UnknownRefError, commit_named, usd_of
 from knotica.evals.canary.load import CanaryUnloadableError, citation_keys
 from knotica.evals.canary.seal import (
     CitationKey,
@@ -357,7 +357,7 @@ def _commit(
     """
     derived = None if ref else _default_commit(store, topic, evaluations, instrument, measuring)
     try:
-        commit = _commit_named(vcs, derived or ref)
+        commit = commit_named(vcs, derived or ref)
     except UnknownRefError:
         if derived is None:
             raise

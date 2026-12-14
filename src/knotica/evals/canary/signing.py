@@ -38,12 +38,14 @@ from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFi
 from knotica.evals.canary.summary import Coverage, GenerationSummary, PrincipalRef, StoredBy
 
 __all__ = [
+    "Outcome",
     "Provenance",
     "Scrub",
     "StoredAt",
     "UnknownDropIdError",
     "UnstorableSetError",
     "generated",
+    "outcome_of",
     "stored_body",
     "stored_members",
     "summarise",
@@ -93,12 +95,20 @@ class UnstorableSetError(ValueError):
 
 
 @dataclass(frozen=True)
-class _Outcome:
-    """Where each candidate ended once the person's drops are applied."""
+class Outcome:
+    """Where each candidate ended once the person's drops are applied.
+
+    ``kept`` are the accepted candidates the person did not drop, in the selection order:
+    ``members`` are the first ``size`` of them, ``spares`` the rest.
+    """
 
     kept: tuple[Candidate, ...]
     members: tuple[Candidate, ...]
     by_person: frozenset[CandidateId]
+
+    @property
+    def spares(self) -> tuple[Candidate, ...]:
+        return self.kept[len(self.members) :]
 
 
 def summarise(
@@ -118,7 +128,7 @@ def summarise(
     ``dropped`` and ``by_reason``, and in no document's coverage. A candidate whose record is
     absent from ``provenance`` is a ``ValueError``: provenance covers every eligible record.
     """
-    outcome = _outcome(staging, drops)
+    outcome = outcome_of(staging, drops)
     candidates = len(staging.candidates) + staging.unrowed.total
     return GenerationSummary(
         principal=staging.principal,
@@ -152,7 +162,7 @@ def stored_members(
     The freeze writes these lines and takes ``question_digests`` from these questions; nothing
     else computes either.
     """
-    return _stored_members(_outcome(staging, drops).members, scrub)
+    return _stored_members(outcome_of(staging, drops).members, scrub)
 
 
 def stored_body(staging: StagingFile, drops: Collection[CandidateId], scrub: Scrub) -> str:
@@ -163,7 +173,7 @@ def stored_body(staging: StagingFile, drops: Collection[CandidateId], scrub: Scr
     :class:`UnstorableSetError` where the writer's scrub would still change this text, or two
     members would share a question text or an id.
     """
-    return _stored_body(_outcome(staging, drops).members, scrub)
+    return _stored_body(outcome_of(staging, drops).members, scrub)
 
 
 def generated(summary: GenerationSummary) -> dict[str, object]:
@@ -174,7 +184,7 @@ def generated(summary: GenerationSummary) -> dict[str, object]:
     return shape
 
 
-def _outcome(staging: StagingFile, drops: Collection[CandidateId]) -> _Outcome:
+def outcome_of(staging: StagingFile, drops: Collection[CandidateId]) -> Outcome:
     dropped = frozenset(drops)
     held = {candidate.candidate_id for candidate in staging.candidates}
     unknown = [identifier for identifier in dict.fromkeys(drops) if identifier not in held]
@@ -182,7 +192,7 @@ def _outcome(staging: StagingFile, drops: Collection[CandidateId]) -> _Outcome:
         raise UnknownDropIdError(unknown)
     accepted = [c for c in staging.candidates if isinstance(c.verdict, Accepted)]
     kept = tuple(c for c in accepted if c.candidate_id not in dropped)
-    return _Outcome(
+    return Outcome(
         kept=kept,
         members=kept[: staging.size],
         by_person=frozenset(c.candidate_id for c in accepted if c.candidate_id in dropped),
@@ -236,14 +246,14 @@ def _scrubbed(candidates: Iterable[Candidate], scrub: Scrub) -> int:
     return sum(scrub(text)[0] != text for text in texts)
 
 
-def _by_reason(staging: StagingFile, outcome: _Outcome) -> dict[DropReason, int]:
+def _by_reason(staging: StagingFile, outcome: Outcome) -> dict[DropReason, int]:
     counts = Counter(_reason(c, outcome) for c in staging.candidates)
     counts[DropReason.UNPARSEABLE] += staging.unrowed.unparseable
     counts[DropReason.EQUAL_TEXT] += staging.unrowed.equal_text
     return {reason: counts[reason] for reason in DropReason}
 
 
-def _reason(candidate: Candidate, outcome: _Outcome) -> DropReason | None:
+def _reason(candidate: Candidate, outcome: Outcome) -> DropReason | None:
     """Why the candidate is out, or None when it is accepted and the person kept it."""
     if candidate.candidate_id in outcome.by_person:
         return DropReason.PERSON
@@ -255,7 +265,7 @@ def _reason(candidate: Candidate, outcome: _Outcome) -> DropReason | None:
 
 
 def _coverage(
-    staging: StagingFile, outcome: _Outcome, provenance: Provenance
+    staging: StagingFile, outcome: Outcome, provenance: Provenance
 ) -> dict[DocumentKey, Coverage]:
     for candidate in staging.candidates:
         if candidate.citation_key not in provenance:

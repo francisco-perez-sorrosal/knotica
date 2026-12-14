@@ -71,6 +71,8 @@ IGNORE_PATTERNS = (staging_path("**"), sheet_path("**"))
 _HEADER_LINE = 1
 #: The header's key for the replies that left no row (absent from a file written before they were counted).
 _UNROWED_KEY = "left_no_row"
+#: The header's key for the source records the canary in force left out of the draw (absent: none).
+_LEFT_OUT_KEY = "excluded_in_force_keys"
 #: ``PrincipalRef``'s kinds, as the file spells them: mypy holds this to the field's own type.
 _PrincipalKind = Literal["human", "agent", "gate", "policy", "unknown"]
 _PRINCIPAL_KINDS = frozenset(get_args(_PrincipalKind))
@@ -145,7 +147,11 @@ class Candidate:
 
 @dataclass(frozen=True, kw_only=True)
 class StagingFile:
-    """What a generation left: the header's fields, then ``candidates`` in the selection order."""
+    """What a generation left: the header's fields, then ``candidates`` in the selection order.
+
+    ``left_out_keys`` are the source records the canary in force kept out of the draw, so the
+    freeze can draw them out again; a header written before they were kept reads as none.
+    """
 
     principal: PrincipalRef
     corpus_ref: CommitSha
@@ -160,6 +166,7 @@ class StagingFile:
     scrubbed: int
     candidates: tuple[Candidate, ...]
     unrowed: Unrowed = Unrowed()
+    left_out_keys: tuple[CitationKey, ...] = ()
 
     def __post_init__(self) -> None:
         spend_is_sane = math.isfinite(self.spent_usd) and self.spent_usd >= 0
@@ -170,6 +177,8 @@ class StagingFile:
         identifiers = [candidate.candidate_id for candidate in self.candidates]
         if len(set(identifiers)) != len(identifiers):
             raise ValueError("a staging file holds no candidate twice")
+        if self.left_out_keys and self.excluded_in_force is None:
+            raise ValueError("records are left out for a canary only when one is in force")
 
 
 class StagingError(ValueError):
@@ -219,6 +228,7 @@ def render_staging(staging: StagingFile) -> str:
             DropReason.UNPARSEABLE: staging.unrowed.unparseable,
             DropReason.EQUAL_TEXT: staging.unrowed.equal_text,
         },
+        _LEFT_OUT_KEY: list(staging.left_out_keys),
     }
     lines = [header, *(_candidate_object(candidate) for candidate in staging.candidates)]
     return "".join(f"{json.dumps(line, ensure_ascii=False)}\n" for line in lines)
@@ -294,6 +304,7 @@ def _parse_header(line: str) -> StagingFile:
             scrubbed=_read(data, "scrubbed", int),
             candidates=(),
             unrowed=_unrowed(data),
+            left_out_keys=_left_out(data),
         )
     except ValueError:
         raise StagingError(_HEADER_LINE) from None
@@ -384,6 +395,13 @@ def _unrowed(data: Mapping[str, object]) -> Unrowed:
         unparseable=_read(counts, DropReason.UNPARSEABLE, int),
         equal_text=_read(counts, DropReason.EQUAL_TEXT, int),
     )
+
+
+def _left_out(data: Mapping[str, object]) -> tuple[CitationKey, ...]:
+    """The records left out for the canary in force; a header written before they were kept has none."""
+    if _LEFT_OUT_KEY not in data:
+        return ()
+    return tuple(CitationKey(key) for key in _strings(data, _LEFT_OUT_KEY))
 
 
 def _verdict(data: Mapping[str, object]) -> CandidateVerdict:

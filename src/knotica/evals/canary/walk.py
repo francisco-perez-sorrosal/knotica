@@ -41,7 +41,7 @@ from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.vcs_history import AddedRecord
 from knotica.evals.canary import prompts
 from knotica.evals.canary.checks import equal_text, flags_for
-from knotica.evals.canary.generate import Plan, Tokens, _sources_at, candidate_tokens, usd_of
+from knotica.evals.canary.generate import Plan, Tokens, candidate_tokens, sources_at, usd_of
 from knotica.evals.canary.output import Refused, TopicName
 from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.seal import (
@@ -341,6 +341,7 @@ def _staging(plan: Plan, principal: PrincipalRef, ledger: _Ledger, spent: Tokens
         scrubbed=0,
         candidates=tuple(ledger.rows),
         unrowed=ledger.unrowed,
+        left_out_keys=tuple(sorted(plan.in_force_keys)),
     )
 
 
@@ -348,15 +349,15 @@ def staged_provenance(vcs: VaultVcs, topic: str, staging: StagingFile) -> Proven
     """Who stored each record a generation could draw, redrawn as the staged generation drew them.
 
     The selection is the stored sources as they stood at the staged commit, with the staged seed
-    and the documents the generation left out. The records of the canary in force that it also
-    left out are not left out here (the walk reads no canary), so a replacement's coverage counts
-    them as eligible. Raises what :func:`_provenance` does.
+    and the documents and the records of the canary in force that the generation left out, so a
+    replacement's coverage counts what generation's did. Raises what :func:`_provenance` does.
     """
-    stored = _sources_at(vcs, staging.corpus_ref, topic)
+    stored = sources_at(vcs, staging.corpus_ref, topic)
     order = select_order(
         (source_record(key, text) for key, text in stored.items()),
         staging.seed,
         excluded_documents=staging.excluded_documents,
+        in_force_keys=staging.left_out_keys,
     )
     return _provenance(vcs, topic, staging.corpus_ref, order)
 

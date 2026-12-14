@@ -78,7 +78,9 @@ __all__ = [
     "Tokens",
     "UnknownRefError",
     "candidate_tokens",
+    "commit_named",
     "plan_generation",
+    "sources_at",
     "target_for",
     "usd_of",
 ]
@@ -111,13 +113,12 @@ class Tokens:
 class Plan:
     """What a generation would do and what it would cost: everything the walk needs, read once.
 
-    ``texts`` holds the text of each record of ``selection.order``, read from the commit
-    and not from the vault as it is now; ``held_questions`` the golden set's and the
-    trainset's questions, which the overlap review is shown; ``held_digests`` the digests a
-    candidate's question may not have (those two sets' and the canary in force's). None of the
-    three is in a representation.
-    ``confirmed_usd`` is None for a preview. ``unreadable_canary`` says why the canary in
-    force could not be read, in which case nothing was left out of the draw for it.
+    ``texts`` holds the text of each record of ``selection.order``, read from the commit and not
+    from the vault as it is now; ``held_questions`` the golden set's and the trainset's questions,
+    which the overlap review is shown; ``held_digests`` the digests a candidate's question may not
+    have (those two sets' and the canary in force's); none of the three is in a representation.
+    ``in_force_keys`` are the records the canary in force kept out. ``confirmed_usd`` is None for
+    a preview; ``unreadable_canary`` says why that canary could not be read (it left nothing out).
     """
 
     topic: TopicName
@@ -132,6 +133,7 @@ class Plan:
     held_questions: tuple[str, ...] = field(repr=False)
     held_digests: frozenset[Digest] = field(repr=False)
     unreadable_canary: UnloadableReason | None
+    in_force_keys: frozenset[CitationKey] = field(default=frozenset(), repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "texts", MappingProxyType(dict(self.texts)))
@@ -188,10 +190,10 @@ def plan_generation(
     checked_out = BranchName(vcs.current_branch() or _DETACHED)
     if checked_out != default:
         return Refused(reason=RefusalReason.BRANCH_NOT_DEFAULT, ids=(checked_out, default))
-    commit = _commit_named(vcs, ref)
+    commit = commit_named(vcs, ref)
     if commit not in vcs.first_parent_line(default):
         return Refused(reason=RefusalReason.COMMIT_OFF_LINE, ids=(commit, default))
-    stored = _sources_at(vcs, commit, topic)
+    stored = sources_at(vcs, commit, topic)
     left_out = tuple(sorted({DocumentKey(key) for key in excluded_documents}))
     unknown = sorted(set(left_out) - {document_key_of(key) for key in stored})
     if unknown:
@@ -293,6 +295,7 @@ def _plan(
         held_questions=held,
         held_digests=_held_digests(store, topic),
         unreadable_canary=in_force.unreadable,
+        in_force_keys=in_force.keys,
     )
 
 
@@ -324,7 +327,7 @@ def _prompt_bytes(request: Request) -> int:
 # --- What is read: the commit, its sources, the canary in force, the other sets -----------
 
 
-def _commit_named(vcs: VaultVcs, ref: str | None) -> CommitSha:
+def commit_named(vcs: VaultVcs, ref: str | None) -> CommitSha:
     """The commit ``ref`` names (the head when None), as git's own id and never the text given.
 
     A name that starts with a dash is never handed to git, which could read it as an option;
@@ -340,7 +343,7 @@ def _commit_named(vcs: VaultVcs, ref: str | None) -> CommitSha:
         raise UnknownRefError("--ref names no single commit of the vault") from None
 
 
-def _sources_at(vcs: VaultVcs, commit: CommitSha, topic: str) -> dict[CitationKey, str]:
+def sources_at(vcs: VaultVcs, commit: CommitSha, topic: str) -> dict[CitationKey, str]:
     """Each stored source record's text as ``commit`` held it, read from a clone removed on every exit."""
     with tempfile.TemporaryDirectory(prefix="knotica-canary-") as scratch:
         clone = vcs.clone_to(Path(scratch) / "vault", commit)
@@ -392,7 +395,6 @@ def _in_force(store: VaultStore, topic: str, stored: Mapping[CitationKey, str]) 
         keys = citation_keys(store, topic)
     except CanaryUnloadableError as error:
         return _InForce(unreadable=error.reason)
-    left_out = len(keys & stored.keys())
-    return _InForce(
-        keys=keys, exclusion=InForceExclusion(sha256=presence.manifest.sha256, records=left_out)
-    )
+    left_out = frozenset(keys & stored.keys())
+    exclusion = InForceExclusion(sha256=presence.manifest.sha256, records=len(left_out))
+    return _InForce(keys=left_out, exclusion=exclusion)

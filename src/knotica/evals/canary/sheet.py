@@ -24,6 +24,7 @@ from decimal import Decimal
 from knotica.core.vault_layout import SOURCES_DIR
 from knotica.evals.canary.seal import DocumentKey, DropReason, Flag
 from knotica.evals.canary.select import document_key_of
+from knotica.evals.canary.signing import outcome_of
 from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFile, Unrowed
 from knotica.evals.canary.summary import Coverage, GenerationSummary, PrincipalRef, StoredBy
 
@@ -67,17 +68,14 @@ class _Entry:
 
 
 def _entries(staging: StagingFile) -> tuple[_Entry, ...]:
-    """Each candidate with its place: accepted ones are the set, then the spares, in the file's order."""
+    """Each candidate with its place: the would-be set and its spares are signing's, in the file's order."""
+    outcome = outcome_of(staging, ())
+    in_set = {c.candidate_id: _InSet(n) for n, c in enumerate(outcome.members, start=1)}
+    spare = {c.candidate_id: _Spare(n) for n, c in enumerate(outcome.spares, start=1)}
     entries: list[_Entry] = []
-    accepted = 0
     for candidate in staging.candidates:
-        match candidate.verdict:
-            case Accepted():
-                accepted += 1
-                in_set = accepted <= staging.size
-                status: _Status = _InSet(accepted) if in_set else _Spare(accepted - staging.size)
-            case Dropped() as dropped:
-                status = dropped
+        key, verdict = candidate.candidate_id, candidate.verdict
+        status: _Status = verdict if isinstance(verdict, Dropped) else in_set.get(key) or spare[key]
         entries.append(_Entry(candidate, document_key_of(candidate.citation_key), status))
     return tuple(entries)
 
