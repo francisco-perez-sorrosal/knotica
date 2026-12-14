@@ -43,6 +43,7 @@ from knotica.evals.canary.staging import (
     IgnoreRuleError,
     StagingError,
     StagingFile,
+    Unrowed,
     ensure_ignored,
     parse_staging,
     read_staging,
@@ -176,6 +177,67 @@ def test_every_drop_reason_survives_the_round_trip(reason: DropReason) -> None:
 @pytest.mark.parametrize("stopped_by", list(StoppedBy))
 def test_every_stop_survives_the_round_trip(stopped_by: StoppedBy) -> None:
     assert parse_staging(render_staging(a_staging(stopped_by=stopped_by))).stopped_by is stopped_by
+
+
+def test_the_counts_of_replies_that_left_no_row_survive_the_round_trip() -> None:
+    staging = a_staging(unrowed=Unrowed(unparseable=3, equal_text=2))
+
+    again = parse_staging(render_staging(staging))
+
+    assert again.unrowed == Unrowed(unparseable=3, equal_text=2)
+    assert again.unrowed.total == 5
+
+
+def test_the_header_spells_the_counts_by_the_reasons_name_and_holds_no_row_for_them() -> None:
+    staging = a_staging(unrowed=Unrowed(unparseable=1, equal_text=4))
+
+    text = render_staging(staging)
+
+    assert json.loads(text.split("\n")[0])["left_no_row"] == {"unparseable": 1, "equal-text": 4}
+    assert text.count("\n") == 1 + len(staging.candidates)
+
+
+def test_a_header_written_before_the_replies_were_counted_parses_with_zeros() -> None:
+    lines = render_staging(a_staging()).split("\n")
+    old_header = {k: v for k, v in json.loads(lines[0]).items() if k != "left_no_row"}
+
+    again = parse_staging("\n".join([json.dumps(old_header), *lines[1:]]))
+
+    assert again.unrowed == Unrowed(unparseable=0, equal_text=0)
+    assert again.candidates == a_staging().candidates
+
+
+def test_a_file_built_with_no_counts_has_none_and_the_default_is_zero() -> None:
+    assert a_staging().unrowed == Unrowed()
+    assert Unrowed().total == 0
+
+
+@pytest.mark.parametrize("counts", [{"unparseable": -1}, {"equal_text": -1}])
+def test_a_negative_count_of_replies_cannot_be_built(counts: dict[str, int]) -> None:
+    with pytest.raises(ValueError, match="not negative"):
+        Unrowed(**counts)
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        pytest.param("three", id="not-an-object"),
+        pytest.param({"unparseable": 1}, id="lacks-a-reason"),
+        pytest.param({"unparseable": "1", "equal-text": 0}, id="count-not-a-number"),
+        pytest.param({"unparseable": True, "equal-text": 0}, id="boolean-for-a-number"),
+        pytest.param({"unparseable": -1, "equal-text": 0}, id="negative"),
+    ],
+)
+def test_counts_in_the_header_that_are_not_two_whole_numbers_are_a_line_that_does_not_parse(
+    counts: Any,
+) -> None:
+    lines = render_staging(a_staging()).split("\n")
+    header = {**json.loads(lines[0]), "left_no_row": counts}
+
+    with pytest.raises(StagingError) as raised:
+        parse_staging("\n".join([json.dumps(header), *lines[1:]]))
+
+    assert raised.value.line_number == 1
 
 
 def test_the_canary_in_force_that_was_left_out_survives_the_round_trip() -> None:

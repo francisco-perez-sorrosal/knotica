@@ -91,6 +91,7 @@ class Scripted:
     usage: TokenUsage = LIGHT
     generator_reply: str | None = None
     fails: BaseException | None = None
+    fails_after: int = 0
     requests: int = 0
     drafted: int = 0
     seen: list[str] = field(default_factory=list)
@@ -107,7 +108,7 @@ class Scripted:
     ) -> Completion:
         self.requests += 1
         self.seen.append(messages[0].content)
-        if self.fails is not None:
+        if self.fails is not None and self.requests > self.fails_after:
             raise self.fails
         if system != prompts.GENERATOR_INSTRUCTIONS:
             return Completion(text=ACCEPT, usage=self.usage)
@@ -308,6 +309,74 @@ def test_a_client_that_raises_is_a_closed_failure_that_writes_nothing(
     assert "the canary act failed" in err
     assert _state(vault) == before
     assert not (vault / staging_path(TOPIC)).exists()
+
+
+# --- a request that fails, or a person who interrupts, after candidates were written ------------------
+
+
+#: Three calls make a candidate, so a model that goes on for these many requests has written one.
+ONE_CANDIDATE = 3
+STOPS = {
+    "a failed request": (RuntimeError(f"the service said: {QUESTION} {FAILURE}"), "failed"),
+    "an interrupt": (KeyboardInterrupt(f"{QUESTION} {FAILURE}"), "interrupted"),
+}
+
+
+@pytest.mark.parametrize("name", STOPS)
+def test_a_stop_after_a_candidate_exits_1_keeps_the_two_files_and_says_why_on_standard_error(
+    name: str, vault: Path, model: Scripted, capsys: pytest.CaptureFixture[str]
+):
+    model.fails, reason = STOPS[name]
+    model.fails_after = ONE_CANDIDATE
+    before = _state(vault)
+
+    status, out, err = _run(
+        [*GENERATE, "--seed", SEED, "--size", "1", "--confirm-usd", "1000"], capsys
+    )
+
+    assert status == EXIT_ERROR
+    assert err.strip() == f"Stopped: {reason}"
+    assert out.startswith("knotica eval --canary --bootstrap")
+    assert (vault / staging_path(TOPIC)).is_file() and (vault / sheet_path(TOPIC)).is_file()
+    assert _state(vault) == before
+    assert model.requests == ONE_CANDIDATE + 1
+    assert _leaks(out, err) == []
+
+
+@pytest.mark.parametrize("name", STOPS)
+def test_with_json_a_stop_after_a_candidate_is_one_object_that_names_why_it_stopped(
+    name: str, vault: Path, model: Scripted, capsys: pytest.CaptureFixture[str]
+):
+    model.fails, reason = STOPS[name]
+    model.fails_after = ONE_CANDIDATE
+
+    status, out, err = _run(
+        [*GENERATE, "--json", "--seed", SEED, "--size", "1", "--confirm-usd", "1000"], capsys
+    )
+
+    document = json.loads(out)
+    assert (status, document["preview"], document["stopped_by"]) == (EXIT_ERROR, False, reason)
+    assert document["candidates"] == 1
+    assert err.strip() == f"Stopped: {reason}"
+    assert _leaks(out, err) == []
+
+
+@pytest.mark.parametrize("name", STOPS)
+def test_a_stop_before_any_candidate_is_one_refusal_and_writes_nothing(
+    name: str, vault: Path, model: Scripted, capsys: pytest.CaptureFixture[str]
+):
+    model.fails, _ = STOPS[name]
+    before = _state(vault)
+
+    status, out, err = _run(
+        [*GENERATE, "--seed", SEED, "--size", "1", "--confirm-usd", "1000"], capsys
+    )
+
+    assert (status, out) == (EXIT_ERROR, "")
+    assert err.startswith("knotica: the canary act ")
+    assert _state(vault) == before
+    assert not (vault / staging_path(TOPIC)).exists()
+    assert _leaks(out, err) == []
 
 
 def test_a_source_reaches_the_model_and_only_the_model(

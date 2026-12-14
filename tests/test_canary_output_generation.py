@@ -467,6 +467,20 @@ def test_a_run_stopped_by_the_amount_with_enough_accepted_says_the_freeze_can_st
     assert printed.stderr == "Stopped: confirmed-amount"
 
 
+@pytest.mark.parametrize("stopped", [StoppedBy.FAILED, StoppedBy.INTERRUPTED])
+def test_a_run_cut_short_by_a_failure_or_an_interrupt_says_so_on_both_streams_and_prints_its_summary(
+    stopped: StoppedBy,
+) -> None:
+    summary = _summary(stopped_by=stopped, accepted=39, dropped=0, spent_usd=3.8124)
+
+    table = render(_done(summary=summary), False)
+    document = render(_done(summary=summary), True)
+
+    assert f"  stopped by         {stopped}: 39 accepted    spent $3.8124 of $5.00" in table.stdout
+    assert table.stderr == document.stderr == f"Stopped: {stopped}"
+    assert json.loads(document.stdout)["stopped_by"] == stopped.value
+
+
 def test_a_run_stopped_short_of_the_size_prints_no_such_sentence() -> None:
     summary = _summary(stopped_by=StoppedBy.RECORDS_EXHAUSTED, accepted=39, dropped=45)
     printed = render(_done(summary=summary), False)

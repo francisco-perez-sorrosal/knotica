@@ -23,7 +23,7 @@ from knotica.evals.canary.seal import (
     canary_id,
 )
 from knotica.evals.canary.sheet import render_sheet
-from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFile
+from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFile, Unrowed
 from knotica.evals.canary.summary import (
     Coverage,
     GenerationSummary,
@@ -511,6 +511,40 @@ def test_with_nothing_dropped_before_review_the_section_says_so() -> None:
 
     assert "No candidate was dropped before review." in dropped
     assert "|" not in dropped
+
+
+def test_the_last_section_says_how_many_replies_left_no_candidate_by_reason_and_keeps_no_text() -> (
+    None
+):
+    candidates = (a_candidate("roadmap", 1),)
+    staging = a_staging(candidates, size=1, unrowed=Unrowed(unparseable=2, equal_text=1))
+
+    dropped = section(sheet_of(staging), SECTIONS[4])
+
+    assert "Replies that left no candidate: 3 (unparseable 2, equal-text 1)." in dropped
+    assert "no text of them is kept" in dropped
+
+
+def test_the_last_section_says_so_when_every_reply_is_a_candidate_of_the_sheet() -> None:
+    candidates = (a_candidate("roadmap", 1),)
+
+    dropped = section(sheet_of(a_staging(candidates, size=1)), SECTIONS[4])
+
+    assert "Every reply the generator was paid for is a candidate above." in dropped
+    assert "Replies that left no candidate" not in dropped
+
+
+def test_the_replies_that_left_no_candidate_are_said_after_the_equal_text_table_too() -> None:
+    candidates = (
+        a_candidate("roadmap", 1),
+        a_candidate("lessons", 1, verdict=Dropped(DropReason.EQUAL_TEXT)),
+    )
+    staging = a_staging(candidates, size=1, unrowed=Unrowed(unparseable=1))
+
+    dropped = section(sheet_of(staging), SECTIONS[4])
+
+    assert dropped.index("| id | reason | document |") < dropped.index("Replies that left no")
+    assert "Replies that left no candidate: 1 (unparseable 1, equal-text 0)." in dropped
 
 
 def test_a_document_with_only_equal_text_candidates_has_no_entry_in_section_four() -> None:

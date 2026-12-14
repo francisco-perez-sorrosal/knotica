@@ -179,11 +179,13 @@ class Flag(StrEnum):
 
 
 class StoppedBy(StrEnum):
-    """What ended a generation."""
+    """What ended a generation: it got what it came for, ran out of road, or was cut short."""
 
     TARGET = "target"
     CONFIRMED_AMOUNT = "confirmed-amount"
     RECORDS_EXHAUSTED = "records-exhausted"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
 
 
 # --- Newtypes ---------------------------------------------------------------------

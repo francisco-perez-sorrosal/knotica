@@ -47,6 +47,7 @@ class RefusalReason(StrEnum):
     UNKNOWN_REF = "unknown-ref"
     NO_CREDENTIAL = "no-credential"
     IGNORE_RULE = "ignore-rule"
+    UNSTORABLE_SET = "unstorable-set"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
 
@@ -245,6 +246,11 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         "and the rule that would could not be written; nothing was called.",
         "add these two lines to the vault's .gitignore, or to info/exclude in its git "
         f"directory: {r.paths[0]} and {r.paths[1]}",
+    ),
+    RefusalReason.UNSTORABLE_SET: lambda _: (
+        "the set cannot be stored as signed: the vault writer's secret scrub would change it "
+        "once more after the text is stored.",
+        "drop the candidates the summary counts as scrubbed, or generate again.",
     ),
     RefusalReason.FAILED: lambda _: (
         "the canary act failed; no detail is shown, because it could hold a record's text.",

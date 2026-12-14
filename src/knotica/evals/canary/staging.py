@@ -57,6 +57,7 @@ __all__ = [
     "IgnoreRuleError",
     "StagingError",
     "StagingFile",
+    "Unrowed",
     "ensure_ignored",
     "parse_staging",
     "read_staging",
@@ -68,6 +69,8 @@ __all__ = [
 #: The two rules the template's ``.gitignore`` holds for the local files, for any topic.
 IGNORE_PATTERNS = (staging_path("**"), sheet_path("**"))
 _HEADER_LINE = 1
+#: The header's key for the replies that left no row (absent from a file written before they were counted).
+_UNROWED_KEY = "left_no_row"
 #: ``PrincipalRef``'s kinds, as the file spells them: mypy holds this to the field's own type.
 _PrincipalKind = Literal["human", "agent", "gate", "policy", "unknown"]
 _PRINCIPAL_KINDS = frozenset(get_args(_PrincipalKind))
@@ -91,6 +94,27 @@ class Dropped:
 
 
 CandidateVerdict = Accepted | Dropped
+
+
+@dataclass(frozen=True, kw_only=True)
+class Unrowed:
+    """How many generator replies were paid for and left no row to keep, by why.
+
+    Both are counts and nothing else: a reply outside the generator's format has no question to
+    hold, and a candidate whose question and answer an earlier candidate has word for word would
+    have its id twice, which the file never does. No text of either is kept.
+    """
+
+    unparseable: int = 0
+    equal_text: int = 0
+
+    def __post_init__(self) -> None:
+        if self.unparseable < 0 or self.equal_text < 0:
+            raise ValueError("a count of replies is not negative")
+
+    @property
+    def total(self) -> int:
+        return self.unparseable + self.equal_text
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -135,6 +159,7 @@ class StagingFile:
     excluded_in_force: InForce | None
     scrubbed: int
     candidates: tuple[Candidate, ...]
+    unrowed: Unrowed = Unrowed()
 
     def __post_init__(self) -> None:
         spend_is_sane = math.isfinite(self.spent_usd) and self.spent_usd >= 0
@@ -190,6 +215,10 @@ def render_staging(staging: StagingFile) -> str:
         "excluded_documents": list(staging.excluded_documents),
         "excluded_in_force": _in_force_object(staging.excluded_in_force),
         "scrubbed": staging.scrubbed,
+        _UNROWED_KEY: {
+            DropReason.UNPARSEABLE: staging.unrowed.unparseable,
+            DropReason.EQUAL_TEXT: staging.unrowed.equal_text,
+        },
     }
     lines = [header, *(_candidate_object(candidate) for candidate in staging.candidates)]
     return "".join(f"{json.dumps(line, ensure_ascii=False)}\n" for line in lines)
@@ -264,6 +293,7 @@ def _parse_header(line: str) -> StagingFile:
             excluded_in_force=_in_force(data),
             scrubbed=_read(data, "scrubbed", int),
             candidates=(),
+            unrowed=_unrowed(data),
         )
     except ValueError:
         raise StagingError(_HEADER_LINE) from None
@@ -343,6 +373,17 @@ def _in_force(data: Mapping[str, object]) -> InForce | None:
         return None
     held = _nested(data, "excluded_in_force")
     return InForce(sha256=Digest(_read(held, "sha256", str)), records=_read(held, "records", int))
+
+
+def _unrowed(data: Mapping[str, object]) -> Unrowed:
+    """The counts of replies that left no row; a header written before they were counted has none."""
+    if _UNROWED_KEY not in data:
+        return Unrowed()
+    counts = _nested(data, _UNROWED_KEY)
+    return Unrowed(
+        unparseable=_read(counts, DropReason.UNPARSEABLE, int),
+        equal_text=_read(counts, DropReason.EQUAL_TEXT, int),
+    )
 
 
 def _verdict(data: Mapping[str, object]) -> CandidateVerdict:

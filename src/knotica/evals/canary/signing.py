@@ -113,19 +113,22 @@ def summarise(
     stored as signed.
 
     An accepted candidate the person drops moves to ``dropped`` as ``person``; one the reviewer
-    already dropped keeps its reason. A repeated id counts once. A candidate whose record is
+    already dropped keeps its reason. A repeated id counts once. Every reply the generator was
+    paid for is a candidate: the ones that left no row (the header's counts) are in ``candidates``,
+    ``dropped`` and ``by_reason``, and in no document's coverage. A candidate whose record is
     absent from ``provenance`` is a ``ValueError``: provenance covers every eligible record.
     """
     outcome = _outcome(staging, drops)
+    candidates = len(staging.candidates) + staging.unrowed.total
     return GenerationSummary(
         principal=staging.principal,
         corpus_ref=staging.corpus_ref,
         seed=staging.seed,
         seed_drawn=staging.seed_drawn,
         size=staging.size,
-        candidates=len(staging.candidates),
+        candidates=candidates,
         accepted=len(outcome.kept),
-        dropped=len(staging.candidates) - len(outcome.kept),
+        dropped=candidates - len(outcome.kept),
         by_reason=_by_reason(staging, outcome),
         coverage=_coverage(staging, outcome, provenance),
         excluded_documents=staging.excluded_documents,
@@ -235,6 +238,8 @@ def _scrubbed(candidates: Iterable[Candidate], scrub: Scrub) -> int:
 
 def _by_reason(staging: StagingFile, outcome: _Outcome) -> dict[DropReason, int]:
     counts = Counter(_reason(c, outcome) for c in staging.candidates)
+    counts[DropReason.UNPARSEABLE] += staging.unrowed.unparseable
+    counts[DropReason.EQUAL_TEXT] += staging.unrowed.equal_text
     return {reason: counts[reason] for reason in DropReason}
 
 

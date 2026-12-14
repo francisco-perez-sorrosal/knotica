@@ -5,8 +5,9 @@ computed from it: values in, text out. It reads no vault and writes no file; the
 module writes it, once, beside the staging file, and the freeze removes it. Its five
 sections follow the person's questions in the order they are worth asking: what would I
 sign, which documents do the questions come from, which candidates do I open first, the
-candidates by document, and what was dropped before review. Section 2 comes before any
-candidate's text, since distrusting a document should change what is generated.
+candidates by document, and what was dropped before review (with how many replies left no
+candidate at all). Section 2 comes before any candidate's text, since distrusting a document
+should change what is generated.
 
 A candidate's text is shown on the one line of its label, with every run of whitespace a
 single space, so a heading mark, a table bar, a fence or a list mark in it sits mid-line and
@@ -23,7 +24,7 @@ from decimal import Decimal
 from knotica.core.vault_layout import SOURCES_DIR
 from knotica.evals.canary.seal import DocumentKey, DropReason, Flag
 from knotica.evals.canary.select import document_key_of
-from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFile
+from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFile, Unrowed
 from knotica.evals.canary.summary import Coverage, GenerationSummary, PrincipalRef, StoredBy
 
 __all__ = ["render_sheet"]
@@ -116,7 +117,7 @@ def render_sheet(
         _sources(summary),
         _open_first(entries, summary),
         _by_document(entries, summary, topic),
-        _dropped_before_review(entries),
+        _dropped_before_review(entries, staging.unrowed),
     ]
     return "\n\n".join("\n".join(section) for section in sections) + "\n"
 
@@ -337,11 +338,11 @@ def _joined_by_blank(blocks: list[list[str]]) -> list[str]:
 # --- 5. Dropped before review -----------------------------------------------------------------
 
 
-def _dropped_before_review(entries: tuple[_Entry, ...]) -> list[str]:
+def _dropped_before_review(entries: tuple[_Entry, ...], unrowed: Unrowed) -> list[str]:
     equal = [entry for entry in entries if entry.status == Dropped(DropReason.EQUAL_TEXT)]
     head = ["## 5. Dropped before review", ""]
     if not equal:
-        return [*head, "No candidate was dropped before review."]
+        return [*head, "No candidate was dropped before review.", "", _no_candidate_words(unrowed)]
     return [
         *head,
         "Their text equals a question of another set, and nothing is gained by repeating it.",
@@ -352,7 +353,21 @@ def _dropped_before_review(entries: tuple[_Entry, ...]) -> list[str]:
             f"| {entry.candidate.candidate_id} | {DropReason.EQUAL_TEXT} | {_text(entry.document)} |"
             for entry in equal
         ),
+        "",
+        _no_candidate_words(unrowed),
     ]
+
+
+def _no_candidate_words(unrowed: Unrowed) -> str:
+    """How many replies were paid for and left no candidate to show, by why; their text is kept nowhere."""
+    if not unrowed.total:
+        return "Every reply the generator was paid for is a candidate above."
+    return (
+        f"Replies that left no candidate: {unrowed.total} "
+        f"({DropReason.UNPARSEABLE} {unrowed.unparseable}, "
+        f"{DropReason.EQUAL_TEXT} {unrowed.equal_text}). "
+        "They were paid for and are counted in the summary; no text of them is kept."
+    )
 
 
 # --- Words and escapes ----------------------------------------------------------------------------

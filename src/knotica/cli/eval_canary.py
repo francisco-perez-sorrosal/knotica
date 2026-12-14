@@ -17,7 +17,10 @@ once the span has closed. A ``--canary`` without ``--bootstrap`` is refused as m
 the canary has a second act.
 
 Exit statuses of generation: ``0`` a preview, or a run that reached its target; ``1`` a run
-that stopped short (what it wrote is kept, and ``Stopped: <reason>`` is on standard error), a
+that stopped short, for the amount, the records, a failed request or an interrupt (what it wrote
+is kept, and ``Stopped: <reason>`` is on standard error; an interrupt before any candidate was
+written is the refusal ``interrupted`` and writes nothing, and the house has no status of its own
+for an interrupt), a
 confirmed amount below the estimate, a ``--ref`` off the default branch's line, a checked-out
 branch that is not the default, a vault that would not ignore the two local files, a failure;
 ``2`` misuse, a ``--ref`` that names no commit, a document key that names no document, a model

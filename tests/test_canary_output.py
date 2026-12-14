@@ -144,6 +144,7 @@ def test_the_refusal_reasons_are_the_closed_set_the_acts_name() -> None:
         "unknown-ref",
         "no-credential",
         "ignore-rule",
+        "unstorable-set",
         "failed",
         "interrupted",
     }

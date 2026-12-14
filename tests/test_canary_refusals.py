@@ -80,6 +80,16 @@ def test_a_vault_that_would_not_ignore_the_files_names_the_two_lines_to_add() ->
         Refused(reason=RefusalReason.IGNORE_RULE)
 
 
+def test_a_set_that_cannot_be_stored_as_signed_says_so_and_names_no_count_text_or_id() -> None:
+    refused = Refused(reason=RefusalReason.UNSTORABLE_SET)
+
+    printed = refusals.refusal(refused)
+
+    assert printed.startswith("knotica: the set cannot be stored as signed")
+    assert "\nTo fix: drop the candidates the summary counts as scrubbed" in printed
+    assert printed.count("\n") == 1
+
+
 def test_nothing_is_said_of_a_canary_that_was_read_and_one_line_of_one_that_was_not() -> None:
     assert unreadable_notice(None) == ""
     for reason in UnloadableReason:

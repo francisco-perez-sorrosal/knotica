@@ -7,6 +7,7 @@ under test, except where a test says it pins a digest taken before the change.
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -18,6 +19,7 @@ from knotica.evals.canary.seal import (
     CitationKey,
     CommitSha,
     DocumentKey,
+    DropReason,
     Flag,
     Seed,
     StoppedBy,
@@ -31,7 +33,7 @@ from knotica.evals.canary.signing import (
     stored_members,
     summarise,
 )
-from knotica.evals.canary.staging import Accepted, Candidate, StagingFile
+from knotica.evals.canary.staging import Accepted, Candidate, StagingFile, Unrowed
 from knotica.evals.canary.summary import (
     ModelName,
     ModelPair,
@@ -279,3 +281,57 @@ def test_the_summary_refuses_the_same_unstorable_set_it_would_have_signed() -> N
 
     with pytest.raises(UnstorableSetError):
         summarise(staging, frozenset(), _provenance(staging), across_fields)
+
+
+# --- Every reply the generator was paid for is counted -----------------------------------------------
+
+
+def _with_unrowed(staging: StagingFile, **counts: int) -> StagingFile:
+    return replace(staging, unrowed=Unrowed(**counts))
+
+
+def test_replies_that_left_no_row_are_counted_in_candidates_dropped_and_by_reason() -> None:
+    staging = _with_unrowed(_fixed_staging(), unparseable=2, equal_text=1)
+
+    summary = summarise(staging, frozenset(), _provenance(staging), _no_scrub)
+
+    assert (summary.candidates, summary.accepted, summary.dropped) == (6, 3, 3)
+    assert summary.by_reason[DropReason.UNPARSEABLE] == 2
+    assert summary.by_reason[DropReason.EQUAL_TEXT] == 1
+    assert sum(summary.by_reason.values()) == summary.dropped
+
+
+def test_the_replies_add_to_the_candidates_the_reviewers_and_the_persons_drops_already_count() -> (
+    None
+):
+    staging = _with_unrowed(_fixed_staging(), unparseable=1)
+    dropped = stored_members(staging, frozenset(), _no_scrub)[0].id
+
+    summary = summarise(staging, {dropped}, _provenance(staging), _no_scrub)
+
+    assert (summary.candidates, summary.accepted, summary.dropped) == (4, 2, 2)
+    assert summary.by_reason[DropReason.PERSON] == 1
+    assert summary.by_reason[DropReason.UNPARSEABLE] == 1
+
+
+def test_a_reply_that_left_no_row_changes_neither_the_digest_nor_the_set_nor_the_coverage() -> None:
+    plain = _fixed_staging()
+    counted = _with_unrowed(plain, unparseable=5, equal_text=5)
+
+    before = summarise(plain, frozenset(), _provenance(plain), _no_scrub)
+    after = summarise(counted, frozenset(), _provenance(counted), _no_scrub)
+
+    assert after.digest == before.digest == _FIXED_DIGEST_BEFORE
+    assert after.coverage == before.coverage
+    assert stored_body(counted, frozenset(), _no_scrub) == stored_body(
+        plain, frozenset(), _no_scrub
+    )
+
+
+def test_a_staging_file_with_no_counts_is_summarised_as_it_was_before_they_existed() -> None:
+    staging = _fixed_staging()
+
+    summary = summarise(staging, frozenset(), _provenance(staging), _no_scrub)
+
+    assert (summary.candidates, summary.dropped) == (3, 0)
+    assert summary.by_reason[DropReason.UNPARSEABLE] == 0

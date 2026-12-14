@@ -283,6 +283,8 @@ def test_the_closed_sets_hold_exactly_their_members_in_order() -> None:
         "target",
         "confirmed-amount",
         "records-exhausted",
+        "failed",
+        "interrupted",
     ]
     assert [verdict.value for verdict in seal.Verdict] == ["accept", "drop"]
 

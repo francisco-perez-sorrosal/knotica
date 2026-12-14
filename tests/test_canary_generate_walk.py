@@ -528,7 +528,7 @@ def test_a_generator_reply_outside_the_format_leaves_no_row_and_is_still_paid_fo
     stored = [candidate.citation_key for candidate in staged(world).candidates]
     assert bad not in stored and good in stored
     assert [call.record for call in client.of_kind("criteria")][0] == good
-    assert run.summary.candidates == len(stored)
+    assert run.summary.candidates == len(stored) + 1
     ceiling = sum(call.usage.input_tokens for call in client.calls)
     assert run.summary.spent_usd == usd_of(
         JUDGE_SNAPSHOT, Tokens(ceiling, sum(c.usage.output_tokens for c in client.calls))
