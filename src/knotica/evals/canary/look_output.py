@@ -15,7 +15,7 @@ A score reaches the screen only through a committed record: ``LookRecorded`` and
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal, NewType, Self
+from typing import Final, Literal, NewType, Self
 
 from knotica.core.band import CanaryBandStatus, CanaryInUse, CanaryStale
 from knotica.core.records.canary import (
@@ -44,6 +44,12 @@ LOOK_IDENTIFIERS: frozenset[object] = frozenset(
 )
 
 EstimateBasis = Literal["last-canary", "last-evaluation-scaled", "ceiling"]
+
+#: The room a preview's amount leaves above an estimate that is what a past run cost. A run
+#: stops at the amount confirmed (a measurement starts no repeat that would pass it), and its
+#: looks cost a hair more or less than the last ones did: confirmed at exactly the estimate, a
+#: measurement ends one repeat short about half the time. A ceiling needs no room.
+CONFIRM_HEADROOM: Final = 1.25
 #: Why a look is at the commit it is at: the newest main reading's, ``--ref``, or the head.
 LookCommitWhy = Literal["main-reading", "ref", "head"]
 #: Why a measurement is at the commit it is at: the main baseline's first of all.
@@ -130,6 +136,13 @@ class _Preview:
     @property
     def corpus_ref(self) -> str:
         return f"git:{self.commit}"
+
+    @property
+    def confirm_usd(self) -> float:
+        """The amount the preview asks for: the estimate, with room above it unless it is a ceiling."""
+        if self.estimate_basis == "ceiling":
+            return self.estimated_usd
+        return self.estimated_usd * CONFIRM_HEADROOM
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -352,6 +365,7 @@ def _preview_fields(preview: _Preview) -> dict[str, object]:
         "max_total_tokens": preview.max_total_tokens,
         "estimated_usd": preview.estimated_usd,
         "estimate_basis": preview.estimate_basis,
+        "confirm_usd": preview.confirm_usd,
     }
 
 

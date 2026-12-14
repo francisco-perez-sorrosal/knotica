@@ -125,7 +125,8 @@ def test_a_look_previews_its_pairing_its_band_its_ceilings_and_the_amount_to_con
         "  estimated cost     $1.040000    (basis: last-canary)\n"
         "\n"
         "  Preview only: no model was called and nothing was written.\n"
-        "  To run it, repeat the command with --confirm-usd 1.040000 (or more).\n"
+        "  To run it, repeat the command with --confirm-usd 1.300000 (or more).\n"
+        "  The amount leaves a quarter above the estimate, because the run stops at what you confirm.\n"
         "  Every look is counted and recorded, whatever its outcome."
     )
 
@@ -172,7 +173,27 @@ def test_the_amount_a_preview_asks_for_is_rounded_up_so_that_typing_it_back_is_n
 ):
     text = _out(look_preview(estimated_usd=1.0400001))
 
-    assert "$1.040001    (basis" in text and "--confirm-usd 1.040001 (or more)" in text
+    assert "$1.040001    (basis" in text and "--confirm-usd 1.300001 (or more)" in text
+
+
+def test_an_estimate_that_is_a_ceiling_is_the_amount_to_confirm_with_no_room_added() -> None:
+    text = _out(look_preview(estimated_usd=10.0, estimate_basis="ceiling"))
+
+    assert "--confirm-usd 10.000000 (or more)" in text
+    assert "a quarter above the estimate" not in text
+
+
+@pytest.mark.parametrize("basis", ["last-canary", "last-evaluation-scaled"])
+def test_an_estimate_that_is_what_a_past_run_cost_is_confirmed_with_a_quarter_of_room(
+    basis: str,
+) -> None:
+    """The run stops at the amount, so one equal to what it expects to spend can end it short."""
+    preview = measurement_preview(estimated_usd=4.0, estimate_basis=basis)
+
+    assert preview.confirm_usd == 5.0
+    assert "  estimated cost     $4.000000" in _out(preview)
+    assert "--confirm-usd 5.000000 (or more).\n  The amount leaves a quarter above" in _out(preview)
+    assert _json(preview)["confirm_usd"] == 5.0
 
 
 def test_a_looks_preview_json_is_the_contract_object_in_its_order() -> None:
@@ -181,7 +202,7 @@ def test_a_looks_preview_json_is_the_contract_object_in_its_order() -> None:
     assert list(document) == [
         "schema_version", "preview", "topic", "corpus_ref", "paired", "questions", "looks",
         "band", "judge_snapshot", "worker_snapshot", "max_usd", "max_total_tokens",
-        "estimated_usd", "estimate_basis",
+        "estimated_usd", "estimate_basis", "confirm_usd",
     ]  # fmt: skip
     assert document["corpus_ref"] == f"git:{COMMIT}"
     assert document["band"]["state"] == "in_use"  # type: ignore[index]
@@ -256,7 +277,7 @@ def test_a_measurements_preview_json_is_the_repeat_modes_with_the_looks_added() 
     assert list(document) == [
         "schema_version", "preview", "topic", "corpus_ref", "questions", "repeats_asked",
         "judge_snapshot", "worker_snapshot", "max_usd", "max_total_tokens", "estimated_usd",
-        "estimate_basis", "looks",
+        "estimate_basis", "confirm_usd", "looks",
     ]  # fmt: skip
     assert (document["preview"], document["looks"]) == (True, 3)
 

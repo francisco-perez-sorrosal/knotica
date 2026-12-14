@@ -24,7 +24,7 @@ import pytest
 from knotica.core.principal import Principal
 from knotica.core.records.canary import LookModels, LookOutcome
 from knotica.core.records.canary_measurement import CanaryMeasurement, StopReason
-from knotica.evals.canary.look_output import MeasurementRecorded
+from knotica.evals.canary.look_output import CONFIRM_HEADROOM, MeasurementRecorded
 from knotica.evals.canary.look_plan import Confirmed, LookEstimate, MeasurementPlan
 from knotica.evals.canary.measure import run_measurement
 from knotica.evals.canary.output import Refused
@@ -340,6 +340,24 @@ def test_an_amount_that_fits_n_repeats_at_their_estimate_runs_n_and_not_one_more
     assert model.worker_calls == looks_that_fit * len(QUESTIONS)
     assert [run.look for run in done.runs] == list(range(1, looks_that_fit + 1))
     assert done.cost_usd == pytest.approx(looks_that_fit * one_look)
+
+
+def test_the_amount_a_preview_asks_for_keeps_every_repeat_when_each_costs_a_hair_over_its_estimate(
+    vault: Path,
+) -> None:
+    """The estimate is what the last look cost; the next ones cost a hair more or a hair less.
+
+    Confirmed at exactly five estimates, a run whose looks cost a hair more starts no fifth.
+    Confirmed with the room a preview adds, it keeps all five.
+    """
+    estimate = cost_of_one_look(vault) * 0.999
+    bare, with_room = 5 * estimate, 5 * estimate * CONFIRM_HEADROOM
+
+    short = recorded(measure(vault, ScriptedModel(), 5, amount=bare, per_look_usd=estimate))
+    whole = recorded(measure(vault, ScriptedModel(), 5, amount=with_room, per_look_usd=estimate))
+
+    assert (short.repeats, short.stopped_reason) == (4, StopReason.CONFIRMED_AMOUNT)
+    assert (whole.repeats, whole.stopped_reason) == (5, None)
 
 
 def test_a_measurement_stopped_at_the_amount_is_recorded_and_says_why(vault: Path) -> None:

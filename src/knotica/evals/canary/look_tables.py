@@ -147,7 +147,6 @@ def _stopped(value: LookOutput) -> str:
 
 
 def look_preview(preview: LookPreview) -> str:
-    amount = confirmable_usd(preview.estimated_usd)
     paired = _UNPAIRED if preview.paired is None else f"main generation {preview.paired}"
     digest = f"{preview.canary_sha[:_DIGEST_SHOWN]}{_ELLIPSIS}"
     lines = [
@@ -161,17 +160,16 @@ def look_preview(preview: LookPreview) -> str:
         row(
             "looks so far", _looks_so_far(preview.looks, f"this would be look {preview.looks + 1}")
         ),
-        *_preview_rows(preview, "ceiling per run", amount),
+        *_preview_rows(preview, "ceiling per run"),
         "",
         _PREVIEW_ONLY,
-        f"{INDENT}To run it, repeat the command with --confirm-usd {amount} (or more).",
+        *_to_run_it(preview),
         f"{INDENT}Every look is counted and recorded, whatever its outcome.",
     ]
     return "\n".join(lines)
 
 
 def measurement_preview(preview: MeasurementPreview) -> str:
-    amount = confirmable_usd(preview.estimated_usd)
     why = _MEASUREMENT_COMMIT_WHY[preview.why]
     lines = [
         f"{_MEASUREMENT_COMMAND}    topic: {preview.topic}    (preview)",
@@ -184,10 +182,10 @@ def measurement_preview(preview: MeasurementPreview) -> str:
             "looks so far",
             _looks_so_far(preview.looks, f"this run adds up to {preview.repeats_asked}"),
         ),
-        *_preview_rows(preview, "ceiling per repeat", amount),
+        *_preview_rows(preview, "ceiling per repeat"),
         "",
         _PREVIEW_ONLY,
-        f"{INDENT}To run it, repeat the command with --confirm-usd {amount} (or more).",
+        *_to_run_it(preview),
     ]
     return "\n".join(lines)
 
@@ -217,15 +215,26 @@ def _band_state(band: CanaryBandView | None) -> str:
     return f"± {band.spread:.4f} in use"
 
 
-def _preview_rows(
-    preview: LookPreview | MeasurementPreview, ceiling: str, amount: str
-) -> list[str]:
+def _preview_rows(preview: LookPreview | MeasurementPreview, ceiling: str) -> list[str]:
+    estimate = confirmable_usd(preview.estimated_usd)
     return [
         row("judge", preview.models.judge),
         row("worker", preview.models.worker),
         row(ceiling, f"${money(preview.max_usd)} and {preview.max_total_tokens} tokens"),
-        row("estimated cost", f"${amount}    (basis: {preview.estimate_basis})"),
+        row("estimated cost", f"${estimate}    (basis: {preview.estimate_basis})"),
     ]
+
+
+def _to_run_it(preview: LookPreview | MeasurementPreview) -> list[str]:
+    """The amount to confirm, and why it is more than the estimate when it is."""
+    amount = confirmable_usd(preview.confirm_usd)
+    lines = [f"{INDENT}To run it, repeat the command with --confirm-usd {amount} (or more)."]
+    if preview.confirm_usd > preview.estimated_usd:
+        lines.append(
+            f"{INDENT}The amount leaves a quarter above the estimate, because the run stops at "
+            "what you confirm."
+        )
+    return lines
 
 
 # --- A look, after its record was committed ----------------------------------------------------

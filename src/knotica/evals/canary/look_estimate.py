@@ -3,8 +3,9 @@
 The plan's estimate, apart from the plan: the newest canary look repriced at today's rates (a
 measurement stands for the mean of its kept repeats), else the newest main evaluation scaled to
 the canary's size, else the per-run ceiling. Pure over what the caller read (the vault is read
-only for a main evaluation's manifest) and it makes no request. The estimate is a ceiling and
-the owner pays for the run.
+only for a main evaluation's manifest) and it makes no request. Only the last of the three is a
+ceiling: the first two are what a look is expected to cost, which is why a preview asks the owner
+to confirm an amount with room above them.
 """
 
 from collections.abc import Sequence
