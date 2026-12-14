@@ -685,6 +685,7 @@ selectors:
       - tests/test_canary_text_in_read_units.py
       - tests/test_canary_look_records_hold_no_text.py
       - tests/test_canary_generate_plan.py
+      - tests/test_canary_generate_estimate.py
       - tests/test_canary_generate_walk.py
       - tests/test_canary_generate_walk_stops.py
       - tests/test_canary_spend_record.py
@@ -840,6 +841,7 @@ selectors:
       - tests/test_adopt_canary_refusals.py
       - tests/test_canary_holdout_numbers.py
       - tests/test_canary_holdout_rates.py
+      - tests/test_canary_holdout_looks.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_state.py
       - tests/test_loop_state_additive_fields.py

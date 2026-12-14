@@ -57,6 +57,8 @@ Pros: one guard bounds every billed evaluation of the product, the main one incl
 
 Positive: on the build as verified, previews bill nothing, every malformed amount is refused, no candidate starts past the amount, and the record of a generation's or a look's spend says all of what was billed, an interrupt included. Negative, stated as limits in the reference: the vendor's client retries a failed call inside one call, so a retry of a call already in flight can start after the signal; with several calls starting at once a look's spend can pass its ceiling by what the calls in flight cost (generation, one call at a time, cannot); `--max-total-tokens` is still checked after the run. The price arithmetic has three spellings (`accounting.cost_usd`, `generate.usd_of`, and the repeat measurement's), filed as debt.
 
+Found when the commands first met real models (a rehearsal on a copy of the vault, 2026-12-14): an amount that bounds a run cannot be the run's bare expectation. A look's or a measurement's estimate is what the last run cost, and a measurement confirmed at exactly that started no fifth repeat about half the time; a preview therefore asks for the estimate and a quarter when its basis is a past run's cost, and for the estimate as it is when that is a ceiling. The generation's ceiling prices the costliest eligible records, so it is one figure for every seed, and a preview's amount holds for the run that follows it.
+
 ## Disconfirmation
 
 - **Falsifier:** a confirmed canary act whose recorded spend is less than the API billed it, or that starts a request after its interrupt was handled or after its recorded spend reached its ceiling, other than a call already in flight or the vendor's own retry of one.
