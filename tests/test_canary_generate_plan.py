@@ -32,7 +32,6 @@ from knotica.evals.canary.output import (
     Estimate,
     GenerationPreview,
     Refused,
-    RefusalReason,
 )
 from knotica.evals.canary.prompts import (
     GENERATOR_MAX_TOKENS,
@@ -43,6 +42,7 @@ from knotica.evals.canary.prompts import (
     generator_request,
     overlap_review_request,
 )
+from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.seal import (
     Seed,
     UnloadableReason,

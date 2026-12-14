@@ -33,9 +33,9 @@ from knotica.evals.canary.output import (
     Estimate,
     GenerationPreview,
     Refused,
-    RefusalReason,
     TopicName,
 )
+from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.prompts import (
     GENERATOR_MAX_TOKENS,
     REVIEW_MAX_TOKENS,
