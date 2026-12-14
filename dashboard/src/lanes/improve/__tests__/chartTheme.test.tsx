@@ -35,6 +35,7 @@ describe("readChartPalette reads the live token values", () => {
       "--chart-baseline": "#8a6400",
       "--chart-axis": "#56564f",
       "--chart-grid": "#c9c8c2",
+      "--chart-canary": " #d33682 ",
     });
 
     expect(readChartPalette(document.createElement("div"))).toEqual({
@@ -42,7 +43,15 @@ describe("readChartPalette reads the live token values", () => {
       baseline: "#8a6400",
       axis: "#56564f",
       grid: "#c9c8c2",
+      canary: "#d33682",
     });
+  });
+
+  it("gives the canary its own fallback, told apart from the main series", () => {
+    stubComputedTokens({});
+    const palette = readChartPalette(document.createElement("div"));
+    expect(palette.canary).toBe("#d33682");
+    expect(palette.canary).not.toBe(palette.series);
   });
 
   it("falls back to legible colors when a host resolves no tokens", () => {

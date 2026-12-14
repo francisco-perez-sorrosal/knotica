@@ -281,3 +281,44 @@ describe("the cause fills clear the non-text floor on both themes", () => {
     expect(appSource.match(asText) ?? []).toEqual([]);
   });
 });
+
+describe("the canary's chart colour", () => {
+  it("is an alias of --magenta that neither dark block redeclares", () => {
+    expect(declarationsIn(":root {")["chart-canary"]).toBe("var(--magenta)");
+    expect(declarationsIn(':root[data-theme="dark"]')).not.toHaveProperty(
+      "chart-canary",
+    );
+    expect(
+      declarationsIn(':root:not([data-theme="light"])'),
+    ).not.toHaveProperty("chart-canary");
+  });
+
+  it("clears the non-text floor against every surface on both themes", () => {
+    const root = declarationsIn(":root {");
+    const offenders: string[] = [];
+
+    for (const { label, block } of themes()) {
+      const foreground = resolve("chart-canary", block, root);
+      for (const surface of SURFACES) {
+        const background = resolve(surface, block, root);
+        const ratio = contrastRatio(foreground, background);
+        if (ratio < NON_TEXT_FLOOR) {
+          offenders.push(
+            `${label}: --chart-canary (${foreground}) on --${surface} (${background}) = ${ratio.toFixed(2)}:1`,
+          );
+        }
+      }
+    }
+
+    expect(offenders).toEqual([]);
+  });
+
+  it("is told apart from the main series on both themes", () => {
+    const root = declarationsIn(":root {");
+    for (const { block } of themes()) {
+      expect(resolve("chart-canary", block, root)).not.toBe(
+        resolve("chart-series", block, root),
+      );
+    }
+  });
+});

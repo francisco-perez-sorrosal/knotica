@@ -1,0 +1,256 @@
+{
+  "topic": "memory-core",
+  "records": [
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-11T10:00:00Z",
+      "generation": 1,
+      "harness_version": "h-test",
+      "scalar": 0.962,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000001",
+      "artifact_ref": null
+    },
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-12T10:00:00Z",
+      "generation": 2,
+      "harness_version": "h-test",
+      "scalar": 0.964,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000002",
+      "artifact_ref": null
+    },
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-13T10:00:00Z",
+      "generation": 3,
+      "harness_version": "h-test",
+      "scalar": 0.963,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000003",
+      "artifact_ref": null
+    },
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-14T10:00:00Z",
+      "generation": 4,
+      "harness_version": "h-test",
+      "scalar": 0.966,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000004",
+      "artifact_ref": null
+    },
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-15T10:00:00Z",
+      "generation": 5,
+      "harness_version": "h-test",
+      "scalar": 0.965,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000005",
+      "artifact_ref": null
+    },
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-16T10:00:00Z",
+      "generation": 6,
+      "harness_version": "h-test",
+      "scalar": 0.964,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000006",
+      "artifact_ref": null
+    },
+    {
+      "schema_version": 1,
+      "topic": "memory-core",
+      "timestamp": "2026-12-17T10:00:00Z",
+      "generation": 7,
+      "harness_version": "h-test",
+      "scalar": 0.966,
+      "components": {
+        "qa_accuracy": 0.9,
+        "citation_validity": 0.95,
+        "lint_violations": 0,
+        "token_cost": 1200
+      },
+      "n_examples": 30,
+      "corpus_ref": "git:00000007",
+      "artifact_ref": null
+    }
+  ],
+  "has_more": false,
+  "next_before_generation": null,
+  "skipped_malformed": 0,
+  "canary": {
+    "state": "frozen",
+    "band": {
+      "state": "in_use",
+      "spread": 0.0061,
+      "repeats": 10,
+      "questions": 42,
+      "measurements": ["cm-1", "cm-2"],
+      "harness_version": "h-test",
+      "judge_samples": 3,
+      "canary_manifest_sha": "9f2c0000000000000000000000000000000000000000000000000000000000aa",
+      "adopted_at": "2026-12-12T09:00:00Z",
+      "multiples": {
+        "better": 2,
+        "worse": 2,
+        "alarm": 3
+      }
+    },
+    "looks": 6,
+    "alarm": {
+      "state": "fired",
+      "rests_on": ["cr-0014"],
+      "generation": 7,
+      "word": "held",
+      "message": "The canary fell 3.4 standard errors below its baseline at main generation 7, while the main set's answers held against the main baseline's.",
+      "fix": "Whether this means the main scalar is fitting its own questions is a person's decision. A person reads both lines in improve → observe; the alarm ends only with a person's canary look paired with a higher main generation, a new canary freeze, or the canary's band put into use again."
+    },
+    "readings": [
+      {
+        "reading_id": "cr-0001",
+        "principal": {
+          "kind": "human",
+          "id": "person-1"
+        },
+        "recorded_at": "2026-12-11T12:00:00Z",
+        "corpus_ref": "git:00000001",
+        "outcome": "scored",
+        "scalar": 0.894,
+        "detectable_loss_upper": 0.0238,
+        "paired_generation": 2,
+        "alarm": {
+          "state": "quiet",
+          "reason": null
+        }
+      },
+      {
+        "reading_id": "cr-0002",
+        "principal": {
+          "kind": "human",
+          "id": "person-1"
+        },
+        "recorded_at": "2026-12-12T12:00:00Z",
+        "corpus_ref": "git:00000001",
+        "outcome": "scored",
+        "scalar": 0.893,
+        "detectable_loss_upper": 0.0238,
+        "paired_generation": 3,
+        "alarm": {
+          "state": "quiet",
+          "reason": null
+        }
+      },
+      {
+        "reading_id": "cr-0003",
+        "principal": {
+          "kind": "human",
+          "id": "person-1"
+        },
+        "recorded_at": "2026-12-12T13:00:00Z",
+        "corpus_ref": "git:00000001",
+        "outcome": "unscored",
+        "scalar": null,
+        "detectable_loss_upper": null,
+        "paired_generation": 3,
+        "alarm": null
+      },
+      {
+        "reading_id": "cr-0004",
+        "principal": {
+          "kind": "human",
+          "id": "person-1"
+        },
+        "recorded_at": "2026-12-13T12:00:00Z",
+        "corpus_ref": "git:00000001",
+        "outcome": "scored",
+        "scalar": 0.891,
+        "detectable_loss_upper": 0.0238,
+        "paired_generation": null,
+        "alarm": {
+          "state": "unarmed",
+          "reason": "unpaired"
+        }
+      },
+      {
+        "reading_id": "cr-0005",
+        "principal": {
+          "kind": "human",
+          "id": "person-1"
+        },
+        "recorded_at": "2026-12-14T12:00:00Z",
+        "corpus_ref": "git:00000001",
+        "outcome": "scored",
+        "scalar": 0.886,
+        "detectable_loss_upper": 0.0238,
+        "paired_generation": 6,
+        "alarm": {
+          "state": "quiet",
+          "reason": null
+        }
+      },
+      {
+        "reading_id": "cr-0006",
+        "principal": {
+          "kind": "human",
+          "id": "person-1"
+        },
+        "recorded_at": "2026-12-14T18:02:11Z",
+        "corpus_ref": "git:00000001",
+        "outcome": "scored",
+        "scalar": 0.881,
+        "detectable_loss_upper": 0.0238,
+        "paired_generation": 7,
+        "alarm": {
+          "state": "fired",
+          "reason": null
+        }
+      }
+    ]
+  }
+}

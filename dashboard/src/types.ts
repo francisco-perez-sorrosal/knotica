@@ -16,6 +16,7 @@
 import type {
   ArenaStage,
   BaselineUnreachable,
+  CanaryReport,
   CompileStatus,
   GateState,
   LoopPendingCandidate,
@@ -106,6 +107,9 @@ export interface WikiStatus {
     } | null;
     lint_violations: number;
     last_eval: MetricsRecord | null;
+    /** The canary's report. Absent on a server that predates it: read it as
+     *  `{ state: "none" }`. */
+    canary?: CanaryReport;
     suggestions?: SuggestionStatusSummary;
     gaps?: GapStatusSummary;
     notes?: NotesStatusSummary;
@@ -231,6 +235,19 @@ export type {
   PromptDiffHunk,
   PromptDiffResult,
   PromptDiffMode,
+  CanaryAlarmReason,
+  CanaryAlarmUnarmed,
+  CanaryAlarmQuiet,
+  CanaryAlarmFired,
+  CanaryAlarm,
+  CanaryBandSet,
+  CanaryBand,
+  CanaryNone,
+  CanaryFrozen,
+  CanaryUnloadable,
+  CanaryReport,
+  CanaryReading,
+  CanaryMetrics,
 } from "./lanes/improve/types";
 export type {
   DoctorCheck,

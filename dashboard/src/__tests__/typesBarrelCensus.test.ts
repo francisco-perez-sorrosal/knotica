@@ -234,6 +234,19 @@ const MOVED_TYPES: Record<string, readonly string[]> = {
     "PromptDiffHunk",
     "PromptDiffResult",
     "PromptDiffMode",
+    "CanaryAlarmReason",
+    "CanaryAlarmUnarmed",
+    "CanaryAlarmQuiet",
+    "CanaryAlarmFired",
+    "CanaryAlarm",
+    "CanaryBandSet",
+    "CanaryBand",
+    "CanaryNone",
+    "CanaryFrozen",
+    "CanaryUnloadable",
+    "CanaryReport",
+    "CanaryReading",
+    "CanaryMetrics",
   ],
   tend: [
     "DoctorCheck",
@@ -379,8 +392,8 @@ describe("every moved declaration is still importable from the root barrel (roun
 });
 
 describe("the census's own bookkeeping matches the split's recorded total", () => {
-  it("128 moved declarations across the six lanes", () => {
-    expect(TOTAL_MOVED_DECLARATIONS).toBe(128);
+  it("141 moved declarations across the six lanes", () => {
+    expect(TOTAL_MOVED_DECLARATIONS).toBe(141);
   });
 });
 

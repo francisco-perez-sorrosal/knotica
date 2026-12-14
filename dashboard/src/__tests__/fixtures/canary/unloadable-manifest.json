@@ -1,0 +1,29 @@
+{
+  "state": "unloadable",
+  "reason": "manifest",
+  "size": null,
+  "sha256": null,
+  "scalar": null,
+  "recorded_at": null,
+  "band": {
+    "state": "stale",
+    "reason": "canary-set",
+    "spread": 0.0061,
+    "repeats": 10,
+    "questions": 42,
+    "measurements": ["cm-1", "cm-2"],
+    "harness_version": "h-test",
+    "judge_samples": 3,
+    "canary_manifest_sha": "9f2c0000000000000000000000000000000000000000000000000000000000aa",
+    "adopted_at": "2026-12-12T09:00:00Z",
+    "multiples": { "better": 2, "worse": 2, "alarm": 3 }
+  },
+  "baseline": 0.892,
+  "baseline_runs": 10,
+  "looks": null,
+  "alarm": {
+    "state": "unarmed",
+    "reason": "canary-unloadable",
+    "message": "Unarmed: the canary cannot be loaded (manifest): its manifest cannot be read."
+  }
+}

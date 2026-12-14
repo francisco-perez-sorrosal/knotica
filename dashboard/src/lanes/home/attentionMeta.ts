@@ -38,6 +38,8 @@ export interface AttentionKindMeta {
  * - `compile_ready` -- `core/status.py::_is_compile_ready` (trainset and
  *   golden floors) plus the Instrument → Heal → Gate → Promote chain
  *   `docs/dashboard.md` describes.
+ * - `canary_alarm` -- the alarm's own `message`, which the server words and
+ *   `ObserveStage.tsx`'s SCALAR TREND card repeats beside the canary's panel.
  * - `runner_active` -- `AttentionTopicRow.runner.alive`, the same signal
  *   `deriveAttentionRows` reads for this row's `action: "Watch"`.
  * - `gaps_awaiting_discovery` -- `core/gapfill.py`'s discovery leg, which
@@ -93,6 +95,14 @@ export const ATTENTION_KIND_META: Record<AttentionKind, AttentionKindMeta> = {
       "Switching the scorer to the gate-comparable one lets the next race actually rank — until then every race is refused the same way.",
     // The abort card and the scorer switch that clears it are both in Heal.
     anchor: { lane: "improve", stage: "heal" },
+  },
+  canary_alarm: {
+    why: "The canary — a second frozen exam that nothing improving the wiki ever reads — fell beyond its own noise while the main set's answers held or rose: the main scalar may be getting better at its own questions only.",
+    unlocks:
+      "Reading both lines tells a real gain from a fitted one. The alarm stays until a person's canary look at a higher main generation reads quiet, a new canary is frozen, or its band is put into use again; nothing in the loop acts on it.",
+    // Both lines of the canary's status and the second panel are in Observe's
+    // SCALAR TREND card, which opens by itself when the alarm is fired.
+    anchor: { lane: "improve", stage: "observe" },
   },
   compile_ready: {
     why: "The trainset and golden set have both crossed the compile floor, so a better prompt is available but not yet built.",

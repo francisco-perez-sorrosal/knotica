@@ -1,0 +1,16 @@
+{
+  "topic": "memory-core",
+  "suggestions": { "pending": 0, "refused_awaiting_rework": 0, "total": 3 },
+  "gaps": { "open_total": 0 },
+  "compile_ready": false,
+  "runner": { "alive": false },
+  "arena": { "stage": null },
+  "canary_alarm": {
+    "state": "fired",
+    "rests_on": ["cr-0014"],
+    "generation": 7,
+    "word": "held",
+    "message": "The canary fell 3.4 standard errors below its baseline at main generation 7, while the main set's answers held against the main baseline's.",
+    "fix": "Whether this means the main scalar is fitting its own questions is a person's decision. A person reads both lines in improve → observe; the alarm ends only with a person's canary look paired with a higher main generation, a new canary freeze, or the canary's band put into use again."
+  }
+}

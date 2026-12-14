@@ -19,8 +19,9 @@ import type {
  * `refused_awaiting_rework` → blocked/fill, `pending` → waiting/fill, open
  * gaps with no discovery → waiting/fill, open gaps the vault already answers
  * → waiting/fill, an aborted race → blocked/improve,
- * `gate.baseline_unreachable` → blocked/improve, `compile_ready` →
- * waiting/improve, `runner.alive` → running/improve.
+ * `gate.baseline_unreachable` → blocked/improve, a fired `canary_alarm` →
+ * waiting/improve, `compile_ready` → waiting/improve, `runner.alive` →
+ * running/improve.
  * `action` is `"Watch"` only for `running` rows, `"Open"` otherwise. Each row
  * also carries its own `kind` -- one per branch below, never derived from
  * `urgency`/`lane` (four branches share `waiting`, four share `fill`) -- so
@@ -132,6 +133,20 @@ function rowsForTopic(topic: AttentionTopicRow): AttentionRow[] {
       urgency: "blocked",
       kind: "baseline_unreachable",
       narration: `Gate baseline ${unreachable.baseline.toFixed(4)} is above the corpus's own ${unreachable.last_scalar.toFixed(4)} — nothing can pass.`,
+      action: "Open",
+    });
+  }
+
+  // The server decides the alarm is fired and words it; this row is its
+  // message as sent. Optional so a server predating the canary renders an
+  // inbox one signal short, never a broken one.
+  if (topic.canary_alarm) {
+    rows.push({
+      topic: topic.topic,
+      lane: "improve",
+      urgency: "waiting",
+      kind: "canary_alarm",
+      narration: topic.canary_alarm.message,
       action: "Open",
     });
   }

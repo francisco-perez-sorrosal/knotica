@@ -18,10 +18,11 @@ describe("ATTENTION_KIND_META census", () => {
     "compile_ready",
     "arena_aborted",
     "baseline_unreachable",
+    "canary_alarm",
     "runner_active",
   ] as const;
 
-  it("has exactly the eight known AttentionRow kinds, no more, no less", () => {
+  it("has exactly the nine known AttentionRow kinds, no more, no less", () => {
     expect(new Set(Object.keys(ATTENTION_KIND_META))).toEqual(
       new Set(KNOWN_KINDS),
     );
@@ -59,4 +60,11 @@ describe("ATTENTION_KIND_META census", () => {
       expect(LANE_STAGES[lane].map((entry) => entry.id)).toContain(stage);
     },
   );
+
+  it("canary_alarm lands on Observe, where the canary's two lines are read", () => {
+    expect(ATTENTION_KIND_META.canary_alarm.anchor).toEqual({
+      lane: "improve",
+      stage: "observe",
+    });
+  });
 });

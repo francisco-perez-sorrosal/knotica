@@ -349,6 +349,9 @@ export interface MetricsWindow {
   has_more: boolean;
   next_before_generation: number | null;
   skipped_malformed: number;
+  /** The canary's readings on the set in force. Optional: a server that
+   * predates the canary sends no key, which reads as `{ state: "none" }`. */
+  canary?: CanaryMetrics;
 }
 export interface GoldenCandidate {
   question: string;
@@ -642,3 +645,128 @@ export interface DiagnosticsWindow {
   generations: GenerationDiagnosis[];
   has_more: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// The canary: a second frozen exam, and the alarm the server decides on it.
+// Every shape is what the server sends; the dashboard narrates it and derives
+// no state, difference or margin from the numbers.
+// ---------------------------------------------------------------------------
+
+/** Why an alarm is unarmed. Closed: the server words each one. */
+export type CanaryAlarmReason =
+  | "canary-unloadable"
+  | "no-band"
+  | "band-stale"
+  | "no-reading"
+  | "reading-mismatch"
+  | "unpaired"
+  | "main-no-baseline"
+  | "main-baseline-mismatch"
+  | "main-baseline-commit"
+  | "main-no-baseline-quality"
+  | "main-no-band";
+
+export interface CanaryAlarmUnarmed {
+  state: "unarmed";
+  reason: CanaryAlarmReason;
+  message: string;
+}
+
+export interface CanaryAlarmQuiet {
+  state: "quiet";
+  rests_on: string[];
+  /** The highest paired generation the alarm rests on. */
+  generation: number;
+  message: string;
+}
+
+export interface CanaryAlarmFired {
+  state: "fired";
+  rests_on: string[];
+  generation: number;
+  /** Whether the main set's answers rose or held while the canary fell. */
+  word: "rose" | "held";
+  message: string;
+  fix: string;
+}
+
+export type CanaryAlarm =
+  | CanaryAlarmUnarmed
+  | CanaryAlarmQuiet
+  | CanaryAlarmFired;
+
+/** An adopted canary band; `reason` only when it is stale. */
+export interface CanaryBandSet {
+  state: "in_use" | "stale";
+  spread: number;
+  repeats: number;
+  questions: number;
+  measurements: string[];
+  harness_version: string;
+  judge_samples: number;
+  canary_manifest_sha: string;
+  adopted_at: string;
+  multiples: { better: number; worse: number; alarm: number };
+  reason?: "canary-set" | "baseline";
+}
+
+export type CanaryBand = { state: "none" } | CanaryBandSet;
+
+/** No canary on the topic. Also what an older server's missing key reads as. */
+export interface CanaryNone {
+  state: "none";
+}
+
+/** What a frozen and an unloadable canary report share. `size`, `sha256` and
+ * `looks` are null only when the manifest itself cannot be read. */
+interface CanaryFacts {
+  size: number | null;
+  sha256: string | null;
+  scalar: number | null;
+  recorded_at: string | null;
+  band: CanaryBand;
+  baseline: number | null;
+  baseline_runs: number | null;
+  looks: number | null;
+  alarm: CanaryAlarm;
+  /** A one-topic summary only; the dashboard does not read it. */
+  recorded_measurements?: Array<Record<string, unknown>>;
+}
+
+export interface CanaryFrozen extends CanaryFacts {
+  state: "frozen";
+}
+
+export interface CanaryUnloadable extends CanaryFacts {
+  state: "unloadable";
+  reason: "manifest" | "seal" | "equal-text";
+}
+
+/** A `wiki_status` topic row's `canary`. */
+export type CanaryReport = CanaryNone | CanaryFrozen | CanaryUnloadable;
+
+/** One canary look as `metrics_read` lists it, oldest first. `alarm` is null
+ * unless the look was scored. */
+export interface CanaryReading {
+  reading_id: string;
+  principal: { kind: string; id: string };
+  recorded_at: string;
+  corpus_ref: string;
+  outcome: string;
+  scalar: number | null;
+  detectable_loss_upper: number | null;
+  paired_generation: number | null;
+  alarm: { state: string; reason: string | null } | null;
+}
+
+/** `metrics_read`'s top-level `canary`. */
+export type CanaryMetrics =
+  | CanaryNone
+  | {
+      state: "frozen" | "unloadable";
+      reason?: "manifest" | "seal" | "equal-text";
+      band: CanaryBand;
+      looks: number | null;
+      alarm: CanaryAlarm;
+      readings: CanaryReading[];
+    };

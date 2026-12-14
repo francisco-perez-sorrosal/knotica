@@ -1,0 +1,30 @@
+{
+  "state": "frozen",
+  "size": 42,
+  "sha256": "9f2c0000000000000000000000000000000000000000000000000000000000aa",
+  "scalar": 0.881,
+  "recorded_at": "2026-12-14T18:02:11Z",
+  "band": {
+    "state": "in_use",
+    "spread": 0.0061,
+    "repeats": 10,
+    "questions": 42,
+    "measurements": ["cm-1", "cm-2"],
+    "harness_version": "h-test",
+    "judge_samples": 3,
+    "canary_manifest_sha": "9f2c0000000000000000000000000000000000000000000000000000000000aa",
+    "adopted_at": "2026-12-12T09:00:00Z",
+    "multiples": { "better": 2, "worse": 2, "alarm": 3 }
+  },
+  "baseline": 0.892,
+  "baseline_runs": 10,
+  "looks": 14,
+  "alarm": {
+    "state": "fired",
+    "rests_on": ["cr-0014"],
+    "generation": 7,
+    "word": "held",
+    "message": "The canary fell 3.4 standard errors below its baseline at main generation 7, while the main set's answers held against the main baseline's.",
+    "fix": "Whether this means the main scalar is fitting its own questions is a person's decision. A person reads both lines in improve → observe; the alarm ends only with a person's canary look paired with a higher main generation, a new canary freeze, or the canary's band put into use again."
+  }
+}

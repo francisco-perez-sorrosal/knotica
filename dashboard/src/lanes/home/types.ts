@@ -5,7 +5,7 @@
  * `import type { X } from "../../types"` still resolves.
  */
 
-import type { PaneId } from "../../types";
+import type { CanaryAlarmFired, PaneId } from "../../types";
 
 // ---------------------------------------------------------------------------
 // Home's cross-topic attention inbox (`dec-092`) --
@@ -51,6 +51,10 @@ export interface AttentionTopicRow {
   gate?: {
     baseline_unreachable: { baseline: number; last_scalar: number } | null;
   };
+  /** The canary's alarm exactly as the server sent it -- `null` unless the
+   * alarm is fired, so a row exists for a firing and for nothing else. Optional
+   * so a server predating the canary still derives every other row. */
+  canary_alarm?: CanaryAlarmFired | null;
 }
 
 /** The `view="attention"` payload -- every topic's actionable signals plus
@@ -89,6 +93,7 @@ export type AttentionKind =
   | "compile_ready"
   | "arena_aborted"
   | "baseline_unreachable"
+  | "canary_alarm"
   | "runner_active";
 
 /** One actionable row `deriveAttentionRows` emits -- one per independent

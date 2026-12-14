@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+
+import type { AttentionStatus, AttentionTopicRow } from "../../../types";
+import frozenFired from "../../../__tests__/fixtures/canary/frozen-fired.json";
+import attentionFired from "../../../__tests__/fixtures/canary/attention-fired.json";
+import { deriveAttentionRows, sortAttentionRows } from "../attentionRows";
+
+/**
+ * The Home row for a fired canary alarm. The server decides whether the alarm
+ * is fired and words it; the row is its `message` verbatim, present for a
+ * non-null `canary_alarm` and for nothing else -- the client derives no state.
+ */
+
+const FIRED = attentionFired.canary_alarm as NonNullable<
+  AttentionTopicRow["canary_alarm"]
+>;
+
+const QUIET: AttentionTopicRow = {
+  topic: "quiet-topic",
+  suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
+  gaps: { open_total: 0 },
+  arena: { stage: null },
+  compile_ready: false,
+  runner: { alive: false },
+};
+
+function payload(topics: AttentionTopicRow[]): AttentionStatus {
+  return {
+    schema_version: 1,
+    vault_name: "kb",
+    topics,
+    totals: {
+      topics: topics.length,
+      pending: 0,
+      refused_awaiting_rework: 0,
+      compile_ready: 0,
+      runners_alive: 0,
+    },
+    last_lint: { date: "2026-08-20", age_days: 6, stale: false },
+    drift: { default_collapsed: true, count: null },
+  };
+}
+
+describe("the canary_alarm row", () => {
+  it("is one waiting improve row carrying the server's message verbatim", () => {
+    const rows = deriveAttentionRows(
+      payload([{ ...QUIET, topic: "memory-core", canary_alarm: FIRED }]),
+    );
+    expect(rows).toEqual([
+      {
+        topic: "memory-core",
+        lane: "improve",
+        urgency: "waiting",
+        kind: "canary_alarm",
+        narration: FIRED.message,
+        action: "Open",
+      },
+    ]);
+  });
+
+  it("narrates the message as sent, not a phrasing of its own", () => {
+    const [row] = deriveAttentionRows(
+      payload([{ ...QUIET, canary_alarm: FIRED }]),
+    );
+    expect(row.narration).toBe(frozenFired.alarm.message);
+  });
+
+  it("derives nothing for a null alarm", () => {
+    const rows = deriveAttentionRows(
+      payload([{ ...QUIET, canary_alarm: null }]),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("derives nothing when an older server sends no key", () => {
+    expect(deriveAttentionRows(payload([QUIET]))).toEqual([]);
+  });
+
+  it("sits after the gate's blocked row and before compile_ready", () => {
+    const topic: AttentionTopicRow = {
+      ...QUIET,
+      topic: "memory-core",
+      compile_ready: true,
+      gate: { baseline_unreachable: { baseline: 0.9, last_scalar: 0.8 } },
+      canary_alarm: FIRED,
+    };
+    const kinds = deriveAttentionRows(payload([topic])).map((r) => r.kind);
+    expect(kinds).toEqual([
+      "baseline_unreachable",
+      "canary_alarm",
+      "compile_ready",
+    ]);
+  });
+
+  it("sorts among the waiting rows, after the blocked ones", () => {
+    const topics: AttentionTopicRow[] = [
+      { ...QUIET, topic: "a", canary_alarm: FIRED },
+      {
+        ...QUIET,
+        topic: "b",
+        gate: { baseline_unreachable: { baseline: 0.9, last_scalar: 0.8 } },
+      },
+      { ...QUIET, topic: "c", runner: { alive: true } },
+    ];
+    const sorted = sortAttentionRows(deriveAttentionRows(payload(topics)));
+    expect(sorted.map((r) => [r.topic, r.urgency])).toEqual([
+      ["b", "blocked"],
+      ["a", "waiting"],
+      ["c", "running"],
+    ]);
+  });
+});

@@ -106,7 +106,7 @@
 
   /* ── loop chart ──────────────────────────────────────────────────────────── */
   /* uPlot paints on canvas and cannot read `var()` from a stroke, so
-     `lanes/improve/chartTheme.ts` resolves these four to concrete strings at
+     `lanes/improve/chartTheme.ts` resolves these five to concrete strings at
      mount and again on every theme flip. They are *aliases* of the semantic
      tones rather than a private palette: that is what keeps the chart inside
      the design language instead of drifting back out of it (`td-058` was the
@@ -119,6 +119,12 @@
   --chart-baseline: var(--warn);
   --chart-axis: var(--muted);
   --chart-grid: var(--line-strong);
+  /* The canary's points. Its own hue, because it is a second frozen exam on its
+     own scale, never a variant of the main series; drawn as hollow circles and
+     dotted segments as well, so colour is never the only thing that tells it
+     apart. A graphical object, not text: `themeContrast.test.ts` holds it to
+     the 3:1 non-text floor on both themes. */
+  --chart-canary: var(--magenta);
 
   /* ── retrieval cause fills ───────────────────────────────────────────────── */
   /* Four fills for the cause bar, never text: violet reads 3.91:1 on

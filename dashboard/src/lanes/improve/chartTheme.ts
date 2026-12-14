@@ -22,6 +22,7 @@ export interface ChartPalette {
   readonly baseline: string;
   readonly axis: string;
   readonly grid: string;
+  readonly canary: string;
 }
 
 /**
@@ -35,6 +36,7 @@ const FALLBACK: ChartPalette = {
   baseline: "#8a6400",
   axis: "#56564f",
   grid: "#c9c8c2",
+  canary: "#d33682",
 };
 
 /** Resolve the `--chart-*` tokens against `host`'s live computed style. */
@@ -47,6 +49,7 @@ export function readChartPalette(host: Element): ChartPalette {
     baseline: pick("--chart-baseline", FALLBACK.baseline),
     axis: pick("--chart-axis", FALLBACK.axis),
     grid: pick("--chart-grid", FALLBACK.grid),
+    canary: pick("--chart-canary", FALLBACK.canary),
   };
 }
 

@@ -1,0 +1,16 @@
+{
+  "state": "frozen",
+  "size": 42,
+  "sha256": "9f2c0000000000000000000000000000000000000000000000000000000000aa",
+  "scalar": null,
+  "recorded_at": null,
+  "band": { "state": "none" },
+  "baseline": null,
+  "baseline_runs": null,
+  "looks": 0,
+  "alarm": {
+    "state": "unarmed",
+    "reason": "no-band",
+    "message": "Unarmed: no canary band is in use. A person measures the canary's noise and puts its band into use."
+  }
+}
