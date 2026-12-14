@@ -210,22 +210,26 @@ class VaultHistoryQueries:
         return result.returncode == 0
 
     def read_file_at(self, ref: str, path: str, *, exact_unicode: bool = False) -> str | None:
-        """Return file contents at ``ref:path``, or ``None`` when absent.
+        """Return the file at ``ref:path`` as text, or ``None`` when it is not a file there.
 
         ``exact_unicode`` asks git for the path as written, never folded to the form the
         filesystem spells it in (git on macOS folds a name given as an argument).
 
-        One subprocess, not two. ``git show`` already fails on a missing path,
-        so probing with ``cat-file -e`` first doubled the process count of the
-        hottest read in the notes layer -- anchor resolution calls this once per
-        anchor, and process spawn dominates that path's wall-clock.
+        The blob is read with ``cat-file blob``, not ``show``. ``show`` takes revisions and
+        ranges, so ``topic/page.md..HEAD`` or ``topic/..`` was read as a range and answered
+        a whole commit's patch, the text of every file it touched; and a folder was
+        answered as a listing. ``cat-file blob`` takes everything after the first colon as
+        a path in the tree, so a name that is not a file there fails.
 
-        Collapsing any non-zero exit to ``None`` matches the previous behaviour
-        exactly: the probe ran with ``check=False``, so a bad ref or a broken
-        repository already produced ``None`` here rather than raising.
+        One subprocess, not two: the read itself fails on a missing path, so no probe runs
+        first -- anchor resolution calls this once per anchor, and process spawn dominates
+        that path's wall-clock. Any non-zero exit (a bad ref, a broken repository, a path
+        that is not a blob) answers ``None``, as the earlier probe-less read always did.
         """
         prefix = _EXACT_UNICODE if exact_unicode else ()
-        result = self._run([*prefix, "show", f"{ref}:{path}"], check=False, optional_locks=False)
+        result = self._run(
+            [*prefix, "cat-file", "blob", f"{ref}:{path}"], check=False, optional_locks=False
+        )
         return result.stdout if result.returncode == 0 else None
 
     def diff_between(

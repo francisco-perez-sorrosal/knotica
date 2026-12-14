@@ -559,7 +559,7 @@ def test_names_with_line_breaks_cost_one_golden_read_and_one_listing(
 ) -> None:
     diagnosed(cites_names_with_line_breaks, 1)
 
-    assert git_calls == ["show", "ls-tree"]
+    assert git_calls == ["cat-file", "ls-tree"]
 
 
 # --- a topic spelled in another Unicode form than its folder ------------------------
@@ -663,7 +663,7 @@ def test_each_generation_costs_one_golden_read_and_one_listing(
 
     window(vault)
 
-    assert git_calls == ["show", "ls-tree"] * 3
+    assert git_calls == ["cat-file", "ls-tree"] * 3
 
 
 def test_a_failed_golden_read_costs_one_process_more(vault: Path, git_calls: list[str]) -> None:
@@ -674,7 +674,7 @@ def test_a_failed_golden_read_costs_one_process_more(vault: Path, git_calls: lis
 
     window(vault)
 
-    assert git_calls == ["show", "cat-file"] * 2
+    assert git_calls == ["cat-file", "cat-file"] * 2
 
 
 def test_a_generation_citing_no_page_still_lists_its_tree_once(
@@ -686,7 +686,7 @@ def test_a_generation_citing_no_page_still_lists_its_tree_once(
 
     found = diagnosed(vault, 1)
 
-    assert (git_calls, found.recall) == (["show", "ls-tree"], None)
+    assert (git_calls, found.recall) == (["cat-file", "ls-tree"], None)
 
 
 def test_a_skip_before_the_golden_read_starts_no_process(vault: Path, git_calls: list[str]) -> None:

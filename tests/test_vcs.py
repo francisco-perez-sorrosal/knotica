@@ -312,7 +312,7 @@ _READ_UNDER_THE_CHILDS_LOCALE = """\
 import json, locale, sys
 from knotica.core.vcs import VaultVcs
 vcs = VaultVcs(sys.argv[1])
-listing = vcs.read_file_at("HEAD", "notes")
+listing = sorted(vcs.entry_names_under("HEAD", "notes"))
 diff = vcs.diff_between("HEAD~1", "HEAD", "notes")
 print(json.dumps([locale.getpreferredencoding(False), listing, diff]))
 """
@@ -344,7 +344,7 @@ def test_gits_text_reads_as_utf8_under_a_locale_whose_codec_is_not(
     assert child.returncode == 0, child.stderr.decode("utf-8", "replace")
     codec, listing, diff = json.loads(child.stdout)
     assert codec.lower().replace("-", "") != "utf8"
-    assert "café.md" in listing.splitlines()
+    assert "café.md" in listing
     assert "+naïve" in diff.splitlines()
 
 

@@ -6,8 +6,8 @@ location -- links followed, ``.`` dropped, ``..`` folded -- has a segment beginn
 a dot. At a commit the same fold is lexical, because git follows no link in a tree.
 
 The world is a throwaway vault holding an ordinary page, a figure, a page-shaped file in
-a topic's canary folder, a link to that folder, a link to an ordinary folder and a link
-that loops, all committed once.
+a topic's canary folder, a link to that folder, a link to an ordinary folder, a link
+that loops and a link inside the canary folder that leaves the vault, all committed once.
 """
 
 from __future__ import annotations
@@ -66,6 +66,13 @@ def world(tmp_path: Path) -> World:
     (root / TOPIC / "hiddenlink").symlink_to(".knotica/canary")
     (root / TOPIC / "ordinarylink").symlink_to("pages")
     (root / TOPIC / "loop").symlink_to("loop")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / TOPIC / ".knotica" / "canary" / "out").symlink_to(outside)
+    (root / TOPIC / ".knotica" / "alias").symlink_to("canary")
+    (root / TOPIC / ".other").mkdir()
+    (root / TOPIC / ".other" / "alias").symlink_to("../.knotica/canary")
+    (root / TOPIC / ".knotica" / "elsewhere").symlink_to(outside)
     run_git(root, "init", "-q", "-b", "main")
     run_git(root, "config", "user.name", "Tester")
     run_git(root, "config", "user.email", "tester@example.invalid")
@@ -163,6 +170,36 @@ def test_a_path_that_leaves_the_root_reads_as_absent_at_a_commit(world: World, n
     assert read_named_at(world.vcs, world.commit, name) is None
 
 
+#: Names that git reads as a revision range, not as a path in a tree, and that fold to a
+#: location with no dot segment: the files in dot folders are the text such a read returned.
+RANGE_SHAPED_NAMES = (
+    pytest.param(f"{TOPIC}/..", id="folder-then-parent"),
+    pytest.param(f"{TOPIC}/pages/..", id="nested-folder-then-parent"),
+    pytest.param(f"{ORDINARY}..", id="file-then-two-dots"),
+    pytest.param(f"{ORDINARY}..HEAD", id="file-to-head"),
+    pytest.param(f"{ORDINARY}..main", id="file-to-branch"),
+    pytest.param(f"{TOPIC}..HEAD", id="folder-to-head"),
+)
+
+
+@pytest.mark.parametrize("name", RANGE_SHAPED_NAMES)
+def test_a_name_git_would_read_as_a_range_reads_as_absent_at_a_commit(
+    world: World, name: str
+) -> None:
+    assert read_named_at(world.vcs, world.commit, name) is None
+
+
+@pytest.mark.parametrize(
+    "name", [f"{TOPIC}/.knotica/canary/out", f"{TOPIC}/.knotica/canary/out/x.md"]
+)
+def test_a_link_out_of_the_vault_inside_a_dot_folder_answers_as_a_name_that_never_was(
+    world: World, name: str
+) -> None:
+    assert named_exists(world.store, name) is False
+    assert read_named(world.store, name) is None
+    assert is_canary_location(world.store, name) is True
+
+
 # ---------------------------------------------------------------------------
 # The canary folder
 # ---------------------------------------------------------------------------
@@ -186,7 +223,29 @@ def test_a_name_at_or_under_a_topics_canary_folder_is_a_canary_location(
 
 @pytest.mark.parametrize(
     "name",
-    [ORDINARY, f"{TOPIC}/.knotica", f"{TOPIC}/loop", NEVER_WAS, ""],
+    [
+        pytest.param(f"{TOPIC}/.knotica/alias", id="a-link-beside-it"),
+        pytest.param(f"{TOPIC}/.knotica/alias/hidden.md", id="a-file-through-that-link"),
+        pytest.param(f"{TOPIC}/.other/alias", id="a-link-in-another-dot-folder"),
+    ],
+)
+def test_a_link_inside_a_dot_folder_that_leads_to_the_canary_folder_is_a_canary_location(
+    world: World, name: str
+) -> None:
+    assert is_canary_location(world.store, name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ORDINARY,
+        f"{TOPIC}/.knotica",
+        f"{TOPIC}/loop",
+        NEVER_WAS,
+        "",
+        pytest.param(f"{TOPIC}/.knotica/elsewhere", id="a-link-out-of-the-vault"),
+        pytest.param("../outside", id="a-name-that-leaves-the-vault"),
+    ],
 )
 def test_any_other_name_is_not_a_canary_location(world: World, name: str) -> None:
     assert is_canary_location(world.store, name) is False

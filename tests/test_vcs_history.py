@@ -445,4 +445,66 @@ def test_a_file_is_read_as_before_when_the_unicode_form_is_not_asked_for(
     monkeypatch.setattr(vcs, "_run", spy)
 
     assert vcs.read_file_at(head, "a.md") == "a.md"
-    assert seen == [["show", f"{head}:a.md"]]
+    assert seen == [["cat-file", "blob", f"{head}:a.md"]]
+
+
+# --- a path that is not a path in the tree ----------------------------------------------
+
+HIDDEN_FILE = "topic/.knotica/canary/hidden.md"
+RANGE_SHAPED_NAMES = (
+    pytest.param("topic/..", id="folder-then-parent"),
+    pytest.param("topic/pages/..", id="nested-folder-then-parent"),
+    pytest.param("topic/page.md..", id="file-then-two-dots"),
+    pytest.param("topic/page.md..HEAD", id="file-to-head"),
+    pytest.param("topic/page.md..main", id="file-to-branch"),
+    pytest.param("topic..HEAD", id="folder-to-head"),
+)
+
+
+def _repo_with_a_hidden_file(tmp_path: Path) -> tuple[VaultVcs, str]:
+    repo = _repo(tmp_path)
+    head = _commit_files(repo, "topic/page.md", "topic/pages/inner.md", HIDDEN_FILE)
+    return VaultVcs(repo), head
+
+
+@pytest.mark.parametrize("name", RANGE_SHAPED_NAMES)
+def test_a_name_that_is_not_a_path_in_the_tree_reads_as_absent_at_a_commit(
+    tmp_path: Path, name: str
+) -> None:
+    vcs, head = _repo_with_a_hidden_file(tmp_path)
+
+    assert vcs.read_file_at(head, name) is None
+
+
+def test_an_ordinary_file_reads_byte_for_byte_at_a_commit(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "plain.md").write_bytes("café — no final break".encode())
+    (repo / "lines.md").write_bytes(b"one\n\ntwo\n\n")
+    run_git(repo, "add", "--", "plain.md", "lines.md")
+    run_git(repo, "commit", "-q", "-m", "bytes")
+    head = git_head_sha(repo)
+    vcs = VaultVcs(repo)
+
+    assert vcs.read_file_at(head, "plain.md") == "café — no final break"
+    assert vcs.read_file_at(head, "lines.md") == "one\n\ntwo\n\n"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("topic/missing.md", id="missing-path"),
+        pytest.param("topic", id="folder"),
+        pytest.param("topic/pages/", id="folder-with-trailing-slash"),
+        pytest.param("", id="the-root"),
+    ],
+)
+def test_a_missing_path_and_a_folder_read_as_absent_at_a_commit(tmp_path: Path, name: str) -> None:
+    vcs, head = _repo_with_a_hidden_file(tmp_path)
+
+    assert vcs.read_file_at(head, name) is None
+
+
+def test_a_bad_ref_reads_as_absent(tmp_path: Path) -> None:
+    vcs, _ = _repo_with_a_hidden_file(tmp_path)
+
+    assert vcs.read_file_at("no-such-ref", "topic/page.md") is None

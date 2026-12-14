@@ -6,14 +6,17 @@ not in a dot location (:func:`knotica.core.vault_layout.is_dot_location`): the p
 resolves to, below the vault's root, has a segment beginning with a dot. A path in a dot
 location answers exactly as one that is not there: it does not exist, it reads as absent.
 
-*Where* a path resolves is the store's to say (:meth:`VaultStore.location`: each ``.``
-dropped, each ``..`` folded, every link followed). At a commit git follows no link in a
-tree read, so the same fold is lexical.
+The path is tested twice, and the first test settles it when it can: as written, folded
+lexically (each ``.`` dropped, each ``..`` folded), and a path already in a dot location
+answers as absent with no link resolved, so a link inside a dot folder cannot tell a name
+that exists from one that never did. Only then does the store say where the path really
+resolves (:meth:`VaultStore.location`: every link followed). At a commit git follows no
+link in a tree read, so the lexical fold is the whole test; the blob is then read as
+written, and a name that is no path in the tree (``..`` in it included) reads as absent.
 
 Not applied to knotica's own records (the loop state, the golden set, a page's own path
 in a transaction): knotica built those paths from its layout, and a reader of them
-calls the store directly. A reader added for a path a *caller* names goes through here;
-``tests/test_named_path_readers.py`` holds the list of the ones that do.
+calls the store directly. A reader added for a path a *caller* names goes through here.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from pathlib import PurePath, PurePosixPath
 
 from knotica.core import vault_layout
 from knotica.core.vcs import VaultVcs
-from knotica.store import VaultStore
+from knotica.store import PathOutsideVaultError, VaultStore
 
 __all__ = ["is_canary_location", "named_exists", "read_named", "read_named_at"]
 
@@ -37,6 +40,8 @@ def named_exists(store: VaultStore, path: str | PurePath) -> bool:
     A path that escapes the vault raises ``PathOutsideVaultError``, as
     :meth:`VaultStore.exists` does; a link that loops leads nowhere, so it does not exist.
     """
+    if _written_location(path) is not None:
+        return False
     location = _location(store, path)
     if location is None or _is_dot(location):
         return False
@@ -57,21 +62,34 @@ def read_named_at(vcs: VaultVcs, ref: str, path: str) -> str | None:
     """Return the text of ``path`` as it stood at ``ref``, or ``None`` when it is not there.
 
     ``None`` too when the lexical fold of ``path`` leaves the vault's root or is a dot
-    location, though git holds the file. Whatever passes is read as written: git folds
-    no ``..`` and follows no link in a tree.
+    location, though git holds the file. Whatever passes is read as written, as a path in
+    the commit's tree: a ``..`` in it names no entry there, so it reads as absent.
+
+    Git follows no link in a tree, so a link committed as the *last* segment is read as
+    the link's own text (its target's name), never as the target's content; at the head
+    the same name is absent. That difference stands.
     """
-    folded = _fold(path)
+    folded = _fold(PurePosixPath(path))
     if folded is None or _is_dot(folded):
         return None
     return vcs.read_file_at(ref, path)
 
 
 def is_canary_location(store: VaultStore, path: str | PurePath) -> bool:
-    """Return whether ``path`` resolves to a topic's canary folder or to anything under it.
+    """Return whether ``path``, as written or as it resolves, is at or under a topic's canary folder.
 
-    A link that loops resolves nowhere, so it is not one.
+    Both are asked, because a link can lead there from anywhere, another dot folder
+    included: the written name answers alone only when it already names the canary
+    folder. A link that loops, and a name or a link that leaves the vault, resolve to no
+    location in it, so each is one only by its written name.
     """
-    location = _location(store, path)
+    written = _fold(PurePosixPath(path))
+    if written is not None and _is_canary(written):
+        return True
+    try:
+        location = _location(store, path)
+    except PathOutsideVaultError:
+        return False
     return location is not None and _is_canary(location)
 
 
@@ -85,9 +103,14 @@ def _location(store: VaultStore, path: str | PurePath) -> PurePosixPath | None:
         raise
 
 
-def _fold(path: str) -> PurePosixPath | None:
-    """Fold ``path`` lexically, or ``None`` when it is absolute or climbs above the root."""
-    candidate = PurePosixPath(path)
+def _written_location(path: str | PurePath) -> PurePosixPath | None:
+    """The lexical fold of ``path`` when it is a dot location, else ``None``."""
+    folded = _fold(PurePosixPath(path))
+    return folded if folded is not None and _is_dot(folded) else None
+
+
+def _fold(candidate: PurePosixPath) -> PurePosixPath | None:
+    """Fold ``candidate`` lexically, or ``None`` when it is absolute or climbs above the root."""
     if candidate.is_absolute():
         return None
     parts: list[str] = []
