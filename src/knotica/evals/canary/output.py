@@ -1,18 +1,15 @@
 """What a canary act lets out of its process: the act's closed output values and their one renderer.
 
-A canary act's result is one of the closed values below or a look's
-(:mod:`~knotica.evals.canary.look_output`), printed by :func:`render` and by nothing else
-(layouts :mod:`~knotica.evals.canary.tables` and :mod:`~knotica.evals.canary.look_tables`,
-sentences :mod:`~knotica.evals.canary.refusals`), whose fields are numbers, bools, closed
-literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare ``str`` (a
-census test fails on one). A failure inside the act's span reaches the output
-only as :func:`refusal_for_failure`'s closed reason, never as its text. The span itself,
-which closes logging, warnings and both standard streams for the whole act, is
-:func:`knotica.evals.canary.quiet.sealed_channels`; the summary a person signs, one of the
-values a result holds, is built from the types of :mod:`knotica.evals.canary.summary`.
-
-What the span cannot close is stated in ``quiet``. The newtypes are held by the type
-checker and the census; the closed sets and a refusal's reason, when a value is built.
+A canary act's result is one of the closed values below, a look's
+(:mod:`~knotica.evals.canary.look_output`) or an adoption's
+(:mod:`~knotica.evals.canary.alarm_tables`), printed by :func:`render` and by nothing else
+(layouts in ``tables``, ``look_tables`` and ``alarm_tables``, sentences in
+:mod:`~knotica.evals.canary.refusals`), whose fields are numbers, bools, closed literals, closed
+sets and the newtypes of :data:`IDENTIFIERS`, never a bare ``str`` (a census test fails on one).
+A failure inside the act's span reaches the output only as :func:`refusal_for_failure`'s closed
+reason, never as its text. The span itself, which closes logging, warnings and both standard
+streams for the whole act, is :func:`knotica.evals.canary.quiet.sealed_channels`; the summary a
+person signs is built from the types of :mod:`knotica.evals.canary.summary`.
 """
 
 import json
@@ -22,6 +19,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal, NamedTuple
 
+import knotica.evals.canary.alarm_tables as alarm_tables
 from knotica.evals.canary.look_output import JSON_SCHEMA_VERSION, LOOK_IDENTIFIERS, LookOutput
 from knotica.evals.canary.look_tables import look_printed
 
@@ -89,6 +87,7 @@ IDENTIFIERS: frozenset[object] = frozenset(
         PrincipalId,
         LocalPath,
         *LOOK_IDENTIFIERS,
+        alarm_tables.Sentence,
     }
 )
 
@@ -247,7 +246,7 @@ def refusal_for_failure(failure: BaseException) -> Refused:
 
 _GenerationOutput = GenerationPreview | GenerationDone | FreezePreview | Frozen | FreezeFinished
 #: What an act's result may be, and so what :func:`render` accepts.
-ActOutput = _GenerationOutput | Refused | LookOutput
+ActOutput = _GenerationOutput | Refused | LookOutput | alarm_tables.AdoptionOutput
 
 
 class Printed(NamedTuple):
@@ -266,6 +265,8 @@ def render(value: ActOutput, as_json: bool) -> Printed:
     A refusal is a message and goes to standard error either way; data goes to standard
     output. Nothing here reads a model, a vault or a command line.
     """
+    if isinstance(value, alarm_tables.ADOPTION_VALUES):
+        return Printed("", alarm_tables.adoption_printed(value))
     match value:
         case GenerationPreview():
             document = _preview_object(value)

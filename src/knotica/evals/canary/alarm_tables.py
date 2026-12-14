@@ -1,0 +1,298 @@
+"""The canary's adoption as a person reads it: the closed values it ends in, and their lines.
+
+What putting the canary's band into use (or taking it out) prints, on standard error alone:
+the band and the baseline put into use, the conservative loss with what it is computed from,
+and where the alarm stands now. :func:`adoption_result` builds the value from the state the
+act stored and the topic's alarm on read; :func:`adoption_printed` lays it out, and
+:mod:`knotica.evals.canary.output` calls that and nothing else here.
+
+Every field is a number, a closed word, a commit or a :data:`Sentence`: the one kind of text
+a value may hold, built only by :mod:`knotica.core.canary_words` from closed values (the
+alarm's) or by the adoption's own refusals, which name counts, field names, commits and the
+ids the person typed. An error that is not the adoption's own has no way in: it is not kept.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal, NewType, Self, assert_never, get_args
+
+from knotica.core.band import CanaryState, canary_band_status
+from knotica.core.canary_alarm import loss_figures
+from knotica.core.canary_words import COMMIT_DIGITS, UNARMED_REASONS, UnarmedReason
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operations.adopt_band import BaselineFrom
+from knotica.evals.canary.refusals import TopicName
+from knotica.evals.canary.seal import CommitSha
+
+#: A sentence of the alarm's, or one of the adoption's refusals: text built from closed values.
+Sentence = NewType("Sentence", str)
+
+#: Where the alarm stands: no canary, or one of its three states.
+AlarmState = Literal["none", "unarmed", "quiet", "fired"]
+_STATES: tuple[AlarmState, ...] = get_args(AlarmState)
+
+#: How a refusal of the adoption's own begins, by code: what tells it from an error that
+#: carries text of something else (a store's, a record's).
+_OWN_REFUSALS: Mapping[ErrorCode, str] = {
+    ErrorCode.INVALID_ARGUMENT: "adopt_band failed because ",
+    ErrorCode.TOPIC_NOT_FOUND: "adopt_band failed because ",
+    ErrorCode.ACCESS_DENIED: "band-adopt is an instrument commit",
+}
+
+_LABEL_WIDTH = 11
+_NO_CANARY = "none: the topic has no frozen canary"
+_ENDS = (
+    "the alarm for this band: it reads unarmed, a firing that stood ends with it, and the "
+    "looks taken under the band no longer count"
+)
+#: The alarm's words start with the state's own name, which the line has said already.
+_STATE_PREFIX = "{}: "
+
+
+# --- Values ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class AlarmNow:
+    """Where the topic's alarm stands on read, parsed once from the report's object."""
+
+    state: AlarmState
+    reason: UnarmedReason | None
+    message: Sentence | None
+
+    def __post_init__(self) -> None:
+        if (self.reason is not None) != (self.state == "unarmed"):
+            raise ValueError("an unarmed alarm names its reason, and no other state does")
+        if (self.message is None) != (self.state == "none"):
+            raise ValueError("every state of the alarm but none carries its sentence")
+
+    @classmethod
+    def of(cls, report: Mapping[str, object]) -> Self:
+        """The alarm a report's object states; an object that is not one of its shapes is refused."""
+        state, reason, message = report.get("state"), report.get("reason"), report.get("message")
+        if state not in _STATES:
+            raise ValueError("the alarm's state is not one of the closed set")
+        if reason is not None and reason not in UNARMED_REASONS:
+            raise ValueError("the alarm's reason is not one of the closed set")
+        if message is not None and not isinstance(message, str):
+            raise ValueError("the alarm's sentence is text")
+        return cls(
+            state=state,
+            reason=reason,
+            message=None if message is None else Sentence(message),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptedBand:
+    """The band put into use: its spread and upper bound in scalar, and what they rest on."""
+
+    spread: float
+    spread_upper: float
+    repeats: int
+    questions: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptedBaseline:
+    """The baseline an adoption set: the mean of its repeats, at the commit they were taken at."""
+
+    scalar: float
+    repeats: int
+    commit: CommitSha
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptedMultiples:
+    better: float
+    worse: float
+    alarm: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptedLoss:
+    """The conservative detectable loss, at the band's upper bound, in scalar and in questions."""
+
+    upper: float
+    upper_questions: float
+    baseline_runs: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptionDone:
+    """A band put into use; ``baseline`` is there only when the act set it."""
+
+    topic: TopicName
+    band: AdoptedBand
+    baseline: AdoptedBaseline | None
+    multiples: AdoptedMultiples
+    loss: AdoptedLoss | None
+    alarm: AlarmNow
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptionOff:
+    """A band taken out of use; its baseline is kept."""
+
+    topic: TopicName
+    alarm: AlarmNow
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdoptionRefusal:
+    """A refusal of the adoption's own, in the main adoption's grammar; ``denied`` is the writer's."""
+
+    message: Sentence
+    fix: Sentence
+    denied: bool
+
+
+AdoptionOutput = AdoptionDone | AdoptionOff | AdoptionRefusal
+ADOPTION_VALUES = (AdoptionDone, AdoptionOff, AdoptionRefusal)
+
+
+# --- Building them -------------------------------------------------------------------------
+
+
+def adoption_result(
+    state: CanaryState, baseline_from: BaselineFrom, alarm: AlarmNow
+) -> AdoptionDone | AdoptionOff:
+    """What the act stored, as a person is told: a band in use, or none (taken out of use)."""
+    topic, band = TopicName(state.topic), state.band
+    if band is None:
+        return AdoptionOff(topic=topic, alarm=alarm)
+    multiples = band.multiples
+    return AdoptionDone(
+        topic=topic,
+        band=AdoptedBand(
+            spread=band.spread,
+            spread_upper=band.spread_upper,
+            repeats=band.repeats,
+            questions=band.questions,
+        ),
+        baseline=_set_baseline(state) if baseline_from == "mean" else None,
+        multiples=AdoptedMultiples(
+            better=multiples.better, worse=multiples.worse, alarm=multiples.alarm
+        ),
+        loss=_loss(state),
+        alarm=alarm,
+    )
+
+
+def _set_baseline(state: CanaryState) -> AdoptedBaseline | None:
+    baseline = state.baseline
+    if baseline is None:
+        return None
+    return AdoptedBaseline(
+        scalar=baseline.scalar,
+        repeats=baseline.baseline_runs,
+        commit=CommitSha(baseline.baseline_corpus_ref.removeprefix("git:")),
+    )
+
+
+def _loss(state: CanaryState) -> AdoptedLoss | None:
+    band, baseline = state.band, state.baseline
+    if band is None or baseline is None:
+        return None
+    status = canary_band_status(state, canary_manifest_sha=band.canary_manifest_sha)
+    figures = loss_figures(status, baseline, size=band.questions)
+    if figures is None:
+        return None
+    return AdoptedLoss(
+        upper=figures.detectable_loss_upper,
+        upper_questions=figures.detectable_loss_upper_questions,
+        baseline_runs=baseline.baseline_runs,
+    )
+
+
+def adoption_refusal(error: KnoticaError) -> AdoptionRefusal | None:
+    """The adoption's own refusal as a value, or ``None`` for an error that is anything else.
+
+    Only a message that begins as the adoption's sentences do, under the code they carry, is
+    kept; any other error may hold text of a store or a record, which no output may.
+    """
+    begins = _OWN_REFUSALS.get(error.code)
+    if begins is None or not error.message.startswith(begins):
+        return None
+    return AdoptionRefusal(
+        message=Sentence(error.message),
+        fix=Sentence(error.fix),
+        denied=error.code is ErrorCode.ACCESS_DENIED,
+    )
+
+
+# --- Their lines ---------------------------------------------------------------------------
+
+
+def adoption_printed(value: AdoptionOutput) -> str:
+    """Everything an adoption prints, as the interface design lays it out; all of it for standard error."""
+    match value:
+        case AdoptionDone():
+            lines = _done_lines(value)
+        case AdoptionOff():
+            lines = [
+                f"knotica loop: canary band for topic={value.topic} taken out of use; "
+                "its baseline is kept",
+                _row("ends", _ENDS),
+                _alarm_row(value.alarm),
+            ]
+        case AdoptionRefusal():
+            return f"knotica loop: {value.message} {value.fix}"
+        case _:
+            assert_never(value)
+    return "\n".join(lines)
+
+
+def _done_lines(done: AdoptionDone) -> list[str]:
+    band, multiples = done.band, done.multiples
+    lines = [
+        f"knotica loop: canary band for topic={done.topic} put into use",
+        _row(
+            "band",
+            f"± {band.spread:.4f}  over {band.repeats} kept repeats of "
+            f"{_questions(band.questions)} (upper bound {band.spread_upper:.4f})",
+        ),
+    ]
+    if done.baseline is not None:
+        baseline = done.baseline
+        commit = f"git:{baseline.commit[:COMMIT_DIGITS]}"
+        lines.append(
+            _row(
+                "baseline",
+                f"{baseline.scalar:.4f}, mean of {baseline.repeats} repeats, at {commit}",
+            )
+        )
+    lines.append(
+        _row(
+            "multiples",
+            f"better {multiples.better:g} · worse {multiples.worse:g} · alarm {multiples.alarm:g}",
+        )
+    )
+    if done.loss is not None:
+        loss = done.loss
+        lines.append(
+            _row(
+                "loss",
+                f"{loss.upper:.4f}, about {loss.upper_questions:.1f} questions: the fall the "
+                f"alarm catches 4 times in 5 (alarm multiple {multiples.alarm:g}, band upper "
+                f"bound {band.spread_upper:.4f}, one look against a baseline of "
+                f"{loss.baseline_runs} runs)",
+            )
+        )
+    return [*lines, _alarm_row(done.alarm)]
+
+
+def _alarm_row(alarm: AlarmNow) -> str:
+    if alarm.message is None:
+        return _row("alarm", _NO_CANARY)
+    head = alarm.state if alarm.reason is None else f"{alarm.state} ({alarm.reason})"
+    sentence = alarm.message.removeprefix(_STATE_PREFIX.format(alarm.state.capitalize()))
+    return _row("alarm", f"{head}: {sentence}")
+
+
+def _row(label: str, value: str) -> str:
+    return f"  {label:<{_LABEL_WIDTH}}{value}"
+
+
+def _questions(count: int) -> str:
+    return f"{count} question" if count == 1 else f"{count} questions"

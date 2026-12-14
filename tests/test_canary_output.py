@@ -212,6 +212,7 @@ _TABLES = "knotica.evals.canary.tables"
 _REFUSALS = "knotica.evals.canary.refusals"
 _LOOK_OUTPUT = "knotica.evals.canary.look_output"
 _LOOK_TABLES = "knotica.evals.canary.look_tables"
+_ALARM_TABLES = "knotica.evals.canary.alarm_tables"
 _TABLES_OF_A_LOOK = {
     "knotica.core.comparison",
     "knotica.core.records.canary",
@@ -220,7 +221,7 @@ _TABLES_OF_A_LOOK = {
 }
 #: What each module of the act's output may import of knotica, and nothing more.
 _KNOTICA_IMPORTS = [
-    (output, {_SEAL, _SUMMARY, _TABLES, _REFUSALS, _LOOK_OUTPUT, _LOOK_TABLES}),
+    (output, {_SEAL, _SUMMARY, _TABLES, _REFUSALS, _LOOK_OUTPUT, _LOOK_TABLES, _ALARM_TABLES}),
     (
         look_output,
         {

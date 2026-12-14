@@ -12,7 +12,9 @@ One command owns the whole autonomous loop for a topic:
 * ``--set-baseline SCALAR``: freeze the gate baseline explicitly and exit
   (rarely needed now that the first observation freezes itself).
 * ``--adopt-band ID [ID ...]``: put noise measurements into use as the topic's band
-  and exit; ``--adopt-band none`` takes the band out of use. No eval runs.
+  and exit; ``--adopt-band none`` takes the band out of use. No eval runs. With
+  ``--canary`` the ids are the canary's measurements and the act sets the canary's band
+  and baseline, saying where the alarm stands; it prints through the canary's output.
 
 All state lands in loop-state / ``metrics.jsonl`` via ``VaultTransaction`` --
 ``wiki_status`` / ``metrics_read`` remain the only dashboard data paths.
@@ -28,8 +30,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import assert_never
 
 from knotica.cli.common import (
+    EXIT_ACCESS_DENIED,
     EXIT_ERROR,
     EXIT_MISUSE,
     EXIT_SUCCESS,
@@ -56,9 +60,21 @@ from knotica.core.loop import (
 from knotica.core.loop_cadence_config import LoopCadenceConfig, resolve_loop_cadence_config
 from knotica.core.loop_heartbeat import clear_heartbeat, write_heartbeat
 from knotica.core.loop_progress import read_progress
-from knotica.core.loop_state import LoopDecision
+from knotica.core.loop_state import LoopDecision, read_loop_state
 from knotica.core.operations.adopt_band import OUT_OF_USE, BaselineFrom, adopt_band
+from knotica.core.operations.adopt_canary_band import adopt_canary_band
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
+from knotica.core.status_canary import alarm_now
+from knotica.evals.canary.alarm_tables import (
+    AdoptionDone,
+    AdoptionOff,
+    AdoptionRefusal,
+    AlarmNow,
+    adoption_refusal,
+    adoption_result,
+)
+from knotica.evals.canary.output import Refused, refusal_for_failure, render
+from knotica.evals.canary.quiet import sealed_channels
 from knotica.store import LocalFSStore
 
 __all__ = ["configure", "run"]
@@ -75,6 +91,7 @@ _DEFAULT_OBSERVE_QUIET_SECONDS = 20.0
 #: is told from one left out -- ``--baseline-from keep`` without the mode is a misuse too;
 #: the defaults stated in the help are the operation's.
 _ADOPTION_MODE = "--adopt-band"
+_CANARY_FLAG = "--canary"
 _BASELINE_FROM_DEFAULT: BaselineFrom = "keep"
 _BASELINE_FROM_FLAG = "--baseline-from"
 _MULTIPLE_FLAGS: dict[MultipleName, str] = {
@@ -204,7 +221,15 @@ def configure(
 
 
 def _add_adoption_flags(parser: argparse.ArgumentParser) -> None:
-    """The four flags that go with ``--adopt-band`` and mean nothing without it."""
+    """The flags that go with ``--adopt-band`` and mean nothing without it."""
+    parser.add_argument(
+        _CANARY_FLAG,
+        action="store_true",
+        help=(
+            f"with {_ADOPTION_MODE}: the ids are canary measurements, and the act sets the "
+            "canary's band and baseline instead of the main band (default: off)"
+        ),
+    )
     parser.add_argument(
         _BASELINE_FROM_FLAG,
         choices=("keep", "mean"),
@@ -311,6 +336,7 @@ def _adoption_misuse(args: argparse.Namespace) -> str | None:
     if ids is None:
         flags = (_BASELINE_FROM_FLAG, *_MULTIPLE_FLAGS.values())
         given = [flag for flag in flags if getattr(args, _dest(flag)) is not None]
+        given = [_CANARY_FLAG, *given] if args.canary else given
         return f"{', '.join(given)} only go with {_ADOPTION_MODE}" if given else None
     if OUT_OF_USE not in ids:
         return None
@@ -336,7 +362,7 @@ def _adoption(args: argparse.Namespace) -> int | None:
     vault = _resolve_vault(args.vault)
     if vault is None:
         return unconfigured(console_from_args(args))
-    return _adopt_band(args, vault)
+    return _adopt_canary(args, vault) if args.canary else _adopt_band(args, vault)
 
 
 def _adopt_band(args: argparse.Namespace, vault: Path) -> int:
@@ -360,6 +386,60 @@ def _adopt_band(args: argparse.Namespace, vault: Path) -> int:
         return EXIT_ERROR
     print(f"band for topic={args.topic}: {result['band']}", file=sys.stderr)
     return EXIT_SUCCESS
+
+
+def _adopt_canary(args: argparse.Namespace, vault: Path) -> int:
+    """Put the named canary measurements into use as the canary's band, or take it out.
+
+    Everything the act lets out is a closed value printed by the canary's one renderer, on
+    standard error; ``--json`` changes nothing, as for the main adoption.
+    """
+    outcome = _canary_adoption(args, vault)
+    print(render(outcome, as_json=False).stderr, file=sys.stderr)
+    return _canary_exit(outcome)
+
+
+def _canary_adoption(
+    args: argparse.Namespace, vault: Path
+) -> AdoptionDone | AdoptionOff | AdoptionRefusal | Refused:
+    """The act and the alarm it leaves, inside the one sealed span.
+
+    The declaration is parsed outside it, so a malformed one still says why (exit 2). A
+    refusal of the adoption's own keeps its sentence; any other failure is the closed one.
+    """
+    principal = principal_from_args(args)
+    baseline_from = args.baseline_from or _BASELINE_FROM_DEFAULT
+    store = LocalFSStore(vault)
+    try:
+        with sealed_channels():
+            state = adopt_canary_band(
+                store,
+                vault,
+                topic=args.topic,
+                ids=args.adopt_band,
+                baseline_from=baseline_from,
+                multiples=_multiples_given(args),
+                principal=principal,
+                now=datetime.now(UTC),
+            )
+            alarm = AlarmNow.of(alarm_now(store, args.topic, read_loop_state(store, args.topic)))
+    except KnoticaError as error:
+        return adoption_refusal(error) or refusal_for_failure(error)
+    except (Exception, KeyboardInterrupt) as failure:
+        return refusal_for_failure(failure)
+    return adoption_result(state, baseline_from, alarm)
+
+
+def _canary_exit(outcome: AdoptionDone | AdoptionOff | AdoptionRefusal | Refused) -> int:
+    match outcome:
+        case AdoptionDone() | AdoptionOff():
+            return EXIT_SUCCESS
+        case AdoptionRefusal(denied=True):
+            return EXIT_ACCESS_DENIED
+        case AdoptionRefusal() | Refused():
+            return EXIT_ERROR
+        case _:
+            assert_never(outcome)
 
 
 def _watch(
