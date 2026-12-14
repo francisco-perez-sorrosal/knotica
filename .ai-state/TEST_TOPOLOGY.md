@@ -610,6 +610,7 @@ selectors:
       - tests/test_cli_eval_canary.py
       - tests/test_cli_eval_canary_run.py
       - tests/test_cli_freeze_canary.py
+      - tests/test_cli_canary_looks.py
       - tests/test_mode_selection.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
