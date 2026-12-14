@@ -356,6 +356,7 @@ selectors:
       - tests/test_process_model.py
       - tests/test_process_model_predicates.py
       - tests/test_prompts.py
+      - tests/test_question_digest.py
       - tests/test_record_noise.py
       - tests/test_records.py
       - tests/test_retrieval_diagnostics.py
@@ -637,6 +638,7 @@ selectors:
       - tests/test_harness_fingerprint_pinned.py
       - tests/test_evals_golden.py
       - tests/test_set_manifest.py
+      - tests/test_canary_seal.py
       - tests/test_evals_harness.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py

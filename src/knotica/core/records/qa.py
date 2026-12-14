@@ -5,8 +5,11 @@ answer, its citations, and the human verdict. Written by ``curate_example`` and
 read by the eval harness and the trainset builder.
 """
 
+import hashlib
 import json
+import unicodedata
 from dataclasses import dataclass
+from typing import NewType
 
 from knotica.core.records.fields import (
     RecordParseError,
@@ -23,8 +26,10 @@ __all__ = [
     "QA_SCHEMA_VERSION",
     "QA_SOURCES",
     "QA_VERDICTS",
+    "Digest",
     "QARecord",
     "parse_qa_jsonl",
+    "question_digest",
 ]
 
 #: Current schema_version of the curated-example record.
@@ -115,3 +120,23 @@ def parse_qa_jsonl(text: str) -> list[QARecord]:
         except (RecordParseError, ValueError) as error:
             raise RecordParseError(f"qa.jsonl line {line_number}: {error}") from error
     return records
+
+
+#: The SHA-256 (64 hex digits) of a question's normalised text: how a set names a
+#: question it holds without holding the question. Built only by
+#: :func:`question_digest`, or read back from a manifest that was.
+Digest = NewType("Digest", str)
+
+
+def question_digest(text: str) -> Digest:
+    """The digest of ``text`` after normalisation: the one definition of "the same question".
+
+    Compatibility-composed (NFKC) and case-folded, every character that is neither
+    a letter nor a digit becomes a space, runs of spaces collapse and the ends are
+    trimmed; the digest is the SHA-256 of that text's UTF-8 bytes. Two questions
+    that differ only in case, punctuation, spacing or a width or ligature variant
+    share a digest. Every disjointness check calls this function and no other.
+    """
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    words = "".join(char if char.isalnum() else " " for char in folded).split()
+    return Digest(hashlib.sha256(" ".join(words).encode("utf-8")).hexdigest())
