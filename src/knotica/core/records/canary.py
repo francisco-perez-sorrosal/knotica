@@ -61,6 +61,7 @@ __all__ = [
     "MainSide",
     "MainWord",
     "ModelTokens",
+    "OnReadReason",
     "QuestionScore",
     "RecordPrincipal",
     "ScoredReading",
@@ -116,6 +117,13 @@ class LookReason(StrEnum):
     MAIN_BASELINE_COMMIT = "main-baseline-commit"
     MAIN_NO_BASELINE_QUALITY = "main-no-baseline-quality"
     MAIN_NO_BAND = "main-no-band"
+
+
+class OnReadReason(StrEnum):
+    """The two reasons only a read of the topic's alarm can give, beside a look's."""
+
+    CANARY_UNLOADABLE = "canary-unloadable"
+    NO_READING = "no-reading"
 
 
 class DecidedState(StrEnum):
@@ -330,6 +338,8 @@ class Decided:
         _check_number("alarm.spread", self.spread, positive=True)
         _check_number("alarm.alarm_multiple", self.alarm_multiple, positive=True)
         _check_finite("alarm.standard_errors", self.standard_errors)
+        if self.state is DecidedState.FIRED and self.main.word is MainWord.FELL:
+            raise ValueError("a fired alarm's main.word must be rose or held")
 
 
 AlarmDecision = Unarmed | Decided

@@ -11,6 +11,11 @@ quiet otherwise.
 Seven of the reasons read only what is stored (the canary's band, the main baseline and
 the main band) and so can be decided again whenever a report reads the topic's alarm
 (``reasons_independent_of_readings``); two read the reading itself.
+
+The topic's alarm (``alarm_on_read``) is read from the decisions recorded at each look and
+from those seven reasons decided again on what is stored now. A recorded decision is never
+rewritten, and a firing stands through any move of the main side: it ends only with a look
+decided at a higher main generation, a new freeze, or a person's act on the canary's band.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import ClassVar
+from typing import ClassVar, Literal, assert_never
 
 from knotica.core.band import (
     BandStatus,
@@ -43,21 +48,38 @@ from knotica.core.comparison import Comparison, Verdict
 from knotica.core.loop_state import LoopState
 from knotica.core.records.canary import (
     AlarmDecision,
+    CanaryReading,
     Decided,
     DecidedState,
     LookReason,
     LossFigures,
     MainSide,
+    MainWord,
+    OnReadReason,
+    ScoredReading,
     Unarmed,
     word_of,
 )
 
 __all__ = [
     "REASONS",
+    "AlarmFired",
+    "AlarmNone",
+    "AlarmQuiet",
+    "AlarmReason",
+    "AlarmUnarmed",
+    "FiredWord",
+    "FrozenCanary",
     "LookInputs",
+    "NoCanary",
+    "OnReadReason",
     "PairedMain",
     "ReadingFacts",
     "StoredFacts",
+    "TopicAlarm",
+    "TopicInputs",
+    "UnloadableCanary",
+    "alarm_on_read",
     "decide_at_look",
     "loss_figures",
     "reasons_independent_of_readings",
@@ -385,4 +407,193 @@ def loss_figures(
         detectable_loss_questions=central * size,
         detectable_loss_upper=upper,
         detectable_loss_upper_questions=upper * size,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The topic's alarm on read
+# ---------------------------------------------------------------------------
+
+
+AlarmReason = LookReason | OnReadReason
+
+#: What the main set's answers did when the canary fell: a fall of both never fires.
+FiredWord = Literal[MainWord.ROSE, MainWord.HELD]
+
+
+def _require_looks(rests_on: tuple[str, ...]) -> None:
+    if not rests_on:
+        raise ValueError("rests_on must name at least one reading")
+
+
+@dataclass(frozen=True)
+class AlarmNone:
+    """The topic has no canary."""
+
+
+@dataclass(frozen=True)
+class AlarmUnarmed:
+    """The alarm cannot be decided, for the first reason that holds."""
+
+    reason: AlarmReason
+
+
+@dataclass(frozen=True, kw_only=True)
+class AlarmQuiet:
+    """The looks decided under the band in use, at the highest main generation, found no fall."""
+
+    rests_on: tuple[str, ...]
+    generation: int
+
+    def __post_init__(self) -> None:
+        _require_looks(self.rests_on)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AlarmFired:
+    """The canary fell beyond its noise while the main set's answers rose or held.
+
+    ``word`` and ``standard_errors`` are those of the newest fired look it rests on.
+    """
+
+    rests_on: tuple[str, ...]
+    generation: int
+    word: FiredWord
+    standard_errors: float
+
+    def __post_init__(self) -> None:
+        _require_looks(self.rests_on)
+        if self.word not in (MainWord.ROSE, MainWord.HELD):
+            raise ValueError("a firing's word must be rose or held")
+
+
+TopicAlarm = AlarmNone | AlarmUnarmed | AlarmQuiet | AlarmFired
+
+
+@dataclass(frozen=True)
+class NoCanary:
+    """The topic's canary folder holds neither frozen file."""
+
+
+@dataclass(frozen=True)
+class UnloadableCanary:
+    """The canary's files are there and cannot be loaded."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class FrozenCanary:
+    """A loadable canary: what is stored, and every reading its topic holds.
+
+    ``readings`` is whatever the caller read, of any set and band: this module keeps the
+    scored ones of the set in force decided under the band now in use.
+    """
+
+    stored: StoredFacts
+    readings: tuple[CanaryReading, ...]
+
+
+TopicInputs = NoCanary | UnloadableCanary | FrozenCanary
+
+
+def alarm_on_read(inputs: TopicInputs) -> TopicAlarm:
+    """The topic's alarm from values the caller read, in the order the look walks its reasons, with the two a read adds.
+
+    None; unarmed when the canary cannot be loaded; unarmed when the band is not in use;
+    fired when a look decided at the highest generation recorded it; else unarmed for the
+    first reason that depends on no reading and holds now; else unarmed for the reason the
+    newest look recorded; else quiet; else unarmed for want of a reading.
+    """
+    match inputs:
+        case NoCanary():
+            return AlarmNone()
+        case UnloadableCanary():
+            return AlarmUnarmed(OnReadReason.CANARY_UNLOADABLE)
+        case FrozenCanary():
+            return _frozen_alarm(inputs)
+        case _:
+            assert_never(inputs)
+
+
+def _frozen_alarm(frozen: FrozenCanary) -> TopicAlarm:
+    looks = _looks_under_the_band(frozen)
+    firing = _firing(looks)
+    if firing is not None:
+        return firing
+    standing = reasons_independent_of_readings(frozen.stored)
+    if standing is not None:
+        return AlarmUnarmed(standing)
+    return _from_the_looks(looks)
+
+
+@dataclass(frozen=True)
+class _Look:
+    """One scored reading's id and the decision it recorded."""
+
+    reading_id: str
+    alarm: AlarmDecision
+
+
+def _looks_under_the_band(frozen: FrozenCanary) -> tuple[_Look, ...]:
+    """The scored readings of the set in force decided under the band now in use, oldest
+    first; none when the band is not in use (a stale one is not applied)."""
+    status = frozen.stored.canary_status
+    if not isinstance(status, CanaryInUse):
+        return ()
+    band = status.band
+    looks = [
+        _Look(reading.reading_id, result.alarm)
+        for reading in frozen.readings
+        if reading.canary_manifest_sha == band.canary_manifest_sha
+        and isinstance(result := reading.result, ScoredReading)
+        and result.alarm.adopted_at == band.adopted_at
+    ]
+    return tuple(sorted(looks, key=lambda look: look.reading_id))
+
+
+def _at_the_highest_generation(looks: tuple[_Look, ...]) -> list[tuple[str, Decided]]:
+    """The looks decided ``quiet`` or ``fired`` that are paired with the highest generation
+    among them, oldest first; empty when none was decided."""
+    decided = [(look.reading_id, look.alarm) for look in looks if isinstance(look.alarm, Decided)]
+    top = max((alarm.main.generation for _, alarm in decided), default=None)
+    return [(reading_id, alarm) for reading_id, alarm in decided if alarm.main.generation == top]
+
+
+def _firing(looks: tuple[_Look, ...]) -> AlarmFired | None:
+    fired = [
+        (reading_id, alarm)
+        for reading_id, alarm in _at_the_highest_generation(looks)
+        if alarm.state is DecidedState.FIRED
+    ]
+    if not fired:
+        return None
+    newest = fired[-1][1]
+    return AlarmFired(
+        rests_on=tuple(reading_id for reading_id, _ in fired),
+        generation=newest.main.generation,
+        word=_fired_word(newest.main.word),
+        standard_errors=newest.standard_errors,
+    )
+
+
+def _fired_word(word: MainWord) -> FiredWord:
+    match word:
+        case MainWord.ROSE | MainWord.HELD:
+            return word
+        case MainWord.FELL:
+            raise ValueError("a fired look records a main word of rose or held")
+        case _:
+            assert_never(word)
+
+
+def _from_the_looks(looks: tuple[_Look, ...]) -> AlarmUnarmed | AlarmQuiet:
+    """What the looks say when none fired and no reason that depends on no reading holds."""
+    if not looks:
+        return AlarmUnarmed(OnReadReason.NO_READING)
+    newest = looks[-1].alarm
+    if isinstance(newest, Unarmed):
+        return AlarmUnarmed(newest.reason)
+    decided = _at_the_highest_generation(looks)
+    return AlarmQuiet(
+        rests_on=tuple(reading_id for reading_id, _ in decided),
+        generation=decided[0][1].main.generation,
     )
