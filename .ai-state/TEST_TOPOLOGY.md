@@ -377,6 +377,7 @@ selectors:
       - tests/test_vcs.py
       - tests/test_vcs_merge_trailers.py
       - tests/test_vcs_history.py
+      - tests/test_vcs_history_canary.py
       - tests/test_vcs_trailers.py
 file_dependencies:
   - "src/knotica/core/__init__.py"

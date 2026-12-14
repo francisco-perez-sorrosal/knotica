@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from knotica.core.operation_classes import read_trailer_block
+from knotica.core.principal import Principal
 from knotica.core.vault_layout import Landing
 
 if TYPE_CHECKING:
@@ -22,6 +24,10 @@ _FIELD_SEPARATOR = "\x1f"
 _RECORD_SEPARATOR = "\x1e"
 _ROW_FORMAT = "%H%x1f%P%x1f%(trailers:only,unfold)%x1e"
 _ROW_FIELD_COUNT = 3
+#: One record per commit that adds a path: the id, the committer's date as ``YYYY-MM-DD``
+#: and the trailer paragraph, each ended by ``%x1f``, then the names ``--name-only`` lists.
+_ADDED_FORMAT = "%x1e%H%x1f%cs%x1f%(trailers:only,unfold)%x1f"
+_ADDED_FIELD_COUNT = 4
 
 #: What ``git diff --raw`` reports a path's new mode as, read as what the branch leaves
 #: there: a removed entry has the null mode; a symbolic link (120000) and a gitlink
@@ -87,6 +93,20 @@ class IncomingEntry:
 
     path: str
     landing: Landing
+
+
+@dataclass(frozen=True)
+class AddedRecord:
+    """One path as first stored: the commit that added it, that commit's date and its principal.
+
+    ``principal`` is ``None`` for a commit whose trailer block is not complete and valid:
+    the commit is unknown, and nothing reads it as anyone.
+    """
+
+    path: str
+    commit: str
+    date: str
+    principal: Principal | None
 
 
 class VaultHistoryQueries:
@@ -198,6 +218,67 @@ class VaultHistoryQueries:
             raise ValueError(f"malformed tree listing: {result.stdout[-80:]!r}")
         entries = (_parse_listed(record) for record in records)
         return frozenset(name for kind, name in entries if kind in _PRESENT_KINDS)
+
+    def first_parent_line(self, ref: str) -> list[str]:
+        """Return the commits on the first-parent line that ends at ``ref``, newest first.
+
+        This answers which commits a branch has stood at. A commit is on the line when
+        ``ref`` reaches it by following the first parent of each commit and no other: on
+        the default branch that is the commits made there and the merges that brought a
+        branch in, never the branch's own commits. It does not say who wrote anything (see
+        :meth:`records_added`). Each id is the full one. ``ref`` is resolved to one commit
+        before it is used, so a range, an exclusion, an option or anything else that is not
+        one commit raises ``GitError``, as does a name git cannot read.
+        """
+        commit = self._resolve_commit(ref)
+        result = self._run(["rev-list", "--first-parent", commit, "--"], optional_locks=False)
+        return result.stdout.split()
+
+    def records_added(self, ref: str, folder: str) -> list[AddedRecord]:
+        """Return each path under ``folder`` as first stored by an ancestor of ``ref``.
+
+        This answers who wrote a record and when, wherever the commit that did sits among the
+        ancestors of ``ref`` (the commit itself included), side branches too: a record an
+        agent added on a branch that a person's merge brought in reads as the agent's, on
+        the branch commit's date. A path is stored by the commit whose own change adds it.
+        A merge is not the adder of what a parent already added; it is the adder of a path
+        neither parent held. A path added on both sides of a merge, or removed and added
+        again, reads the earlier commit (git's date order, parents before children); a rename
+        adds the new path. The principal is the one the adding commit's own trailer block
+        declares, ``None`` for a commit with no complete block (the commit is unknown).
+        Oldest first. Nothing is changed: ``ref`` is resolved to one commit as
+        :meth:`first_parent_line` does, and ``folder`` is a path, never a pattern. Raises
+        ``GitError`` as that method does and ``ValueError`` when git's output does not split
+        into records.
+        """
+        commit = self._resolve_commit(ref)
+        result = self._run(
+            [
+                *_EXACT_UNICODE,
+                *_QUOTED_NAMES,
+                "-c",
+                "trailer.separators=:",
+                "log",
+                # With a path limit git follows only the parent a merge matches, and would
+                # leave out an add on the other side of it.
+                "--full-history",
+                "--date-order",
+                "--cc",
+                "--diff-filter=A",
+                "--no-renames",
+                "--name-only",
+                f"--format={_ADDED_FORMAT}",
+                commit,
+                "--",
+                folder,
+            ],
+            optional_locks=False,
+        )
+        first_stored: dict[str, AddedRecord] = {}
+        for record in reversed(_records(result.stdout)):
+            for added in _parse_added(record):
+                first_stored.setdefault(added.path, added)
+        return list(first_stored.values())
 
     def commit_present(self, ref: str) -> bool:
         """Return whether ``ref`` names a commit git can read; any failure answers false.
@@ -319,6 +400,19 @@ class VaultHistoryQueries:
                 rows.append((branch, merge_sha))
         return rows
 
+    def _resolve_commit(self, ref: str) -> str:
+        """The id git gives ``ref``, once it is known to name one commit (or a tag of one).
+
+        The caller's name goes to ``rev-parse`` alone, after ``--end-of-options``, and only
+        git's own answer is used afterwards. ``rev-parse`` answers ``^<id>`` for an
+        exclusion, which ``cat-file`` refuses as a name, as it does an id that is a tree.
+        """
+        named = self._run(
+            ["rev-parse", "--verify", "--end-of-options", ref], optional_locks=False
+        ).stdout.strip()
+        self._run(["cat-file", "-e", f"{named}^{{commit}}"], optional_locks=False)
+        return named
+
     def _exists_at_ref(self, ref: str, path: str) -> bool:
         """Return whether ``path`` exists as a blob at ``ref``."""
         result = self._run(["cat-file", "-e", f"{ref}:{path}"], check=False)
@@ -337,6 +431,19 @@ def _parse_row(record: str) -> CommitRow:
         raise ValueError(f"malformed history record: {record[:80]!r}")
     sha, parents, trailers = fields
     return CommitRow(sha, tuple(parents.split()), trailers)
+
+
+def _parse_added(record: str) -> list[AddedRecord]:
+    """Read one commit's record of ``_ADDED_FORMAT`` and the names it adds."""
+    fields = record.split(_FIELD_SEPARATOR)
+    if len(fields) != _ADDED_FIELD_COUNT:
+        raise ValueError(f"malformed history record: {record[:80]!r}")
+    sha, date, trailers, listing = fields
+    recorded = read_trailer_block(trailers)
+    principal = None if recorded is None else recorded.principal
+    return [
+        AddedRecord(_unquoted(name), sha, date, principal) for name in listing.split("\n") if name
+    ]
 
 
 def _parse_entry(meta: str, path: str) -> IncomingEntry:
