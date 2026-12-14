@@ -231,6 +231,16 @@ def census_name(unit: Unit) -> str:
             assert_never(unit)
 
 
+#: The census names of the units that act on a topic's canary. A refusal of one of them says so
+#: (see ``core.access.Refusal.fix``); derived from the modes' spelling, so it cannot drift from them.
+CANARY_UNITS: frozenset[str] = frozenset(
+    {
+        census_name(CommandUnit("improve eval", CANARY_GENERATION_MODE)),
+        census_name(CommandUnit("improve freeze", CANARY_FREEZE_MODE)),
+    }
+)
+
+
 def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
     for cls, verbs in _FLAT.items():
         yield from ((McpUnit(verb), cls) for verb in verbs)

@@ -18,7 +18,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from knotica.core.capabilities import CLASSES, CLASSIFICATION, CapabilityClass, Unit, census_name
+from knotica.core.capabilities import (
+    CANARY_UNITS,
+    CLASSES,
+    CLASSIFICATION,
+    CapabilityClass,
+    Unit,
+    census_name,
+)
 from knotica.core.principal import Principal, PrincipalKind
 
 
@@ -66,6 +73,10 @@ _INSTRUMENT_FIX = (
     "The instrument is what knowledge is measured against, and setting it is a person's to do;"
     " ask the person to make this call."
 )
+_CANARY_FIX = (
+    "Every act on the canary (generating, freezing, evaluating or measuring it) is a person's"
+    " to do; ask the person to make this call."
+)
 _UNCLASSIFIED_FIX = (
     "A unit with no capability class is refused to every principal;"
     " give it a class in knotica.core.capabilities."
@@ -94,7 +105,7 @@ class Refusal:
         if self.cls is None:
             return _UNCLASSIFIED_FIX
         if self.cls == "instrument" and self.kind != _INSTRUMENT_KIND:
-            return _INSTRUMENT_FIX
+            return _CANARY_FIX if census_name(self.unit) in CANARY_UNITS else _INSTRUMENT_FIX
         return (
             f"The call needs a principal that has been granted the {self.cls} class;"
             " ask a principal that holds it to make the call."
