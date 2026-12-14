@@ -13,7 +13,7 @@ status is ``fuzzy``, ``orphaned``, or ``anchor-invalid``. Anchors resolving
 ``exact``, ``shifted``, or ``unanchored`` are skipped entirely and produce no
 transition. This bound is what keeps a topic-wide pass affordable: resolving
 every anchor in a topic against two blobs would double an already
-O(notes) x ``git show`` cost that :func:`~knotica.core.notes.store.list_notes`
+O(notes) x one-git-process cost that :func:`~knotica.core.notes.store.list_notes`
 already pays once.
 
 For each queue-member anchor, the pass resolves the *same* anchor a second

@@ -108,8 +108,15 @@ def _seed_anchored_note(
     assert "error" not in result, f"fixture setup failed to capture a note: {result!r}"
 
 
+#: The read of a file at a commit, as ``VaultVcs.read_file_at`` spawns it. It keeps its
+#: mode in the record, because ``cat-file`` is also what an existence probe runs.
+BLOB_READ = "cat-file blob"
+
+
 def _install_git_subprocess_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record the git subcommand (first argument) of every ``VaultVcs`` call.
+
+    A read of a file at a commit is recorded as :data:`BLOB_READ`.
 
     Patches the single subprocess seam ``VaultVcs._run`` itself, not a
     higher-level wrapper -- so a call reached through any intermediate glue
@@ -121,7 +128,8 @@ def _install_git_subprocess_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     original = VaultVcs._run
 
     def _spy(self: VaultVcs, arguments: Sequence[str], **kwargs: Any) -> Any:
-        calls.append(arguments[0] if arguments else "")
+        blob_read = list(arguments[:2]) == BLOB_READ.split()
+        calls.append(BLOB_READ if blob_read else (arguments[0] if arguments else ""))
         return original(self, arguments, **kwargs)
 
     monkeypatch.setattr(VaultVcs, "_run", _spy)
@@ -181,11 +189,11 @@ def test_attention_view_never_calls_the_mechanical_lint_walk(
 # ---------------------------------------------------------------------------
 
 
-def test_attention_view_never_resolves_a_note_anchor_via_git_show(
+def test_attention_view_never_resolves_a_note_anchor_by_reading_a_file_at_a_commit(
     template_vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The drift row is default-collapsed and pays its cost only on
-    expansion -- ``attention`` must reach zero ``git show`` subprocesses (the
+    expansion -- ``attention`` must spawn no read of a file at a commit (the
     anchor-resolution boundary) regardless of how many notes exist."""
     store = _seed_multi_topic_vault(template_vault)
     quote = "a passage the attention view must never resolve"
@@ -200,18 +208,18 @@ def test_attention_view_never_resolves_a_note_anchor_via_git_show(
 
     gather_wiki_status(store, template_vault, view="attention")
 
-    assert "show" not in git_calls, (
-        "view='attention' must never spawn `git show` to resolve a note anchor, "
+    assert BLOB_READ not in git_calls, (
+        "view='attention' must never read a file at a commit to resolve a note anchor, "
         f"recorded git subcommands: {git_calls!r}"
     )
 
-    # Non-vacuity: the same anchored note DOES require a `git show` under
+    # Non-vacuity: the same anchored note DOES require such a read under
     # `view="summary"` -- proving the fixture can actually trigger the call
     # this test forbids.
     git_calls.clear()
     gather_wiki_status(store, template_vault, view="summary")
-    assert "show" in git_calls, (
-        "sanity check failed: view='summary' is expected to resolve the anchor via git show"
+    assert BLOB_READ in git_calls, (
+        "sanity check failed: view='summary' is expected to resolve the anchor by a read at a commit"
     )
 
 

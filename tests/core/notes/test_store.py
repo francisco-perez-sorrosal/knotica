@@ -569,7 +569,7 @@ def test_listing_and_reading_notes_leaves_the_working_tree_and_history_untouched
 #
 # ``read_note`` used to delegate entirely to ``list_notes`` -- reading one
 # note paid for every note in the topic, each anchor resolution included (a
-# ``git show`` via ``vcs.read_file_at``). The frozen Phase 1 contract makes
+# git process via ``vcs.read_file_at``). The frozen Phase 1 contract makes
 # the path derivable without a scan: note files live at
 # ``notes/<topic>/<YYYYMMDD-HHMMSS>-<slug>.md``, frontmatter ``id`` *is* the
 # filename stem, and files are never renamed (``capture_note`` guarantees
@@ -608,7 +608,7 @@ class _CountingStore:
 
 
 class _CountingVcs(VaultVcs):
-    """A ``VaultVcs`` that counts ``read_file_at`` calls -- the ``git show`` cost."""
+    """A ``VaultVcs`` that counts ``read_file_at`` calls -- the git-process cost."""
 
     def __init__(self, root: Path) -> None:
         super().__init__(root)
@@ -626,7 +626,7 @@ def test_reading_one_note_does_not_pay_for_every_other_note_in_the_topic(
     own file, its own anchor -- never by how many sibling notes share the
     topic. This is the test that would have caught ``read_note`` delegating
     to ``list_notes`` (which enumerates and resolves every note, each anchor
-    resolution costing a ``git show``, just to return one of them), and is
+    resolution costing a git process, just to return one of them), and is
     the one that must not be weakened later.
     """
     from knotica.core.notes.store import read_note
@@ -676,7 +676,7 @@ def test_reading_one_note_does_not_pay_for_every_other_note_in_the_topic(
         f"read_note touched {store.read_text_calls} files for a one-anchor note "
         f"among ten -- it is still paying for the other nine: {store.read_text_paths}"
     )
-    # Exactly one anchor to resolve means exactly one git show, regardless of
+    # Exactly one anchor to resolve means exactly one read at a commit, regardless of
     # how many anchors the nine siblings carry between them.
     assert vcs.read_file_at_calls == 1, (
         f"read_note resolved {vcs.read_file_at_calls} anchors' history for a "
@@ -886,7 +886,7 @@ def test_anchors_sharing_a_page_read_its_historical_blob_once(template_vault: Pa
     """Resolution memoizes page reads within a pass -- notes cluster on pages.
 
     Pins the optimization, not just its result: without a per-pass cache each
-    anchor re-fetched byte-identical content through its own `git show`
+    anchor re-fetched byte-identical content through its own git process
     subprocess, and process spawn dominates this path's wall-clock. A refactor
     that drops the cache keeps every projection correct and silently restores
     the cost, so correctness assertions alone cannot catch it.

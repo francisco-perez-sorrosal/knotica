@@ -307,14 +307,17 @@ def test_a_missing_vault_root_is_rejected_at_construction(tmp_path: Path) -> Non
 
 
 #: Reads a commit's ``notes`` folder in a child process: its locale's codec, the folder's
-#: listing (names as git prints them) and the folder's diff from the commit before.
+#: listing, the text of one file in it and the folder's diff from the commit before. The
+#: file's text and the diff carry non-ASCII bytes in git's output, which is what must be
+#: read as UTF-8; the listing arrives quoted by git and proves only that it is unquoted.
 _READ_UNDER_THE_CHILDS_LOCALE = """\
 import json, locale, sys
 from knotica.core.vcs import VaultVcs
 vcs = VaultVcs(sys.argv[1])
 listing = sorted(vcs.entry_names_under("HEAD", "notes"))
+text = vcs.read_file_at("HEAD", "notes/plain.md")
 diff = vcs.diff_between("HEAD~1", "HEAD", "notes")
-print(json.dumps([locale.getpreferredencoding(False), listing, diff]))
+print(json.dumps([locale.getpreferredencoding(False), listing, text, diff]))
 """
 
 
@@ -323,7 +326,8 @@ def test_gits_text_reads_as_utf8_under_a_locale_whose_codec_is_not(
 ) -> None:
     (template_vault / "notes").mkdir()
     (template_vault / "notes" / "café.md").write_text("naïve\n", encoding="utf-8")
-    vcs.commit_paths(["notes/café.md"], A_GRAMMAR_MESSAGE)
+    (template_vault / "notes" / "plain.md").write_text("déjà vu\n", encoding="utf-8")
+    vcs.commit_paths(["notes/café.md", "notes/plain.md"], A_GRAMMAR_MESSAGE)
     # The name travels in git's output, never as an argument: under this locale on Linux
     # Python cannot even encode a non-ASCII argument, whatever git's text is read as.
     child_variables = {
@@ -342,9 +346,10 @@ def test_gits_text_reads_as_utf8_under_a_locale_whose_codec_is_not(
     )
 
     assert child.returncode == 0, child.stderr.decode("utf-8", "replace")
-    codec, listing, diff = json.loads(child.stdout)
+    codec, listing, text, diff = json.loads(child.stdout)
     assert codec.lower().replace("-", "") != "utf8"
     assert "café.md" in listing
+    assert text == "déjà vu\n"
     assert "+naïve" in diff.splitlines()
 
 

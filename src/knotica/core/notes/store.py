@@ -66,7 +66,7 @@ class _PassCache:
     Anchors cluster on pages: several notes in a topic routinely quote the same
     page, and a single note often carries several anchors into one. Each of
     those anchors was re-reading byte-identical content -- the historical blob
-    through a ``git show`` subprocess, the live page through the filesystem.
+    through a git subprocess, the live page through the filesystem.
 
     Scoped to a single ``list_notes``/``read_note`` call and discarded with it,
     deliberately: a longer-lived cache would have to be invalidated on every
