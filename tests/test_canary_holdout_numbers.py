@@ -26,10 +26,16 @@ from statistics import fmean
 from types import ModuleType
 
 import pytest
-from test_canary_records import COMMIT, MANIFEST_SHA, reading
+from test_canary_records import COMMIT, MANIFEST_SHA, reading, scored_result
 
 from knotica.core.noise_stats import IndependenceCheck
-from knotica.core.records.canary import CanaryReading, LookOutcome, UnscoredReading
+from knotica.core.records.canary import (
+    CanaryReading,
+    LookOutcome,
+    LookReason,
+    Unarmed,
+    UnscoredReading,
+)
 from knotica.core.records.canary_measurement import (
     MEASUREMENTS_FOLDER,
     CanaryMeasurement,
@@ -541,6 +547,57 @@ def test_a_topic_folder_stands_for_its_measurements_and_readings_and_unreadable_
 
     assert (len(records.measurements), len(records.readings), records.skipped) == (2, 2, 1)
     assert "2 measurements, 2 readings (1 scored); skipped 1" in numbers.render(result)
+
+
+def test_the_report_lists_every_look_in_its_numbers_order_with_who_took_it_and_what_it_gave(
+    numbers: ModuleType, tmp_path: Path
+) -> None:
+    """Date, record kind, principal's kind, commit, outcome and scalar; a reading adds its pairing,
+    the alarm it recorded and the conservative loss figure. A look that did not score shows none."""
+    scored = reading(topic=TOPIC, reading_id="20261214T101500Z-1a2b3c4d", look=11)
+    failed = reading(
+        UnscoredReading(outcome=LookOutcome.FAILED),
+        topic=TOPIC,
+        reading_id="20261214T111500Z-1a2b3c4d",
+        look=12,
+    )
+    records = numbers.load_records([write_vault(tmp_path, [failed, scored, *quiet()])])
+
+    lines = numbers.looks.section(records).splitlines()
+
+    at = f"git:{COMMIT[:8]}"
+    assert lines[0] == "every look so far: 12 (2 measurements, 2 readings)"
+    assert [line.split(":")[0] for line in lines[1:]] == [f"look {n}" for n in range(1, 13)]
+    assert lines[1].startswith(
+        f"look 1: 2026-12-08T10:15:00Z measurement, human, {at}, scored, scalar "
+    )
+    assert lines[6].startswith(
+        f"look 6: 2026-12-09T10:15:00Z measurement, human, {at}, scored, scalar "
+    )
+    assert lines[11] == (
+        f"look 11: 2026-12-14T10:15:00Z reading, human, {at}, scored, scalar 0.800000, "
+        "paired with main generation 4, alarm quiet, "
+        "detectable loss (upper) 0.050000 (0.100 questions)"
+    )
+    assert lines[12] == f"look 12: 2026-12-14T11:15:00Z reading, human, {at}, failed"
+
+
+def test_a_reading_whose_alarm_was_not_armed_says_why_in_the_list_of_looks(
+    numbers: ModuleType, tmp_path: Path
+) -> None:
+    unarmed = reading(
+        scored_result(alarm=Unarmed(reason=LookReason.NO_BAND, adopted_at=None), loss=None),
+        topic=TOPIC,
+        reading_id="20261214T101500Z-1a2b3c4d",
+        look=11,
+    )
+    records = numbers.load_records([write_vault(tmp_path, [*quiet(), unarmed])])
+
+    assert (
+        numbers.looks.section(records)
+        .splitlines()[-1]
+        .endswith("scalar 0.800000, paired with main generation 4, alarm unarmed (no-band)")
+    )
 
 
 def test_a_record_file_named_directly_is_parsed_as_what_it_is(

@@ -2,12 +2,12 @@
 
 Usage: ``python scripts/canary_holdout_numbers.py [options] TOPIC_FOLDER_OR_RECORD ...``
 
-Read-only and offline: it resolves no configuration and no vault (a folder or a record file is
-what it is given), writes nothing, calls no model, loads nothing of the ``evals`` extra and
-opens no file of the canary's set. It prints aggregates, the seeds and the commits taken at,
-never a question, an answer, an id, a digest or a per-question result; a record it cannot
-parse is skipped and counted. The bootstrap is seeded as the adoption seeds it unless
-``--seed`` says otherwise; the false-alarm rates take their seeds from it.
+Read-only and offline: given a folder or a record file, it resolves no configuration and no
+vault, writes nothing, calls no model, loads nothing of the ``evals`` extra and opens no file of
+the canary's set. It prints aggregates, the seeds, the commits and one line for each look, never
+a question, an answer, an id, a digest or a per-question result; a record it cannot parse is
+skipped and counted. The bootstrap takes the adoption's seed unless ``--seed`` gives another; the
+false-alarm rates take their seeds from it.
 """
 
 from __future__ import annotations
@@ -31,10 +31,11 @@ from knotica.core import (
     noise_stats as stats,
 )
 from knotica.core.records import RecordParseError
-from knotica.core.records.canary import READINGS_FOLDER, CanaryReading, LookOutcome, LossFigures
+from knotica.core.records.canary import READINGS_FOLDER, CanaryReading, LossFigures
 from knotica.core.records.canary_measurement import MEASUREMENTS_FOLDER, CanaryMeasurement
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # a script's folder is no package
+import canary_holdout_looks as looks  # noqa: E402
 import canary_holdout_rates as rates  # noqa: E402
 
 #: The canary's scalar is the mean quality, so its pooled spread carries no weight below 1.
@@ -138,7 +139,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UsageError as failure:
         print(f"canary_holdout_numbers: {failure}", file=sys.stderr)
         return 2
-    print(render(analysis), rates.section(analysis, args), sep="\n")
+    listed = looks.section(analysis.records)
+    print(render(analysis), listed, rates.section(analysis, args), sep="\n")
     return 0
 
 
@@ -332,13 +334,11 @@ def size_verdict(upper: float, lower: float, threshold: float) -> SizeVerdict:
 
 def render(a: Analysis) -> str:
     """The report: numbers, the seed and the commits, nothing of a question."""
-    scored = sum(reading.outcome is LookOutcome.SCORED for reading in a.records.readings)
     ratio = a.summary.spread_of_runs / a.summary.pooled_spread if a.summary.pooled_spread else 0.0
     return "\n".join(
         [
             "canary holdout numbers",
-            f"records read: {len(a.records.measurements)} measurements, {len(a.records.readings)} readings "
-            f"({scored} scored); skipped {a.records.skipped}",
+            looks.records_read(a.records),
             f"repeats kept: {' + '.join(str(s.repeats) for s in a.sessions)}, K = {a.repeats}; "
             f"questions: {a.questions}",
             f"bootstrap seed: {a.seed} ({'given' if a.seed_given else "the adoption's"})",
