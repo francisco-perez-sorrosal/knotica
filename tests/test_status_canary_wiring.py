@@ -536,9 +536,9 @@ def test_no_text_of_the_canary_reaches_any_surface(template_vault: Path) -> None
 READS_OF_A_TOPIC_WITH_NO_CANARY = 12  # one of them is the canary folder's `exists`
 #: A golden set adds its file's read and its manifest's, which two places read.
 READS_A_GOLDEN_SET_ADDS = 4
-#: A canary with a band in use and no look adds the report's reads to the topic's 12: its two
-#: files and the other sets' digests, `state.json`, the folders of readings and measurements,
-#: and the main side's records.
+#: A topic with a canary, a band in use and no look costs 29 in all, the topic's 12 included: the
+#: report adds its two files and the other sets' digests, `state.json`, the folders of readings
+#: and measurements, and the main side's records.
 READS_OF_A_TOPIC_WITH_A_CANARY_AND_A_BAND = 29
 #: The first look adds the readings folder's listing and its own read; each look after, one.
 READS_OF_THE_FIRST_LOOK, READS_OF_EACH_LOOK_AFTER = 2, 1

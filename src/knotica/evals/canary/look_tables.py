@@ -78,7 +78,7 @@ _UNPAIRED = (
     "(the look cannot fire or clear the alarm)"
 )
 _UNSCORED: dict[LookOutcome, str] = {
-    LookOutcome.CEILING: "a per-run ceiling was passed (found when the run ended); no score is recorded",
+    LookOutcome.CEILING: "a per-run limit was reached; no score is recorded",
     LookOutcome.FAILED: "a request failed or a question could not be graded; no score is recorded",
     LookOutcome.INTERRUPTED: "the run was interrupted; no score is recorded",
 }
@@ -276,12 +276,20 @@ def _scored_rows(look: LookRecorded) -> list[str]:
 
 
 def _unscored_words(look: LookRecorded) -> str:
-    """Why no score is recorded; a look that met a ceiling names the ceiling and what it cost."""
+    """Why no score is recorded; a look that met a ceiling names the ceiling and what it cost.
+
+    An amount stops a look from inside: no request starts once the bill reaches it, and those in
+    flight finish, which is why the cost can stand past it. The token limit is only read once
+    the look has ended.
+    """
     if look.ceiling is None:
         return _UNSCORED[look.outcome]
+    cost = f"the look cost ${look.cost_usd:.4f}"
+    if look.ceiling.kind is CeilingKind.MAX_TOTAL_TOKENS:
+        return f"{cost}, past {_limit(look.ceiling)} (found when it ended); no score is recorded"
     return (
-        f"the look cost ${look.cost_usd:.4f}, past {_limit(look.ceiling)} "
-        "(found when it ended); no score is recorded"
+        f"{cost}, reaching {_limit(look.ceiling)} (requests in flight finished); "
+        "no score is recorded"
     )
 
 

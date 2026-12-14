@@ -419,7 +419,7 @@ def test_the_central_loss_is_in_no_output_in_any_form() -> None:
 # --- A look that was not scored ------------------------------------------------------------------
 
 UNSCORED_WORDS = {
-    LookOutcome.CEILING: "a per-run ceiling was passed (found when the run ended); no score is recorded",
+    LookOutcome.CEILING: "a per-run limit was reached; no score is recorded",
     LookOutcome.FAILED: "a request failed or a question could not be graded; no score is recorded",
     LookOutcome.INTERRUPTED: "the run was interrupted; no score is recorded",
 }
@@ -729,10 +729,22 @@ def test_a_look_recorded_ceiling_names_the_limit_it_met_and_how_to_raise_it() ->
     text = _out(look.passed(met))
 
     assert (
-        "  outcome            ceiling: the look cost $0.0067, past --max-usd $0.0010 (found when it ended); no score is recorded"
+        "  outcome            ceiling: the look cost $0.0067, reaching --max-usd $0.0010 (requests in flight finished); no score is recorded"
         in text
     )
     assert "  Next: look again with a higher --max-usd; this look stays counted." in text
+
+
+def test_a_look_past_its_token_limit_says_the_limit_was_found_when_the_look_ended() -> None:
+    look = LookRecorded.from_record(
+        reading(UnscoredReading(outcome=LookOutcome.CEILING), look=4, cost_usd=0.0067), BAND
+    )
+    met = look_output.CeilingMet.of(0.0067, max_usd=0.02, confirmed_usd=0.01, max_total_tokens=500)
+
+    assert (
+        "ceiling: the look cost $0.0067, past --max-total-tokens 500 (found when it ended); "
+        "no score is recorded"
+    ) in _out(look.passed(met))
 
 
 @pytest.mark.parametrize(
