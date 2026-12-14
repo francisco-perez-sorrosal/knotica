@@ -665,6 +665,7 @@ selectors:
       - tests/test_canary_prompts.py
       - tests/test_canary_output.py
       - tests/test_canary_output_generation.py
+      - tests/test_canary_output_looks.py
       - tests/test_canary_quiet.py
       - tests/test_canary_summary.py
       - tests/test_canary_refusals.py
