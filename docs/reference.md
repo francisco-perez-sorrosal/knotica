@@ -932,6 +932,45 @@ reach a link the check cannot see. knotica's tools take a page or source name ra
 and refuse a name holding `..` themselves, so you are unlikely to meet this refusal; it guards code
 that calls knotica's library with a path of its own.
 
+### Paths something else names: dot locations
+
+Some paths are not built by knotica. A caller passes a page name, a page links to a file, a note's anchor names a page, a golden review's staging row names the pages it cites. Eight units read such a path: `note_capture`, the `notes` actions `list`, `read`, `drift` and `reanchor`, the `golden` action `load`, `tend okf export` and the `vault_health` action `metadata_tree`. They read it only when it is not in a dot location.
+
+A **location** is where a path leads, relative to the vault's root, once each `.` segment is dropped, each `..` segment is folded into the one before it and every symbolic link on the way, the last one included, is followed. A **dot location** is a location with a segment that begins with a dot: `.knotica`, `.git`, `.hidden`. The vault's root has no segment and is not one.
+
+A path is tested twice, as written and where it leads:
+
+- `topic/.knotica/canary/x.md` is a dot location as written.
+- `topic/link/x.md` is one when `link` is a symbolic link to `.knotica/canary` in the same topic.
+- `./figure.png` and `topic/pages/../page.md` are not: they fold to `figure.png` and `topic/page.md`.
+
+A unit answers for a page in a dot location exactly as it answers for a name that never existed. It shows nothing of the file and nothing that tells the two apart. Two units differ on purpose and say so in their rows: `tend okf export` and `vault_health` `metadata_tree`. A page that is not in a dot location behaves as before.
+
+A link that loops, or that leaves the vault, leads nowhere in it, so a path through one is absent. A path that leaves the vault as written (`../x`, or an absolute path) is refused as before.
+
+A note's anchor is also read as the page stood at the commit the anchor was pinned at. Git follows no link in a tree, so there the path is folded as written. A fold that is a dot location, or that leaves the vault, reads as absent, and no commit is listed as having touched it. Any other path is read as written, so a path with a `.` or `..` segment inside it finds no file there. A name that git would take as a range (`topic/page.md..HEAD`), or that names a folder, reads as absent too.
+
+| Unit | A page in a dot location | Any other page |
+|---|---|---|
+| `note_capture` | Not a candidate for the `pages` list, as a missing page is not. When no listed page can be read, the note is saved anchored to the topic (`fidelity: topic`) and the reply carries an `ANCHOR_DEGRADED` warning: `None of the claimed pages could be read as a page in this vault ('<page>') -- each one is missing, is not a file, or lies outside the vault -- so the note is anchored to the topic only.` The quote is kept. | Anchored to the page as before. |
+| `notes` `list`, `read` | An anchor on the page has the status `anchor-invalid`, with no live text, no span and no fidelity, as an anchor on a name that never existed. | Resolved as before. |
+| `notes` `drift` | The same anchor is queued as `anchor-invalid` with no live quote. The notification after a commit reports no transition for it. | Queued and reported as before. |
+| `notes` `reanchor` | Onto the page (`page` and `quote` given): refused with `PAGE_NOT_FOUND` and the message `reanchor failed because page '<page>' does not exist.`, and nothing is written. Accepting the projection (`page` and `quote` empty) on an anchor on the page appends a `reanchored` record with the same page and quote. | Re-pinned as before. |
+| `golden` `load` | The page's entry has `exists: false`, and a `support` quote that names it carries no `current` offsets. | `exists: true`, and `current` offsets when the quote is found, as before. |
+| `tend okf export` | An attachment (a linked file that is not a `.md` page) whose target is a dot location is never copied, whether or not a file is there, and the report lists it under Warnings: `attachment <target> is in a dot location: the export does not copy it`. `<target>` is the name as the page wrote it, followed by ` (resolved as <path>)` when the path tested is spelled differently. The report is `okf-export-report.md` in the bundle, and `--verbose` (before the subcommand) prints the warnings. A missing target that is not a dot location gets no such warning. | Copied when it exists, as before. A link written `./figure.png` is exported as before. |
+| `vault_health` `metadata_tree` | knotica reserves a folder named `canary` under a topic's `.knotica`. The tree lists it by name as a `dir` node with `children: []` and no `size` or `mtime`, and never opens it. A link under the topic's `.knotica` that leads into it is listed the same way (a `file` node with no `size` or `mtime` when it leads to a file). | Walked as before. |
+
+The limits of the rule:
+
+- **A hard link made by hand** in an ordinary folder to a file in a dot folder is read as the ordinary file it appears to be, since a location cannot tell the two apart. knotica makes no hard link and git stores none.
+- **A link committed by hand** as the last segment of a named path is read at a commit as the link's own text, which is its target's name, never as its target's content. A note that quotes that text reads `orphaned` at topic fidelity, because at the head the link leads into a dot location and is absent. A later change of the link shows as a drift transition with that commit's time and subject. The target's content is never read.
+- **A page that is itself a link** into a dot location is refused by these eight units, because a location follows the last link. The page readers read it through.
+- **The page walkers follow a link made by hand**, to a page or to a folder, as they did before. The export's walk is one: a `.md` file in a canary folder, reached through a link to that folder, is listed as a page and exported as one.
+- **`search`, `read_page` and the page walkers were not changed.** `read_page`, `list_links` and `write_page` refuse a page name with a dot-prefixed segment, and `search` and the walkers skip a dot-prefixed folder or file, each by name, as before.
+- **An existence test at a path built from a citation key** (lint's citation check) answers whether a file exists there, and never what it holds.
+- **A unit that reads a path out of a page's text**, and a new action added to a dispatcher a test already holds, are seen by no test. Review holds them.
+- **A link that leaves the vault below a topic's `.knotica`**, outside the canary folder, still stops the metadata tree's walk with a path-outside-vault error, as before.
+
 ### Merges knotica refuses
 
 A merge into the default branch that knotica makes (`improve promote`, the branches promote, `compile promote`,

@@ -56,6 +56,12 @@ order: **span** (the exact passage) → **page** (the whole page) → **topic** 
 > degrades silently: a normal outcome, not a warning. The only true failures are an unknown
 > topic, empty note text, or an unrecognized intent.
 
+A page in a dot location is no page here. That is a path that, once links are followed, has a
+segment beginning with a dot, such as one under a topic's `.knotica`. Capture treats a claimed page
+like that exactly as it treats a missing one: it is not a candidate, and when no claimed page can be
+read the note degrades to topic fidelity with the same `ANCHOR_DEGRADED` warning. The rule is stated
+once, in the [reference](reference.md#paths-something-else-names-dot-locations).
+
 Each capture writes exactly one anchor bullet in one commit, and is idempotent by content —
 resending the same note against the same quote returns `duplicate: true` rather than a copy.
 The grammar, one bullet per anchor of record followed by its verbatim quote (a page-less,
@@ -88,6 +94,11 @@ benefits every note already on disk, retroactively.
 | `orphaned` | No confident match. Page gone from the vault entirely → `topic` fidelity, before any scoring runs; original heading still there → guess is that section; heading gone too → guess (if any) is the scorer's best pick | `topic`, `section`, or `page` |
 | `unanchored` | The anchor never pointed anywhere — a topic-only note | `topic` |
 | `anchor-invalid` | The quote isn't in the *historical* text either — hand-edited or forged | none |
+
+An anchor on a page in a dot location is `anchor-invalid`, with no live text, as an anchor on a page
+that never existed is. A note written before this rule whose anchor names such a page reads that way
+now. The note file and its quote are untouched, and `detach` or a `reanchor` onto an ordinary page
+resolves it.
 
 The two thresholds live under `[notes]` in `~/.config/knotica/config.toml` (see
 [configuration](configuration.md)): `guess_threshold` defaults to `0.75`,
@@ -123,7 +134,7 @@ Resolution happens on the `notes` dispatcher:
 
 | Action | Effect |
 |---|---|
-| `reanchor` | Re-pins one anchor by its 0-based index. Pass `page` + `quote` to pin explicitly, or leave both empty to accept the anchor's current projection — the queue's one-click accept. Rejects a deleted target page with `PAGE_NOT_FOUND`; the fix names `detach` |
+| `reanchor` | Re-pins one anchor by its 0-based index. Pass `page` + `quote` to pin explicitly, or leave both empty to accept the anchor's current projection — the queue's one-click accept. Rejects a deleted target page, or one in a dot location, with `PAGE_NOT_FOUND`; the fix names `detach` |
 | `detach` | Appends a terminal record saying the anchor no longer points anywhere. The file is kept |
 | `archive` | Flips `status` to `archived` and bumps `updated`; no anchor index, no `## Anchors` change, and the file is kept. It is the one note operation that rewrites the frontmatter, so an unmodelled key is dropped. Archiving twice is a no-op |
 

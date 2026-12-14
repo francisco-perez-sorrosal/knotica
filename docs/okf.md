@@ -97,6 +97,10 @@ Knotica extensions (preserved in the native vault and the default export):
 
 **OKF export:** standard Markdown links (`[Agent Memory](/agentic-systems/agent-memory.md)`) — except note embeds, block references, and unresolved links, which are left as wikilinks with a warning.
 
+**Attachments in an export.** A page can link to a file that is not a `.md` page, such as an image. The export copies that file into the bundle when it exists and is not in a dot location. A dot location is a path that, once links are followed, has a segment beginning with a dot, such as one under `.knotica` (the rule is stated once, in the [reference](reference.md#paths-something-else-names-dot-locations)). A target in a dot location is never copied, whether or not a file is there. The report lists it under Warnings, as `attachment <target> is in a dot location: the export does not copy it`, where `<target>` is the name as the page wrote it, followed by ` (resolved as <path>)` when the path tested is spelled differently. The report is `okf-export-report.md` in the bundle, and `--verbose` prints the warnings on the command line. A link written `./figure.png` is not a dot location and is exported as before. A target that does not exist and is not in a dot location is skipped with no such warning.
+
+One limit stays. The export's walk over the vault's pages follows a link made by hand, to a page or to a folder, as it did before. A `.md` file under a topic's `.knotica/canary` folder (a folder name knotica reserves), reached through a link to that folder, is therefore listed as a page and exported as one.
+
 ## Commands
 
 ### CLI
