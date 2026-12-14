@@ -320,6 +320,7 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_access_decision.py
+      - tests/test_access_refusal_fix.py
       - tests/test_architecture_boundaries.py
       - tests/test_band.py
       - tests/test_baseline_probe.py
@@ -595,6 +596,7 @@ selectors:
       - tests/test_cli_eval_band.py
       - tests/test_cli_eval_repeats.py
       - tests/test_cli_canary_units.py
+      - tests/test_cli_eval_canary.py
       - tests/test_mode_selection.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
@@ -655,9 +657,11 @@ selectors:
       - tests/test_canary_output_freeze.py
       - tests/test_canary_staging.py
       - tests/test_canary_raw_writes.py
+      - tests/test_canary_isolation.py
       - tests/test_canary_generate_plan.py
       - tests/test_canary_trainset_disjoint.py
       - tests/test_canary_golden_freeze.py
+      - tests/test_canary_sheet.py
       - tests/test_evals_harness.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py
