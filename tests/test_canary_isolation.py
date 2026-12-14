@@ -99,6 +99,13 @@ ALLOWED: Mapping[str, Allowance] = {
         "plans a look against the set in force", PARSE, HASH, DIGESTS
     ),
     "core/records/canary.py": _allow("says where a look's record is kept", PATHS),
+    # The band, the alarm's reports: they read the state and the seal's check, never a question.
+    "core/status_canary.py": _allow(
+        "builds the one report: the state, the seal's check, the sets held", PATHS, HASH, DIGESTS
+    ),
+    "core/operations/adopt_canary_band.py": _allow(
+        "puts the band into use on the set in force", PATHS, HASH, DIGESTS
+    ),
     # The canary's command line, and the units that keep its questions out of the other sets.
     "cli/eval_canary.py": _allow("the evaluation and its repeat", PARSE, HASH, DIGESTS),
     "cli/datasets.py": _allow("generation and the freeze", LOCAL_FILES, HASH, DIGESTS),

@@ -339,6 +339,7 @@ selectors:
       - tests/test_comparison_decision.py
       - tests/test_canary_comparisons.py
       - tests/test_canary_alarm.py
+      - tests/test_canary_alarm_on_read.py
       - tests/test_core_topics.py
       - tests/test_datasets_inventory.py
       - tests/test_errors.py
@@ -812,6 +813,9 @@ selectors:
       - tests/test_band_adopt_writer.py
       - tests/test_adopt_band.py
       - tests/test_adopt_band_rules.py
+      - tests/test_adopt_canary_band.py
+      - tests/test_canary_holdout_numbers.py
+      - tests/test_canary_holdout_rates.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_state.py
       - tests/test_loop_state_additive_fields.py
@@ -819,6 +823,8 @@ selectors:
       - tests/test_loop_state_locked_read.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
+      - tests/test_status_canary.py
+      - tests/test_canary_report_contract.py
       - tests/test_metrics_read_band.py
       - tests/test_td011_eval_rearm.py
 file_dependencies:
