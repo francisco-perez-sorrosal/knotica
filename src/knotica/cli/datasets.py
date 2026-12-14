@@ -9,7 +9,7 @@ the dispatch below reads the chosen verb without knowing which lane routed it.
 ``bootstrap-train`` synthesizes seeded train examples from the topic's own
 pages (LLM-grounded, ``source: seed_train`` — the cold-start scaffold that real
 curation progressively displaces). ``freeze`` promotes human-reviewed golden
-candidates into the held-out set.
+candidates into the held-out set; with ``--canary`` it is the canary's freeze instead.
 """
 
 from __future__ import annotations
@@ -68,6 +68,11 @@ def configure(
         ),
     )
     freeze_cmd.add_argument("--topic", required=True, metavar="NAME", help="topic to freeze")
+    freeze_cmd.add_argument(
+        "--canary",
+        action="store_true",
+        help="act on the topic's canary instead of its golden set (default: off)",
+    )
     freeze_cmd.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     freeze_cmd.set_defaults(datasets_command="freeze")
     return boot
@@ -126,6 +131,9 @@ def _run_bootstrap_train(console: Any, args: argparse.Namespace) -> int:
 
 
 def _run_freeze(console: Any, args: argparse.Namespace) -> int:
+    # First of all, so that a canary freeze can never fall through into the golden one.
+    if args.canary:
+        raise NotImplementedError("freezing a canary (improve freeze --canary) is not built yet")
     principal = principal_from_args(args)
     diagnosis = diagnose()
     if diagnosis.vault is None:

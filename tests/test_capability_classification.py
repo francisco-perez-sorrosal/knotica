@@ -54,6 +54,8 @@ INSTRUMENT_UNITS = {
     "loop.baseline_policy",
     "loop.adopt_band",
     "cli: improve freeze",
+    "cli: improve freeze --canary",
+    "cli: improve eval --canary --bootstrap",
     "cli: improve loop --set-baseline",
     "cli: improve loop --rebaseline",
     "cli: improve loop --baseline-policy",
@@ -65,6 +67,8 @@ CLASS_BY_NAME = [
     ("datasets.bootstrap", "operate"),
     ("cli: improve eval", "operate"),
     ("cli: improve eval --repeats", "operate"),
+    ("cli: improve eval --canary --bootstrap", "instrument"),
+    ("cli: improve freeze --canary", "instrument"),
     ("curate_example", "write"),
     ("notes.promote", "write"),
     ("datasets.bootstrap_train", "operate"),
@@ -139,7 +143,7 @@ def test_no_two_units_share_a_census_spelling():
     assert len(CENSUS) == len(CLASSIFICATION)
 
 
-def test_the_units_classed_instrument_are_exactly_the_hand_set_baselines_and_the_golden_acts():
+def test_the_units_classed_instrument_are_exactly_the_hand_set_baselines_and_the_golden_and_canary_acts():
     instrument = {name for name, cls in CENSUS.items() if cls == "instrument"}
 
     assert instrument == INSTRUMENT_UNITS
@@ -176,12 +180,12 @@ def test_improve_loop_has_eight_modes_each_on_its_own():
     assert modes == IMPROVE_LOOP_MODES
 
 
-def test_improve_eval_has_one_mode_of_its_own_the_repeat_run():
+def test_improve_eval_has_two_modes_of_its_own_the_repeat_run_and_the_canarys_generation():
     modes = {
         u.mode for u in CLASSIFICATION if isinstance(u, CommandUnit) and u.command == "improve eval"
     }
 
-    assert modes == {None, "--repeats"}
+    assert modes == {None, "--repeats", "--canary --bootstrap"}
 
 
 def test_a_confirmed_amount_without_repeats_is_not_a_repeat_run_and_stays_the_plain_command():

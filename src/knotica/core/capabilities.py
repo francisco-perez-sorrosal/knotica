@@ -3,7 +3,7 @@
 A *unit* is what an access decision is made about: a published MCP tool that takes no
 action, an action of a tool or of a lane-routed verb, a form of one action whose
 arguments select acts of different classes, a command of the command line, a mode of
-``improve loop`` or of ``improve eval``, or the loop pass on its schedule. A lane tool is
+``improve loop``, ``improve eval`` or ``improve freeze``, or the loop pass on its schedule. A lane tool is
 not a unit: a call through it is the unit it routes to, so a unit's class never depends
 on the surface or the lane it came through.
 
@@ -36,6 +36,10 @@ CLASSES: tuple[CapabilityClass, ...] = ("read", "write", "operate", "admin", "in
 
 #: The mode of ``improve loop`` that runs when no mode flag is given.
 WATCH_MODE = "watch"
+#: The modes that act on a topic's canary: generating it, and freezing it. The spelling is the
+#: flags the parser reads, so the classification and the parser cannot name them differently.
+CANARY_GENERATION_MODE = "--canary --bootstrap"
+CANARY_FREEZE_MODE = "--canary"
 #: The forms of ``loop cadence``: reading the setting, changing it.
 CADENCE_READ = "read"
 CADENCE_CHANGE = "change"
@@ -52,7 +56,7 @@ class McpUnit:
 
 @dataclass(frozen=True)
 class CommandUnit:
-    """A command of the command line, or one mode of ``improve loop`` or ``improve eval``."""
+    """A command of the command line, or one mode of ``improve loop``, ``improve eval`` or ``improve freeze``."""
 
     command: str
     mode: str | None = None
@@ -200,7 +204,14 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
 
 
 # A repeat run evaluates the topic several times: more spend than the command's one evaluation.
-_IMPROVE_EVAL_MODES: Mapping[str, CapabilityClass] = {"--repeats": "operate"}
+# Generating a canary is a person's act: it writes what a topic is measured against.
+_IMPROVE_EVAL_MODES: Mapping[str, CapabilityClass] = {
+    "--repeats": "operate",
+    CANARY_GENERATION_MODE: "instrument",
+}
+
+# Freezing the canary sets what the topic is measured against, as freezing the golden set does.
+_IMPROVE_FREEZE_MODES: Mapping[str, CapabilityClass] = {CANARY_FREEZE_MODE: "instrument"}
 
 
 def census_name(unit: Unit) -> str:
@@ -234,6 +245,9 @@ def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
     )
     yield from (
         (CommandUnit("improve eval", mode), cls) for mode, cls in _IMPROVE_EVAL_MODES.items()
+    )
+    yield from (
+        (CommandUnit("improve freeze", mode), cls) for mode, cls in _IMPROVE_FREEZE_MODES.items()
     )
     yield SCHEDULED_PASS, "operate"
 

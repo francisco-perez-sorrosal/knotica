@@ -31,7 +31,7 @@ def _namespace(command: str, **given: object) -> argparse.Namespace:
     unset: dict[str, object] = {
         flag.removeprefix("--").replace("-", "_"): None for flag in LOOP_FLAGS
     }
-    unset.update(repeats=None, confirm_usd=None, bootstrap=False)
+    unset.update(repeats=None, confirm_usd=None, bootstrap=False, canary=False)
     return argparse.Namespace(**{COMMAND_PATH_DEST: command, **unset, **given})
 
 
@@ -91,6 +91,25 @@ def test_repeats_with_the_bootstrap_is_still_the_repeat_unit():
     assert _eval(repeats=5, bootstrap=True) == CommandUnit("improve eval", "--repeats")
 
 
+def test_the_canary_with_the_bootstrap_is_read_before_the_repeat_flag_typed_beside_them():
+    assert _eval(canary=True, bootstrap=True, repeats=5) == CommandUnit(
+        "improve eval", "--canary --bootstrap"
+    )
+
+
+def test_the_canary_flag_alone_or_with_repeats_leaves_the_evaluation_as_it_was():
+    assert (_eval(canary=True), _eval(canary=True, repeats=5)) == (
+        CommandUnit("improve eval"),
+        CommandUnit("improve eval", "--repeats"),
+    )
+
+
+def test_the_canary_flag_makes_the_freeze_a_unit_of_its_own():
+    assert command_unit(_namespace("improve freeze", canary=True)) == CommandUnit(
+        "improve freeze", "--canary"
+    )
+
+
 def test_a_command_with_no_modes_is_its_own_unit_whatever_flags_the_namespace_holds():
     namespace = _namespace("improve freeze", repeats=5, once=True)
 
@@ -118,9 +137,11 @@ def test_the_supplied_reading_typed_with_a_loop_mode_names_its_own_unit_on_the_p
 # --- the table the choice is made from -------------------------------------------------------
 
 
-def test_the_table_holds_the_evaluations_repeat_row_then_the_supplied_reading_then_each_loop_mode():
+def test_the_table_holds_the_evaluations_rows_then_the_freezes_then_the_supplied_reading_then_each_loop_mode():
     assert MODE_SELECTION == (
+        ModeRow("improve eval", ("--canary", "--bootstrap"), "--canary --bootstrap"),
         ModeRow("improve eval", ("--repeats",), "--repeats"),
+        ModeRow("improve freeze", ("--canary",), "--canary"),
         ModeRow(LOOP_COMMAND, ("--fake-scalar",), "--fake-scalar"),
         *(ModeRow(LOOP_COMMAND, (flag,), flag) for flag in LOOP_MODE_FLAGS),
     )
