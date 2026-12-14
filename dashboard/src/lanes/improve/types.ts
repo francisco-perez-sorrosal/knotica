@@ -745,19 +745,42 @@ export interface CanaryUnloadable extends CanaryFacts {
 /** A `wiki_status` topic row's `canary`. */
 export type CanaryReport = CanaryNone | CanaryFrozen | CanaryUnloadable;
 
-/** One canary look as `metrics_read` lists it, oldest first. `alarm` is null
- * unless the look was scored. */
-export interface CanaryReading {
+/** What a look records whatever its end: who took it, when, at which commit.
+ * `corpus_ref` is `git:` and the commit's full hex digits, as every record
+ * writes it. */
+interface CanaryReadingFacts {
   reading_id: string;
   principal: { kind: string; id: string };
   recorded_at: string;
   corpus_ref: string;
-  outcome: string;
-  scalar: number | null;
+}
+
+/** A look that scored. It is paired with a main generation when the commit it
+ * was taken at has a main reading, and `null` when it has none. */
+interface CanaryScoredReading extends CanaryReadingFacts {
+  outcome: "scored";
+  scalar: number;
   detectable_loss_upper: number | null;
   paired_generation: number | null;
-  alarm: { state: string; reason: string | null } | null;
+  alarm:
+    | { state: "quiet" | "fired"; reason: null }
+    | { state: "unarmed"; reason: CanaryAlarmReason };
 }
+
+/** A look that did not score: how it ended is all it records. It holds no
+ * score, no loss figure, no pairing and no alarm, so none is ever drawn. */
+interface CanaryUnscoredReading extends CanaryReadingFacts {
+  /** `ceiling`: a per-run ceiling was passed; `failed`: a request failed or a
+   * question could not be graded; `interrupted`: the run was cut short. */
+  outcome: "ceiling" | "failed" | "interrupted";
+  scalar: null;
+  detectable_loss_upper: null;
+  paired_generation: null;
+  alarm: null;
+}
+
+/** One canary look as `metrics_read` lists it, oldest first. */
+export type CanaryReading = CanaryScoredReading | CanaryUnscoredReading;
 
 /** `metrics_read`'s top-level `canary`. */
 export type CanaryMetrics =

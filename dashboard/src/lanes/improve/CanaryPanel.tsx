@@ -63,8 +63,9 @@ function drawableOf(
   reading: CanaryReading,
   generations: readonly number[],
 ): Drawable | null {
+  // A look that did not score has no scalar to draw; it is never read as zero.
+  if (reading.outcome !== "scored") return null;
   const { scalar, paired_generation: generation } = reading;
-  if (reading.outcome !== "scored" || scalar === null) return null;
   if (generation === null || !generations.includes(generation)) return null;
   return { scalar, generation };
 }
@@ -80,7 +81,47 @@ function emptyLine(readings: readonly CanaryReading[], scored: number): string {
   if (scored === 0) {
     return `No scored canary look to draw: ${plural(readings.length, "look")}, none scored.`;
   }
-  return "No paired canary look to draw: each look was taken at a commit with no main reading.";
+  return "No paired canary look to draw: each scored look was taken at a commit with no main reading.";
+}
+
+/** How a look that did not score ended, as a phrase that follows a count. */
+const UNSCORED_WORDS: Record<
+  Exclude<CanaryReading["outcome"], "scored">,
+  string
+> = {
+  ceiling: "stopped at a per-run ceiling",
+  failed: "failed",
+  interrupted: "interrupted",
+};
+
+/** What the chart leaves out and why, in text: the looks that did not score,
+ * named by how they ended, and the scored ones with no main generation here to
+ * stand at. The facts line counts every look, so this is what accounts for the
+ * ones with no point. Null when every look is drawn. */
+export function undrawnNote(
+  readings: readonly CanaryReading[],
+  generations: readonly number[],
+): string | null {
+  const ended = (
+    Object.keys(UNSCORED_WORDS) as Array<keyof typeof UNSCORED_WORDS>
+  )
+    .map((outcome) => ({
+      count: readings.filter((reading) => reading.outcome === outcome).length,
+      words: UNSCORED_WORDS[outcome],
+    }))
+    .filter(({ count }) => count > 0)
+    .map(({ count, words }) => `${count} ${words}`);
+  const unplaced = readings.filter(
+    (reading) =>
+      reading.outcome === "scored" && drawableOf(reading, generations) === null,
+  ).length;
+  const parts = [
+    ...(ended.length ? [`${ended.join(", ")} (no score recorded)`] : []),
+    ...(unplaced
+      ? [`${plural(unplaced, "scored look")} with no main reading to pair with`]
+      : []),
+  ];
+  return parts.length ? `Not drawn: ${parts.join("; ")}.` : null;
 }
 
 /** What to draw for these readings (oldest first) on these generations. */
@@ -134,6 +175,7 @@ export function CanaryPanel({
     () => planCanaryView(readings, generations),
     [readings, generations],
   );
+  const note = undrawnNote(readings, generations);
   // A dependency, not a value: a flip rebuilds the chart in re-resolved colours.
   const themeVersion = useThemeVersion();
 
@@ -170,6 +212,9 @@ export function CanaryPanel({
       ) : (
         <p class="muted canary-panel-empty">{view.line}</p>
       )}
+      {note ? (
+        <p class="muted canary-facts-line canary-panel-note">{note}</p>
+      ) : null}
     </div>
   );
 }

@@ -21,7 +21,12 @@ import frozenUnarmed from "../../../__tests__/fixtures/canary/frozen-unarmed.jso
 import metricsWindow from "../../../__tests__/fixtures/canary/metrics-window.json";
 import none from "../../../__tests__/fixtures/canary/none.json";
 import unloadableSeal from "../../../__tests__/fixtures/canary/unloadable-seal.json";
-import { CanaryPanel, SYNC_KEY, planCanaryView } from "../CanaryPanel";
+import {
+  CanaryPanel,
+  SYNC_KEY,
+  planCanaryView,
+  undrawnNote,
+} from "../CanaryPanel";
 import { CANARY_STATUS_ID } from "../canaryStatus";
 import { ObserveStage } from "../ObserveStage";
 
@@ -89,18 +94,38 @@ const BASELINE = 0.892;
 const PANEL_LABEL =
   "Canary — its own scale; its questions are written from sources";
 
-function reading(overrides: Partial<CanaryReading>): CanaryReading {
+type Scored = Extract<CanaryReading, { outcome: "scored" }>;
+type Unscored = Exclude<CanaryReading, Scored>;
+
+const GIT_COMMIT = `git:${"a".repeat(40)}`;
+
+function reading(overrides: Partial<Scored>): Scored {
   return {
     reading_id: "cr-x",
     principal: { kind: "human", id: "person-1" },
     recorded_at: "2026-12-14T12:00:00Z",
-    corpus_ref: "git:00000001",
+    corpus_ref: GIT_COMMIT,
     outcome: "scored",
     scalar: 0.89,
     detectable_loss_upper: 0.0238,
     paired_generation: 3,
     alarm: { state: "quiet", reason: null },
     ...overrides,
+  };
+}
+
+/** A look that did not score: it carries no score, pairing or alarm at all. */
+function unscored(outcome: Unscored["outcome"]): Unscored {
+  return {
+    reading_id: "cr-u",
+    principal: { kind: "human", id: "person-1" },
+    recorded_at: "2026-12-14T12:00:00Z",
+    corpus_ref: GIT_COMMIT,
+    outcome,
+    scalar: null,
+    detectable_loss_upper: null,
+    paired_generation: null,
+    alarm: null,
   };
 }
 
@@ -158,7 +183,7 @@ describe("what the panel plans to draw", () => {
   it("leaves out an unscored, an unpaired and an out-of-window reading", () => {
     const view = planCanaryView(
       [
-        reading({ outcome: "unscored", scalar: null }),
+        unscored("failed"),
         reading({ paired_generation: null }),
         reading({ paired_generation: 99 }),
         reading({ paired_generation: 4, scalar: 0.87 }),
@@ -177,10 +202,7 @@ describe("what the panel plans to draw", () => {
     });
     expect(
       planCanaryView(
-        [
-          reading({ outcome: "unscored", scalar: null }),
-          reading({ outcome: "unscored", scalar: null }),
-        ],
+        [unscored("ceiling"), unscored("interrupted")],
         GENERATIONS,
       ),
     ).toEqual({
@@ -191,8 +213,75 @@ describe("what the panel plans to draw", () => {
       planCanaryView([reading({ paired_generation: null })], GENERATIONS),
     ).toEqual({
       kind: "empty",
-      line: "No paired canary look to draw: each look was taken at a commit with no main reading.",
+      line: "No paired canary look to draw: each scored look was taken at a commit with no main reading.",
     });
+  });
+});
+
+describe("what the panel says it left out", () => {
+  it("says nothing when every look is drawn, or there is no look", () => {
+    expect(undrawnNote([reading({})], GENERATIONS)).toBeNull();
+    expect(undrawnNote([], GENERATIONS)).toBeNull();
+  });
+
+  it("names a look that was not scored by how it ended, never as a zero", () => {
+    const note = undrawnNote(
+      [
+        unscored("ceiling"),
+        unscored("failed"),
+        unscored("failed"),
+        unscored("interrupted"),
+        reading({}),
+      ],
+      GENERATIONS,
+    );
+    expect(note).toBe(
+      "Not drawn: 1 stopped at a per-run ceiling, 2 failed, 1 interrupted (no score recorded).",
+    );
+  });
+
+  it("names a scored look with no main generation to stand at", () => {
+    const note = undrawnNote(
+      [
+        reading({ paired_generation: null }),
+        reading({ paired_generation: 99 }),
+        reading({}),
+      ],
+      GENERATIONS,
+    );
+    expect(note).toBe(
+      "Not drawn: 2 scored looks with no main reading to pair with.",
+    );
+  });
+
+  it("says both, the looks without a score first", () => {
+    expect(
+      undrawnNote(
+        [unscored("failed"), reading({ paired_generation: null })],
+        GENERATIONS,
+      ),
+    ).toBe(
+      "Not drawn: 1 failed (no score recorded); 1 scored look with no main reading to pair with.",
+    );
+  });
+
+  it("is shown under the chart, in text, for the fixture's window", () => {
+    const { container } = panel(CANARY.readings);
+    expect(container.querySelector(".canary-panel-note")?.textContent).toBe(
+      "Not drawn: 1 failed (no score recorded); 1 scored look with no main reading to pair with.",
+    );
+  });
+
+  it("is shown under the empty line too, and not at all when nothing is left out", () => {
+    const { container } = panel([unscored("interrupted")]);
+    expect(container.textContent).toContain("none scored.");
+    expect(container.querySelector(".canary-panel-note")?.textContent).toBe(
+      "Not drawn: 1 interrupted (no score recorded).",
+    );
+    cleanup();
+    expect(
+      panel([reading({})]).container.querySelector(".canary-panel-note"),
+    ).toBeNull();
   });
 });
 

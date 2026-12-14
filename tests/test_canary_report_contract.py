@@ -8,7 +8,7 @@ the closed words (``state``, ``reason``, ``word``, ``kind``, ``outcome``) and se
 
 Where the built object and a fixture differ, neither is edited to match: the specification and
 the interface design decide which is right, and ``KNOWN_DIFFERENCES`` names each one with the
-side that is, so the test asserts the built shape and a later step adapts the dashboard.
+side that is, so the test asserts the built shape until the other side is adapted.
 """
 
 import json
@@ -45,23 +45,10 @@ CANARY_ROWS = {
 }
 
 #: Every place a built object differs from its fixture, as ``(fixture, path)`` to the side that
-#: is right and why. The built side is right in each: the fixture's value is a draft.
-KNOWN_DIFFERENCES = {
-    ("unloadable-manifest", "alarm.message"): (
-        "the server's sentence for an unloadable canary is the words module's, which names the "
-        "reason and why: the fixture's wording is a draft and the dashboard prints the message "
-        "it is sent"
-    ),
-    ("unloadable-seal", "alarm.message"): "as for `unloadable-manifest`",
-    ("metrics-window", "canary.readings[2].outcome"): (
-        "a look that did not score records its outcome as `ceiling`, `failed` or `interrupted`; "
-        "`unscored` is no outcome, so the fixture's word is not one the server can send"
-    ),
-    ("metrics-window", "canary.readings[2].paired_generation"): (
-        "a look that did not score records no pairing, so it reads null; the fixture gives it "
-        "a generation"
-    ),
-}
+#: is right and why. None stands: the dashboard follows the server, so the fixtures are the
+#: shapes it sends. A later difference is named here with the side that is right, until a step
+#: adapts the other.
+KNOWN_DIFFERENCES: dict[tuple[str, str], str] = {}
 
 
 def fixture(name: str) -> object:

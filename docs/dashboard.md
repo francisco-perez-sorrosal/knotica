@@ -135,6 +135,13 @@ default view when opening the dashboard or navigating to an unrecognized lane.
    what needs attention, and an `[Open]` (or `[Watch]` for a running loop) button that jumps to that
    lane. When there is nothing to show, the queue is replaced by an empty state ("Nothing needs
    you") with a button into `Improve`.
+   A topic whose canary alarm has fired adds a `waiting` row in the `improve` lane: its text is the
+   server's own sentence about the fall (for example "The canary fell 3.4 standard errors below its
+   baseline at main generation 7, while the main set's answers held against the main baseline's."),
+   its button reads `[Open]`, and it lands on Observe with the SCALAR TREND card already open (see
+   [The canary on the trend card](#the-canary-on-the-trend-card-observe)). The row appears for a
+   fired alarm only: a quiet or unarmed alarm adds no row, and a topic with no canary adds none.
+   Nothing in the dashboard acts on the row: it asks a person to look.
 3. **Drift row** — a fixed statement below the queue ("Note drift — not checked...") with a `ⓘ`
    explaining what drift means and offering a copyable `tend action=notes notes_action=drift
    topic=<topic>` call for your Claude client (there is no CLI subcommand for the drift scan).
@@ -260,6 +267,91 @@ Each stage's rendered state is derived server-side from vault evidence — datas
 an unpromoted compile-history entry for `Promote` — rather than a single hand-advanced watermark.
 When none of that evidence exists at all, every stage on this rail reads `unknown` instead of the
 misleading `pending` ("nothing has run yet" would be a guess the server cannot back up).
+
+##### The canary on the trend card (Observe)
+
+A topic can carry a *canary*: a second frozen set of questions, written from the vault's sources
+rather than by the topic's own loop, that nothing improving the wiki, its prompts or the other sets
+ever reads. A person takes a look at it by hand (`knotica improve eval --canary --topic NAME`). If
+the main scalar rises because the loop is fitting its own questions, the canary does not follow;
+the alarm tells a person when the canary fell while the main set's answers held or rose.
+
+The card shows the canary only for a topic that has one. **A topic with no canary shows the card
+and the chart exactly as they were: no line, no label, no hint that a canary could exist.** That
+is deliberate (a prompt to create a canary on every topic would be noise); the canary is created
+and frozen from the command line, described in [the reference](reference.md). An older server that
+sends no `canary` information reads the same way.
+
+**Two status lines, always shown, open or closed.** They sit under the card's description, so the
+state is readable without opening the chart, and the same text is what a screen reader hears for both charts.
+
+1. **The alarm line**: an icon, the state in words and the server's own sentence, shown as sent.
+   The state is the bold word, never colour alone, and the icon differs per state.
+2. **The canary's facts**: `Canary <scalar> ± <spread> · baseline <baseline> · <n> looks`. The
+   scalar is the newest scored look, the spread is the noise the canary's band recorded, and the
+   baseline is the canary's own. Every number is the server's, formatted to four decimals; the
+   dashboard computes no difference, margin or state.
+
+When the alarm has fired, a third line, **What to do next**, carries the server's `fix`.
+
+**What each state says, and what to do next**
+
+| State | The alarm line | The facts line | What to do |
+|---|---|---|---|
+| No canary | nothing | nothing | Nothing here: the card is as it was. |
+| A canary, no band in use | `Canary alarm unarmed`, then the server's reason (`Unarmed: no canary band is in use. A person measures the canary's noise and puts its band into use.`) | `Canary: no look yet`, or `Canary <scalar> (no canary band in use)`; `(no canary band in use: the adopted band is stale)` when a band exists but is for another canary set or instrument | Follow the sentence: measure the canary's noise and put its band into use. |
+| A band, no look yet | `Canary alarm unarmed`, `Unarmed: no scored look has been taken under the canary band now in use. A person takes a canary look.` | `Canary: no look yet · baseline <baseline>` | Take a canary look. |
+| Quiet | `Canary alarm quiet`, `Quiet: the canary's look at main generation 7 did not fall beyond its noise.` (or, when the canary and the main answers both fell, a sentence saying so and that the alarm fires only when the main answers hold or rise) | scalar, spread, baseline, looks | Nothing. **Quiet is not good news**: it says the newest look did not fall beyond its noise, not that nothing is wrong; it takes the neutral tone and no completion glyph. |
+| Fired | `Canary alarm fired`, then the fall in standard errors, the main generation and whether the main answers rose or held | scalar, spread, baseline, looks | **What to do next** shows the server's fix: whether the main scalar is fitting its own questions is a person's decision; read both lines; the alarm ends only with a person's canary look paired with a higher main generation, a new canary freeze, or the canary's band put into use again. |
+| Unarmed, for another reason | `Canary alarm unarmed`, then one of the server's sentences: the band is stale; the newest look ran on another instrument or canary set; its commit has no main reading to pair with; the topic has no main baseline, or its baseline is on another instrument, golden set or commit, or its answer quality cannot be derived; the main band is not in use | as above | Each sentence names the person's next act. An unarmed alarm is not a quiet one: it has not looked. |
+| Unloadable | `Canary unloadable (manifest)`, `(seal)` or `(equal-text)`, then `Unarmed: the canary cannot be loaded (<reason>): <why>.` and the way out | the count of looks, or `Looks are not counted while its manifest cannot be read.` | Restore the canary's files from the vault's history, or generate and freeze a replacement. |
+
+**The card opens by itself when the alarm is fired**, and only then: otherwise it is collapsed
+under **Show details**. A person's own click wins: once you close or open the card it stays that way
+for as long as you stay on this topic, and a firing that arrives later opens a card you have not
+touched. Switching topic forgets your choice.
+
+**The second panel.** Opened, the card holds the main chart, labelled `Main scalar`, and under it
+a 120 px panel labelled in visible text **`Canary — its own scale; its questions are written from
+sources`**. The two share the generation axis, and hovering one generation reads both.
+
+- One hollow circle per look that scored and was paired with a main generation, at that generation.
+- Dotted segments only between the newest looks of two adjacent generations; a generation with no
+  look breaks the line, and several looks at one generation are points with no segment.
+- The canary's own baseline, dashed, in the baseline colour. No band is drawn: a band would be a
+  margin the dashboard computed.
+- Magenta for the canary's points, a token that clears the 3:1 non-text floor on both themes;
+  the circles, the dotted line and the text lines carry the meaning as well as the colour.
+
+**Why a gap between the canary's level and the main scalar's is not evidence of anything.** The
+canary's questions are written from sources, not by the loop, so they are harder or easier than the
+golden set in ways nobody measured: the two scalars sit on different scales, which is why the panel
+has its own axis. Only the canary's movement against its own baseline, in units of its own noise,
+means anything, and the alarm already says that. Do not read the distance between the two lines.
+
+**What a panel with nothing to draw says** (one muted line in the panel's slot; the status lines
+still show):
+
+| Case | Line |
+|---|---|
+| The canary has no look | `No canary look yet. Its points appear after a person's first canary look (knotica improve eval --canary).` |
+| Looks, none scored | `No scored canary look to draw: 2 looks, none scored.` |
+| Scored looks, none paired | `No paired canary look to draw: each scored look was taken at a commit with no main reading.` |
+| The topic has no main reading | The card's existing `No eval has run for this topic yet.` line; no canary panel |
+
+**A look that did not score is named, never drawn as zero.** A look ends `scored`, or without a
+score: `ceiling` (a per-run ceiling was passed), `failed` (a request failed or a question could not
+be graded) or `interrupted`. Such a look has no score and no pairing, so it has no point; under the
+chart (or under the empty line) a muted line accounts for what was left out, for example `Not drawn:
+1 stopped at a per-run ceiling, 2 failed (no score recorded); 1 scored look with no main reading to
+pair with.` The facts line counts every look, so this line is what explains a count larger than the
+points drawn. A scored look whose commit has no main reading in the window cannot be placed on a
+generation, and is named the same way.
+
+**Defaults, in one place**: the card is collapsed unless the alarm is fired; decimals are four; the
+panel is 120 px; the numbers are the server's; a topic with no canary shows nothing of it; the
+Home row appears only for a fired alarm. The card reads the canary from two calls it already
+makes (`wiki_status` summary and `metrics_read`) and adds none.
 
 ##### Lost marks by cause (Observe)
 

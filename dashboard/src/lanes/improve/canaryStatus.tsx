@@ -103,15 +103,21 @@ function scalarText(canary: Exclude<CanaryReport, { state: "none" }>): string {
   }
 }
 
-/** The second line, as plain text (tests read it; the component renders it). */
+/** The second line, as plain text (tests read it; the component renders it).
+ * Every figure is one the server sent: the canary's baseline is stated here as
+ * well as drawn, so the dashed line has a text equivalent. */
 export function canaryFactsLine(canary: CanaryReport): string {
   if (canary.state === "none") return "";
   if (canary.state === "unloadable") {
-    return canary.looks === null ? "—" : plural(canary.looks, "look");
+    return canary.looks === null
+      ? "Looks are not counted while its manifest cannot be read."
+      : plural(canary.looks, "look");
   }
   const parts = [scalarText(canary)];
+  if (canary.baseline !== null) {
+    parts.push(`baseline ${canary.baseline.toFixed(SCALAR_DECIMALS)}`);
+  }
   if (canary.looks) parts.push(plural(canary.looks, "look"));
-  if (canary.alarm.state === "fired") parts.push(canary.alarm.fix);
   return parts.join(" · ");
 }
 
@@ -136,6 +142,11 @@ export function CanaryStatus({
         <span>{canary.alarm.message}</span>
       </p>
       <p class="canary-facts-line muted">{canaryFactsLine(canary)}</p>
+      {canary.alarm.state === "fired" ? (
+        <p class="canary-facts-line canary-fix-line">
+          <strong>What to do next</strong> {canary.alarm.fix}
+        </p>
+      ) : null}
     </div>
   );
 }

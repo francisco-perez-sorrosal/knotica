@@ -102,15 +102,22 @@ describe("the alarm line, by state, in words", () => {
 });
 
 describe("the canary's facts line", () => {
-  it("states the scalar, its band's spread and the looks", () => {
+  it("states the scalar, its band's spread, the baseline and the looks", () => {
     expect(canaryFactsLine(report(frozenQuiet))).toBe(
-      "Canary 0.8960 ± 0.0061 · 14 looks",
+      "Canary 0.8960 ± 0.0061 · baseline 0.8920 · 14 looks",
     );
   });
 
-  it("adds the server's fix when the alarm is fired", () => {
+  it("keeps the fix off this line: it has a line of its own", () => {
     expect(canaryFactsLine(report(frozenFired))).toBe(
-      `Canary 0.8810 ± 0.0061 · 14 looks · ${frozenFired.alarm.fix}`,
+      "Canary 0.8810 ± 0.0061 · baseline 0.8920 · 14 looks",
+    );
+  });
+
+  it("states the baseline even before the first look", () => {
+    const waiting = { ...frozenQuiet, scalar: null, looks: 0 };
+    expect(canaryFactsLine(report(waiting))).toBe(
+      "Canary: no look yet · baseline 0.8920",
     );
   });
 
@@ -127,7 +134,7 @@ describe("the canary's facts line", () => {
       band: { ...frozenQuiet.band, state: "stale", reason: "canary-set" },
     };
     expect(canaryFactsLine(report(stale))).toBe(
-      "Canary 0.8960 (no canary band in use: the adopted band is stale) · 14 looks",
+      "Canary 0.8960 (no canary band in use: the adopted band is stale) · baseline 0.8920 · 14 looks",
     );
   });
 
@@ -145,16 +152,35 @@ describe("the canary's facts line", () => {
   it("counts a single look in the singular", () => {
     const one = { ...frozenQuiet, looks: 1 };
     expect(canaryFactsLine(report(one))).toBe(
-      "Canary 0.8960 ± 0.0061 · 1 look",
+      "Canary 0.8960 ± 0.0061 · baseline 0.8920 · 1 look",
     );
   });
 
-  it("shows a dash for an unloadable canary whose looks are unknown", () => {
-    expect(canaryFactsLine(report(unloadableManifest))).toBe("—");
+  it("says the looks are not counted when the manifest cannot be read", () => {
+    expect(canaryFactsLine(report(unloadableManifest))).toBe(
+      "Looks are not counted while its manifest cannot be read.",
+    );
   });
 
   it("shows the looks of an unloadable canary that has them", () => {
     expect(canaryFactsLine(report(unloadableSeal))).toBe("14 looks");
+  });
+});
+
+describe("what to do next", () => {
+  it("is the server's fix, as sent, on its own labelled line, only when fired", () => {
+    const { container } = render(<CanaryStatus canary={report(frozenFired)} />);
+    const line = container.querySelector(".canary-fix-line");
+    expect(line?.textContent).toBe(`What to do next ${frozenFired.alarm.fix}`);
+    expect(line?.querySelector("strong")?.textContent).toBe("What to do next");
+    cleanup();
+    for (const fixture of [frozenQuiet, frozenUnarmed, unloadableSeal]) {
+      const { container: other, unmount } = render(
+        <CanaryStatus canary={report(fixture)} />,
+      );
+      expect(other.querySelector(".canary-fix-line")).toBeNull();
+      unmount();
+    }
   });
 });
 
@@ -175,10 +201,20 @@ describe("the element the chart hosts point at", () => {
     }
   });
 
-  it("holds both lines in that one element", () => {
-    const { container } = render(<CanaryStatus canary={report(frozenFired)} />);
-    const host = container.querySelector(`#${CANARY_STATUS_ID}`);
-    expect(host?.querySelectorAll("p")).toHaveLength(2);
+  it("holds the alarm and the facts in that one element, and the fix when fired", () => {
+    const quiet = render(<CanaryStatus canary={report(frozenQuiet)} />);
+    expect(
+      quiet.container
+        .querySelector(`#${CANARY_STATUS_ID}`)
+        ?.querySelectorAll("p"),
+    ).toHaveLength(2);
+    cleanup();
+    const fired = render(<CanaryStatus canary={report(frozenFired)} />);
+    expect(
+      fired.container
+        .querySelector(`#${CANARY_STATUS_ID}`)
+        ?.querySelectorAll("p"),
+    ).toHaveLength(3);
   });
 });
 

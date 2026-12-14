@@ -24,6 +24,6 @@
   "alarm": {
     "state": "unarmed",
     "reason": "canary-unloadable",
-    "message": "Unarmed: the canary cannot be loaded (manifest): its manifest cannot be read."
+    "message": "Unarmed: the canary cannot be loaded (manifest): its manifest cannot be read as a canary's. A person restores the canary's files from the vault's history, or generates and freezes a replacement."
   }
 }

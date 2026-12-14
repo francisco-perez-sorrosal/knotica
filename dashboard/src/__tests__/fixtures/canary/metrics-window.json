@@ -159,7 +159,7 @@
           "id": "person-1"
         },
         "recorded_at": "2026-12-11T12:00:00Z",
-        "corpus_ref": "git:00000001",
+        "corpus_ref": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "outcome": "scored",
         "scalar": 0.894,
         "detectable_loss_upper": 0.0238,
@@ -176,7 +176,7 @@
           "id": "person-1"
         },
         "recorded_at": "2026-12-12T12:00:00Z",
-        "corpus_ref": "git:00000001",
+        "corpus_ref": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "outcome": "scored",
         "scalar": 0.893,
         "detectable_loss_upper": 0.0238,
@@ -193,11 +193,11 @@
           "id": "person-1"
         },
         "recorded_at": "2026-12-12T13:00:00Z",
-        "corpus_ref": "git:00000001",
-        "outcome": "unscored",
+        "corpus_ref": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "outcome": "failed",
         "scalar": null,
         "detectable_loss_upper": null,
-        "paired_generation": 3,
+        "paired_generation": null,
         "alarm": null
       },
       {
@@ -207,7 +207,7 @@
           "id": "person-1"
         },
         "recorded_at": "2026-12-13T12:00:00Z",
-        "corpus_ref": "git:00000001",
+        "corpus_ref": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "outcome": "scored",
         "scalar": 0.891,
         "detectable_loss_upper": 0.0238,
@@ -224,7 +224,7 @@
           "id": "person-1"
         },
         "recorded_at": "2026-12-14T12:00:00Z",
-        "corpus_ref": "git:00000001",
+        "corpus_ref": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "outcome": "scored",
         "scalar": 0.886,
         "detectable_loss_upper": 0.0238,
@@ -241,7 +241,7 @@
           "id": "person-1"
         },
         "recorded_at": "2026-12-14T18:02:11Z",
-        "corpus_ref": "git:00000001",
+        "corpus_ref": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "outcome": "scored",
         "scalar": 0.881,
         "detectable_loss_upper": 0.0238,

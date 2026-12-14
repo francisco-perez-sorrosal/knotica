@@ -23,6 +23,6 @@
   "alarm": {
     "state": "unarmed",
     "reason": "canary-unloadable",
-    "message": "Unarmed: the canary cannot be loaded (seal): canary.jsonl no longer matches its manifest."
+    "message": "Unarmed: the canary cannot be loaded (seal): the canary's set no longer matches its manifest. A person restores the canary's files from the vault's history, or generates and freezes a replacement."
   }
 }

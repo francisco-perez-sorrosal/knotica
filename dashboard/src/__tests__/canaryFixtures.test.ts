@@ -211,4 +211,40 @@ describe("the metrics window", () => {
       if (reading.outcome !== "scored") expect(reading.alarm).toBeNull();
     }
   });
+
+  it("names a look that was not scored by how it ended, and pairs it with nothing", () => {
+    const canary = window.canary as Exclude<CanaryMetrics, { state: "none" }>;
+    const unscored = canary.readings.filter((r) => r.outcome !== "scored");
+    expect(unscored.length).toBeGreaterThan(0);
+    for (const reading of unscored) {
+      expect(["ceiling", "failed", "interrupted"]).toContain(reading.outcome);
+      expect(reading.scalar).toBeNull();
+      expect(reading.paired_generation).toBeNull();
+    }
+  });
+
+  it("writes a commit the way the record does: git: and forty hex digits", () => {
+    const canary = window.canary as Exclude<CanaryMetrics, { state: "none" }>;
+    for (const reading of canary.readings) {
+      expect(reading.corpus_ref).toMatch(/^git:[0-9a-f]{40}$/);
+    }
+  });
+});
+
+describe("an unloadable canary's sentence", () => {
+  it.each([
+    [
+      "manifest",
+      unloadableManifest,
+      "its manifest cannot be read as a canary's",
+    ],
+    ["seal", unloadableSeal, "the canary's set no longer matches its manifest"],
+  ])(
+    "for a %s reason is the server's, naming the reason and why",
+    (reason, fixture, why) => {
+      expect(fixture.alarm.message).toContain(
+        `Unarmed: the canary cannot be loaded (${reason}): ${why}.`,
+      );
+    },
+  );
 });
