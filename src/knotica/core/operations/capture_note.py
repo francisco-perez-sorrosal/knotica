@@ -43,6 +43,7 @@ from pathlib import PurePath
 
 from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError, KnoticaWarning, err, ok
 from knotica.core.links import iter_page_paths
+from knotica.core.named_paths import read_named
 from knotica.core.notes.anchor import (
     DEFAULT_INTENT,
     DEFAULT_STATUS,
@@ -367,13 +368,16 @@ def _readable_pages(store: VaultStore, pages: tuple[str, ...]) -> list[tuple[str
     directory name, an empty string, or a path escaping the vault is ordinary
     input rather than an attack. A path that cannot be read is simply not a
     candidate: it is dropped here, and the storage layer's exception type never
-    reaches the caller, because a bad path must cost the *pin*, never the note.
+    reaches the caller, because a bad path must cost the *pin*, never the note. A page
+    in a dot location is no more a candidate than a missing one
+    (:func:`~knotica.core.named_paths.read_named`).
     """
     readable: list[tuple[str, str]] = []
     for page in pages:
         try:
-            if store.exists(page):
-                readable.append((page, store.read_text(page)))
+            text = read_named(store, page)
+            if text is not None:
+                readable.append((page, text))
         except (OSError, ValueError):
             # OSError covers a directory or an unreadable file; ValueError
             # covers PathOutsideVaultError and its siblings.

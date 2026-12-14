@@ -38,6 +38,7 @@ from datetime import UTC, datetime
 from pathlib import PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.named_paths import named_exists, read_named, read_named_at
 from knotica.core.notes.anchor import (
     AnchorRecord,
     NoteDocument,
@@ -126,7 +127,7 @@ def reanchor(
 
     try:
         if page:
-            if not store.exists(page):
+            if not named_exists(store, page):
                 return err(
                     ErrorCode.PAGE_NOT_FOUND,
                     f"reanchor failed because page {page!r} does not exist.",
@@ -391,8 +392,8 @@ def _accept_projection(store: VaultStore, vcs: VaultVcs, target: AnchorRecord) -
     """
     if not target.page:
         return target.page, target.quote
-    historical_text = vcs.read_file_at(target.pinned_at, target.page) or ""
-    head_text = store.read_text(target.page) if store.exists(target.page) else None
+    historical_text = read_named_at(vcs, target.pinned_at, target.page) or ""
+    head_text = read_named(store, target.page)
     if head_text is None:
         return target.page, target.quote
     config = resolve_notes_config()

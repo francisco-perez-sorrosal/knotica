@@ -31,7 +31,7 @@ from knotica.core.named_paths import (
     read_named,
     read_named_at,
 )
-from knotica.core.notes.anchor import AnchorRecord
+from knotica.core.notes.anchor import AnchorRecord, parse_note
 from knotica.core.notes.reconcile import reconcile_notes
 from knotica.core.notes.resolve import Projection
 from knotica.core.notes.store import NotesListing, _PassCache, list_notes, read_note
@@ -39,7 +39,8 @@ from knotica.core.notes_config import DEFAULT_COMPLETE_ORPHAN_THRESHOLD, DEFAULT
 from knotica.core.vcs import VaultVcs
 from knotica.mcp_server.tools_dispatch_notes_common import _drift_live_quote
 from knotica.store import LocalFSStore, PathOutsideVaultError
-from support.vault import git_head_sha, run_git
+from support.bound import capture_note, reanchor
+from support.vault import git_commit_count, git_head_sha, run_git
 
 TOPIC = "topic"
 PAGE_TEXT = "An ordinary page.\n"
@@ -401,6 +402,93 @@ def _notes_drift_live_quote(world: World, name: str) -> str:
     return repr(_drift_live_quote(world.store, _anchor_on(world, name, HIDDEN_QUOTE), fuzzy))
 
 
+# ---------------------------------------------------------------------------
+# A claimed page and a reanchor's target
+# ---------------------------------------------------------------------------
+
+NOTES_DIRECTORY = "notes"
+SHAPE_OF_A_RESULT = (
+    "fidelity",
+    "duplicate",
+    "warnings",
+    "error",
+    "code",
+    "message",
+    "anchor_index",
+    "kind",
+)
+DRIFTED_PHRASE = "may keep"
+DRIFTED_PAGE_TEXT = "An ordinary pages.\n"
+
+
+def _what_a_note_file_records(world: World, note_id: str) -> list[tuple[str, str, str, str]]:
+    """The anchors a note file holds, less the commit each was pinned at."""
+    text = (world.root / NOTES_DIRECTORY / TOPIC / f"{note_id}.md").read_text(encoding="utf-8")
+    document, _ = parse_note(text)
+    assert document is not None
+    return [(a.page, a.fidelity, a.kind, a.quote) for a in document.anchors]
+
+
+def _shape_of(result: dict[str, object]) -> dict[str, object]:
+    """What a caller reads of an envelope: not the ids and the commit that differ per call."""
+    return {key: result[key] for key in SHAPE_OF_A_RESULT if key in result}
+
+
+def _note_capture(world: World, name: str) -> str:
+    result = capture_note(
+        world.store,
+        world.root,
+        world.vcs,
+        TOPIC,
+        f"A note claiming {name}",
+        quote=HIDDEN_QUOTE,
+        pages=[name],
+    )
+    anchors = _what_a_note_file_records(world, str(result["note_id"]))
+    return repr((_shape_of(result), anchors))
+
+
+def _commit_note_anchored_on(world: World, name: str, quote: str) -> None:
+    _write_note_anchored_on(world, name, quote)
+    run_git(world.root, "add", "-A", "--", NOTES_DIRECTORY)
+    run_git(world.root, "commit", "-q", "--allow-empty", "-m", "a note by hand")
+
+
+def _notes_reanchor_onto(world: World, name: str) -> str:
+    """Reanchor a note, anchored on a page that never was, onto ``name``; what it answers and writes."""
+    _commit_note_anchored_on(world, NEVER_WAS, HIDDEN_QUOTE)
+    commits = git_commit_count(world.root)
+    result = reanchor(
+        world.store,
+        world.root,
+        world.vcs,
+        TOPIC,
+        NOTE_ID,
+        0,
+        page=name,
+        quote=HIDDEN_QUOTE,
+    )
+    made = git_commit_count(world.root) - commits
+    return repr((_shape_of(result), made, _what_a_note_file_records(world, NOTE_ID)))
+
+
+def _drift_both_pages(world: World) -> None:
+    """Rewrite a phrase of the hidden file and of the ordinary page in a commit, once."""
+    hidden = world.root / HIDDEN
+    hidden.write_text(HIDDEN_TEXT.replace("may hold", DRIFTED_PHRASE), encoding="utf-8")
+    (world.root / ORDINARY).write_text(DRIFTED_PAGE_TEXT, encoding="utf-8")
+    run_git(world.root, "add", "-A", "--", TOPIC)
+    run_git(world.root, "commit", "-q", "--allow-empty", "-m", "drifted")
+
+
+def _notes_reanchor_accepting_the_projection(world: World, name: str) -> str:
+    """Accept the current projection of an anchor recorded on ``name``, a page that has drifted."""
+    _commit_note_anchored_on(world, name, HIDDEN_QUOTE)
+    _drift_both_pages(world)
+    result = reanchor(world.store, world.root, world.vcs, TOPIC, NOTE_ID, 0)
+    return repr((_shape_of(result), _what_a_note_file_records(world, NOTE_ID)))
+
+
 @dataclass(frozen=True)
 class Reader:
     """One unit that reads a path something else names, driven against a world."""
@@ -416,6 +504,9 @@ NAMED_PATH_READERS = (
     Reader("notes store: the page at the pinned commit", _notes_page_at_the_pinned_commit),
     Reader("notes.drift: the reconciliation after a commit", _notes_drift_reconciliation),
     Reader("notes.drift: the live quote", _notes_drift_live_quote),
+    Reader("note_capture: a claimed page", _note_capture),
+    Reader("notes.reanchor: onto a page", _notes_reanchor_onto),
+    Reader("notes.reanchor: accepting the projection", _notes_reanchor_accepting_the_projection),
 )
 
 HIDDEN_NAME_FORMS = (
@@ -491,3 +582,77 @@ def test_the_drift_reconciliation_and_live_quote_read_an_ordinary_page_as_today(
         TOUCHED_AGAIN,
     )
     assert live_quote == PAGE_QUOTE
+
+
+ORDINARY_CLAIMS = (
+    pytest.param(ORDINARY, id="direct"),
+    pytest.param(f"{TOPIC}/ordinarylink/inner.md", id="link-on-the-way"),
+    pytest.param(f"{TOPIC}/./page.md", id="single-dot"),
+)
+
+
+@pytest.mark.parametrize("name", ORDINARY_CLAIMS)
+def test_a_capture_claiming_an_ordinary_page_is_anchored_to_it_as_today(
+    world: World, name: str
+) -> None:
+    result = capture_note(
+        world.store,
+        world.root,
+        world.vcs,
+        TOPIC,
+        "A note on an ordinary page",
+        quote=PAGE_QUOTE,
+        pages=[name],
+    )
+
+    assert _what_a_note_file_records(world, str(result["note_id"])) == [
+        (name, "span", "pinned", PAGE_QUOTE)
+    ]
+    assert result["fidelity"] == "span"
+    assert "warnings" not in result
+
+
+def test_a_capture_claiming_a_page_that_never_existed_is_anchored_to_the_topic_as_today(
+    world: World,
+) -> None:
+    result = capture_note(
+        world.store,
+        world.root,
+        world.vcs,
+        TOPIC,
+        "A note on no page",
+        quote=PAGE_QUOTE,
+        pages=[NEVER_WAS],
+    )
+
+    assert result["fidelity"] == "topic"
+    assert [warning["code"] for warning in result["warnings"]] == ["ANCHOR_DEGRADED"]
+
+
+@pytest.mark.parametrize("name", ORDINARY_CLAIMS)
+def test_a_reanchor_onto_an_ordinary_page_succeeds_as_today(world: World, name: str) -> None:
+    _commit_note_anchored_on(world, NEVER_WAS, PAGE_QUOTE)
+
+    result = reanchor(
+        world.store, world.root, world.vcs, TOPIC, NOTE_ID, 0, page=name, quote=PAGE_QUOTE
+    )
+
+    assert result["kind"] == "reanchored"
+    assert _what_a_note_file_records(world, NOTE_ID)[-1] == (name, "span", "reanchored", PAGE_QUOTE)
+
+
+def test_accepting_the_projection_of_an_anchor_on_an_ordinary_page_follows_it_as_today(
+    world: World,
+) -> None:
+    _commit_note_anchored_on(world, ORDINARY, PAGE_QUOTE)
+    _drift_both_pages(world)
+
+    result = reanchor(world.store, world.root, world.vcs, TOPIC, NOTE_ID, 0)
+
+    assert result["kind"] == "reanchored"
+    assert _what_a_note_file_records(world, NOTE_ID)[-1] == (
+        ORDINARY,
+        "span",
+        "reanchored",
+        DRIFTED_PAGE_TEXT.strip(),
+    )
