@@ -5163,11 +5163,6 @@ button.process-outcome-go:hover {
 .canary-panel-empty {
   margin: 0;
 }
-/* The axis names the generation, so the legend's row for it is left out: the
-   word would be said twice, once under the numbers and again below them. */
-.observe-details .u-legend .chart-generation {
-  display: none;
-}
 /* A baseline has a legend row and a hover value, but no hover dot: it would be
    drawn over the readings' rings where the two are close. */
 .observe-details .u-cursor-pt.chart-baseline {

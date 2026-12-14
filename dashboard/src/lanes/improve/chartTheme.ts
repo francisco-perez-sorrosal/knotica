@@ -136,9 +136,6 @@ const BASELINE_RULE_HALF_WIDTH = 14;
 /** What a label's decimals may differ from the value by before it is not it. */
 const LABEL_TOLERANCE = 1e-9;
 
-/** On the x series, so the stylesheet leaves its legend row out: the axis says
- * "generation" already. */
-export const GENERATION_ROW_CLASS = "chart-generation";
 /** On a baseline's series, so the stylesheet leaves its hover dot out: it
  * would sit over the readings' rings. Its legend row stays. */
 export const BASELINE_CLASS = "chart-baseline";
@@ -171,11 +168,13 @@ export function generationScale(): uPlot.Scale {
   return { time: false };
 }
 
-/** The legend's first entry: the generation, not a time. */
+/** The legend's first entry: the generation under the pointer, not a time.
+ * It stays though the axis names the generation too: past twelve generations
+ * the axis thins its ticks, and this row is then the only place that says
+ * which generation the hovered values belong to. */
 export function generationSeries(): uPlot.Series {
   return {
     label: AXIS_LABEL,
-    class: GENERATION_ROW_CLASS,
     value: (_u, value) => (value == null ? MISSING_VALUE : String(value)),
   };
 }

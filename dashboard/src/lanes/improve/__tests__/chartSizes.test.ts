@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CHART_HEIGHT,
   type ChartPalette,
-  GENERATION_ROW_CLASS,
   BASELINE_CLASS,
   X_AXIS_ROOM,
   baselineSeries,
@@ -75,9 +74,21 @@ describe("the x axis keeps its label in the room the tick numbers took", () => {
   });
 });
 
-describe("the legend does not name the generation a second time", () => {
-  it("marks the x series' row so the stylesheet can leave it out", () => {
-    expect(generationSeries().class).toBe(GENERATION_ROW_CLASS);
+describe("the legend says which generation is under the pointer", () => {
+  it("keeps the x series' row, named as the axis is and with nothing to hide it by", () => {
+    const series = generationSeries();
+    expect(series.label).toBe("generation");
+    expect(series.class).toBeUndefined();
+    expect(series.show).not.toBe(false);
+  });
+
+  it("writes the hovered generation as a whole number, and a dash when the pointer is off the plot", () => {
+    const value = generationSeries().value as (
+      u: unknown,
+      v: number | null,
+    ) => string;
+    expect(value(null, 14)).toBe("14");
+    expect(value(null, null)).toBe("--");
   });
 });
 

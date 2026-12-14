@@ -267,7 +267,8 @@ A runner-liveness chip shows "runner: watching · pid N" or "runner: off". A cha
 scalar over generations: the horizontal axis is labelled `generation` and ticks whole generations
 only (every one while there are twelve or fewer, whole multiples of 2, 5, 10, ... beyond that),
 never a time. The label sits in the same 50 px under the plot that the tick numbers alone would
-take, so it costs the plot no height, and the legend does not name the generation a second time.
+take, so it costs the plot no height. The legend's first row gives the generation under the pointer,
+which the thinned ticks alone would not once there are more than twelve.
 The chart is 180 px high, which leaves a plot area of about 113 px. The vertical axis writes all
 its labels to one precision (`0.775` beside `0.800`, never `0.8` beside `0.775`); hover values
 carry four decimals, as the text does. With a single generation the baseline is drawn as a short

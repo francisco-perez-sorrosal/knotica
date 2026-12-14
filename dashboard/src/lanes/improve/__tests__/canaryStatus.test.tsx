@@ -503,12 +503,7 @@ describe("the stylesheet lets the card and its charts follow the window", () => 
   });
 });
 
-describe("the stylesheet leaves out what the charts must not say twice", () => {
-  it("leaves out the legend's row for the generation: the axis names it", async () => {
-    const rule = await cssRule(".observe-details .u-legend .chart-generation");
-    expect(rule).toMatch(/display:\s*none/);
-  });
-
+describe("the stylesheet's rules for a hover dot, a command and a narration", () => {
   it("leaves out a baseline's hover dot, which would sit over the readings' rings", async () => {
     const rule = await cssRule(".observe-details .u-cursor-pt.chart-baseline");
     expect(rule).toMatch(/display:\s*none/);
