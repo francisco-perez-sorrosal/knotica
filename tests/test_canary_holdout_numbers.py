@@ -49,6 +49,7 @@ FIRST_ID = "20261208T101500Z-1a2b3c4d"
 SECOND_ID = "20261209T101500Z-5e6f7a8b"
 SEED = 7
 RESAMPLES = 2000
+FEW_DRAWS = ["--draws", "200"]  # the false-alarm section has tests of its own
 POWER_Z = 0.8416
 ALARM_MULTIPLE = 3.0
 Q95_AT_9 = 16.919  # chi-square, 9 degrees of freedom: the 95th percentile
@@ -592,7 +593,7 @@ def test_the_same_records_and_seed_print_the_same_text_and_another_seed_another_
     folder = write_vault(tmp_path, quiet())
 
     def run(*extra: str) -> str:
-        assert numbers.main([*extra, str(folder)]) == 0
+        assert numbers.main([*extra, *FEW_DRAWS, str(folder)]) == 0
         return capsys.readouterr().out
 
     first, second = run("--seed", "5"), run("--seed", "5")
@@ -609,7 +610,7 @@ def test_the_report_prints_every_number_the_record_lists(
 ) -> None:
     folder = write_vault(tmp_path, quiet())
 
-    assert numbers.main([str(folder)]) == 0
+    assert numbers.main([*FEW_DRAWS, str(folder)]) == 0
     text = capsys.readouterr().out
 
     for label in (
@@ -688,7 +689,7 @@ def test_no_question_id_digest_or_planted_text_reaches_either_stream(
 
     monkeypatch.setattr(Path, "read_text", spy)
 
-    assert numbers.main([str(folder)]) == 0
+    assert numbers.main([*FEW_DRAWS, str(folder)]) == 0
     out, err = capsys.readouterr()
 
     for stream in (out, err):
@@ -746,7 +747,7 @@ def test_it_writes_nothing_and_resolves_no_configuration_with_the_environment_em
     for path in sorted(vault.rglob("*"), reverse=True):
         path.chmod(0o555 if path.is_dir() else 0o444)
     try:
-        assert numbers.main([str(folder)]) == 0
+        assert numbers.main([*FEW_DRAWS, str(folder)]) == 0
     finally:
         for path in vault.rglob("*"):
             path.chmod(0o755 if path.is_dir() else 0o644)

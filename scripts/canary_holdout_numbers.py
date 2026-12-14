@@ -1,13 +1,13 @@
 """Every number of the canary's record, computed from a vault's canary records.
 
-Usage: ``python scripts/canary_holdout_numbers.py [--seed N] TOPIC_FOLDER_OR_RECORD ...``
+Usage: ``python scripts/canary_holdout_numbers.py [options] TOPIC_FOLDER_OR_RECORD ...``
 
 Read-only and offline: it resolves no configuration and no vault (a folder or a record file is
 what it is given), writes nothing, calls no model, loads nothing of the ``evals`` extra and
-opens no file of the canary's set. It prints aggregates, the seed and the commits taken at,
+opens no file of the canary's set. It prints aggregates, the seeds and the commits taken at,
 never a question, an answer, an id, a digest or a per-question result; a record it cannot
 parse is skipped and counted. The bootstrap is seeded as the adoption seeds it unless
-``--seed`` says otherwise. Every rule is the code's own.
+``--seed`` says otherwise; the false-alarm rates take their seeds from it.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
 from statistics import fmean, variance
+from typing import Any
 
 from knotica.core import (
     band as bands,
@@ -33,6 +33,9 @@ from knotica.core import (
 from knotica.core.records import RecordParseError
 from knotica.core.records.canary import READINGS_FOLDER, CanaryReading, LookOutcome, LossFigures
 from knotica.core.records.canary_measurement import MEASUREMENTS_FOLDER, CanaryMeasurement
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # a script's folder is no package
+import canary_holdout_rates as rates  # noqa: E402
 
 #: The canary's scalar is the mean quality, so its pooled spread carries no weight below 1.
 CANARY_WEIGHT = 1.0
@@ -113,6 +116,7 @@ class Analysis:
     sessions: tuple[CanaryMeasurement, ...]
     repeats: int
     questions: int
+    scores: stats.RepeatScores
     summary: stats.SpreadSummary
     pooled: Bounds
     direct: Bounds
@@ -127,13 +131,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("paths", nargs="+", help="a topic folder, or a canary record")
     parser.add_argument("--seed", type=int, default=None, help="default: the adoption's own")
+    rates.add_arguments(parser)
     args = parser.parse_args(argv)
     try:
         analysis = analyze(load_records([Path(given) for given in args.paths]), args.seed)
     except UsageError as failure:
         print(f"canary_holdout_numbers: {failure}", file=sys.stderr)
         return 2
-    print(render(analysis))
+    print(render(analysis), rates.section(analysis, args), sep="\n")
     return 0
 
 
@@ -192,6 +197,7 @@ def analyze(records: Records, seed: int | None = None) -> Analysis:
         sessions=tuple(sessions),
         repeats=repeats,
         questions=questions,
+        scores=scores,
         summary=summary,
         pooled=pooled,
         direct=direct,
@@ -326,13 +332,12 @@ def size_verdict(upper: float, lower: float, threshold: float) -> SizeVerdict:
 
 def render(a: Analysis) -> str:
     """The report: numbers, the seed and the commits, nothing of a question."""
-    readings = a.records.readings
-    scored = sum(reading.outcome is LookOutcome.SCORED for reading in readings)
+    scored = sum(reading.outcome is LookOutcome.SCORED for reading in a.records.readings)
     ratio = a.summary.spread_of_runs / a.summary.pooled_spread if a.summary.pooled_spread else 0.0
     return "\n".join(
         [
             "canary holdout numbers",
-            f"records read: {len(a.records.measurements)} measurements, {len(readings)} readings "
+            f"records read: {len(a.records.measurements)} measurements, {len(a.records.readings)} readings "
             f"({scored} scored); skipped {a.records.skipped}",
             f"repeats kept: {' + '.join(str(s.repeats) for s in a.sessions)}, K = {a.repeats}; "
             f"questions: {a.questions}",
