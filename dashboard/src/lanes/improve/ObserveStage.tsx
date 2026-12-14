@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
@@ -7,13 +7,15 @@ import { ArenaScorerSwitch } from "./ArenaScorerSwitch";
 import { CanaryPanel, syncedCursor } from "./CanaryPanel";
 import { CANARY_STATUS_ID, CanaryStatus, canaryReportOf } from "./canaryStatus";
 import {
-  baselinePoints,
+  CHART_HEIGHT,
+  baselineSeries,
   followWidth,
   generationAxis,
   generationScale,
   generationSeries,
   readChartPalette,
   scalarValue,
+  useStable,
   useThemeVersion,
   valueAxis,
 } from "./chartTheme";
@@ -100,7 +102,6 @@ interface ObserveMetrics {
 }
 
 const NO_READINGS: readonly CanaryReading[] = [];
-const MAIN_CHART_HEIGHT = 180;
 
 /**
  * `loopCadenceRead` is what the mount effect uses; `loopCadence` (the write)
@@ -213,17 +214,18 @@ export function ObserveStage({
     onError: setActionNote,
   });
 
-  const chartRecords = useMemo(
-    () =>
-      records.map((record) => ({
-        generation: record.generation,
-        scalar: record.scalar,
-      })),
-    [records],
+  // Stable while the data is unchanged: every poll brings a new array, and a
+  // chart rebuilt for the same data loses the values under a resting pointer.
+  const chartRecords = useStable(
+    records.map((record) => ({
+      generation: record.generation,
+      scalar: record.scalar,
+    })),
   );
-  const generations = useMemo(
-    () => chartRecords.map((record) => record.generation),
-    [chartRecords],
+  // Its own stability: a new scalar on the same generations redraws the main
+  // chart and leaves the canary's, whose x values these are, alone.
+  const generations = useStable(
+    chartRecords.map((record) => record.generation),
   );
 
   // `themeVersion` is a dependency, not a value: a flip re-runs this effect,
@@ -244,21 +246,14 @@ export function ObserveStage({
     ];
     const data: uPlot.AlignedData = [generations, scalars];
     if (baselineScalar !== null) {
-      series.push({
-        label: "Baseline",
-        value: scalarValue,
-        stroke: palette.baseline,
-        width: 1,
-        dash: [6, 4],
-        points: baselinePoints(palette, generations),
-      });
+      series.push(baselineSeries(palette, "Baseline", generations));
       data.push(chartRecords.map(() => baselineScalar));
     }
 
     const chart = new uPlot(
       {
         width: host.clientWidth,
-        height: MAIN_CHART_HEIGHT,
+        height: CHART_HEIGHT,
         legend: { show: true },
         series,
         scales: { x: generationScale() },
@@ -268,7 +263,7 @@ export function ObserveStage({
       data,
       host,
     );
-    const stopFollowing = followWidth(host, chart, MAIN_CHART_HEIGHT);
+    const stopFollowing = followWidth(host, chart, CHART_HEIGHT);
     return () => {
       stopFollowing();
       // A test double may not implement `destroy` — real `uPlot` always does.
@@ -386,7 +381,7 @@ export function ObserveStage({
                 {...(canaryShown && chartRecords.length > 0
                   ? {
                       role: "img",
-                      "aria-label": `Main scalar by generation, ${chartRecords.length} generations.`,
+                      "aria-label": `Main scalar by generation, ${chartRecords.length} ${chartRecords.length === 1 ? "generation" : "generations"}.`,
                       "aria-describedby": CANARY_STATUS_ID,
                     }
                   : {})}

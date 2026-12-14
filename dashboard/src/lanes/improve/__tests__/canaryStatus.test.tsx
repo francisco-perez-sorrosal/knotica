@@ -1,8 +1,14 @@
 import { cleanup, render, screen } from "@testing-library/preact";
-import { afterEach, describe, expect, it } from "vitest";
+import type uPlot from "uplot";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Icon } from "../../../icons";
-import type { CanaryReport } from "../../../types";
+import type {
+  CanaryMetrics,
+  CanaryReport,
+  MetricsWindow,
+} from "../../../types";
+import metricsWindow from "../../../__tests__/fixtures/canary/metrics-window.json";
 import frozenFired from "../../../__tests__/fixtures/canary/frozen-fired.json";
 import frozenQuiet from "../../../__tests__/fixtures/canary/frozen-quiet.json";
 import frozenUnarmed from "../../../__tests__/fixtures/canary/frozen-unarmed.json";
@@ -15,13 +21,46 @@ import {
   canaryFactsLine,
   canaryReportOf,
 } from "../canaryStatus";
-import { generationTicks, paddedRange } from "../chartTheme";
+import {
+  CHART_HEIGHT,
+  generationAxis,
+  generationScale,
+  generationSeries,
+  generationTicks,
+  paddedRange,
+  readChartPalette,
+  valueAxis,
+} from "../chartTheme";
+import { ObserveStage } from "../ObserveStage";
+
+/** The library, replaced by a double that records every chart it is asked for. */
+const fake = vi.hoisted(() => {
+  const instances: Array<{ data: unknown; destroyed: boolean }> = [];
+  class FakeUPlot {
+    static sync = vi.fn((key: string) => ({ key }));
+    record: (typeof instances)[number];
+    constructor(_opts: unknown, data: unknown) {
+      this.record = { data, destroyed: false };
+      instances.push(this.record);
+    }
+    setSize(): void {}
+    destroy(): void {
+      this.record.destroyed = true;
+    }
+  }
+  return { instances, FakeUPlot };
+});
+vi.mock("uplot", () => ({ default: fake.FakeUPlot }));
 
 /**
  * The card's two status lines. The server's `message` and `fix` are shown as
  * sent; the state is a word, never colour alone; the client formats numbers
  * the server sent and derives no state from them.
  */
+
+beforeEach(() => {
+  fake.instances.length = 0;
+});
 
 afterEach(cleanup);
 
@@ -154,7 +193,8 @@ describe("the glyph beside each word", () => {
 
   it("gives an unloadable canary a glyph of its own, unlike fired and unlike unarmed", () => {
     const unloadable = glyphOf(unloadableSeal);
-    expect(unloadable).toBe(drawn("close"));
+    expect(unloadable).toBe(drawn("state:pending"));
+    expect(unloadable).not.toBe(drawn("close"));
     expect(unloadable).not.toBe(glyphOf(frozenFired));
     expect(unloadable).not.toBe(glyphOf(frozenUnarmed));
     expect(glyphOf(unloadableManifest)).toBe(unloadable);
@@ -209,10 +249,10 @@ describe("one noun, one count: looks taken, of which readings", () => {
 
   it("says how many of the looks are readings, and that the rest are repeats of noise measurements", () => {
     expect(canaryFactsLine(report(frozenQuiet), 9)).toBe(
-      `Canary 0.8960 ± 0.0061 · baseline 0.8920 · ${TAKEN}: 9 readings, the rest repeats of noise measurements`,
+      `Canary 0.8960 ± 0.0061 · baseline 0.8920 · ${TAKEN}, 9 of them readings, the rest repeats of noise measurements`,
     );
     expect(canaryFactsLine(report(frozenQuiet), 1)).toContain(
-      ": 1 reading, the rest",
+      ", 1 of them a reading, the rest",
     );
   });
 
@@ -226,8 +266,39 @@ describe("one noun, one count: looks taken, of which readings", () => {
     const waiting = { ...frozenQuiet, scalar: null, looks: 5 };
     waiting.band = { ...frozenQuiet.band, repeats: 5 };
     expect(canaryFactsLine(report(waiting), 0)).toBe(
-      "Canary: no reading yet · baseline 0.8920 · 5 looks taken in all, all of them repeats of noise measurements, 5 of which set the band",
+      "Canary: no reading yet · baseline 0.8920 · 5 looks taken in all, all of them repeats of noise measurements that set the band",
     );
+  });
+
+  it("names the repeats that set the band only as a part when they are a part", () => {
+    const waiting = { ...frozenQuiet, scalar: null, looks: 8 };
+    waiting.band = { ...frozenQuiet.band, repeats: 5 };
+    expect(canaryFactsLine(report(waiting), 0)).toContain(
+      "8 looks taken in all, all of them repeats of noise measurements, 5 of which set the band",
+    );
+  });
+
+  it("counts one look in the singular, whatever it is", () => {
+    const one = { ...frozenQuiet, looks: 1 };
+    const tail = (readings: number): string =>
+      canaryFactsLine(report(one), readings).split(" · ").pop() ?? "";
+    expect(tail(1)).toBe("1 look taken in all, the one a reading");
+    const waiting = { ...one, scalar: null };
+    waiting.band = { ...frozenQuiet.band, repeats: 1 };
+    expect(canaryFactsLine(report(waiting), 0)).toContain(
+      "1 look taken in all, the one a repeat of a noise measurement that set the band",
+    );
+  });
+
+  it("never puts two colons in one line", () => {
+    const lines = [
+      canaryFactsLine(report(frozenQuiet), 9),
+      canaryFactsLine(report(unloadableSeal), 6),
+      canaryFactsLine(report(frozenUnarmed), 0),
+    ];
+    for (const line of lines) {
+      expect(line.split(":").length - 1).toBeLessThanOrEqual(1);
+    }
   });
 
   it("says no reading yet and nothing about looks when none was taken", () => {
@@ -277,7 +348,7 @@ describe("the facts line of an unloadable canary has its subject", () => {
       "Canary: 14 looks taken in all",
     );
     expect(canaryFactsLine(report(unloadableSeal), 6)).toBe(
-      "Canary: 14 looks taken in all: 6 readings, the rest repeats of noise measurements",
+      "Canary: 14 looks taken in all, 6 of them readings, the rest repeats of noise measurements",
     );
   });
 
@@ -429,5 +500,169 @@ describe("the stylesheet lets the card and its charts follow the window", () => 
     const rule = await cssRule(".canary-alarm-line");
     expect(rule).not.toMatch(/display:\s*(inline-)?flex/);
     expect(rule).not.toMatch(/flex-wrap/);
+  });
+});
+
+describe("the stylesheet leaves out what the charts must not say twice", () => {
+  it("leaves out the legend's row for the generation: the axis names it", async () => {
+    const rule = await cssRule(".observe-details .u-legend .chart-generation");
+    expect(rule).toMatch(/display:\s*none/);
+  });
+
+  it("leaves out a baseline's hover dot, which would sit over the readings' rings", async () => {
+    const rule = await cssRule(".observe-details .u-cursor-pt.chart-baseline");
+    expect(rule).toMatch(/display:\s*none/);
+  });
+
+  it("never breaks the command across two lines", async () => {
+    expect(await cssRule(".canary-command")).toMatch(/white-space:\s*nowrap/);
+  });
+
+  it("keeps a narration's line break on Home, where a row says what happened and what to do", async () => {
+    expect(await cssRule(".attention-table td.muted")).toMatch(
+      /white-space:\s*pre-line/,
+    );
+  });
+});
+
+const WINDOW = metricsWindow as unknown as MetricsWindow;
+
+function observeStage(
+  canary: unknown,
+  metrics: MetricsWindow,
+): preact.JSX.Element {
+  const status = {
+    loop: {
+      stage: null,
+      runner: {
+        alive: false,
+        pid: null,
+        beat_at: null,
+        interval_seconds: null,
+      },
+      baseline_scalar: 0.964,
+      progress: null,
+    },
+    topics: [{ topic: "memory-core", canary: canary as CanaryReport }],
+  };
+  return (
+    <ObserveStage
+      client={null}
+      topic="memory-core"
+      vault="kb"
+      status={status}
+      metrics={metrics}
+    />
+  );
+}
+
+const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+describe("a poll that brings the same data builds no new chart", () => {
+  const alive = (): number =>
+    fake.instances.filter((chart) => !chart.destroyed).length;
+
+  it("keeps both charts, untouched, when what is drawn has not changed", () => {
+    const { rerender } = render(observeStage(frozenFired, WINDOW));
+    expect(fake.instances).toHaveLength(2);
+    for (let poll = 0; poll < 3; poll += 1) {
+      rerender(observeStage(copy(frozenFired), copy(WINDOW)));
+    }
+    expect(fake.instances).toHaveLength(2);
+    expect(alive()).toBe(2);
+  });
+
+  it("redraws the main chart alone when only a main scalar changed", () => {
+    const { rerender } = render(observeStage(frozenFired, WINDOW));
+    const next = copy(WINDOW);
+    next.records[next.records.length - 1].scalar += 0.01;
+    rerender(observeStage(frozenFired, next));
+    expect(fake.instances).toHaveLength(3);
+    expect(alive()).toBe(2);
+  });
+
+  it("redraws the canary's chart alone when only a reading changed", () => {
+    const { rerender } = render(observeStage(frozenFired, WINDOW));
+    const next = copy(WINDOW);
+    const canary = next.canary as Exclude<CanaryMetrics, { state: "none" }>;
+    const scored = canary.readings.find(
+      (reading) => reading.outcome === "scored",
+    );
+    if (scored?.outcome !== "scored") throw new Error("no scored reading");
+    scored.scalar -= 0.01;
+    rerender(observeStage(frozenFired, next));
+    expect(fake.instances).toHaveLength(3);
+    expect(alive()).toBe(2);
+  });
+});
+
+describe("the options hand the real library a plot as tall as before the label", () => {
+  // The library reads a canvas and the display's density at once; a stand-in
+  // for each is enough for its layout, which is what is being held.
+  const NOOP = (): Record<string, never> => ({});
+
+  async function plotHeight(axis: uPlot.Axis): Promise<number> {
+    window.matchMedia ??= (() => ({
+      addEventListener() {},
+      removeEventListener() {},
+      matches: false,
+    })) as unknown as typeof window.matchMedia;
+    vi.stubGlobal(
+      "Path2D",
+      class {
+        moveTo() {}
+        lineTo() {}
+        rect() {}
+        closePath() {}
+        arc() {}
+      },
+    );
+    const real = await vi.importActual<{ default: typeof uPlot }>("uplot");
+    const host = document.createElement("div");
+    const palette = readChartPalette(host);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      new Proxy(
+        { measureText: () => ({ width: 30 }) },
+        { get: (target, key) => (key in target ? target[key as never] : NOOP) },
+      ) as unknown as CanvasRenderingContext2D,
+    );
+    const chart = new real.default(
+      {
+        width: 862,
+        height: CHART_HEIGHT,
+        series: [generationSeries(), { label: "Scalar", stroke: "#000" }],
+        scales: { x: generationScale() },
+        axes: [axis, valueAxis(palette)],
+      },
+      [
+        [1, 2, 3],
+        [0.9, 0.91, 0.92],
+      ],
+      host,
+    );
+    return chart.bbox.height;
+  }
+
+  it("has the same plot area with the label as the axis the chart had without one", async () => {
+    const palette = readChartPalette(document.createElement("div"));
+    const before: uPlot.Axis = {
+      stroke: palette.axis,
+      grid: { stroke: palette.grid, width: 1 },
+      ticks: { stroke: palette.grid, width: 1 },
+    };
+    const withLabel = await plotHeight(generationAxis(palette, [1, 2, 3]));
+    expect(withLabel).toBe(await plotHeight(before));
+    expect(withLabel).toBeGreaterThan(0);
+  });
+
+  it("is a real difference: a label left at the library's defaults takes 30 px of the plot", async () => {
+    const palette = readChartPalette(document.createElement("div"));
+    const {
+      size: _size,
+      labelSize: _labelSize,
+      ...unsized
+    } = generationAxis(palette, [1, 2, 3]);
+    const plot = await plotHeight(generationAxis(palette, [1, 2, 3]));
+    expect(plot - (await plotHeight(unsized))).toBe(30);
   });
 });

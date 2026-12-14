@@ -1,10 +1,11 @@
 import type { JSX } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 import {
-  baselinePoints,
+  CHART_HEIGHT,
+  baselineSeries,
   followWidth,
   generationAxis,
   generationScale,
@@ -12,6 +13,7 @@ import {
   paddedRange,
   readChartPalette,
   scalarValue,
+  useStable,
   useThemeVersion,
   valueAxis,
 } from "./chartTheme";
@@ -33,12 +35,9 @@ import type { CanaryReading } from "../../types";
 /** The pub/sub key both charts' cursors join. */
 export const SYNC_KEY = "observe-trend";
 
-/** Tall enough that its own scale carries several numbers, not one. */
-const PANEL_HEIGHT = 170;
 const MARKER_SIZE = 7;
 const LINE_WIDTH = 1.5;
 const SEGMENT_DASH = [2, 3];
-const BASELINE_DASH = [6, 4];
 const SCALAR_DECIMALS = 4;
 /** Where a host that resolves no custom properties paints a marker's inside. */
 const FALLBACK_SURFACE = "#ffffff";
@@ -96,13 +95,19 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-const NO_LOOK_LINE =
-  "No canary look yet. Its points appear after a person's first canary look (knotica improve eval --canary).";
+const TAKE_A_LOOK = "knotica improve eval --canary";
+
+/** A reading is what a look leaves for the panel to draw; with none, the panel
+ * says so in the page's own words rather than that no look was taken (the facts
+ * line may say five were, all of them repeats of noise measurements). */
+const NO_READING_LINE = `No canary reading yet. Its first point appears after a person takes a canary look (${TAKE_A_LOOK}).`;
 
 /** What an unloadable canary says instead: nothing is drawn from a canary that
  * cannot be loaded, and the way out is the alarm line's own sentence above. */
 const UNLOADABLE_LINE =
   "Nothing can be drawn while the canary cannot be loaded.";
+
+const UNLOADABLE_VIEW: CanaryView = { kind: "empty", line: UNLOADABLE_LINE };
 
 /** How a look that did not score ended, as a phrase that follows a count. */
 const UNSCORED_WORDS: Record<
@@ -139,7 +144,9 @@ export function undrawnNote(
   const parts = [
     ...(ended.length ? [`${ended.join(", ")} (no score recorded)`] : []),
     ...(unplaced
-      ? [`${plural(unplaced, "scored look")} with no main reading to pair with`]
+      ? [
+          `${plural(unplaced, "scored reading")} with no main generation to pair with`,
+        ]
       : []),
   ];
   return parts.length ? `Not drawn: ${parts.join("; ")}.` : null;
@@ -159,7 +166,7 @@ export function planCanaryView(
     const note = undrawnNote(readings, generations);
     return {
       kind: "empty",
-      line: note ? `Nothing to draw. ${note}` : NO_LOOK_LINE,
+      line: note ? `Nothing to draw. ${note}` : NO_READING_LINE,
     };
   }
   const layers: Array<Array<number | null>> = [];
@@ -176,6 +183,20 @@ export function planCanaryView(
     layers,
     newest: drawable[drawable.length - 1],
   };
+}
+
+/** The command is one unit: a line that wraps does so before it or after it,
+ * never inside it. */
+function withCommandSet(line: string): JSX.Element {
+  const at = line.indexOf(TAKE_A_LOOK);
+  if (at < 0) return <>{line}</>;
+  return (
+    <>
+      {line.slice(0, at)}
+      <code class="canary-command">{TAKE_A_LOOK}</code>
+      {line.slice(at + TAKE_A_LOOK.length)}
+    </>
+  );
 }
 
 function chartLabel(view: Extract<CanaryView, { kind: "chart" }>): string {
@@ -198,13 +219,11 @@ export function CanaryPanel({
   describedBy: string;
 }): JSX.Element {
   const host = useRef<HTMLDivElement>(null);
-  const planned = useMemo(
-    () => planCanaryView(readings, generations),
-    [readings, generations],
-  );
-  const view: CanaryView = unloadable
-    ? { kind: "empty", line: UNLOADABLE_LINE }
-    : planned;
+  // Stable while what is drawn is unchanged: every poll hands over a new array
+  // of readings, and a chart rebuilt for the same data loses the values under
+  // a resting pointer.
+  const planned = useStable(planCanaryView(readings, generations));
+  const view: CanaryView = unloadable ? UNLOADABLE_VIEW : planned;
   const note =
     view.kind === "chart" ? undrawnNote(readings, generations) : null;
   // A dependency, not a value: a flip rebuilds the chart in re-resolved colours.
@@ -214,7 +233,7 @@ export function CanaryPanel({
     const element = host.current;
     if (!element || view.kind !== "chart") return;
     const chart = buildChart(element, view, generations, baseline);
-    const stopFollowing = followWidth(element, chart, PANEL_HEIGHT);
+    const stopFollowing = followWidth(element, chart, CHART_HEIGHT);
     return () => {
       stopFollowing();
       chart.destroy?.();
@@ -233,7 +252,7 @@ export function CanaryPanel({
           aria-describedby={describedBy}
         />
       ) : (
-        <p class="muted canary-panel-empty">{view.line}</p>
+        <p class="muted canary-panel-empty">{withCommandSet(view.line)}</p>
       )}
       {note ? (
         <p class="muted canary-facts-line canary-panel-note">{note}</p>
@@ -286,20 +305,13 @@ function buildChart(
     data.push(layer);
   }
   if (baseline !== null) {
-    series.push({
-      label: "Canary baseline",
-      value: scalarValue,
-      stroke: palette.baseline,
-      width: 1,
-      dash: BASELINE_DASH,
-      points: baselinePoints(palette, generations),
-    });
+    series.push(baselineSeries(palette, "Canary baseline", generations));
     data.push(generations.map(() => baseline));
   }
   return new uPlot(
     {
       width: element.clientWidth,
-      height: PANEL_HEIGHT,
+      height: CHART_HEIGHT,
       legend: { show: true },
       series,
       scales: {

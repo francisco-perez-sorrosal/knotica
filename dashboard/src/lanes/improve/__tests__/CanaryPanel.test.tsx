@@ -29,7 +29,7 @@ import {
   undrawnNote,
 } from "../CanaryPanel";
 import { CANARY_STATUS_ID, canaryFactsLine } from "../canaryStatus";
-import { paddedRange, Y_AXIS_SIZE } from "../chartTheme";
+import { CHART_HEIGHT, paddedRange, Y_AXIS_SIZE } from "../chartTheme";
 import { ObserveStage } from "../ObserveStage";
 
 /**
@@ -220,7 +220,7 @@ describe("what the panel plans to draw", () => {
   it("says what is missing instead of drawing an empty chart", () => {
     expect(planCanaryView([], GENERATIONS)).toEqual({
       kind: "empty",
-      line: "No canary look yet. Its points appear after a person's first canary look (knotica improve eval --canary).",
+      line: "No canary reading yet. Its first point appears after a person takes a canary look (knotica improve eval --canary).",
     });
   });
 
@@ -238,7 +238,7 @@ describe("what the panel plans to draw", () => {
       planCanaryView([reading({ paired_generation: null })], GENERATIONS),
     ).toEqual({
       kind: "empty",
-      line: "Nothing to draw. Not drawn: 1 scored look with no main reading to pair with.",
+      line: "Nothing to draw. Not drawn: 1 scored reading with no main generation to pair with.",
     });
   });
 });
@@ -275,7 +275,7 @@ describe("what the panel says it left out", () => {
       GENERATIONS,
     );
     expect(note).toBe(
-      "Not drawn: 2 scored looks with no main reading to pair with.",
+      "Not drawn: 2 scored readings with no main generation to pair with.",
     );
   });
 
@@ -286,14 +286,14 @@ describe("what the panel says it left out", () => {
         GENERATIONS,
       ),
     ).toBe(
-      "Not drawn: 1 failed (no score recorded); 1 scored look with no main reading to pair with.",
+      "Not drawn: 1 failed (no score recorded); 1 scored reading with no main generation to pair with.",
     );
   });
 
   it("is shown under the chart, in text, for the fixture's window", () => {
     const { container } = panel(CANARY.readings);
     expect(container.querySelector(".canary-panel-note")?.textContent).toBe(
-      "Not drawn: 1 failed (no score recorded); 1 scored look with no main reading to pair with.",
+      "Not drawn: 1 failed (no score recorded); 1 scored reading with no main generation to pair with.",
     );
   });
 
@@ -334,10 +334,10 @@ describe("the panel", () => {
     );
   });
 
-  it("draws one chart, 170 px high so its own scale has room, on the generations the main chart has", () => {
+  it("draws one chart, as tall as the main one so its own scale has room, on the main chart's generations", () => {
     panel(CANARY.readings);
     expect(instances).toHaveLength(1);
-    expect(instances[0].opts.height).toBe(170);
+    expect(instances[0].opts.height).toBe(CHART_HEIGHT);
     expect(instances[0].data[0]).toEqual(GENERATIONS);
   });
 
@@ -394,7 +394,7 @@ describe("the panel", () => {
   it("draws nothing and says what is missing when there is nothing to draw", () => {
     const { container } = panel([]);
     expect(instances).toHaveLength(0);
-    expect(container.textContent).toContain("No canary look yet.");
+    expect(container.textContent).toContain("No canary reading yet.");
     expect(container.querySelector("[role='img']")).toBeNull();
     expect(screen.getByText(PANEL_LABEL)).toBeTruthy();
   });
@@ -474,7 +474,7 @@ describe("a fired alarm opens the card", () => {
 
   it("syncs the main chart's cursor with the canary's", () => {
     render(stage(frozenFired));
-    const main = instances.find((entry) => entry.opts.height === 180);
+    const main = instances.find(isMain);
     expect(main?.opts.cursor?.sync).toMatchObject({
       key: SYNC_KEY,
       setSeries: false,
@@ -582,13 +582,13 @@ describe("a topic with no canary", () => {
   });
 });
 
+const isMain = (chart: Instance): boolean =>
+  (chart.opts.series as uPlot.Series[])[1].label === "Scalar";
 /** Both charts of an open card: the main one first, the canary's second. */
 function bothCharts(canary: unknown = frozenFired): Instance[] {
   render(stage(canary));
   expect(instances).toHaveLength(2);
-  return [...instances].sort(
-    (a, b) => (b.opts.height ?? 0) - (a.opts.height ?? 0),
-  );
+  return [...instances].sort((a, b) => Number(isMain(b)) - Number(isMain(a)));
 }
 
 type Fn = (...args: unknown[]) => unknown;
@@ -672,16 +672,16 @@ describe("a baseline still shows with a single generation", () => {
   const baselineOf = (chart: Instance): uPlot.Series =>
     (chart.opts.series as uPlot.Series[]).slice(-1)[0];
 
-  it("is a mark on one generation, which has no length for a dashed line, and the line alone on several", () => {
+  it("is a rule through the point on one generation, which a dashed line has no length through, and the line alone on several", () => {
     render(stage(frozenFired, oneGeneration()));
     for (const chart of instances) {
-      expect(baselineOf(chart).points?.show).toBe(true);
+      expect(baselineOf(chart).paths).toBeTypeOf("function");
       expect((axisOf(chart, 0).splits as Fn)()).toEqual([1]);
     }
     cleanup();
     instances.length = 0;
     for (const chart of bothCharts()) {
-      expect(baselineOf(chart).points?.show).toBe(false);
+      expect(baselineOf(chart).paths).toBeUndefined();
     }
   });
 });
@@ -762,7 +762,7 @@ describe("an unloadable canary is never told it has no look yet", () => {
       "Nothing can be drawn while the canary cannot be loaded.",
     );
     expect(trendCard(container).textContent).not.toContain(
-      "No canary look yet",
+      "No canary reading yet",
     );
     expect(trendCard(container).textContent).not.toContain("knotica improve");
   });
@@ -779,7 +779,7 @@ describe("one count of looks on the card", () => {
       ),
     );
     expect(line).toContain(
-      "14 looks taken in all: 6 readings, the rest repeats",
+      "14 looks taken in all, 6 of them readings, the rest repeats",
     );
   });
 

@@ -66,9 +66,10 @@ function alarmLine(
 ): AlarmLine {
   const word = leadWord(canary.alarm);
   // An unloadable canary has a glyph of its own: a broken set of files is not
-  // an alarm that is merely not armed, and it is not the alarm that fired.
+  // an alarm that is merely not armed, and it is not the alarm that fired. The
+  // broken circle says "not whole"; a cross read as a control that dismisses.
   if (canary.state === "unloadable") {
-    return { icon: "close", word, tone: "warn" };
+    return { icon: "state:pending", word, tone: "warn" };
   }
   return { ...alarmGlyph(canary.alarm), word };
 }
@@ -97,7 +98,21 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-const REPEATS_ONLY = "all of them repeats of noise measurements";
+/** What the looks are when none is a reading. The band's own count is added
+ * only when it says something the looks do not: said alone when it is all of
+ * them, it would name the same five twice. */
+function repeatsOnly(looks: number, bandRepeats: number | null): string {
+  const what =
+    looks === 1
+      ? "the one a repeat of a noise measurement"
+      : "all of them repeats of noise measurements";
+  if (bandRepeats === null || bandRepeats <= 0 || bandRepeats > looks) {
+    return what;
+  }
+  return bandRepeats === looks
+    ? `${what} that set the band`
+    : `${what}, ${bandRepeats} of which set the band`;
+}
 
 /**
  * The looks taken, in the server's own count, and what they are made of. The
@@ -105,7 +120,8 @@ const REPEATS_ONLY = "all of them repeats of noise measurements";
  * `readingCount` is the readings its list holds. The rest are repeats by the
  * server's own definition, so no figure is derived: the line says "the rest".
  * A count the list contradicts (more readings than looks, two reads of
- * different moments) is not used. Null when no look was taken.
+ * different moments) is not used. Null when no look was taken. The clause has
+ * no colon of its own: the line it ends may already have one.
  */
 function looksClause(
   looks: number,
@@ -115,13 +131,17 @@ function looksClause(
   if (looks === 0) return null;
   const taken = `${plural(looks, "look")} taken in all`;
   if (readingCount === null || readingCount > looks) return taken;
-  if (readingCount === looks) return `${taken}, all of them readings`;
-  if (readingCount > 0) {
-    return `${taken}: ${plural(readingCount, "reading")}, the rest repeats of noise measurements`;
+  if (readingCount === looks) {
+    return `${taken}, ${looks === 1 ? "the one a reading" : "all of them readings"}`;
   }
-  return bandRepeats === null
-    ? `${taken}, ${REPEATS_ONLY}`
-    : `${taken}, ${REPEATS_ONLY}, ${bandRepeats} of which set the band`;
+  if (readingCount > 0) {
+    const readings =
+      readingCount === 1
+        ? "1 of them a reading"
+        : `${readingCount} of them readings`;
+    return `${taken}, ${readings}, the rest repeats of noise measurements`;
+  }
+  return `${taken}, ${repeatsOnly(looks, bandRepeats)}`;
 }
 
 /** `Canary <scalar> ± <spread>`, or the two no-band forms, or no reading yet. */

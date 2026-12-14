@@ -19,7 +19,7 @@
  * alike live here once: a chart that drew its own would drift from the other.
  */
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type uPlot from "uplot";
 
 /** The concrete colors one uPlot instance needs, resolved for the live theme. */
@@ -102,6 +102,25 @@ export function useThemeVersion(): number {
 /** Both charts' y axes are this wide, so their plot areas start at one x. */
 export const Y_AXIS_SIZE = 56;
 
+/**
+ * Both charts are this tall. The plot area is what is left of it after the x
+ * axis' room and the library's own padding (17 px, measured in a browser on a
+ * 180 px chart with no label): 113 px, which is what the main chart's plot was
+ * before the canary was drawn. The canary's chart is as tall, so its own scale
+ * has the same room.
+ */
+export const CHART_HEIGHT = 180;
+
+/**
+ * The x axis' room is what the library gives an axis with no label. The
+ * generation label shares it with the tick numbers instead of adding its own
+ * rows below them: the numbers take their tick, gap and one line of text, the
+ * label one bold line, and the plot keeps the height it had before the label.
+ */
+const X_AXIS_TICKS_SIZE = 32;
+const X_AXIS_LABEL_SIZE = 18;
+export const X_AXIS_ROOM = X_AXIS_TICKS_SIZE + X_AXIS_LABEL_SIZE;
+
 const AXIS_LABEL = "generation";
 const MAX_GENERATION_TICKS = 12;
 /** The text hover values carry: as many decimals as the status lines state. */
@@ -110,9 +129,19 @@ const SCALAR_DECIMALS = 4;
 const MIN_SCALAR_SPAN = 0.02;
 /** The share of the span left free on each side of the data. */
 const SCALAR_RANGE_PAD = 0.15;
-const MARKER_SIZE = 7;
-const MARKER_WIDTH = 1.5;
 const MISSING_VALUE = "--";
+const BASELINE_DASH = [6, 4];
+/** A baseline through one generation is this long, either side of the point. */
+const BASELINE_RULE_HALF_WIDTH = 14;
+/** What a label's decimals may differ from the value by before it is not it. */
+const LABEL_TOLERANCE = 1e-9;
+
+/** On the x series, so the stylesheet leaves its legend row out: the axis says
+ * "generation" already. */
+export const GENERATION_ROW_CLASS = "chart-generation";
+/** On a baseline's series, so the stylesheet leaves its hover dot out: it
+ * would sit over the readings' rings. Its legend row stays. */
+export const BASELINE_CLASS = "chart-baseline";
 
 function* tickSteps(): Generator<number> {
   for (let magnitude = 1; ; magnitude *= 10) {
@@ -146,6 +175,7 @@ export function generationScale(): uPlot.Scale {
 export function generationSeries(): uPlot.Series {
   return {
     label: AXIS_LABEL,
+    class: GENERATION_ROW_CLASS,
     value: (_u, value) => (value == null ? MISSING_VALUE : String(value)),
   };
 }
@@ -173,13 +203,35 @@ export function generationAxis(
   return {
     ...axisBase(palette),
     label: AXIS_LABEL,
+    size: X_AXIS_TICKS_SIZE,
+    labelSize: X_AXIS_LABEL_SIZE,
     splits: () => ticks,
     values: (_u, splits) => splits.map(String),
   };
 }
 
 export function valueAxis(palette: ChartPalette): uPlot.Axis {
-  return { ...axisBase(palette), size: Y_AXIS_SIZE };
+  return {
+    ...axisBase(palette),
+    size: Y_AXIS_SIZE,
+    values: (_u, splits) => sameDecimals(splits),
+  };
+}
+
+/** Every label of an axis to the fewest decimals the finest of them needs, so
+ * one axis never mixes `0.8` with `0.775`. */
+function sameDecimals(splits: readonly number[]): string[] {
+  let decimals = 0;
+  while (
+    decimals < SCALAR_DECIMALS &&
+    splits.some(
+      (split) =>
+        Math.abs(Number(split.toFixed(decimals)) - split) > LABEL_TOLERANCE,
+    )
+  ) {
+    decimals += 1;
+  }
+  return splits.map((split) => split.toFixed(decimals));
 }
 
 /** A range around the values with room either side, never narrower than
@@ -191,20 +243,52 @@ export function paddedRange(min: number, max: number): [number, number] {
   return [centre - padded / 2, centre + padded / 2];
 }
 
-/** A baseline is a dashed line, which has no length through one generation: it
- * is drawn as a mark there, and as the line alone once there are several. */
-export function baselinePoints(
+/** A baseline over one generation: a short horizontal rule centred on it, at
+ * the baseline's height, in canvas pixels. A mark the size of the data point
+ * would hide the point; a rule crosses it and leaves it visible. */
+const baselineRule: uPlot.Series.PathBuilder = (u, seriesIdx, idx0) => {
+  const x = u.valToPos(u.data[0][idx0], "x", true);
+  const y = u.valToPos(
+    u.data[seriesIdx][idx0] as number,
+    u.series[seriesIdx].scale ?? "y",
+    true,
+  );
+  const half = BASELINE_RULE_HALF_WIDTH * (globalThis.devicePixelRatio || 1);
+  const stroke = new Path2D();
+  stroke.moveTo(x - half, y);
+  stroke.lineTo(x + half, y);
+  return { stroke, fill: null };
+};
+
+/** A chart's baseline: dashed, with no marker; over a single generation, which
+ * a dashed line has no length through, the rule above instead. */
+export function baselineSeries(
   palette: ChartPalette,
+  label: string,
   generations: readonly number[],
-): uPlot.Series.Points {
-  if (generations.length !== 1) return { show: false };
+): uPlot.Series {
   return {
-    show: true,
-    size: MARKER_SIZE,
-    width: MARKER_WIDTH,
+    label,
+    class: BASELINE_CLASS,
+    value: scalarValue,
     stroke: palette.baseline,
-    fill: palette.baseline,
+    width: 1,
+    dash: BASELINE_DASH,
+    points: { show: false },
+    ...(generations.length === 1 ? { paths: baselineRule } : {}),
   };
+}
+
+/** Returns `value` itself for as long as what it holds is unchanged, so a poll
+ * that brings the same data again hands a chart's effect the same dependency
+ * and nothing is torn down and rebuilt. JSON is the comparison: what the charts
+ * are given is numbers, strings and nulls. */
+export function useStable<T>(value: T): T {
+  const held = useRef(value);
+  if (JSON.stringify(held.current) !== JSON.stringify(value)) {
+    held.current = value;
+  }
+  return held.current;
 }
 
 /** Keeps `chart` as wide as `host`, in both directions. Optional-called: jsdom

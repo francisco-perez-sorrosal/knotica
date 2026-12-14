@@ -53,7 +53,7 @@ describe("the canary_alarm row", () => {
         lane: "improve",
         urgency: "waiting",
         kind: "canary_alarm",
-        narration: `${FIRED.message} ${FIRED.fix}`,
+        narration: `${FIRED.message}\nWhat to do next: ${FIRED.fix}`,
         action: "Open",
       },
     ]);
@@ -64,8 +64,18 @@ describe("the canary_alarm row", () => {
       payload([{ ...QUIET, canary_alarm: FIRED }]),
     );
     expect(row.narration).toBe(
-      `${frozenFired.alarm.message} ${frozenFired.alarm.fix}`,
+      `${frozenFired.alarm.message}\nWhat to do next: ${frozenFired.alarm.fix}`,
     );
+  });
+
+  it("tells what happened and what to do apart: two lines, the second under the card's own label", () => {
+    const [row] = deriveAttentionRows(
+      payload([{ ...QUIET, canary_alarm: FIRED }]),
+    );
+    expect(row.narration.split("\n")).toEqual([
+      frozenFired.alarm.message,
+      `What to do next: ${frozenFired.alarm.fix}`,
+    ]);
   });
 
   it("carries the what-to-do sentence in the row itself, not only behind its button", () => {

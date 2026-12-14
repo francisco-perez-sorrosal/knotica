@@ -5,6 +5,9 @@ import type {
   AttentionUrgency,
 } from "../../types";
 
+/** The card's own label for the fix sentence, so the two surfaces agree. */
+const WHAT_TO_DO_LABEL = "What to do next:";
+
 /**
  * `deriveAttentionRows` -- the pure grouping function behind `HomeLane`
  * (`dec-092`). Turns the cross-topic
@@ -138,8 +141,10 @@ function rowsForTopic(topic: AttentionTopicRow): AttentionRow[] {
   }
 
   // The server decides the alarm is fired and words it; this row is its
-  // message as sent, then its `fix`, the sentence that says what to do: a row
-  // that is only a button leaves a person to open the card to learn that.
+  // message as sent, then on its own line the card's own label and its `fix`,
+  // the sentence that says what to do: a row that is only a button leaves a
+  // person to open the card to learn that. The break shows because the table
+  // keeps a narration's line breaks (see `.attention-table`).
   // Optional so a server predating the canary renders an inbox one signal
   // short, never a broken one.
   if (topic.canary_alarm) {
@@ -148,7 +153,7 @@ function rowsForTopic(topic: AttentionTopicRow): AttentionRow[] {
       lane: "improve",
       urgency: "waiting",
       kind: "canary_alarm",
-      narration: `${topic.canary_alarm.message} ${topic.canary_alarm.fix}`,
+      narration: `${topic.canary_alarm.message}\n${WHAT_TO_DO_LABEL} ${topic.canary_alarm.fix}`,
       action: "Open",
     });
   }
