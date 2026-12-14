@@ -5110,12 +5110,15 @@ button.process-outcome-go:hover {
 .canary-status {
   margin-top: var(--space-2);
 }
+/* A paragraph of inline pieces, not a row of flex items: the glyph, the bold
+   word and the dash stay on the line the server's sentence starts on, and the
+   sentence wraps under them like any prose. */
 .canary-alarm-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
   margin: 0;
+}
+.canary-alarm-line svg {
+  vertical-align: -0.2em;
+  margin-right: var(--space-2);
 }
 .canary-alarm-line[data-tone="warn"] {
   --canary-tone: var(--warn);
@@ -5135,10 +5138,18 @@ button.process-outcome-go:hover {
 .canary-facts-line {
   margin: var(--space-1) 0 0;
 }
+/* A chart host is an item of the card body's grid, whose automatic minimum
+   width is its content's: the fixed-width chart inside would hold the card at
+   its old width when the window narrows, and the observer would never see the
+   host shrink. Zero lets the host, and the card with it, follow the window. */
+.observe-details {
+  min-width: 0;
+}
 /* The label is what stops a level comparison, so it is never smaller than the
    chart's own axis text. */
 .canary-panel {
   margin-top: var(--space-3);
+  min-width: 0;
 }
 .canary-panel-label {
   margin: var(--space-3) 0 var(--space-1);

@@ -20,6 +20,7 @@ import frozenQuiet from "../../../__tests__/fixtures/canary/frozen-quiet.json";
 import frozenUnarmed from "../../../__tests__/fixtures/canary/frozen-unarmed.json";
 import metricsWindow from "../../../__tests__/fixtures/canary/metrics-window.json";
 import none from "../../../__tests__/fixtures/canary/none.json";
+import unloadableManifest from "../../../__tests__/fixtures/canary/unloadable-manifest.json";
 import unloadableSeal from "../../../__tests__/fixtures/canary/unloadable-seal.json";
 import {
   CanaryPanel,
@@ -27,7 +28,8 @@ import {
   planCanaryView,
   undrawnNote,
 } from "../CanaryPanel";
-import { CANARY_STATUS_ID } from "../canaryStatus";
+import { CANARY_STATUS_ID, canaryFactsLine } from "../canaryStatus";
+import { paddedRange, Y_AXIS_SIZE } from "../chartTheme";
 import { ObserveStage } from "../ObserveStage";
 
 /**
@@ -41,6 +43,7 @@ interface Instance {
   data: uPlot.AlignedData;
   host: HTMLElement;
   destroyed: boolean;
+  setSize: ReturnType<typeof vi.fn>;
 }
 
 const fake = vi.hoisted(() => {
@@ -49,15 +52,22 @@ const fake = vi.hoisted(() => {
     data: unknown;
     host: HTMLElement;
     destroyed: boolean;
+    setSize: ReturnType<typeof vi.fn>;
   }> = [];
   class FakeUPlot {
     static sync = vi.fn((key: string) => ({ key }));
     record: (typeof instances)[number];
+    setSize = vi.fn();
     constructor(opts: unknown, data: unknown, host: HTMLElement) {
-      this.record = { opts, data, host, destroyed: false };
+      this.record = {
+        opts,
+        data,
+        host,
+        destroyed: false,
+        setSize: this.setSize,
+      };
       instances.push(this.record);
     }
-    setSize(): void {}
     destroy(): void {
       this.record.destroyed = true;
     }
@@ -68,13 +78,23 @@ vi.mock("uplot", () => ({ default: fake.FakeUPlot }));
 
 const instances = fake.instances as Instance[];
 
+const resizers: Array<() => void> = [];
+const observed: Element[] = [];
+
 beforeEach(() => {
   instances.length = 0;
+  resizers.length = 0;
+  observed.length = 0;
   fake.FakeUPlot.sync.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      observe(): void {}
+      constructor(callback: () => void) {
+        resizers.push(callback);
+      }
+      observe(target: Element): void {
+        observed.push(target);
+      }
       unobserve(): void {}
       disconnect(): void {}
     },
@@ -132,12 +152,14 @@ function unscored(outcome: Unscored["outcome"]): Unscored {
 function panel(
   readings: CanaryReading[],
   baseline: number | null = BASELINE,
+  { unloadable = false, generations = GENERATIONS } = {},
 ): ReturnType<typeof render> {
   return render(
     <CanaryPanel
       readings={readings}
       baseline={baseline}
-      generations={GENERATIONS}
+      generations={generations}
+      unloadable={unloadable}
       describedBy={CANARY_STATUS_ID}
     />,
   );
@@ -200,6 +222,9 @@ describe("what the panel plans to draw", () => {
       kind: "empty",
       line: "No canary look yet. Its points appear after a person's first canary look (knotica improve eval --canary).",
     });
+  });
+
+  it("says in one line, with what was left out, that no reading can be drawn", () => {
     expect(
       planCanaryView(
         [unscored("ceiling"), unscored("interrupted")],
@@ -207,13 +232,13 @@ describe("what the panel plans to draw", () => {
       ),
     ).toEqual({
       kind: "empty",
-      line: "No scored canary look to draw: 2 looks, none scored.",
+      line: "Nothing to draw. Not drawn: 1 stopped at a per-run ceiling, 1 interrupted (no score recorded).",
     });
     expect(
       planCanaryView([reading({ paired_generation: null })], GENERATIONS),
     ).toEqual({
       kind: "empty",
-      line: "No paired canary look to draw: each scored look was taken at a commit with no main reading.",
+      line: "Nothing to draw. Not drawn: 1 scored look with no main reading to pair with.",
     });
   });
 });
@@ -272,12 +297,12 @@ describe("what the panel says it left out", () => {
     );
   });
 
-  it("is shown under the empty line too, and not at all when nothing is left out", () => {
+  it("is not repeated under the empty line, which already carries it", () => {
     const { container } = panel([unscored("interrupted")]);
-    expect(container.textContent).toContain("none scored.");
-    expect(container.querySelector(".canary-panel-note")?.textContent).toBe(
-      "Not drawn: 1 interrupted (no score recorded).",
+    expect(container.querySelector(".canary-panel-empty")?.textContent).toBe(
+      "Nothing to draw. Not drawn: 1 interrupted (no score recorded).",
     );
+    expect(container.querySelector(".canary-panel-note")).toBeNull();
     cleanup();
     expect(
       panel([reading({})]).container.querySelector(".canary-panel-note"),
@@ -295,24 +320,24 @@ describe("the panel", () => {
     const { container } = panel(CANARY.readings);
     const host = container.querySelector("[role='img']");
     expect(host?.getAttribute("aria-label")).toBe(
-      "Canary scalar by main generation: 4 looks drawn, newest 0.8810 at generation 7.",
+      "Canary scalar by main generation: 4 readings drawn, newest 0.8810 at generation 7.",
     );
     expect(host?.getAttribute("aria-describedby")).toBe(CANARY_STATUS_ID);
   });
 
-  it("names a single drawn look in the singular", () => {
+  it("names a single drawn reading in the singular", () => {
     const { container } = panel([reading({})]);
     expect(
       container.querySelector("[role='img']")?.getAttribute("aria-label"),
     ).toBe(
-      "Canary scalar by main generation: 1 look drawn, newest 0.8900 at generation 3.",
+      "Canary scalar by main generation: 1 reading drawn, newest 0.8900 at generation 3.",
     );
   });
 
-  it("draws one chart, 120 px high, on the generations the main chart has", () => {
+  it("draws one chart, 170 px high so its own scale has room, on the generations the main chart has", () => {
     panel(CANARY.readings);
     expect(instances).toHaveLength(1);
-    expect(instances[0].opts.height).toBe(120);
+    expect(instances[0].opts.height).toBe(170);
     expect(instances[0].data[0]).toEqual(GENERATIONS);
   });
 
@@ -344,7 +369,10 @@ describe("the panel", () => {
   it("draws no baseline when the canary has none", () => {
     panel(CANARY.readings, null);
     const series = instances[0].opts.series as uPlot.Series[];
-    expect(series.map((entry) => entry.label)).toEqual([undefined, "Canary"]);
+    expect(series.map((entry) => entry.label)).toEqual([
+      "generation",
+      "Canary",
+    ]);
   });
 
   it("draws no band", () => {
@@ -479,13 +507,15 @@ describe("a fired alarm opens the card", () => {
 
 describe("any other state leaves the card closed, with its words", () => {
   it.each([
-    ["quiet", frozenQuiet, "Canary alarm quiet"],
-    ["unarmed", frozenUnarmed, "Canary alarm unarmed"],
-    ["unloadable", unloadableSeal, "Canary unloadable (seal)"],
-  ])("%s", (_label, fixture, word) => {
+    ["quiet", frozenQuiet],
+    ["unarmed", frozenUnarmed],
+    ["unloadable", unloadableSeal],
+  ])("%s", (_label, fixture) => {
     const { container } = render(stage(fixture));
     expect(screen.getByRole("button", { name: /Show details/ })).toBeTruthy();
-    expect(screen.getByText(word)).toBeTruthy();
+    expect(
+      container.querySelector(".canary-alarm-line")?.textContent,
+    ).toContain(fixture.alarm.message);
     expect(container.querySelector("[role='img']")).toBeNull();
     expect(instances).toHaveLength(0);
   });
@@ -549,5 +579,222 @@ describe("a topic with no canary", () => {
     expect(container.querySelector("[role='img']")).toBeNull();
     expect(container.querySelector(`#${CANARY_STATUS_ID}`)).toBeNull();
     expect(trendCard(container).textContent).not.toContain("Canary");
+  });
+});
+
+/** Both charts of an open card: the main one first, the canary's second. */
+function bothCharts(canary: unknown = frozenFired): Instance[] {
+  render(stage(canary));
+  expect(instances).toHaveLength(2);
+  return [...instances].sort(
+    (a, b) => (b.opts.height ?? 0) - (a.opts.height ?? 0),
+  );
+}
+
+type Fn = (...args: unknown[]) => unknown;
+
+function option<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`the chart was given no ${what}`);
+  return value;
+}
+const axisOf = (chart: Instance, index: number): uPlot.Axis =>
+  option(chart.opts.axes?.[index], `axis ${index}`);
+const scaleOf = (chart: Instance, key: "x" | "y"): uPlot.Scale =>
+  option(chart.opts.scales?.[key], `${key} scale`);
+
+describe("the generation axis reads as generations, on both charts", () => {
+  it("turns the time scale off and labels the axis and the legend's first entry generation", () => {
+    for (const chart of bothCharts()) {
+      expect(scaleOf(chart, "x").time).toBe(false);
+      expect(axisOf(chart, 0).label).toBe("generation");
+      const first = (chart.opts.series as uPlot.Series[])[0];
+      expect(first.label).toBe("generation");
+      expect((first.value as Fn)(null, 3)).toBe("3");
+      expect((first.value as Fn)(null, null)).toBe("--");
+    }
+  });
+
+  it("asks for whole generations only, written as whole numbers", () => {
+    for (const chart of bothCharts()) {
+      const axis = axisOf(chart, 0);
+      const ticks = (axis.splits as Fn)() as number[];
+      expect(ticks).toEqual(GENERATIONS);
+      expect(ticks.every(Number.isInteger)).toBe(true);
+      expect((axis.values as Fn)(null, [1, 2, 3])).toEqual(["1", "2", "3"]);
+    }
+  });
+
+  it("gives both charts the same y axis width, so their plot areas keep lining up", () => {
+    for (const chart of bothCharts()) {
+      expect(axisOf(chart, 1).size).toBe(Y_AXIS_SIZE);
+    }
+  });
+});
+
+function oneGeneration(): MetricsWindow {
+  const first = WINDOW.records[0];
+  const canary = WINDOW.canary as Exclude<CanaryMetrics, { state: "none" }>;
+  return {
+    ...WINDOW,
+    records: [first],
+    canary: {
+      ...canary,
+      readings: [reading({ paired_generation: first.generation, scalar: 0.8 })],
+    },
+  };
+}
+
+describe("hovering reads the values the text states, to four decimals", () => {
+  it("formats every value series on both charts as the text does", () => {
+    for (const chart of bothCharts()) {
+      const values = (chart.opts.series as uPlot.Series[]).slice(1);
+      expect(values.length).toBeGreaterThan(0);
+      for (const series of values) {
+        expect((series.value as Fn)(null, 0.783)).toBe("0.7830");
+        expect((series.value as Fn)(null, 0.79)).toBe("0.7900");
+        expect((series.value as Fn)(null, null)).toBe("--");
+      }
+    }
+  });
+});
+
+describe("the canary's own scale has room for more than one number", () => {
+  it("asks the library for that range on the canary's chart only", () => {
+    const [main, canary] = bothCharts();
+    expect(main.opts.scales?.y).toBeUndefined();
+    const range = scaleOf(canary, "y").range as Fn;
+    const [low, high] = range(null, 0.5, 0.8) as [number, number];
+    expect([low, high]).toEqual(paddedRange(0.5, 0.8));
+  });
+});
+
+describe("a baseline still shows with a single generation", () => {
+  const baselineOf = (chart: Instance): uPlot.Series =>
+    (chart.opts.series as uPlot.Series[]).slice(-1)[0];
+
+  it("is a mark on one generation, which has no length for a dashed line, and the line alone on several", () => {
+    render(stage(frozenFired, oneGeneration()));
+    for (const chart of instances) {
+      expect(baselineOf(chart).points?.show).toBe(true);
+      expect((axisOf(chart, 0).splits as Fn)()).toEqual([1]);
+    }
+    cleanup();
+    instances.length = 0;
+    for (const chart of bothCharts()) {
+      expect(baselineOf(chart).points?.show).toBe(false);
+    }
+  });
+});
+
+describe("the synced cursor carries the generation, not a height", () => {
+  it("syncs the x scale by value, hides the horizontal hairline, on both charts", () => {
+    for (const chart of bothCharts()) {
+      expect(chart.opts.cursor?.y).toBe(false);
+      expect(chart.opts.cursor?.sync?.scales).toEqual(["x", null]);
+    }
+  });
+});
+
+describe("the charts follow their container in both directions", () => {
+  function widthOf(chart: Instance, width: number): void {
+    Object.defineProperty(chart.host, "clientWidth", {
+      configurable: true,
+      value: width,
+    });
+  }
+
+  it("resizes each chart to its host's width when the container grows and when it shrinks", () => {
+    const charts = bothCharts();
+    expect(new Set(observed)).toEqual(
+      new Set(charts.map((chart) => chart.host)),
+    );
+    expect(resizers).toHaveLength(2);
+    for (const chart of charts) {
+      const resize = resizers[observed.indexOf(chart.host)];
+      widthOf(chart, 900);
+      resize();
+      widthOf(chart, 640);
+      resize();
+      widthOf(chart, 1100);
+      resize();
+      const height = chart.opts.height;
+      expect(chart.setSize.mock.calls).toEqual([
+        [{ width: 900, height }],
+        [{ width: 640, height }],
+        [{ width: 1100, height }],
+      ]);
+    }
+  });
+});
+
+describe("the disclosure's glyph turns when the card is open", () => {
+  it("points right when closed and down when open", () => {
+    render(stage(frozenQuiet));
+    const glyph = (): string | undefined =>
+      screen.getByRole("button", { name: /details/ }).querySelector("span")
+        ?.textContent;
+    expect(glyph()).toBe("▸");
+    fireEvent.click(screen.getByRole("button", { name: /Show details/ }));
+    expect(glyph()).toBe("▾");
+  });
+});
+
+describe("an unloadable canary is never told it has no look yet", () => {
+  it("says nothing can be drawn while it cannot be loaded, and names no command", () => {
+    const { container } = panel(CANARY.readings, BASELINE, {
+      unloadable: true,
+    });
+    expect(instances).toHaveLength(0);
+    expect(container.querySelector(".canary-panel-empty")?.textContent).toBe(
+      "Nothing can be drawn while the canary cannot be loaded.",
+    );
+    expect(container.textContent).not.toMatch(/no canary look yet|knotica /i);
+    expect(container.querySelector(".canary-panel-note")).toBeNull();
+  });
+
+  it.each([
+    ["seal", unloadableSeal],
+    ["manifest", unloadableManifest],
+  ])("on the card, whose manifest-or-seal reason is %s", (_reason, fixture) => {
+    const { container } = render(stage(fixture));
+    fireEvent.click(screen.getByRole("button", { name: /Show details/ }));
+    expect(trendCard(container).textContent).toContain(
+      "Nothing can be drawn while the canary cannot be loaded.",
+    );
+    expect(trendCard(container).textContent).not.toContain(
+      "No canary look yet",
+    );
+    expect(trendCard(container).textContent).not.toContain("knotica improve");
+  });
+});
+
+describe("one count of looks on the card", () => {
+  it("states the looks taken in all and how many are the readings the metrics list", () => {
+    const { container } = render(stage(frozenFired));
+    const line = container.querySelector(".canary-facts-line")?.textContent;
+    expect(line).toBe(
+      canaryFactsLine(
+        frozenFired as unknown as CanaryReport,
+        CANARY.readings.length,
+      ),
+    );
+    expect(line).toContain(
+      "14 looks taken in all: 6 readings, the rest repeats",
+    );
+  });
+
+  it("states the looks alone while the readings are not known", () => {
+    const { container } = render(stage(frozenFired, null));
+    const line = container.querySelector(".canary-facts-line")?.textContent;
+    expect(line).toBe(canaryFactsLine(frozenFired as unknown as CanaryReport));
+    expect(line).toMatch(/14 looks taken in all$/);
+  });
+
+  it("does not take another topic's readings for this one's", () => {
+    const other = { ...WINDOW, topic: "another" };
+    const { container } = render(stage(frozenFired, other));
+    expect(container.querySelector(".canary-facts-line")?.textContent).toBe(
+      canaryFactsLine(frozenFired as unknown as CanaryReport),
+    );
   });
 });

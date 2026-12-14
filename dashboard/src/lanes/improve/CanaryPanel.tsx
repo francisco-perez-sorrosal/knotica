@@ -3,7 +3,18 @@ import { useEffect, useMemo, useRef } from "preact/hooks";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
-import { readChartPalette, useThemeVersion } from "./chartTheme";
+import {
+  baselinePoints,
+  followWidth,
+  generationAxis,
+  generationScale,
+  generationSeries,
+  paddedRange,
+  readChartPalette,
+  scalarValue,
+  useThemeVersion,
+  valueAxis,
+} from "./chartTheme";
 import type { CanaryReading } from "../../types";
 
 /**
@@ -22,7 +33,8 @@ import type { CanaryReading } from "../../types";
 /** The pub/sub key both charts' cursors join. */
 export const SYNC_KEY = "observe-trend";
 
-const PANEL_HEIGHT = 120;
+/** Tall enough that its own scale carries several numbers, not one. */
+const PANEL_HEIGHT = 170;
 const MARKER_SIZE = 7;
 const LINE_WIDTH = 1.5;
 const SEGMENT_DASH = [2, 3];
@@ -37,8 +49,18 @@ const PANEL_LABEL =
 /** The cursor option both charts take so hovering one generation reads both. */
 export function syncedCursor(): uPlot.Cursor {
   // `setSeries: false`: the two charts' series are different things, so a
-  // series toggled or focused in one must not follow in the other.
-  return { sync: { key: uPlot.sync(SYNC_KEY).key, setSeries: false } };
+  // series toggled or focused in one must not follow in the other. The x scale
+  // syncs by value (the generation) and the y by nothing: the two scales are
+  // not comparable, so a hairline at a height would mean nothing across them,
+  // and each chart draws only the vertical one.
+  return {
+    y: false,
+    sync: {
+      key: uPlot.sync(SYNC_KEY).key,
+      setSeries: false,
+      scales: ["x", null],
+    },
+  };
 }
 
 export type CanaryView =
@@ -74,15 +96,13 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function emptyLine(readings: readonly CanaryReading[], scored: number): string {
-  if (readings.length === 0) {
-    return "No canary look yet. Its points appear after a person's first canary look (knotica improve eval --canary).";
-  }
-  if (scored === 0) {
-    return `No scored canary look to draw: ${plural(readings.length, "look")}, none scored.`;
-  }
-  return "No paired canary look to draw: each scored look was taken at a commit with no main reading.";
-}
+const NO_LOOK_LINE =
+  "No canary look yet. Its points appear after a person's first canary look (knotica improve eval --canary).";
+
+/** What an unloadable canary says instead: nothing is drawn from a canary that
+ * cannot be loaded, and the way out is the alarm line's own sentence above. */
+const UNLOADABLE_LINE =
+  "Nothing can be drawn while the canary cannot be loaded.";
 
 /** How a look that did not score ended, as a phrase that follows a count. */
 const UNSCORED_WORDS: Record<
@@ -94,10 +114,11 @@ const UNSCORED_WORDS: Record<
   interrupted: "interrupted",
 };
 
-/** What the chart leaves out and why, in text: the looks that did not score,
- * named by how they ended, and the scored ones with no main generation here to
- * stand at. The facts line counts every look, so this is what accounts for the
- * ones with no point. Null when every look is drawn. */
+/** What the chart leaves out and why, in text: the readings that did not
+ * score, named by how they ended, and the scored ones with no main generation
+ * here to stand at. It accounts for readings and nothing else: the facts line's
+ * looks that are repeats of noise measurements were never readings to draw.
+ * Null when every reading is drawn. */
 export function undrawnNote(
   readings: readonly CanaryReading[],
   generations: readonly number[],
@@ -133,10 +154,13 @@ export function planCanaryView(
     .map((reading) => drawableOf(reading, generations))
     .filter((entry): entry is Drawable => entry !== null);
   if (drawable.length === 0) {
-    const scored = readings.filter(
-      (reading) => reading.outcome === "scored",
-    ).length;
-    return { kind: "empty", line: emptyLine(readings, scored) };
+    // One line, not two: every reading there is was left out, and the note says
+    // why, so it is the line.
+    const note = undrawnNote(readings, generations);
+    return {
+      kind: "empty",
+      line: note ? `Nothing to draw. ${note}` : NO_LOOK_LINE,
+    };
   }
   const layers: Array<Array<number | null>> = [];
   for (const generation of generations) {
@@ -156,26 +180,33 @@ export function planCanaryView(
 
 function chartLabel(view: Extract<CanaryView, { kind: "chart" }>): string {
   const { scalar, generation } = view.newest;
-  return `Canary scalar by main generation: ${plural(view.drawn, "look")} drawn, newest ${scalar.toFixed(SCALAR_DECIMALS)} at generation ${generation}.`;
+  return `Canary scalar by main generation: ${plural(view.drawn, "reading")} drawn, newest ${scalar.toFixed(SCALAR_DECIMALS)} at generation ${generation}.`;
 }
 
 export function CanaryPanel({
   readings,
   baseline,
   generations,
+  unloadable,
   describedBy,
 }: {
   readings: readonly CanaryReading[];
   baseline: number | null;
   generations: readonly number[];
+  /** The canary cannot be loaded: nothing is drawn, whatever was read. */
+  unloadable: boolean;
   describedBy: string;
 }): JSX.Element {
   const host = useRef<HTMLDivElement>(null);
-  const view = useMemo(
+  const planned = useMemo(
     () => planCanaryView(readings, generations),
     [readings, generations],
   );
-  const note = undrawnNote(readings, generations);
+  const view: CanaryView = unloadable
+    ? { kind: "empty", line: UNLOADABLE_LINE }
+    : planned;
+  const note =
+    view.kind === "chart" ? undrawnNote(readings, generations) : null;
   // A dependency, not a value: a flip rebuilds the chart in re-resolved colours.
   const themeVersion = useThemeVersion();
 
@@ -183,17 +214,9 @@ export function CanaryPanel({
     const element = host.current;
     if (!element || view.kind !== "chart") return;
     const chart = buildChart(element, view, generations, baseline);
-    // Optional-called, as `useThemeVersion` does for `matchMedia`: jsdom
-    // implements no `ResizeObserver` and the tests run in it.
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(() =>
-            chart.setSize({ width: element.clientWidth, height: PANEL_HEIGHT }),
-          );
-    resize?.observe(element);
+    const stopFollowing = followWidth(element, chart, PANEL_HEIGHT);
     return () => {
-      resize?.disconnect();
+      stopFollowing();
       chart.destroy?.();
     };
   }, [view, generations, baseline, themeVersion]);
@@ -239,9 +262,10 @@ function buildChart(
     fill: surface,
   });
   const series: uPlot.Options["series"] = [
-    {},
+    generationSeries(),
     {
       label: "Canary",
+      value: scalarValue,
       stroke: palette.canary,
       width: LINE_WIDTH,
       dash: SEGMENT_DASH,
@@ -254,6 +278,7 @@ function buildChart(
   for (const layer of view.layers.slice(1)) {
     series.push({
       label: "Canary, earlier look",
+      value: scalarValue,
       stroke: palette.canary,
       paths: () => null,
       points: points(),
@@ -263,26 +288,26 @@ function buildChart(
   if (baseline !== null) {
     series.push({
       label: "Canary baseline",
+      value: scalarValue,
       stroke: palette.baseline,
       width: 1,
       dash: BASELINE_DASH,
-      points: { show: false },
+      points: baselinePoints(palette, generations),
     });
     data.push(generations.map(() => baseline));
   }
-  // A fresh object per axis: uPlot writes derived state back onto what it is handed.
-  const axis = (): uPlot.Axis => ({
-    stroke: palette.axis,
-    grid: { stroke: palette.grid, width: 1 },
-    ticks: { stroke: palette.grid, width: 1 },
-  });
   return new uPlot(
     {
       width: element.clientWidth,
       height: PANEL_HEIGHT,
       legend: { show: true },
       series,
-      axes: [axis(), axis()],
+      scales: {
+        x: generationScale(),
+        // Its own scale, drawn around its own values (and its baseline).
+        y: { range: (_u, min, max) => paddedRange(min, max) },
+      },
+      axes: [generationAxis(palette, generations), valueAxis(palette)],
       cursor: syncedCursor(),
     },
     data,

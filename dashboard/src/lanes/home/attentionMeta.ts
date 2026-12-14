@@ -38,8 +38,9 @@ export interface AttentionKindMeta {
  * - `compile_ready` -- `core/status.py::_is_compile_ready` (trainset and
  *   golden floors) plus the Instrument → Heal → Gate → Promote chain
  *   `docs/dashboard.md` describes.
- * - `canary_alarm` -- the alarm's own `message`, which the server words and
- *   `ObserveStage.tsx`'s SCALAR TREND card repeats beside the canary's panel.
+ * - `canary_alarm` -- the alarm's own `message` and `fix`, which the server
+ *   words: the row narrates both, and `ObserveStage.tsx`'s SCALAR TREND card
+ *   repeats them beside the canary's panel.
  * - `runner_active` -- `AttentionTopicRow.runner.alive`, the same signal
  *   `deriveAttentionRows` reads for this row's `action: "Watch"`.
  * - `gaps_awaiting_discovery` -- `core/gapfill.py`'s discovery leg, which

@@ -4,8 +4,9 @@ import { Icon, type IconName } from "../../icons";
 import type { CanaryAlarm, CanaryReport } from "../../types";
 
 /**
- * The canary's two status lines on the SCALAR TREND card: the alarm (an icon,
- * the state as a word, then the server's own sentence) and the canary's facts.
+ * The canary's two status lines on the SCALAR TREND card: the alarm (a glyph,
+ * a lead, then the server's own sentence, the state said once) and the canary's
+ * facts.
  * Both sit in one element, `CANARY_STATUS_ID`, which is what both chart canvases
  * are described by, so the text is the canvases' equivalent and shows whether
  * the chart is open or closed.
@@ -43,35 +44,46 @@ interface AlarmLine {
   readonly tone: "neutral" | "warn";
 }
 
+/** What the lead names, bold, before the server's sentence. */
+const ALARM_SUBJECT = "Canary alarm";
+
+/**
+ * The state is said once. The server's sentence for quiet and unarmed already
+ * opens with its state ("Quiet: ...", "Unarmed: ..."), and an unloadable
+ * canary's alarm is unarmed, so the lead there names only its subject; fired's
+ * sentence opens with the fall, so the lead carries the word. Checked against
+ * the sentence rather than assumed, so a server that rewords one cannot make
+ * the card say it twice, or not at all.
+ */
+function leadWord(alarm: CanaryAlarm): string {
+  return alarm.message.toLowerCase().startsWith(alarm.state)
+    ? ALARM_SUBJECT
+    : `${ALARM_SUBJECT} ${alarm.state}`;
+}
+
 function alarmLine(
   canary: Exclude<CanaryReport, { state: "none" }>,
 ): AlarmLine {
+  const word = leadWord(canary.alarm);
+  // An unloadable canary has a glyph of its own: a broken set of files is not
+  // an alarm that is merely not armed, and it is not the alarm that fired.
   if (canary.state === "unloadable") {
-    return {
-      icon: "state:blocked",
-      word: `Canary unloadable (${canary.reason})`,
-      tone: "warn",
-    };
+    return { icon: "close", word, tone: "warn" };
   }
-  return alarmWords(canary.alarm);
+  return { ...alarmGlyph(canary.alarm), word };
 }
 
-function alarmWords(alarm: CanaryAlarm): AlarmLine {
+function alarmGlyph(alarm: CanaryAlarm): Omit<AlarmLine, "word"> {
   switch (alarm.state) {
     case "fired":
-      return {
-        icon: "state:pending",
-        word: "Canary alarm fired",
-        tone: "warn",
-      };
+      // The alert glyph: a fired alarm is the most urgent state on the card
+      // and must not read as "waiting" (the dotted circle).
+      return { icon: "state:blocked", tone: "warn" };
     case "quiet":
-      return { icon: null, word: "Canary alarm quiet", tone: "neutral" };
+      // Quiet is not good news: no completion glyph, no good tone.
+      return { icon: null, tone: "neutral" };
     case "unarmed":
-      return {
-        icon: "state:unknown",
-        word: "Canary alarm unarmed",
-        tone: "neutral",
-      };
+      return { icon: "state:unknown", tone: "neutral" };
     default:
       return assertNever(alarm);
   }
@@ -85,10 +97,44 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** `Canary <scalar> ± <spread>`, or the two no-band forms, or no look yet. */
-function scalarText(canary: Exclude<CanaryReport, { state: "none" }>): string {
+const REPEATS_ONLY = "all of them repeats of noise measurements";
+
+/**
+ * The looks taken, in the server's own count, and what they are made of. The
+ * server's `looks` is every reading and every repeat of a noise measurement;
+ * `readingCount` is the readings its list holds. The rest are repeats by the
+ * server's own definition, so no figure is derived: the line says "the rest".
+ * A count the list contradicts (more readings than looks, two reads of
+ * different moments) is not used. Null when no look was taken.
+ */
+function looksClause(
+  looks: number,
+  readingCount: number | null,
+  bandRepeats: number | null,
+): string | null {
+  if (looks === 0) return null;
+  const taken = `${plural(looks, "look")} taken in all`;
+  if (readingCount === null || readingCount > looks) return taken;
+  if (readingCount === looks) return `${taken}, all of them readings`;
+  if (readingCount > 0) {
+    return `${taken}: ${plural(readingCount, "reading")}, the rest repeats of noise measurements`;
+  }
+  return bandRepeats === null
+    ? `${taken}, ${REPEATS_ONLY}`
+    : `${taken}, ${REPEATS_ONLY}, ${bandRepeats} of which set the band`;
+}
+
+/** `Canary <scalar> ± <spread>`, or the two no-band forms, or no reading yet. */
+function scalarText(
+  canary: Exclude<CanaryReport, { state: "none" }>,
+  readingCount: number | null,
+): string {
   if (canary.scalar === null) {
-    return canary.looks ? "Canary: no scored look yet" : "Canary: no look yet";
+    const noReading =
+      readingCount === 0 || (readingCount === null && !canary.looks);
+    return noReading
+      ? "Canary: no reading yet"
+      : "Canary: no scored reading yet";
   }
   const scalar = canary.scalar.toFixed(SCALAR_DECIMALS);
   switch (canary.band.state) {
@@ -105,26 +151,39 @@ function scalarText(canary: Exclude<CanaryReport, { state: "none" }>): string {
 
 /** The second line, as plain text (tests read it; the component renders it).
  * Every figure is one the server sent: the canary's baseline is stated here as
- * well as drawn, so the dashed line has a text equivalent. */
-export function canaryFactsLine(canary: CanaryReport): string {
+ * well as drawn, so the dashed line has a text equivalent. `readingCount` is
+ * the length of `metrics_read`'s readings, null while that read is not here. */
+export function canaryFactsLine(
+  canary: CanaryReport,
+  readingCount: number | null = null,
+): string {
   if (canary.state === "none") return "";
-  if (canary.state === "unloadable") {
-    return canary.looks === null
-      ? "Looks are not counted while its manifest cannot be read."
-      : plural(canary.looks, "look");
+  if (canary.looks === null) {
+    return "Canary: looks are not counted while its manifest cannot be read.";
   }
-  const parts = [scalarText(canary)];
+  if (canary.state === "unloadable") {
+    // Nothing of an unloadable canary is a figure to state but the looks.
+    const clause = looksClause(canary.looks, readingCount, null);
+    return `Canary: ${clause ?? "no looks taken"}`;
+  }
+  const bandRepeats =
+    canary.band.state === "in_use" ? canary.band.repeats : null;
+  const parts = [scalarText(canary, readingCount)];
   if (canary.baseline !== null) {
     parts.push(`baseline ${canary.baseline.toFixed(SCALAR_DECIMALS)}`);
   }
-  if (canary.looks) parts.push(plural(canary.looks, "look"));
+  const clause = looksClause(canary.looks, readingCount, bandRepeats);
+  if (clause) parts.push(clause);
   return parts.join(" · ");
 }
 
 export function CanaryStatus({
   canary,
+  readingCount = null,
 }: {
   canary: CanaryReport;
+  /** How many readings `metrics_read` lists, when it is here. */
+  readingCount?: number | null;
 }): JSX.Element | null {
   if (canary.state === "none") return null;
   const line = alarmLine(canary);
@@ -138,10 +197,11 @@ export function CanaryStatus({
     >
       <p class="canary-alarm-line" data-tone={line.tone}>
         {line.icon ? <Icon name={line.icon} size={16} /> : null}
-        <strong>{line.word}</strong>
-        <span>{canary.alarm.message}</span>
+        <strong>{line.word}</strong> <span>{canary.alarm.message}</span>
       </p>
-      <p class="canary-facts-line muted">{canaryFactsLine(canary)}</p>
+      <p class="canary-facts-line muted">
+        {canaryFactsLine(canary, readingCount)}
+      </p>
       {canary.alarm.state === "fired" ? (
         <p class="canary-facts-line canary-fix-line">
           <strong>What to do next</strong> {canary.alarm.fix}

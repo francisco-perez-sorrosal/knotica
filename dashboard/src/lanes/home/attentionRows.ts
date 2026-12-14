@@ -138,15 +138,17 @@ function rowsForTopic(topic: AttentionTopicRow): AttentionRow[] {
   }
 
   // The server decides the alarm is fired and words it; this row is its
-  // message as sent. Optional so a server predating the canary renders an
-  // inbox one signal short, never a broken one.
+  // message as sent, then its `fix`, the sentence that says what to do: a row
+  // that is only a button leaves a person to open the card to learn that.
+  // Optional so a server predating the canary renders an inbox one signal
+  // short, never a broken one.
   if (topic.canary_alarm) {
     rows.push({
       topic: topic.topic,
       lane: "improve",
       urgency: "waiting",
       kind: "canary_alarm",
-      narration: topic.canary_alarm.message,
+      narration: `${topic.canary_alarm.message} ${topic.canary_alarm.fix}`,
       action: "Open",
     });
   }

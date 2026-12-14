@@ -6,7 +6,17 @@ import "uplot/dist/uPlot.min.css";
 import { ArenaScorerSwitch } from "./ArenaScorerSwitch";
 import { CanaryPanel, syncedCursor } from "./CanaryPanel";
 import { CANARY_STATUS_ID, CanaryStatus, canaryReportOf } from "./canaryStatus";
-import { readChartPalette, useThemeVersion } from "./chartTheme";
+import {
+  baselinePoints,
+  followWidth,
+  generationAxis,
+  generationScale,
+  generationSeries,
+  readChartPalette,
+  scalarValue,
+  useThemeVersion,
+  valueAxis,
+} from "./chartTheme";
 import { LostMarksByCause } from "./LostMarksByCause";
 import { Icon } from "../../icons";
 import { SectionCard } from "../../SectionCard";
@@ -90,6 +100,7 @@ interface ObserveMetrics {
 }
 
 const NO_READINGS: readonly CanaryReading[] = [];
+const MAIN_CHART_HEIGHT = 180;
 
 /**
  * `loopCadenceRead` is what the mount effect uses; `loopCadence` (the write)
@@ -129,10 +140,13 @@ export function ObserveStage({
   const canaryShown = canary.state !== "none";
   const alarmFired = canary.state !== "none" && canary.alarm.state === "fired";
   const expanded = chosenExpanded ?? alarmFired;
-  const canaryReadings =
-    metrics?.canary && metrics.canary.state !== "none"
-      ? metrics.canary.readings
-      : NO_READINGS;
+  // Another topic's window, still held until the next poll, is not this
+  // topic's: its readings are neither drawn nor counted.
+  const metricsCanary = metrics?.topic === topic ? metrics.canary : undefined;
+  const canaryReadings: readonly CanaryReading[] | null =
+    metricsCanary && metricsCanary.state !== "none"
+      ? metricsCanary.readings
+      : null;
   const canaryBaseline = canary.state === "none" ? null : canary.baseline;
 
   const records = metrics?.records ?? [];
@@ -225,51 +239,38 @@ export function ObserveStage({
     const generations = chartRecords.map((record) => record.generation);
     const scalars = chartRecords.map((record) => record.scalar);
     const series: uPlot.Options["series"] = [
-      {},
-      { label: "Scalar", stroke: palette.series, width: 2 },
+      generationSeries(),
+      { label: "Scalar", value: scalarValue, stroke: palette.series, width: 2 },
     ];
     const data: uPlot.AlignedData = [generations, scalars];
     if (baselineScalar !== null) {
       series.push({
         label: "Baseline",
+        value: scalarValue,
         stroke: palette.baseline,
         width: 1,
         dash: [6, 4],
+        points: baselinePoints(palette, generations),
       });
       data.push(chartRecords.map(() => baselineScalar));
     }
 
-    // A fresh object per axis: uPlot writes its own derived state back onto the
-    // axis options it is handed, so one shared object would let the x axis
-    // clobber the y.
-    const axis = (): uPlot.Axis => ({
-      stroke: palette.axis,
-      grid: { stroke: palette.grid, width: 1 },
-      ticks: { stroke: palette.grid, width: 1 },
-    });
     const chart = new uPlot(
       {
         width: host.clientWidth,
-        height: 180,
+        height: MAIN_CHART_HEIGHT,
         legend: { show: true },
         series,
-        axes: [axis(), axis()],
+        scales: { x: generationScale() },
+        axes: [generationAxis(palette, generations), valueAxis(palette)],
         ...(canaryShown ? { cursor: syncedCursor() } : {}),
       },
       data,
       host,
     );
-    // Optional-called: jsdom has no `ResizeObserver`, and a card that now
-    // draws the moment it opens must still mount there.
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(() =>
-            chart.setSize({ width: host.clientWidth, height: 180 }),
-          );
-    resize?.observe(host);
+    const stopFollowing = followWidth(host, chart, MAIN_CHART_HEIGHT);
     return () => {
-      resize?.disconnect();
+      stopFollowing();
       // A test double may not implement `destroy` — real `uPlot` always does.
       chart.destroy?.();
     };
@@ -361,7 +362,7 @@ export function ObserveStage({
             aria-expanded={expanded}
             onClick={() => setChosenExpanded(!expanded)}
           >
-            <span aria-hidden="true">▸</span>{" "}
+            <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>{" "}
             {expanded ? "Hide details" : "Show details"}
           </button>
         }
@@ -370,7 +371,10 @@ export function ObserveStage({
           <p class="muted">
             The scalar for each generation, with the baseline drawn across it.
           </p>
-          <CanaryStatus canary={canary} />
+          <CanaryStatus
+            canary={canary}
+            readingCount={canaryReadings?.length ?? null}
+          />
           {expanded ? (
             <>
               {canaryShown && chartRecords.length > 0 ? (
@@ -389,9 +393,10 @@ export function ObserveStage({
               />
               {canaryShown && chartRecords.length > 0 ? (
                 <CanaryPanel
-                  readings={canaryReadings}
+                  readings={canaryReadings ?? NO_READINGS}
                   baseline={canaryBaseline}
                   generations={generations}
+                  unloadable={canary.state === "unloadable"}
                   describedBy={CANARY_STATUS_ID}
                 />
               ) : null}

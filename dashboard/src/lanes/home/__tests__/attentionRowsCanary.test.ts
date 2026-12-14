@@ -7,8 +7,9 @@ import { deriveAttentionRows, sortAttentionRows } from "../attentionRows";
 
 /**
  * The Home row for a fired canary alarm. The server decides whether the alarm
- * is fired and words it; the row is its `message` verbatim, present for a
- * non-null `canary_alarm` and for nothing else -- the client derives no state.
+ * is fired and words it; the row is its `message` and its `fix` verbatim (what
+ * happened, then what to do), present for a non-null `canary_alarm` and for
+ * nothing else -- the client derives no state.
  */
 
 const FIRED = attentionFired.canary_alarm as NonNullable<
@@ -42,7 +43,7 @@ function payload(topics: AttentionTopicRow[]): AttentionStatus {
 }
 
 describe("the canary_alarm row", () => {
-  it("is one waiting improve row carrying the server's message verbatim", () => {
+  it("is one waiting improve row carrying the server's message and what to do", () => {
     const rows = deriveAttentionRows(
       payload([{ ...QUIET, topic: "memory-core", canary_alarm: FIRED }]),
     );
@@ -52,17 +53,26 @@ describe("the canary_alarm row", () => {
         lane: "improve",
         urgency: "waiting",
         kind: "canary_alarm",
-        narration: FIRED.message,
+        narration: `${FIRED.message} ${FIRED.fix}`,
         action: "Open",
       },
     ]);
   });
 
-  it("narrates the message as sent, not a phrasing of its own", () => {
+  it("narrates the message, then the fix, as sent, not a phrasing of its own", () => {
     const [row] = deriveAttentionRows(
       payload([{ ...QUIET, canary_alarm: FIRED }]),
     );
-    expect(row.narration).toBe(frozenFired.alarm.message);
+    expect(row.narration).toBe(
+      `${frozenFired.alarm.message} ${frozenFired.alarm.fix}`,
+    );
+  });
+
+  it("carries the what-to-do sentence in the row itself, not only behind its button", () => {
+    const [row] = deriveAttentionRows(
+      payload([{ ...QUIET, canary_alarm: FIRED }]),
+    );
+    expect(row.narration).toContain(frozenFired.alarm.fix);
   });
 
   it("derives nothing for a null alarm", () => {
