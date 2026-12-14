@@ -373,6 +373,61 @@ def test_a_candidate_reply_outside_the_format_is_unparseable(reply: str) -> None
     assert parse_candidate(reply) == Unparseable()
 
 
+#: Valid JSON that is still outside the closed format: a key said twice (which parser reads
+#: as its last value), a field with no word once normalised (zero-width characters, marks of
+#: punctuation) and a field holding a lone surrogate, which no UTF-8 text can carry on.
+_REPEATED_KEY_CANDIDATES = [
+    '{"question": "", "question": "Which zqquestion applies?", '
+    '"reference_answer": "The zqanswer value applies.", "support": "the zqanswer value applies"}',
+    '{"question": "Which zqquestion applies?", "reference_answer": "The zqanswer value applies.", '
+    '"support": "the zqanswer value applies", "support": "the zqanswer value applies"}',
+]
+_NO_WORD_TEXTS = ["\u200b", "?", "\u200b ? \u200b", "...", "\u0301", " \u00b4 "]
+
+
+@pytest.mark.parametrize("reply", _REPEATED_KEY_CANDIDATES, ids=["empty-first", "same-value"])
+def test_a_candidate_reply_that_repeats_a_key_is_unparseable(reply: str) -> None:
+    assert parse_candidate(reply) == Unparseable()
+
+
+@pytest.mark.parametrize("name", ["question", "reference_answer", "support"])
+@pytest.mark.parametrize("text", _NO_WORD_TEXTS)
+def test_a_candidate_reply_with_a_field_that_has_no_word_is_unparseable(
+    name: str, text: str
+) -> None:
+    assert parse_candidate(_candidate_reply(**{name: text})) == Unparseable()
+
+
+@pytest.mark.parametrize("name", ["question", "reference_answer", "support"])
+def test_a_candidate_reply_with_a_lone_surrogate_in_a_field_is_unparseable(name: str) -> None:
+    assert parse_candidate(_candidate_reply(**{name: "Which zq\ud800 applies?"})) == Unparseable()
+
+
+@pytest.mark.parametrize("name", ["question", "reference_answer", "support"])
+@pytest.mark.parametrize("text", ["\u200b", "?!", "\u0301"])
+def test_a_candidate_cannot_be_built_with_a_field_that_has_no_word(name: str, text: str) -> None:
+    fields = {"question": "q one", "reference_answer": "a one", "support": "s one", name: text}
+
+    with pytest.raises(ValueError, match=name):
+        Candidate(**fields)
+
+
+def test_a_candidate_cannot_be_built_with_a_lone_surrogate_and_the_error_quotes_none_of_it() -> (
+    None
+):
+    with pytest.raises(ValueError) as raised:
+        Candidate("Which zq\ud800 applies?", "an answer", "a quote")
+
+    assert "zq" not in str(raised.value)
+
+
+@pytest.mark.parametrize("text", ["Is 2 > 1?", "\u6e2f\u53e3", "k\u0301a", "\u0915\u0947", "x"])
+def test_a_field_with_one_word_of_any_script_is_still_a_candidate(text: str) -> None:
+    parsed = parse_candidate(_candidate_reply(question=text))
+
+    assert parsed == Candidate(text, "The zqanswer value applies.", "the zqanswer value applies")
+
+
 def test_an_unparseable_value_holds_nothing_of_the_reply() -> None:
     secret = "zqsecretquestionwording"
     result = parse_candidate(_candidate_reply(question=secret, extra=secret))
@@ -399,6 +454,20 @@ def test_a_drop_reply_with_one_of_the_six_reasons_is_dropped_for_it(reason: str)
     parsed = parse_verdict(json.dumps({"verdict": "drop", "reason": reason}))
 
     assert parsed == Dropped(DropReason(reason))
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"verdict": "drop", "verdict": "accept"}',
+        '{"verdict": "accept", "verdict": "drop"}',
+        '{"verdict": "accept", "verdict": "accept"}',
+        '{"verdict": "drop", "reason": "trivial", "reason": "overlap"}',
+        '{"verdict": "drop", "reason": "trivial", "verdict": "accept"}',
+    ],
+)
+def test_a_reviewer_reply_that_repeats_a_key_is_unparseable(reply: str) -> None:
+    assert parse_verdict(reply) == Unparseable()
 
 
 @pytest.mark.parametrize(
@@ -464,6 +533,7 @@ def test_the_module_imports_no_model_library_and_no_vault_code() -> None:
     allowed_roots = {"dataclasses", "enum", "typing", "collections", "__future__"}
     allowed_knotica = {
         "knotica.evals.llm",
+        "knotica.core.records.qa",
         "knotica.evals.canary.seal",
         "knotica.evals.golden.manifest",
     }

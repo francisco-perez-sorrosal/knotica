@@ -12,14 +12,18 @@ the call may not see them) cannot be handed to it, and the message is a fixed fr
 
 A reply is parsed once, here, into a closed type. Anything outside the two fixed formats is
 :class:`Unparseable`, which carries nothing of the reply: a model's text never travels past
-this module as text. The only imports are the standard library, the message type of the model
-client, the canary's closed sets and the one parser of a JSON object.
+this module as text. Its direct imports are the standard library, the message type of the model
+client, the canary's closed sets, the one normalisation of a question's words and the one parser
+of a JSON object. Through the seal and that parser it reaches the vault's store, so importing it
+loads vault code (and the golden package) though nothing here reads or writes a vault; it loads
+no model library.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from knotica.core.records.qa import normalised_words
 from knotica.evals.canary.seal import DropReason, Verdict
 from knotica.evals.golden.manifest import NotJson, NotObject, parse_json_object
 from knotica.evals.llm import Message
@@ -154,8 +158,23 @@ class Candidate:
 
     def __post_init__(self) -> None:
         for name in _CANDIDATE_KEYS:
-            if not getattr(self, name).strip():
-                raise ValueError(f"a candidate's {name} is empty")
+            if not _is_usable_text(getattr(self, name)):
+                raise ValueError(f"a candidate's {name} has no word or cannot be stored as UTF-8")
+
+
+def _is_usable_text(text: str) -> bool:
+    """Whether a field of a candidate holds a word once normalised and can be encoded as UTF-8.
+
+    A question of zero-width characters or of punctuation alone would digest as nothing, and a
+    lone surrogate cannot be written to the canary's file: neither is a candidate.
+    """
+    if not normalised_words(text):
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -268,19 +287,21 @@ def _verdict_properties() -> dict[str, object]:
 
 
 def parse_candidate(text: str) -> Candidate | Unparseable:
-    """The candidate a generator's reply holds: exactly the three keys, each a non-empty string."""
-    fields = parse_json_object(text)
+    """The candidate a generator's reply holds: exactly the three keys, once each, every one a string
+    with a word in it that can be stored."""
+    fields = parse_json_object(text, refuse_repeated_keys=True)
     if isinstance(fields, (NotJson, NotObject)) or set(fields) != set(_CANDIDATE_KEYS):
         return Unparseable()
     values = [fields[key] for key in _CANDIDATE_KEYS]
-    if not all(isinstance(value, str) and value.strip() for value in values):
+    if not all(isinstance(value, str) and _is_usable_text(value) for value in values):
         return Unparseable()
     return Candidate(*(str(value) for value in values))
 
 
 def parse_verdict(text: str) -> Reviewed | Unparseable:
-    """A reviewer's answer: ``accept`` alone, or ``drop`` with one of the six reasons, nothing more."""
-    fields = parse_json_object(text)
+    """A reviewer's answer: ``accept`` alone, or ``drop`` with one of the six reasons, nothing more,
+    and no key said twice."""
+    fields = parse_json_object(text, refuse_repeated_keys=True)
     if isinstance(fields, (NotJson, NotObject)):
         return Unparseable()
     verdict = _member(Verdict, fields.get("verdict"))

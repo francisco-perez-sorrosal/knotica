@@ -8,6 +8,7 @@ read by the eval harness and the trainset builder.
 import hashlib
 import json
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import NewType
 
@@ -135,13 +136,15 @@ _MARK_CATEGORY = "M"
 def normalised_words(text: str) -> tuple[str, ...]:
     """The words of ``text`` after normalisation: the one definition both the digest and the checks use.
 
-    Compatibility-composed (NFKC) and case-folded; a character that is neither a letter,
-    a digit nor a mark that combines with one (a vowel sign or an accent NFKC leaves on its
-    own) becomes a separator. Keeping the marks keeps two words of a script that writes its
-    vowels as marks from collapsing into one.
+    Compatibility-composed (NFKC) and case-folded; a character is part of a word when it is
+    a letter or a digit, or a combining mark that follows a letter, a digit or another such
+    mark; every other character becomes a separator. A vowel sign or an accent that combines
+    with a letter stays in its word, so two words of a script that writes its vowels as marks
+    do not collapse into one; a mark with nothing to combine with is punctuation, so a spacing
+    accent typed for an apostrophe (which NFKC turns into a space and a mark) is read as one.
     """
     folded = unicodedata.normalize("NFKC", text).casefold()
-    return tuple("".join(char if _is_word_character(char) else " " for char in folded).split())
+    return tuple("".join(_word_characters_or_spaces(folded)).split())
 
 
 def question_digest(text: str) -> Digest:
@@ -154,5 +157,10 @@ def question_digest(text: str) -> Digest:
     return Digest(hashlib.sha256(" ".join(normalised_words(text)).encode("utf-8")).hexdigest())
 
 
-def _is_word_character(char: str) -> bool:
-    return char.isalnum() or unicodedata.category(char).startswith(_MARK_CATEGORY)
+def _word_characters_or_spaces(folded: str) -> Iterator[str]:
+    in_word = False
+    for char in folded:
+        in_word = char.isalnum() or (
+            in_word and unicodedata.category(char).startswith(_MARK_CATEGORY)
+        )
+        yield char if in_word else " "

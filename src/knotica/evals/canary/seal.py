@@ -252,9 +252,9 @@ def canary_id(question: str, reference_answer: str) -> CandidateId:
 def parse_canary_line(line: str, number: int) -> CanaryQuestion:
     """The question on line ``number``, or :class:`CanaryLineError` if it is not one.
 
-    A line that is not an object of strings and a line whose text the question refuses
-    (an empty field, an id that is not the text's own) are the same refusal: the line is
-    not what was frozen.
+    A line that is not an object of strings, one that repeats a key, and one whose text the
+    question refuses (an empty field, an id that is not the text's own) are the same refusal:
+    the line is not what was frozen.
     """
     fields = _line_fields(line, number)
     try:
@@ -290,7 +290,7 @@ def canary_body(questions: Iterable[CanaryQuestion]) -> str:
 
 def _line_fields(line: str, number: int) -> dict[str, str]:
     """The five fields of a line as strings; unknown fields are dropped."""
-    data = parse_json_object(line)
+    data = parse_json_object(line, refuse_repeated_keys=True)
     if isinstance(data, NotJson | NotObject):
         raise CanaryLineError(number)
     fields: dict[str, str] = {}
@@ -381,11 +381,11 @@ _MANIFEST_GENERATED = "generated"
 def parse_canary_manifest(text: str) -> CanaryManifest | None:
     """The manifest ``text`` holds, or None when it is not a canary manifest.
 
-    A manifest that is not JSON, not an object, lacks a field a canary manifest carries, has one
-    of the wrong type or declares a split other than ``canary`` is the one refusal
+    A manifest that is not JSON, not an object, repeats a key, lacks a field a canary manifest
+    carries, has one of the wrong type or declares a split other than ``canary`` is the one refusal
     ``manifest``; which of those it was is of no use to a caller and is not reported.
     """
-    read = read_set_manifest(text, split=CANARY_SPLIT)
+    read = read_set_manifest(text, split=CANARY_SPLIT, refuse_repeated_keys=True)
     if not isinstance(read, SetManifest):
         return None
     digests = read.extra.get(_MANIFEST_DIGESTS)

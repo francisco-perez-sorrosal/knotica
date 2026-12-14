@@ -31,6 +31,7 @@ from knotica.evals.golden.manifest import (
     _parse_manifest,
     _render_manifest,
     _verify_manifest,
+    parse_json_object,
     read_set_manifest,
     verify_seal,
 )
@@ -353,3 +354,62 @@ def test_the_seal_check_serves_a_golden_manifest_too() -> None:
     golden = _parse_manifest(json.dumps(_manifest()), topic=TOPIC)
 
     assert verify_seal(golden, BODY)
+
+
+# --------------------------------------------------------------------------- #
+# A key repeated in an object: read as ever by default, refused when the caller asks
+# --------------------------------------------------------------------------- #
+
+
+def _repeating(key: str, value: object) -> str:
+    """A golden manifest's text whose last member repeats ``key`` with ``value``."""
+    return json.dumps(_manifest())[:-1] + f", {json.dumps(key)}: {json.dumps(value)}}}"
+
+
+def test_golden_reads_a_manifest_that_repeats_a_key_as_it_always_has_the_last_value_wins() -> None:
+    text = _repeating("size", 7)
+
+    assert _parse_manifest(text, topic=TOPIC).size == 7
+    assert _read(text, split=GOLDEN_SPLIT).size == 7
+
+
+def test_golden_loads_a_set_whose_manifest_repeats_a_key(tmp_path: Path) -> None:
+    _plant(tmp_path, _repeating("version", "2026-07-16"))
+
+    assert [record.id for record in load(LocalFSStore(tmp_path), TOPIC)] == ["g-1"]
+
+
+def test_a_repeated_key_is_read_by_default_and_refused_with_the_switch_on() -> None:
+    text = _repeating("size", 7)
+
+    assert parse_json_object(text)["size"] == 7  # type: ignore[index]
+    assert isinstance(parse_json_object(text, refuse_repeated_keys=True), NotJson)
+
+
+def test_a_manifest_that_repeats_a_key_is_not_json_when_the_caller_refuses_repeats() -> None:
+    read = read_set_manifest(_repeating("size", 7), split=GOLDEN_SPLIT, refuse_repeated_keys=True)
+
+    assert isinstance(read, NotJson)
+
+
+def test_a_repeat_inside_a_nested_object_is_refused_too() -> None:
+    text = '{"outer": {"inner": 1, "inner": 2}}'
+
+    assert parse_json_object(text) == {"outer": {"inner": 2}}
+    assert isinstance(parse_json_object(text, refuse_repeated_keys=True), NotJson)
+
+
+def test_the_refusal_of_a_repeated_key_holds_nothing_of_the_text() -> None:
+    refused = parse_json_object('{"secretkey": 1, "secretkey": 2}', refuse_repeated_keys=True)
+
+    assert isinstance(refused, NotJson)
+    assert "secretkey" not in str(refused.cause)
+
+
+def test_an_object_without_a_repeat_reads_the_same_with_the_switch_on_or_off() -> None:
+    text = json.dumps(_manifest())
+
+    assert parse_json_object(text, refuse_repeated_keys=True) == parse_json_object(text)
+    assert read_set_manifest(text, split=GOLDEN_SPLIT, refuse_repeated_keys=True) == _read(
+        text, split=GOLDEN_SPLIT
+    )

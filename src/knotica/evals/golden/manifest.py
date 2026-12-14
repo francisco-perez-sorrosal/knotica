@@ -111,21 +111,34 @@ class WrongSplit:
 ManifestDefect = NotJson | NotObject | MissingField | WrongFieldType | WrongSplit
 
 
-def parse_json_object(text: str) -> dict[str, object] | NotJson | NotObject:
+def parse_json_object(
+    text: str, *, refuse_repeated_keys: bool = False
+) -> dict[str, object] | NotJson | NotObject:
     """The JSON object ``text`` holds, or why it holds none.
 
-    The one parser of a JSON object for a manifest and for a line of the canary's set.
-    Text the parser refuses and text it cannot finish (a number too long to convert,
-    nesting too deep) are alike :class:`NotJson`; JSON that is not an object is
+    The one parser of a JSON object for a manifest, for a line of the canary's set and for
+    a model's reply. Text the parser refuses and text it cannot finish (a number too long to
+    convert, nesting too deep) are alike :class:`NotJson`; JSON that is not an object is
     :class:`NotObject`. A caller never sees a raw parser error.
+
+    An object that repeats a key is read with the last value winning, as the golden set's
+    manifest always has been, unless ``refuse_repeated_keys``: then it, or an object nested in
+    it, that repeats a key is :class:`NotJson`, whose ``cause`` names no key.
     """
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_no_repeat if refuse_repeated_keys else None)
     except (ValueError, RecursionError) as error:
         return NotJson(cause=error)
     if not isinstance(data, dict):
         return NotObject()
     return data
+
+
+def _no_repeat(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("an object repeats a key")
+    return members
 
 
 class _SealedManifest(Protocol):
@@ -141,15 +154,18 @@ class _DefectFound(Exception):
         self.defect = defect
 
 
-def read_set_manifest(text: str, *, split: str) -> SetManifest | ManifestDefect:
+def read_set_manifest(
+    text: str, *, split: str, refuse_repeated_keys: bool = False
+) -> SetManifest | ManifestDefect:
     """Parse a set's manifest, expecting it to declare ``split``.
 
     A field defect (not JSON, not an object, a missing or mistyped field) is
     reported before a declared split other than ``split``, so a malformed manifest
-    is always told as malformed.
+    is always told as malformed. A manifest that repeats a key is read as ever, the
+    last value winning, unless ``refuse_repeated_keys``, which makes it not JSON.
     """
     try:
-        manifest = _read_fields(text)
+        manifest = _read_fields(text, refuse_repeated_keys=refuse_repeated_keys)
     except _DefectFound as found:
         return found.defect
     if manifest.split != split:
@@ -221,9 +237,9 @@ def _render_manifest(manifest: GoldenManifest) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
-def _read_fields(text: str) -> SetManifest:
+def _read_fields(text: str, *, refuse_repeated_keys: bool) -> SetManifest:
     """The five fields and the rest of the object, or the first defect found."""
-    data = parse_json_object(text)
+    data = parse_json_object(text, refuse_repeated_keys=refuse_repeated_keys)
     if isinstance(data, NotJson | NotObject):
         raise _DefectFound(data)
     strings = {name: _string_field(data, name) for name in _STRING_FIELDS}

@@ -259,6 +259,24 @@ def test_a_manifest_the_json_parser_cannot_finish_is_unloadable_as_manifest(
     assert found.reason is UnloadableReason.MANIFEST
 
 
+def test_a_manifest_that_repeats_a_key_is_unloadable_as_manifest(tmp_path: Path) -> None:
+    body = canary_body(QUESTIONS)
+    text = manifest_text(body, QUESTIONS)
+    repeated = text.rstrip()[:-1] + ',\n  "size": 1\n}\n'
+    write_canary(tmp_path, QUESTIONS, body=body, manifest=repeated)
+
+    found = presence(tmp_path)
+
+    assert isinstance(found, Unloadable)
+    assert found.reason is UnloadableReason.MANIFEST
+
+
+def test_the_same_manifest_without_the_repeat_is_frozen(tmp_path: Path) -> None:
+    write_canary(tmp_path, QUESTIONS)
+
+    assert isinstance(presence(tmp_path), Frozen)
+
+
 def test_a_manifest_that_cannot_be_decoded_is_unloadable_as_manifest(tmp_path: Path) -> None:
     write_canary(tmp_path, QUESTIONS)
     canary_file(tmp_path, "MANIFEST.json").write_bytes(b"\xff\xfe\x00 not utf-8")

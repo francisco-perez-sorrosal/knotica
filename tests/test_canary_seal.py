@@ -127,6 +127,18 @@ def test_a_line_that_is_not_a_question_is_refused_as_a_broken_seal(line: str) ->
     assert refused.value.line_number == 3
 
 
+def test_a_line_that_repeats_a_key_is_refused_as_a_broken_seal_with_its_number() -> None:
+    line = render_canary_line(a_question())
+    repeated = line[:-1] + ', "support": "' + SUPPORT + '"}'
+
+    with pytest.raises(CanaryLineError) as refused:
+        parse_canary_line(repeated, 6)
+
+    assert refused.value.reason is UnloadableReason.SEAL
+    assert refused.value.line_number == 6
+    assert parse_canary_line(line, 6) == a_question()
+
+
 HOSTILE_LINES = [
     '{"id": ' + "9" * 5000 + "}",
     "[" * 200_000,

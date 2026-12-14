@@ -25,6 +25,7 @@ from knotica.evals.canary.select import (
     InForceExclusion,
     Selection,
     SourceRecord,
+    document_key_of,
     draw_seed,
     select_order,
     source_record,
@@ -75,7 +76,7 @@ def record(key: str, words: int = ENOUGH) -> SourceRecord:
 
 
 def document_of(key: str) -> str:
-    match = re.search(r"-s\d\d-", key)
+    match = re.search(r"-s[0-9]{2}-", key)
     return key if match is None else key[: match.start()]
 
 
@@ -207,6 +208,80 @@ def test_a_citation_key_given_twice_is_refused() -> None:
 def test_a_record_cannot_claim_a_document_its_key_does_not_give() -> None:
     with pytest.raises(ValueError, match="document"):
         SourceRecord(citation_key="a-s01-x", document_key="b", prose_words=60)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("key", "document"),
+    [
+        ("foo-s01-bar", "foo"),
+        ("foo-s99-bar-s01-baz", "foo"),
+        ("foo-s1-bar", "foo-s1-bar"),
+        ("foo-s100-bar", "foo-s100-bar"),
+        ("foo-s001-bar", "foo-s001-bar"),
+        ("foo-s\u0660\u0661-bar", "foo-s\u0660\u0661-bar"),
+        ("foo-s\uff10\uff11-bar", "foo-s\uff10\uff11-bar"),
+        ("foo-s01", "foo-s01"),
+        ("foo-S01-bar", "foo-S01-bar"),
+    ],
+    ids=[
+        "two-digits",
+        "the-first-segment-wins",
+        "one-digit",
+        "three-digits",
+        "leading-zero-three-digits",
+        "arabic-indic-digits",
+        "fullwidth-digits",
+        "no-closing-hyphen",
+        "capital-s",
+    ],
+)
+def test_a_section_segment_is_a_hyphen_an_s_two_ascii_digits_and_a_hyphen(
+    key: str, document: str
+) -> None:
+    assert document_key_of(key) == document
+
+
+def test_a_key_with_one_or_three_digits_after_the_s_is_not_a_section_of_its_prefix() -> None:
+    keys = ["foo", "foo-s1-a", "foo-s100-b"]
+
+    assert sorted(select_order([record(key) for key in keys], SEED)) == sorted(keys)
+
+
+@pytest.mark.parametrize("parameter", ["excluded_documents", "in_force_keys"])
+def test_a_bare_string_is_refused_as_an_exclusion_and_the_error_names_the_parameter(
+    parameter: str,
+) -> None:
+    records = [record("a"), record("l"), record("zzz")]
+
+    with pytest.raises(TypeError, match=parameter):
+        select_order(records, SEED, **{parameter: "alphabet"})  # type: ignore[arg-type]
+
+
+def test_an_exclusion_given_as_a_set_a_tuple_or_a_list_still_leaves_the_keys_out() -> None:
+    records = [record("a"), record("l"), record("zzz")]
+    for holder in (frozenset({"a", "l"}), ("a", "l"), ["a", "l"]):
+        assert list(select_order(records, SEED, in_force_keys=holder)) == ["zzz"]
+
+
+#: Worked out with a throwaway script of ``hashlib`` alone (text encoded as UTF-8 with the
+#: ``surrogatepass`` handler), one hash cross-checked with ``shasum -a 256`` over the bytes
+#: ``ed b2 80`` and ``ed a0 80`` a lone surrogate takes.
+SURROGATE_SEED = "0011\udc80ff"
+SURROGATE_KEY = "a-s01-\ud800"
+SURROGATE_ORDER = ["b-s01-y", "a-s02-x", "c", SURROGATE_KEY]
+
+
+def test_a_key_and_a_seed_holding_lone_surrogates_give_the_one_order_and_no_encoding_error() -> (
+    None
+):
+    records = [record(SURROGATE_KEY), record("a-s02-x"), record("b-s01-y"), record("c")]
+
+    assert list(select_order(records, SURROGATE_SEED)) == SURROGATE_ORDER
+
+
+def test_a_text_without_surrogates_is_ranked_as_it_was_by_its_utf8_bytes() -> None:
+    assert rank(SEED, "beta-s01-x") == hashlib.sha256(f"{SEED}\nbeta-s01-x".encode()).hexdigest()
+    assert list(select_order(stored(), SEED)) == LITERAL_ORDER
 
 
 def test_a_drawn_seed_is_thirty_two_hex_digits_and_two_draws_differ() -> None:

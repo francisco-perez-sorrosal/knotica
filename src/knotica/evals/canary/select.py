@@ -45,7 +45,7 @@ __all__ = [
 PROSE_FLOOR_WORDS: Final = 50
 
 _SEED_BYTES = 16  # 128 bits, written as 32 hexadecimal digits
-_SECTION_SEGMENT = re.compile(r"-s\d\d-")
+_SECTION_SEGMENT = re.compile(r"-s[0-9]{2}-")  # ASCII digits only: ``\d`` takes every script's
 _FRONTMATTER_FENCE = "---"
 _HEADING = re.compile(r"#{1,6}(\s|$)")
 # What a link is, for the one question "does this line hold only links": a wiki link, a
@@ -123,8 +123,10 @@ def select_order(
     """Every eligible record's key, in the order generation asks the model about them.
 
     ``records`` is every stored record at the commit, spines and short ones included:
-    whether a key is a spine depends on the keys that follow it.
+    whether a key is a spine depends on the keys that follow it. The two exclusions are
+    collections of keys, never a bare string, which would read as a collection of characters.
     """
+    _refuse_a_bare_string(excluded_documents=excluded_documents, in_force_keys=in_force_keys)
     stored = tuple(records)
     _refuse_repeated_keys(stored)
     spines = _spines(stored)
@@ -152,8 +154,13 @@ def _in_rounds(records: Iterable[SourceRecord], seed: str) -> tuple[CitationKey,
 
 
 def _rank(seed: str, key: str) -> tuple[str, str]:
-    """The SHA-256 of the seed, a newline and the key, in hexadecimal; the key breaks a tie."""
-    return hashlib.sha256(f"{seed}\n{key}".encode()).hexdigest(), key
+    """The SHA-256 of the seed, a newline and the key, in hexadecimal; the key breaks a tie.
+
+    Encoded as UTF-8 with ``surrogatepass``: identical to plain UTF-8 for every text that has
+    one, and a lone surrogate (which a file name or a hand-written seed can hold) takes the
+    bytes it would take in a wider encoding instead of raising, so the order is the same everywhere.
+    """
+    return hashlib.sha256(f"{seed}\n{key}".encode("utf-8", "surrogatepass")).hexdigest(), key
 
 
 def _spines(records: Iterable[SourceRecord]) -> frozenset[CitationKey]:
@@ -165,6 +172,12 @@ def _spines(records: Iterable[SourceRecord]) -> frozenset[CitationKey]:
     return frozenset(
         key for key in keys if _SECTION_SEGMENT.search(key) is None and key in sections
     )
+
+
+def _refuse_a_bare_string(**exclusions: Collection[str]) -> None:
+    for parameter, keys in exclusions.items():
+        if isinstance(keys, str):
+            raise TypeError(f"{parameter} is a collection of keys, not one string")
 
 
 def _refuse_repeated_keys(records: Iterable[SourceRecord]) -> None:
