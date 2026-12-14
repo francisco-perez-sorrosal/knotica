@@ -17,6 +17,13 @@ that is not on it may reach nothing. Four rules hold over the tree:
 
 A new module, or a part's new reach, is one line in :data:`ALLOWED`.
 
+A second rule holds who may import what a look is made of and what it lets out
+(:data:`IMPORTERS`): the acts, their values and their layouts only by the canary's own package
+and the one command that carries the acts out, and the output only by those and the two other
+commands that print a canary's refusals through it. Every canary text that leaves a process
+leaves through those closed values, so a module that could reach one without being listed is a
+way around them.
+
 What this scan cannot see, and what holds it instead:
 
 * it holds modules, not acts: a module allowed to read a canary file for one act could read it
@@ -43,8 +50,10 @@ still found and a function of another module that carries the same name is found
 import ast
 import fnmatch
 import re
+import shutil
 import textwrap
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -501,3 +510,146 @@ def test_a_docstring_that_mentions_the_canarys_file_names_nothing(tmp_path: Path
     )
 
     assert found == []
+
+
+# --- Who may import the acts, their values and their output -------------------------------------------
+
+CANARY_PACKAGE = "knotica.evals.canary"
+CANARY_OWN = "evals/canary/*"
+THE_COMMAND = "cli/eval_canary.py"
+#: What a look is made of: the acts that answer the questions, the values they return and the
+#: layouts that print them.
+LOOK_MODULES = ("look", "measure", "scored", "look_output", "look_tables")
+#: Module of the canary's package -> the modules (by path, relative to ``src/knotica``) that may
+#: import it. The output is also the printer of the freeze's and the loop's own canary refusals.
+IMPORTERS: Mapping[str, tuple[str, ...]] = {
+    **{name: (CANARY_OWN, THE_COMMAND) for name in LOOK_MODULES},
+    "output": (CANARY_OWN, THE_COMMAND, "cli/datasets.py", "cli/loop.py"),
+}
+
+
+def importers_violations(
+    root: Path, importers: Mapping[str, tuple[str, ...]] = IMPORTERS
+) -> list[str]:
+    """``<module>:<line> imports <canary module>`` for each import of ``root`` that is not allowed."""
+    found: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        label = path.relative_to(root).as_posix()
+        for imported, line in sorted(_canary_imports(_parse(path), label), key=lambda i: i[1]):
+            permitted = importers.get(imported)
+            if permitted is not None and not any(fnmatch.fnmatch(label, p) for p in permitted):
+                found.append(f"{label}:{line} imports {CANARY_PACKAGE}.{imported}")
+    return found
+
+
+def _canary_imports(tree: ast.Module, label: str) -> Iterator[tuple[str, int]]:
+    """Each module of the canary's package ``tree`` imports, with its line: by statement or by name."""
+    for node in ast.walk(tree):
+        match node:
+            case ast.Import(names=aliases):
+                spelled = [alias.name for alias in aliases]
+            case ast.ImportFrom(names=aliases):
+                module = _absolute(node, label)
+                spelled = [module, *(f"{module}.{alias.name}" for alias in aliases)]
+            case ast.Constant(value=str(text)):
+                spelled = [text]  # an ``importlib.import_module("...")`` spells the name whole
+            case _:
+                continue
+        named = {
+            name.removeprefix(f"{CANARY_PACKAGE}.").split(".")[0]
+            for name in spelled
+            if name.startswith(f"{CANARY_PACKAGE}.")
+        }
+        yield from ((imported, node.lineno) for imported in sorted(named))
+
+
+def _absolute(node: ast.ImportFrom, label: str) -> str:
+    """The dotted module a ``from`` statement names, a relative one resolved against ``label``."""
+    if not node.level:
+        return node.module or ""
+    package = ["knotica", *label.split("/")[:-1]]
+    base = package[: len(package) - (node.level - 1)]
+    return ".".join([*base, node.module] if node.module else base)
+
+
+@pytest.fixture(scope="module")
+def scratch_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of ``src/knotica`` that a probe may be written into without touching the real one."""
+    scratch = tmp_path_factory.mktemp("tree") / "knotica"
+    shutil.copytree(SRC_ROOT, scratch, ignore=shutil.ignore_patterns("__pycache__", "*.html"))
+    return scratch
+
+
+@contextmanager
+def _probed(tree: Path, label: str, source: str) -> Iterator[None]:
+    """``source`` written at ``label`` of ``tree`` (over the module there, if any), put back after."""
+    target = tree / label
+    original = target.read_bytes() if target.exists() else None
+    target.write_text(textwrap.dedent(source), encoding="utf-8")
+    try:
+        yield
+    finally:
+        if original is None:
+            target.unlink()
+        else:
+            target.write_bytes(original)
+
+
+def test_only_the_canarys_own_modules_and_its_command_import_the_acts_and_their_output() -> None:
+    assert importers_violations(SRC_ROOT) == []
+
+
+def test_every_module_an_importer_entry_names_exists() -> None:
+    names = {path.stem for path in (SRC_ROOT / "evals" / "canary").glob("*.py")}
+    commands = {pattern for allowed in IMPORTERS.values() for pattern in allowed}
+
+    assert set(IMPORTERS) <= names
+    assert [p for p in commands - {CANARY_OWN} if not (SRC_ROOT / p).is_file()] == []
+
+
+#: A probe module's source, and the line of its import.
+IMPORTS_THE_ACTS = {
+    "an act by its module": ("from knotica.evals.canary.look import run_evaluation\n", 1),
+    "an act from the package": ("from knotica.evals.canary import measure\n", 1),
+    "the scoring by a plain import": ("import knotica.evals.canary.scored\n", 1),
+    "the values of a look": ("from knotica.evals.canary.look_output import LookRecorded\n", 1),
+    "the layouts of a look": ("from knotica.evals.canary import look_tables\n", 1),
+    "the output": ("from knotica.evals.canary.output import render\n", 1),
+    "an act by a relative import": ("from ..evals.canary.look import run_evaluation\n", 1),
+    "an act imported inside a function": (
+        "def late():\n    from knotica.evals.canary.measure import run_measurement\n",
+        2,
+    ),
+    "an act named by its dotted path": (
+        'import importlib\n\nLOADED = importlib.import_module("knotica.evals.canary.look")\n',
+        3,
+    ),
+}
+
+
+@pytest.mark.parametrize(("source", "line"), IMPORTS_THE_ACTS.values(), ids=IMPORTS_THE_ACTS.keys())
+def test_a_module_outside_the_list_that_imports_an_act_or_the_output_fails_naming_it(
+    scratch_tree: Path, source: str, line: int
+) -> None:
+    with _probed(scratch_tree, "core/probe.py", source):
+        found = importers_violations(scratch_tree)
+
+    assert [entry.split(" ")[0] for entry in found] == [f"core/probe.py:{line}"]
+
+
+def test_a_command_that_may_print_through_the_output_still_fails_on_an_act(
+    scratch_tree: Path,
+) -> None:
+    probe = "from knotica.evals.canary.output import render\nfrom knotica.evals.canary.look import run_evaluation\n"
+
+    with _probed(scratch_tree, "cli/loop.py", probe):
+        found = importers_violations(scratch_tree)
+
+    assert found == ["cli/loop.py:2 imports knotica.evals.canary.look"]
+
+
+def test_a_module_of_the_canarys_own_package_may_import_the_acts(scratch_tree: Path) -> None:
+    probe = "from knotica.evals.canary.look import run_evaluation\nfrom .output import render\n"
+
+    with _probed(scratch_tree, "evals/canary/probe.py", probe):
+        assert importers_violations(scratch_tree) == []

@@ -36,8 +36,12 @@ reply, an exception or the credential reaches either stream.
 from __future__ import annotations
 
 import argparse
+import logging
 import math
+import os
 import re
+import sys
+import threading
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -271,6 +275,7 @@ def run(console: Console, args: argparse.Namespace) -> int:
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
     notices: list[str] = []
+    threads_before = frozenset(threading.enumerate())
     outcome = _outcome(diagnosis.vault, args, principal_from_args(args), notices)
     for notice in notices:
         console.warn(notice)
@@ -279,7 +284,25 @@ def run(console: Console, args: argparse.Namespace) -> int:
         console.data(printed.stdout)
     if printed.stderr:
         console.error(printed.stderr)
-    return _exit_status(outcome)
+    return _ended_with(_exit_status(outcome), threads_before)
+
+
+def _ended_with(status: int, threads_before: frozenset[threading.Thread]) -> int:
+    """``status``, once the act has nothing left running; the process ends here if it has.
+
+    An interrupt reaches the main thread and leaves the model's requests that were in flight
+    running in the pool's worker threads, which the pool does not wait for and the interpreter
+    joins at exit, so a request that never answers would keep the process alive after the
+    interrupt was recorded and shown. Everything the act owed has been committed and printed by
+    now, so the process ends without that join. An act that ended in order leaves no thread of
+    its own behind and returns normally, a run inside another process included.
+    """
+    if not [t for t in threading.enumerate() if t not in threads_before and not t.daemon]:
+        return status
+    sys.stdout.flush()
+    sys.stderr.flush()
+    logging.shutdown()
+    os._exit(status)
 
 
 def _outcome(
