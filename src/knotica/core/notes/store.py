@@ -25,6 +25,7 @@ one note it returns, regardless of how many other notes share the topic.
 from dataclasses import dataclass
 
 from knotica.core.links import iter_page_paths
+from knotica.core.named_paths import read_named, read_named_at
 from knotica.core.notes.anchor import AnchorRecord, NoteDocument, parse_note
 from knotica.core.notes.resolve import Projection, resolve_anchor
 from knotica.core.vcs import VaultVcs
@@ -84,21 +85,18 @@ class _PassCache:
         """The anchored page as it stood at the anchor's ``pinned_at`` commit."""
         key = (anchor.pinned_at, anchor.page)
         if key not in self._historical:
-            self._historical[key] = vcs.read_file_at(anchor.pinned_at, anchor.page) or ""
+            self._historical[key] = read_named_at(vcs, anchor.pinned_at, anchor.page) or ""
         return self._historical[key]
 
     def head(self, store: VaultStore, anchor: AnchorRecord) -> str | None:
         """The anchored page as it stands now, or ``None`` when there is no page.
 
-        A topic-fidelity anchor records the empty path -- ``store.exists("")``
-        is true (the vault root is a real directory) and reading it raises, so
-        the emptiness must be checked before the existence.
+        A page in a dot location is no page (:mod:`knotica.core.named_paths`). A
+        topic-fidelity anchor records the empty path -- the vault root exists
+        and reading it raises, so the emptiness must be checked first.
         """
         if anchor.page not in self._head:
-            if not anchor.page or not store.exists(anchor.page):
-                self._head[anchor.page] = None
-            else:
-                self._head[anchor.page] = store.read_text(anchor.page)
+            self._head[anchor.page] = read_named(store, anchor.page) if anchor.page else None
         return self._head[anchor.page]
 
 
@@ -118,8 +116,8 @@ def list_notes(
     fails loudly (mypy enumerates every call site) rather than silently resolving against a
     stale default. ``anchored_page``, when given, restricts the listing to notes with at
     least one anchor on that vault-relative page path. Read-only throughout: no commit, no
-    lock -- resolution reads the historical blob via ``vcs.read_file_at`` and the current page
-    via ``store.read_text``.
+    lock -- resolution reads the historical blob and the current page through
+    :mod:`knotica.core.named_paths`, so a page in a dot location resolves as a missing one.
     """
     notes: list[ResolvedNote] = []
     skipped_malformed = 0

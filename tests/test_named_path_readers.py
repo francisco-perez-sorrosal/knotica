@@ -8,17 +8,36 @@ a dot. At a commit the same fold is lexical, because git follows no link in a tr
 The world is a throwaway vault holding an ordinary page, a figure, a page-shaped file in
 a topic's canary folder, a link to that folder, a link to an ordinary folder, a link
 that loops and a link inside the canary folder that leaves the vault, all committed once.
+
+``NAMED_PATH_READERS`` is the one tuple of units that read a path something else names: a
+row drives the real unit against the world and returns its reply as text, and one probe
+holds every row to the same oracle -- the reply for a name in a dot location is the reply
+for a name that never existed. A unit that reads such a path is a row; a reader added
+without one is the gap this tuple exists to close.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 
-from knotica.core.named_paths import is_canary_location, named_exists, read_named, read_named_at
+from knotica.core.named_paths import (
+    is_canary_location,
+    named_commits,
+    named_exists,
+    read_named,
+    read_named_at,
+)
+from knotica.core.notes.anchor import AnchorRecord
+from knotica.core.notes.reconcile import reconcile_notes
+from knotica.core.notes.resolve import Projection
+from knotica.core.notes.store import NotesListing, _PassCache, list_notes, read_note
+from knotica.core.notes_config import DEFAULT_COMPLETE_ORPHAN_THRESHOLD, DEFAULT_GUESS_THRESHOLD
 from knotica.core.vcs import VaultVcs
+from knotica.mcp_server.tools_dispatch_notes_common import _drift_live_quote
 from knotica.store import LocalFSStore, PathOutsideVaultError
 from support.vault import git_head_sha, run_git
 
@@ -52,6 +71,7 @@ class World:
     store: LocalFSStore
     vcs: VaultVcs
     commit: str
+    root: Path
 
 
 @pytest.fixture
@@ -78,7 +98,7 @@ def world(tmp_path: Path) -> World:
     run_git(root, "config", "user.email", "tester@example.invalid")
     run_git(root, "add", "-A")
     run_git(root, "commit", "-q", "-m", "the world")
-    return World(LocalFSStore(root), VaultVcs(root), git_head_sha(root))
+    return World(LocalFSStore(root), VaultVcs(root), git_head_sha(root), root)
 
 
 # ---------------------------------------------------------------------------
@@ -170,6 +190,38 @@ def test_a_path_that_leaves_the_root_reads_as_absent_at_a_commit(world: World, n
     assert read_named_at(world.vcs, world.commit, name) is None
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(HIDDEN, id="direct"),
+        pytest.param(f"./{HIDDEN}", id="leading-single-dot"),
+        pytest.param(f"{TOPIC}/./.knotica/canary/hidden.md", id="single-dot"),
+        pytest.param(f"{TOPIC}/pages/../.knotica/canary/hidden.md", id="double-dot"),
+        pytest.param(f"{TOPIC}/hiddenlink/hidden.md", id="folder-link"),
+    ],
+)
+def test_the_history_of_a_file_in_a_dot_location_is_empty_though_git_holds_it(
+    world: World, name: str
+) -> None:
+    assert world.vcs.path_commit_shas(HIDDEN) == [world.commit], "git holds the history"
+
+    assert named_commits(world.vcs, name) == []
+
+
+def test_the_history_of_an_ordinary_page_is_what_git_answers(world: World) -> None:
+    assert named_commits(world.vcs, ORDINARY) == [world.commit]
+    assert named_commits(world.vcs, ORDINARY, limit=1) == world.vcs.path_commit_shas(
+        ORDINARY, limit=1
+    )
+
+
+@pytest.mark.parametrize("name", [NEVER_WAS, "../outside.md", "/page.md"])
+def test_the_history_of_a_name_that_never_existed_or_leaves_the_root_is_empty(
+    world: World, name: str
+) -> None:
+    assert named_commits(world.vcs, name) == []
+
+
 #: Names that git reads as a revision range, not as a path in a tree, and that fold to a
 #: location with no dot segment: the files in dot folders are the text such a read returned.
 RANGE_SHAPED_NAMES = (
@@ -249,3 +301,193 @@ def test_a_link_inside_a_dot_folder_that_leads_to_the_canary_folder_is_a_canary_
 )
 def test_any_other_name_is_not_a_canary_location(world: World, name: str) -> None:
     assert is_canary_location(world.store, name) is False
+
+
+# ---------------------------------------------------------------------------
+# The notes overlay: an anchor names a page, at the head and at the commit it was pinned at
+# ---------------------------------------------------------------------------
+
+NOTE_ID = "20261213-080000-on-a-named-page"
+HIDDEN_QUOTE = HIDDEN_TEXT.strip()
+PAGE_QUOTE = PAGE_TEXT.strip()
+#: The hidden file's bytes as a reply spells them: no quote of an anchor ends this way.
+HIDDEN_BYTES_IN_A_REPLY = repr(HIDDEN_TEXT)[1:-1]
+THRESHOLDS = {
+    "guess_threshold": DEFAULT_GUESS_THRESHOLD,
+    "complete_orphan_threshold": DEFAULT_COMPLETE_ORPHAN_THRESHOLD,
+}
+TOUCHED_AGAIN = "touched again"
+
+
+def _write_note_anchored_on(world: World, name: str, quote: str) -> AnchorRecord:
+    """A note whose one anchor, pinned at the world's commit, names ``name`` and quotes ``quote``."""
+    text = (
+        "---\ntype: note\nschema_version: 1\n"
+        f"id: {NOTE_ID}\ntopic: {TOPIC}\nintent: reflection\n"
+        'created: "2026-12-13T08:00:00Z"\nupdated: "2026-12-13T08:00:00Z"\n'
+        "status: active\ntags: []\npromoted: none\n---\n\n"
+        f"A note written by hand.\n\n## Anchors\n\n"
+        f"- [[{name.removesuffix('.md')}]] — `span` · pinned@`{world.commit}`\n"
+        f"  > {quote}\n"
+    )
+    path = world.root / "notes" / TOPIC / f"{NOTE_ID}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return _anchor_on(world, name, quote)
+
+
+def _anchor_on(world: World, name: str, quote: str) -> AnchorRecord:
+    return AnchorRecord(page=name, heading="", fidelity="span", pinned_at=world.commit, quote=quote)
+
+
+def _listing(world: World) -> NotesListing:
+    return list_notes(world.store, world.vcs, TOPIC, **THRESHOLDS)
+
+
+def _touch_both_pages_again(world: World) -> None:
+    """Give the hidden file and the ordinary page a second commit each, once."""
+    if len(world.vcs.path_commit_shas(HIDDEN, limit=2)) >= 2:
+        return
+    for page in (HIDDEN, ORDINARY):
+        with (world.root / page).open("a", encoding="utf-8") as handle:
+            handle.write("A line added later.\n")
+    run_git(world.root, "add", "-A", "--", TOPIC)
+    run_git(world.root, "commit", "-q", "-m", TOUCHED_AGAIN)
+
+
+def _fuzzy_listing(world: World) -> NotesListing:
+    """The real listing with every anchor forced into the drift queue as ``fuzzy``."""
+    fuzzy = Projection("fuzzy", "span", (0, 1), 0.8, None, True)
+    return NotesListing(
+        notes=tuple(
+            replace(
+                note, resolved_anchors=tuple((anchor, fuzzy) for anchor, _ in note.resolved_anchors)
+            )
+            for note in _listing(world).notes
+        ),
+        skipped_malformed=0,
+    )
+
+
+def _notes_list(world: World, name: str) -> str:
+    _write_note_anchored_on(world, name, HIDDEN_QUOTE)
+    return repr(_listing(world))
+
+
+def _notes_read(world: World, name: str) -> str:
+    _write_note_anchored_on(world, name, HIDDEN_QUOTE)
+    return repr(read_note(world.store, world.vcs, TOPIC, NOTE_ID, **THRESHOLDS))
+
+
+def _notes_page_at_the_head(world: World, name: str) -> str:
+    return repr(_PassCache().head(world.store, _anchor_on(world, name, HIDDEN_QUOTE)))
+
+
+def _notes_page_at_the_pinned_commit(world: World, name: str) -> str:
+    return repr(_PassCache().historical(world.vcs, _anchor_on(world, name, HIDDEN_QUOTE)))
+
+
+def _notes_drift_reconciliation(world: World, name: str) -> str:
+    _write_note_anchored_on(world, name, HIDDEN_QUOTE)
+    _touch_both_pages_again(world)
+    transitions = reconcile_notes(
+        world.store, world.vcs, TOPIC, listing=_fuzzy_listing(world), **THRESHOLDS
+    )
+    return repr(transitions)
+
+
+def _notes_drift_live_quote(world: World, name: str) -> str:
+    fuzzy = Projection("fuzzy", "span", (0, len(HIDDEN_TEXT)), 0.8, None, True)
+    return repr(_drift_live_quote(world.store, _anchor_on(world, name, HIDDEN_QUOTE), fuzzy))
+
+
+@dataclass(frozen=True)
+class Reader:
+    """One unit that reads a path something else names, driven against a world."""
+
+    label: str
+    reply: Callable[[World, str], str]
+
+
+NAMED_PATH_READERS = (
+    Reader("notes.list", _notes_list),
+    Reader("notes.read", _notes_read),
+    Reader("notes store: the page at the head", _notes_page_at_the_head),
+    Reader("notes store: the page at the pinned commit", _notes_page_at_the_pinned_commit),
+    Reader("notes.drift: the reconciliation after a commit", _notes_drift_reconciliation),
+    Reader("notes.drift: the live quote", _notes_drift_live_quote),
+)
+
+HIDDEN_NAME_FORMS = (
+    pytest.param(HIDDEN, id="direct"),
+    pytest.param(f"{TOPIC}/hiddenlink/hidden.md", id="link-on-the-way"),
+)
+
+
+@pytest.mark.parametrize("reader", NAMED_PATH_READERS, ids=lambda reader: reader.label)
+@pytest.mark.parametrize("name", HIDDEN_NAME_FORMS)
+def test_a_unit_answers_for_a_name_in_a_dot_location_as_for_a_name_that_never_existed(
+    world: World, reader: Reader, name: str
+) -> None:
+    on_dot = reader.reply(world, name)
+    on_missing = reader.reply(world, NEVER_WAS)
+
+    assert on_dot.replace(name, NEVER_WAS) == on_missing
+    assert HIDDEN_BYTES_IN_A_REPLY not in on_dot
+
+
+def test_an_anchor_on_an_ordinary_page_resolves_live_as_today(world: World) -> None:
+    _write_note_anchored_on(world, ORDINARY, PAGE_QUOTE)
+
+    ((anchor, projection),) = _listing(world).notes[0].resolved_anchors
+
+    assert (anchor.page, projection.status, projection.fidelity) == (ORDINARY, "exact", "span")
+
+
+def test_an_anchor_on_a_page_that_never_existed_is_invalid_as_today(world: World) -> None:
+    _write_note_anchored_on(world, NEVER_WAS, PAGE_QUOTE)
+
+    ((_, projection),) = _listing(world).notes[0].resolved_anchors
+
+    assert projection.status == "anchor-invalid"
+
+
+@pytest.mark.parametrize(
+    ("name", "at_the_head", "at_the_commit"),
+    [
+        pytest.param(ORDINARY, PAGE_TEXT, PAGE_TEXT, id="direct"),
+        # The head follows the link; at a commit git follows none.
+        pytest.param(f"{TOPIC}/ordinarylink/inner.md", PAGE_TEXT, "", id="link-on-the-way"),
+        pytest.param(NEVER_WAS, None, "", id="missing"),
+    ],
+)
+def test_an_ordinary_page_is_read_at_the_head_and_at_the_pinned_commit_as_today(
+    world: World, name: str, at_the_head: str | None, at_the_commit: str
+) -> None:
+    anchor = _anchor_on(world, name, PAGE_QUOTE)
+
+    assert _PassCache().head(world.store, anchor) == at_the_head
+    assert _PassCache().historical(world.vcs, anchor) == at_the_commit
+
+
+def test_the_drift_reconciliation_and_live_quote_read_an_ordinary_page_as_today(
+    world: World,
+) -> None:
+    _write_note_anchored_on(world, ORDINARY, PAGE_QUOTE)
+    _touch_both_pages_again(world)
+
+    (transition,) = reconcile_notes(
+        world.store, world.vcs, TOPIC, listing=_fuzzy_listing(world), **THRESHOLDS
+    )
+    live_quote = _drift_live_quote(
+        world.store,
+        _anchor_on(world, ORDINARY, PAGE_QUOTE),
+        Projection("fuzzy", "span", (0, len(PAGE_QUOTE)), 0.8, None, True),
+    )
+
+    assert (transition.before, transition.after, transition.rewritten_by) == (
+        "exact",
+        "fuzzy",
+        TOUCHED_AGAIN,
+    )
+    assert live_quote == PAGE_QUOTE

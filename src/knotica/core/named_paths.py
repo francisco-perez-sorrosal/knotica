@@ -14,6 +14,8 @@ resolves (:meth:`VaultStore.location`: every link followed). At a commit git fol
 link in a tree read, so the lexical fold is the whole test; the blob is then read as
 written, and a name that is no path in the tree (``..`` in it included) reads as absent.
 
+A path's history (the commits that touched it) is read through here too.
+
 Not applied to knotica's own records (the loop state, the golden set, a page's own path
 in a transaction): knotica built those paths from its layout, and a reader of them
 calls the store directly. A reader added for a path a *caller* names goes through here.
@@ -28,7 +30,7 @@ from knotica.core import vault_layout
 from knotica.core.vcs import VaultVcs
 from knotica.store import PathOutsideVaultError, VaultStore
 
-__all__ = ["is_canary_location", "named_exists", "read_named", "read_named_at"]
+__all__ = ["is_canary_location", "named_commits", "named_exists", "read_named", "read_named_at"]
 
 _CURRENT = "."
 _PARENT = ".."
@@ -73,6 +75,19 @@ def read_named_at(vcs: VaultVcs, ref: str, path: str) -> str | None:
     if folded is None or _is_dot(folded):
         return None
     return vcs.read_file_at(ref, path)
+
+
+def named_commits(vcs: VaultVcs, path: str, limit: int = 2) -> list[str]:
+    """Return the newest ``limit`` commits that touched ``path``, as ``path_commit_shas`` does.
+
+    ``[]`` when the lexical fold of ``path`` leaves the vault's root or is a dot
+    location: when and under what subject a file there was last committed is as much
+    its content as its text is, and a name that never existed has no history.
+    """
+    folded = _fold(PurePosixPath(path))
+    if folded is None or _is_dot(folded):
+        return []
+    return vcs.path_commit_shas(path, limit=limit)
 
 
 def is_canary_location(store: VaultStore, path: str | PurePath) -> bool:

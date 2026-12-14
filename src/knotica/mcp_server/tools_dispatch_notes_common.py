@@ -24,6 +24,7 @@ resolver ladder produces ``exact``, ``shifted``, ``fuzzy``, ``orphaned``, and
 from __future__ import annotations
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.named_paths import read_named
 from knotica.core.notes.anchor import AnchorRecord
 from knotica.core.notes.resolve import Projection
 from knotica.core.page import TopicNotFoundError
@@ -149,10 +150,11 @@ def _drift_live_quote(store: VaultStore, anchor: AnchorRecord, projection: Proje
     """
     if projection.status != "fuzzy" or projection.span is None:
         return ""
-    if not anchor.page or not store.exists(anchor.page):
+    page_text = read_named(store, anchor.page) if anchor.page else None
+    if page_text is None:
         return ""
     start, end = projection.span
-    return store.read_text(anchor.page)[start:end]
+    return page_text[start:end]
 
 
 # ---------------------------------------------------------------------------

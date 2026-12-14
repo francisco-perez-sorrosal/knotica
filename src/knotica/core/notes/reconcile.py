@@ -47,6 +47,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from knotica.core.named_paths import named_commits, read_named, read_named_at
 from knotica.core.notes.anchor import AnchorRecord
 from knotica.core.notes.resolve import resolve_anchor
 from knotica.core.notes.store import NotesListing, list_notes
@@ -191,21 +192,21 @@ def _drift_transition(
     itself a second commit distinct from the newest), but a well-formed "nothing
     to report" rather than a crash if it ever occurs.
     """
-    touching_commits = vcs.path_commit_shas(anchor.page, limit=_TOUCHING_COMMITS_TO_INSPECT)
+    touching_commits = named_commits(vcs, anchor.page, limit=_TOUCHING_COMMITS_TO_INSPECT)
     if len(touching_commits) < _TOUCHING_COMMITS_TO_INSPECT:
         return None
     newest_commit, previous_commit = touching_commits[0], touching_commits[1]
 
-    historical_text = vcs.read_file_at(anchor.pinned_at, anchor.page) or ""
+    historical_text = read_named_at(vcs, anchor.pinned_at, anchor.page) or ""
     before_projection = resolve_anchor(
         historical_text,
-        vcs.read_file_at(previous_commit, anchor.page),
+        read_named_at(vcs, previous_commit, anchor.page),
         anchor,
         guess_threshold=guess_threshold,
         complete_orphan_threshold=complete_orphan_threshold,
     )
     subject = vcs.commit_subject(newest_commit)
-    head_text = store.read_text(anchor.page) if anchor.page and store.exists(anchor.page) else None
+    head_text = read_named(store, anchor.page) if anchor.page else None
     return Transition(
         note_id=note_id,
         anchor_index=anchor_index,
