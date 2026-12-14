@@ -8,7 +8,9 @@ question, answer and quote here is invented.
 """
 
 import json
-from collections.abc import Callable
+import os
+import shutil
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +38,12 @@ from knotica.evals.canary.seal import (
 from knotica.evals.canary.staging import (
     Accepted,
     Candidate,
+    IGNORE_PATTERNS,
     Dropped,
+    IgnoreRuleError,
     StagingError,
     StagingFile,
+    ensure_ignored,
     parse_staging,
     read_staging,
     remove_files,
@@ -47,7 +52,7 @@ from knotica.evals.canary.staging import (
 )
 from knotica.evals.canary.summary import InForce, ModelName, ModelPair, PrincipalId, PrincipalRef
 from knotica.store import LocalFSStore
-from support.vault import git_is_ignored, git_status_porcelain, run_git
+from support.vault import git_head_sha, git_is_ignored, git_status_porcelain, run_git
 
 TOPIC = "memory-core"
 NO_OTHERS = OtherSets(golden=frozenset(), trainset=frozenset())
@@ -92,9 +97,41 @@ def a_staging(*candidates: Candidate, **changes: Any) -> StagingFile:
     return StagingFile(**{**fields, **changes})
 
 
+@pytest.fixture(autouse=True)
+def _blind_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own git configuration out of what git ignores in these vaults."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
 @pytest.fixture
 def vault(template_vault: Path) -> Path:
     return template_vault
+
+
+@pytest.fixture
+def older_vault(template_vault: Path) -> Iterator[Path]:
+    """A vault made before the template ignored the two files: its ``.gitignore`` lacks them."""
+    ignore = template_vault / ".gitignore"
+    kept = [
+        line for line in ignore.read_text(encoding="utf-8").splitlines() if "canary" not in line
+    ]
+    ignore.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    run_git(template_vault, "commit", "-q", "-am", "an older vault")
+    yield template_vault
+
+
+def _exclude(vault: Path) -> Path:
+    return vault / ".git" / "info" / "exclude"
+
+
+def _rules(vault: Path) -> list[str]:
+    """The exclude file's rules: its lines but the comments git's own template put there."""
+    return [line for line in _exclude_text(vault).splitlines() if line and line[0] != "#"]
+
+
+def _exclude_text(vault: Path) -> str:
+    return _exclude(vault).read_text(encoding="utf-8") if _exclude(vault).exists() else ""
 
 
 def _store(vault: Path) -> LocalFSStore:
@@ -440,3 +477,145 @@ def test_the_rule_ignores_the_two_local_files_and_nothing_else_in_the_folder(vau
         f"{canary_folder(TOPIC)}/MANIFEST.json",
         f"{canary_folder(TOPIC)}/canary.jsonl",
     ]
+
+
+# --- A vault made before the template ignored the two files ----------------------------
+
+
+def test_the_template_holds_the_two_patterns_the_exclude_rule_appends() -> None:
+    template = (Path(__file__).parent.parent / "vault-template" / ".gitignore").read_text(
+        encoding="utf-8"
+    )
+
+    assert set(IGNORE_PATTERNS) <= set(template.splitlines())
+
+
+def test_in_an_older_vault_nothing_ignores_the_two_files_until_the_rule_is_made(
+    older_vault: Path,
+) -> None:
+    assert not git_is_ignored(older_vault, staging_path(TOPIC))
+    assert not git_is_ignored(older_vault, sheet_path(TOPIC))
+
+
+def test_after_the_first_write_in_an_older_vault_git_lists_neither_file(older_vault: Path) -> None:
+    write_files(_store(older_vault), TOPIC, "staged\n", "the sheet\n")
+
+    assert git_status_porcelain(older_vault) == ""
+    assert git_is_ignored(older_vault, staging_path(TOPIC))
+    assert git_is_ignored(older_vault, sheet_path(TOPIC))
+
+
+def test_the_rule_is_one_line_for_each_pattern_in_the_vaults_own_exclude_file(
+    older_vault: Path,
+) -> None:
+    write_files(_store(older_vault), TOPIC, "staged\n", "the sheet\n")
+
+    assert _rules(older_vault).count(IGNORE_PATTERNS[0]) == 1
+    assert _rules(older_vault).count(IGNORE_PATTERNS[1]) == 1
+
+
+def test_a_second_write_adds_no_second_line(older_vault: Path) -> None:
+    write_files(_store(older_vault), TOPIC, "staged\n", "the sheet\n")
+    after_the_first = _exclude_text(older_vault)
+
+    write_files(_store(older_vault), TOPIC, "again\n", "the sheet again\n")
+
+    assert _exclude_text(older_vault) == after_the_first
+
+
+def test_the_rule_changes_no_tracked_file_and_commits_nothing(older_vault: Path) -> None:
+    head = git_head_sha(older_vault)
+    ignore = (older_vault / ".gitignore").read_bytes()
+
+    write_files(_store(older_vault), TOPIC, "staged\n", "the sheet\n")
+
+    assert git_head_sha(older_vault) == head
+    assert (older_vault / ".gitignore").read_bytes() == ignore
+    assert run_git(older_vault, "diff", "--stat", "HEAD") == ""
+    assert run_git(older_vault, "status", "--porcelain", "--untracked-files=all") == ""
+
+
+def test_a_vault_that_already_ignores_the_files_gets_no_line(vault: Path) -> None:
+    before = _exclude_text(vault)
+
+    write_files(_store(vault), TOPIC, "staged\n", "the sheet\n")
+
+    assert _exclude_text(vault) == before
+
+
+def test_a_vault_that_ignores_one_of_the_files_gets_the_line_of_the_other(
+    older_vault: Path,
+) -> None:
+    with (older_vault / ".gitignore").open("a", encoding="utf-8") as handle:
+        handle.write(f"{IGNORE_PATTERNS[1]}\n")
+    run_git(older_vault, "commit", "-q", "-am", "ignores the sheet")
+
+    ensure_ignored(_store(older_vault), TOPIC)
+
+    assert _rules(older_vault) == [IGNORE_PATTERNS[0]]
+
+
+def test_the_rule_starts_a_new_line_after_an_exclude_file_that_does_not_end_in_one(
+    older_vault: Path,
+) -> None:
+    _exclude(older_vault).write_text("*.scratch", encoding="utf-8")
+
+    ensure_ignored(_store(older_vault), TOPIC)
+
+    assert _exclude_text(older_vault).splitlines() == ["*.scratch", *IGNORE_PATTERNS]
+
+
+def test_the_rule_makes_the_exclude_folder_when_the_repository_has_none(older_vault: Path) -> None:
+    shutil.rmtree(older_vault / ".git" / "info")
+
+    ensure_ignored(_store(older_vault), TOPIC)
+
+    assert _rules(older_vault) == list(IGNORE_PATTERNS)
+
+
+def test_in_a_linked_worktree_the_rule_lands_where_git_reads_it(
+    older_vault: Path, tmp_path: Path
+) -> None:
+    linked = tmp_path / "linked"
+    run_git(older_vault, "worktree", "add", "-q", "-b", "side", str(linked))
+    assert (linked / ".git").is_file()
+
+    write_files(_store(linked), TOPIC, "staged\n", "the sheet\n")
+
+    assert git_status_porcelain(linked) == ""
+    assert _rules(older_vault) == list(IGNORE_PATTERNS)
+
+
+def test_a_rule_that_cannot_be_written_refuses_before_any_file_is_written(
+    older_vault: Path,
+) -> None:
+    shutil.rmtree(older_vault / ".git" / "info")
+    (older_vault / ".git" / "info").write_text("a file where a folder belongs", encoding="utf-8")
+
+    with pytest.raises(IgnoreRuleError) as raised:
+        write_files(_store(older_vault), TOPIC, "staged\n", "the sheet\n")
+
+    assert not (older_vault / canary_folder(TOPIC)).exists()
+    assert all(pattern in str(raised.value) for pattern in IGNORE_PATTERNS)
+    assert not any(word in str(raised.value) for word in SOME_TEXT)
+
+
+def test_a_rule_a_negation_would_undo_is_a_refusal_not_a_silent_failure(older_vault: Path) -> None:
+    with (older_vault / ".gitignore").open("a", encoding="utf-8") as handle:
+        handle.write(f"!{IGNORE_PATTERNS[0]}\n")
+    run_git(older_vault, "commit", "-q", "-am", "a negation")
+
+    with pytest.raises(IgnoreRuleError):
+        write_files(_store(older_vault), TOPIC, "staged\n", "the sheet\n")
+
+    assert not (older_vault / staging_path(TOPIC)).exists()
+
+
+def test_a_vault_that_is_not_a_repository_is_a_refusal(tmp_path: Path) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+
+    with pytest.raises(IgnoreRuleError):
+        write_files(LocalFSStore(folder), TOPIC, "staged\n", "the sheet\n")
+
+    assert not (folder / canary_folder(TOPIC)).exists()

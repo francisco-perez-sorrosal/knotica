@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypeVar, cast, get_args
 
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.canary.output import LocalFile
 from knotica.evals.canary.seal import (
     STAGING_FILENAME,
@@ -48,12 +49,15 @@ from knotica.evals.golden.manifest import NotJson, NotObject, parse_json_object
 from knotica.store import VaultStore
 
 __all__ = [
+    "IGNORE_PATTERNS",
     "Accepted",
     "Candidate",
     "CandidateVerdict",
     "Dropped",
+    "IgnoreRuleError",
     "StagingError",
     "StagingFile",
+    "ensure_ignored",
     "parse_staging",
     "read_staging",
     "remove_files",
@@ -61,6 +65,8 @@ __all__ = [
     "write_files",
 ]
 
+#: The two rules the template's ``.gitignore`` holds for the local files, for any topic.
+IGNORE_PATTERNS = (staging_path("**"), sheet_path("**"))
 _HEADER_LINE = 1
 #: ``PrincipalRef``'s kinds, as the file spells them: mypy holds this to the field's own type.
 _PrincipalKind = Literal["human", "agent", "gate", "policy", "unknown"]
@@ -147,6 +153,21 @@ class StagingError(ValueError):
     def __init__(self, line_number: int) -> None:
         super().__init__(f"{STAGING_FILENAME} line {line_number} does not parse")
         self.line_number = line_number
+
+
+class IgnoreRuleError(RuntimeError):
+    """Git could not be made to ignore the two local files in this vault.
+
+    The message says so and how to ignore them by hand; it names the two patterns and no content.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "git would not ignore the staging file and the review sheet in this vault, and the "
+            "rule that would could not be written. Add these two lines to the vault's "
+            f".gitignore, or to the file info/exclude in its git directory: {IGNORE_PATTERNS[0]} "
+            f"and {IGNORE_PATTERNS[1]}"
+        )
 
 
 # --- Rendering and parsing ----------------------------------------------------------
@@ -356,14 +377,55 @@ def write_files(store: VaultStore, topic: str, staging_text: str, sheet_text: st
     """Write the staging file and the review sheet, replacing earlier ones.
 
     Both are written outside the vault's writer (the build lists this function by name) and
-    never committed. The canary's folder is made when it is absent. Raises ``TypeError`` for a
-    store with no place on disk and ``ValueError`` for a path that leaves the vault's root.
+    never committed; git is made to ignore both first (:func:`ensure_ignored`), and nothing is
+    written when it cannot be. The canary's folder is made when it is absent. Raises
+    ``TypeError`` for a store with no place on disk and ``ValueError`` for a path that leaves the
+    vault's root.
     """
     staging = _confined(store, staging_path(topic))
     sheet = _confined(store, sheet_path(topic))
+    ensure_ignored(store, topic)
     staging.parent.mkdir(parents=True, exist_ok=True)
     staging.write_text(staging_text, encoding="utf-8")
     sheet.write_text(sheet_text, encoding="utf-8")
+
+
+def ensure_ignored(store: VaultStore, topic: str) -> None:
+    """Make git ignore ``topic``'s two local files in this vault, with no commit.
+
+    Git is asked about each file. One that is not ignored (a vault made before the template's
+    ``.gitignore`` named them) gets its pattern appended to the vault's own exclude file, the
+    one git reads beside its repository (also where the vault is a linked worktree). That file
+    is local to the clone: nothing tracked changes and nothing is staged or committed. A vault
+    that already ignores both is left as it is, and a second call adds nothing. Raises
+    :class:`IgnoreRuleError` when the rule cannot be written or git still would not ignore the
+    files after it, and ``TypeError`` for a store with no place on disk.
+    """
+    vcs = VaultVcs(_vault_root(store))
+    try:
+        missing = _patterns_git_misses(vcs, topic)
+        if missing:
+            exclude = vcs.local_exclude_path()
+            text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+            separator = "" if text.endswith("\n") or not text else "\n"
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with exclude.open("a", encoding="utf-8") as handle:
+                handle.write(separator + "".join(f"{pattern}\n" for pattern in missing))
+            missing = _patterns_git_misses(vcs, topic)
+    except (GitError, OSError, UnicodeDecodeError):
+        raise IgnoreRuleError from None
+    if missing:
+        raise IgnoreRuleError
+
+
+def _patterns_git_misses(vcs: VaultVcs, topic: str) -> list[str]:
+    """The patterns of ``topic``'s local files that git does not yet ignore in this vault.
+
+    The only part of the rule that names the files, so the function that writes the exclude
+    file names no canary folder (the raw-write scan reads each writer for that).
+    """
+    files = zip((staging_path(topic), sheet_path(topic)), IGNORE_PATTERNS, strict=True)
+    return [pattern for path, pattern in files if not vcs.is_ignored(path)]
 
 
 def remove_files(store: VaultStore, topic: str) -> tuple[LocalFile, ...]:
@@ -392,14 +454,19 @@ def _confined(store: VaultStore, relative: str) -> Path:
     staging write repeats it: a malformed topic, or a link out of the vault, never aims a write
     outside it.
     """
+    resolved_root = _vault_root(store)
+    candidate = (resolved_root / relative).resolve()
+    if not candidate.is_relative_to(resolved_root):
+        raise ValueError(f"the canary path {relative!r} escapes the vault root.")
+    return candidate
+
+
+def _vault_root(store: VaultStore) -> Path:
+    """The resolved root of a store that lives on disk; ``TypeError`` for one that does not."""
     root = getattr(store, "root", None)
     if root is None:
         raise TypeError(
             "the canary's local files need a filesystem-rooted vault store (one exposing a "
             "`.root` path, like LocalFSStore)."
         )
-    resolved_root = Path(root).resolve()
-    candidate = (resolved_root / relative).resolve()
-    if not candidate.is_relative_to(resolved_root):
-        raise ValueError(f"the canary path {relative!r} escapes the vault root.")
-    return candidate
+    return Path(root).resolve()

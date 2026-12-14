@@ -7,6 +7,7 @@ the repository -- a different reason to change from the write surface in
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from knotica.core.operation_classes import read_trailer_block
@@ -61,6 +62,15 @@ _OCTAL_DIGITS = 3
 #: git's C-style escapes in a quoted name: three octal digits for one byte, or a letter.
 #: A backslash at the very end is matched too, so it is refused rather than kept.
 _C_ESCAPE = re.compile(rb"\\([0-7]{3}|.|\Z)", re.DOTALL)
+#: The file inside git's directory where a repository keeps ignore rules no commit carries.
+_EXCLUDE_NAME = "info/exclude"
+#: ``check-ignore`` refuses the literal-pathspec mode ``VaultVcs._run`` sets for every command;
+#: this switches it off for that one, which reads its argument as a name to test, not a pattern.
+_ALLOW_PATHSPEC_MAGIC = "--no-literal-pathspecs"
+#: ``git check-ignore --quiet`` exits 0 for an ignored path, 1 for one that is not, and
+#: 128 for anything it could not decide.
+_IGNORED = 0
+_CHECK_IGNORE_ANSWERS = frozenset({_IGNORED, 1})
 _C_LETTERS = {
     b"a": b"\a",
     b"b": b"\b",
@@ -113,8 +123,10 @@ class VaultHistoryQueries:
     """Read-only history queries; the host class supplies ``_run``."""
 
     if TYPE_CHECKING:
-        # The one member the mixin depends on, declared for the type checker
-        # only: the real ``_run`` lives on the host (``VaultVcs``).
+        # The members the mixin depends on, declared for the type checker
+        # only: the real ones live on the host (``VaultVcs``).
+        _root: Path
+
         def _run(
             self,
             arguments: "Sequence[str]",
@@ -279,6 +291,38 @@ class VaultHistoryQueries:
             for added in _parse_added(record):
                 first_stored.setdefault(added.path, added)
         return list(first_stored.values())
+
+    def local_exclude_path(self) -> Path:
+        """Return the file where git reads this repository's own ignore rules, as an absolute path.
+
+        Git is asked (``rev-parse --git-path``), so the answer is right where the vault's
+        ``.git`` is a file naming the real directory, as in a linked worktree, where it is the
+        main repository's file and so every worktree's. The file need not exist, nor its folder.
+        The path is git's answer for a fixed name; nothing a caller wrote reaches the command.
+        """
+        result = self._run(["rev-parse", "--git-path", _EXCLUDE_NAME], optional_locks=False)
+        return self._root / result.stdout.removesuffix("\n")
+
+    def is_ignored(self, path: str) -> bool:
+        """Return whether git ignores ``path``, a vault-relative path that need not exist.
+
+        By every rule git reads: the ``.gitignore`` files, the repository's exclude file and the
+        user's own. A path that is tracked reads as not ignored. Raises ``GitError`` when git
+        cannot answer (a path outside the repository, no repository), which is no answer of
+        "not ignored".
+        """
+        command = [_ALLOW_PATHSPEC_MAGIC, "check-ignore", "--quiet", "--", path]
+        result = self._run(command, check=False, optional_locks=False)
+        if result.returncode not in _CHECK_IGNORE_ANSWERS:
+            # Imported here: ``core.vcs`` declares the error and imports this module.
+            from knotica.core.vcs import GitError
+
+            raise GitError(
+                f"git check-ignore failed (exit {result.returncode}): {result.stderr.strip()}",
+                command=command,
+                output=result.stderr,
+            )
+        return result.returncode == _IGNORED
 
     def commit_present(self, ref: str) -> bool:
         """Return whether ``ref`` names a commit git can read; any failure answers false.

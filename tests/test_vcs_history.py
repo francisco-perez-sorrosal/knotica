@@ -508,3 +508,83 @@ def test_a_bad_ref_reads_as_absent(tmp_path: Path) -> None:
     vcs, _ = _repo_with_a_hidden_file(tmp_path)
 
     assert vcs.read_file_at("no-such-ref", "topic/page.md") is None
+
+
+# --- Where git reads the repository's own ignore rules, and whether it ignores a path ---
+
+
+def test_the_exclude_file_of_a_plain_repository_is_the_one_beside_its_objects(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+
+    assert VaultVcs(repo).local_exclude_path().resolve() == (repo / ".git/info/exclude").resolve()
+
+
+def test_the_exclude_file_of_a_linked_worktree_is_where_git_reads_it(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, "a.md", "first")
+    linked = tmp_path / "linked"
+    run_git(repo, "worktree", "add", "-q", "-b", "side", str(linked))
+    assert (linked / ".git").is_file()
+
+    exclude = VaultVcs(linked).local_exclude_path()
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text("*.scratch\n", encoding="utf-8")
+
+    assert exclude.resolve() == (repo / ".git/info/exclude").resolve()
+    assert VaultVcs(linked).is_ignored("x.scratch")
+
+
+def test_the_exclude_file_path_is_asked_of_git_whether_or_not_the_file_exists(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    exclude = VaultVcs(repo).local_exclude_path()
+    if exclude.exists():
+        exclude.unlink()
+
+    assert VaultVcs(repo).local_exclude_path() == exclude
+    assert not exclude.exists()
+
+
+def test_a_path_no_rule_names_is_not_ignored_and_need_not_exist(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+
+    assert not VaultVcs(repo).is_ignored("topic/.knotica/canary/canary.staging.jsonl")
+
+
+def test_a_path_a_gitignore_names_is_ignored(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / ".gitignore").write_text("**/.knotica/canary/canary.review.md\n", encoding="utf-8")
+
+    vcs = VaultVcs(repo)
+
+    assert vcs.is_ignored("topic/.knotica/canary/canary.review.md")
+    assert not vcs.is_ignored("topic/.knotica/canary/canary.jsonl")
+
+
+def test_a_path_the_exclude_file_names_is_ignored_with_no_tracked_change(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit(repo, "a.md", "first")
+    vcs = VaultVcs(repo)
+    exclude = vcs.local_exclude_path()
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text("**/staged.jsonl\n", encoding="utf-8")
+
+    assert vcs.is_ignored("topic/staged.jsonl")
+    assert git_head_sha(repo) == head
+    assert run_git(repo, "status", "--porcelain") == ""
+
+
+def test_a_path_that_looks_like_an_option_is_asked_about_as_a_path(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+
+    assert not VaultVcs(repo).is_ignored("--help")
+
+
+def test_a_path_outside_the_repository_is_an_error_not_an_answer(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+
+    with pytest.raises(GitError):
+        VaultVcs(repo).is_ignored("../outside.md")
