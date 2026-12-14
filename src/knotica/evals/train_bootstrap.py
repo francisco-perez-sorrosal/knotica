@@ -22,8 +22,10 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.principal import Principal
 from knotica.core.records import QARecord, parse_qa_jsonl
+from knotica.core.records.qa import question_digest
 from knotica.core.transaction import VaultTransaction
 from knotica.core.page import Page
+from knotica.evals.canary.seal import digests_held
 from knotica.evals.golden import (
     GoldenSetMissingError,
     entity_pages,
@@ -69,7 +71,10 @@ def bootstrap_trainset(
 
     Every generated question is deduplicated against the existing trainset and
     excluded when it collides with the held-out golden set (contamination guard
-    at generation time, not just read time). Records land in one
+    at generation time, not just read time). A question whose normalised digest is
+    among the topic's canary digests is skipped the same way and counted in the
+    result's ``skipped_canary``; only the digests are read, never a canary question.
+    Records land in one
     ``VaultTransaction`` commit with ``source: seed_train`` and the generating
     ``snapshot`` recorded in ``model`` — auditable cold-start provenance.
 
@@ -105,6 +110,8 @@ def bootstrap_trainset(
     dataset_path = qa_dataset_path(cleaned)
     existing = parse_qa_jsonl(store.read_text(dataset_path)) if store.exists(dataset_path) else []
     seen = {record.query.strip() for record in existing} | golden_questions
+    canary_digests = digests_held(store, cleaned)
+    skipped_canary = 0
 
     created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     new_records: list[QARecord] = []
@@ -122,6 +129,9 @@ def bootstrap_trainset(
             if question.strip() in seen:
                 continue
             seen.add(question.strip())
+            if question_digest(question) in canary_digests:
+                skipped_canary += 1
+                continue
             new_records.append(
                 QARecord(
                     id=f"coldstart-{len(new_records) + 1:04d}",
@@ -150,11 +160,12 @@ def bootstrap_trainset(
                 "path": dataset_path,
                 "source": SEED_SOURCE,
                 "snapshot": snapshot,
+                "skipped_canary": skipped_canary,
             }
         raise KnoticaError(
             ErrorCode.NOT_CONFIGURED,
             "trainset bootstrap produced no new records (all candidates duplicated "
-            "existing trainset or golden questions).",
+            "existing trainset or golden questions" + _canary_clause(skipped_canary) + ").",
             fix="Ingest more pages, or grow the trainset via curate_example.",
         )
 
@@ -176,7 +187,15 @@ def bootstrap_trainset(
         "path": dataset_path,
         "source": SEED_SOURCE,
         "snapshot": snapshot,
+        "skipped_canary": skipped_canary,
     }
+
+
+def _canary_clause(skipped_canary: int) -> str:
+    """What the failure says of the candidates skipped for being a canary question: a count only."""
+    if not skipped_canary:
+        return ""
+    return f", or equalled one of the canary set's questions: {skipped_canary} skipped"
 
 
 def _declared_sources(page: Page) -> tuple[str, ...]:

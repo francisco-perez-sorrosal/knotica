@@ -8,6 +8,10 @@ no-op (``appended=False``, no commit). A missing topic fails fast with
 ``TOPIC_NOT_FOUND``. The appended line is a frozen ``qa.jsonl`` record
 (:class:`~knotica.core.records.QARecord`); an optional free-text ``notes`` is
 carried as a tolerated extra field so no caller input is lost.
+
+A question whose normalised digest is among the digests of the topic's frozen canary
+cannot join the training set: the refusal is made at the act that would append, after the
+duplicate test, from the canary's manifest alone, and quotes no question.
 """
 
 import hashlib
@@ -21,6 +25,7 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.principal import Principal
 from knotica.core.records import QARecord, parse_qa_jsonl
+from knotica.core.records.qa import Digest, question_digest
 from knotica.core.schema import validated_topic
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
@@ -35,6 +40,15 @@ _UNKNOWN_MODEL = "unknown"
 
 #: Max length of the query-derived commit/log title before truncation.
 _TITLE_MAX_LEN = 72
+
+#: The refusal of a question the topic's canary holds. It names the other set and the one
+#: question that matched, and quotes nothing: the question is the caller's own, and the
+#: canary's text is never read here.
+_CANARY_REFUSAL = (
+    "curate_example failed because the question cannot join the training set: it equals, "
+    "up to case, punctuation and spacing, 1 question of the topic's canary set."
+)
+_CANARY_REFUSAL_FIX = "Ask the question differently, or leave it out of the training set."
 
 
 def curate_example(
@@ -98,6 +112,8 @@ def curate_example(
     fingerprint = _fingerprint(query, answer, verdict)
     if any(_fingerprint(rec.query, rec.answer, rec.verdict) == fingerprint for rec in existing):
         return ok({"path": dataset_path, "example_count": len(existing), "appended": False})
+    if question_digest(query) in _canary_digests(store, cleaned):
+        return err(ErrorCode.INVALID_ARGUMENT, _CANARY_REFUSAL, fix=_CANARY_REFUSAL_FIX)
 
     try:
         record = _build_record(cleaned, query, pages_used, answer, verdict)
@@ -118,6 +134,17 @@ def curate_example(
     result = txn.result
     pointer = {"path": dataset_path, "example_count": len(existing) + 1, "appended": True}
     return ok(pointer, warnings=result.warnings())
+
+
+def _canary_digests(store: VaultStore, topic: str) -> frozenset[Digest]:
+    """The digests the topic's canary holds.
+
+    Imported here because the canary's package reaches this module through the golden
+    set's contract, which imports ``core.operations``: a module-level import is a cycle.
+    """
+    from knotica.evals.canary.seal import digests_held
+
+    return digests_held(store, topic)
 
 
 def _fingerprint(query: str, answer: str, verdict: str) -> str:
