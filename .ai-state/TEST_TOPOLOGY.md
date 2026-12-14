@@ -685,6 +685,9 @@ selectors:
       - tests/test_canary_signing_stored.py
       - tests/test_canary_look_plan.py
       - tests/test_canary_scored.py
+      - tests/test_canary_look.py
+      - tests/test_canary_look_why.py
+      - tests/test_canary_measure.py
       - tests/test_canary_trainset_disjoint.py
       - tests/test_canary_golden_freeze.py
       - tests/test_canary_sheet.py
