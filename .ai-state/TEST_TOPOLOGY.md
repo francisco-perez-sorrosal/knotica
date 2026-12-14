@@ -639,6 +639,8 @@ selectors:
       - tests/test_evals_golden.py
       - tests/test_set_manifest.py
       - tests/test_canary_seal.py
+      - tests/test_canary_in_force.py
+      - tests/test_canary_load.py
       - tests/test_evals_harness.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py
