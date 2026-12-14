@@ -130,6 +130,7 @@ def _cli_json(payload: dict[str, Any]) -> str:
                 "curated": t["curated"],
                 "to_compile_ready": t["to_compile_ready"],
                 "band": t["band"],
+                "canary": t["canary"],
             }
             for t in payload["topics"]
         ],

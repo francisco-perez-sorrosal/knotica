@@ -43,7 +43,7 @@ from knotica.evals.canary.look import run_evaluation
 from knotica.evals.canary.look_output import LookRecorded
 from knotica.evals.canary.look_plan import Confirmed, LookPlan, decide_start, plan_look
 from knotica.evals.canary.output import Refused
-from knotica.evals.canary.refusals import CommitFailure, RefusalReason
+from knotica.evals.canary.refusals import CommitFailure, RefusalReason, refusal
 from knotica.evals.canary.quiet import sealed_channels
 from knotica.evals.canary.seal import CanaryQuestion, CitationKey, canary_id, canary_state_path
 from knotica.evals.config import DEFAULT_CONFIG, HarnessConfig, harness_version
@@ -461,6 +461,17 @@ def test_a_paired_reading_whose_manifest_records_no_weights_leaves_the_look_unpa
     assert scored.alarm.reason is LookReason.UNPAIRED
 
 
+def test_a_reading_the_decision_cannot_use_is_recorded_as_no_pairing_at_all(vault: Path) -> None:
+    commit = keep_main_reading(vault, weights=False)
+    keep_bands(vault, main=True, canary_baseline_ref=f"git:{commit}")
+
+    result = recorded(look(vault, Scripted(), ref=commit))
+
+    scored = the_reading(vault, result).result
+    assert isinstance(scored, ScoredReading)
+    assert (scored.paired_generation, result.paired_generation) == (None, None)
+
+
 # --- the order: score outside the lock, commit, and only then show ---------------------------------
 
 
@@ -487,6 +498,29 @@ def test_a_commit_that_fails_returns_the_closed_refusal_counts_no_look_and_shows
     assert git_head_sha(vault) == head
     assert read_readings(LocalFSStore(vault), TOPIC) == ()
     assert recorded(look(vault, Scripted())).look == 1
+
+
+def test_a_look_refused_because_the_branch_was_switched_says_the_look_was_billed_and_not_recorded(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored_then = look_module.score_canary
+    head = git_head_sha(vault)
+
+    def score_then_switch(*args: Any, **kwargs: Any) -> Any:
+        result = scored_then(*args, **kwargs)
+        run_git(vault, "checkout", "-q", "-b", "elsewhere")
+        return result
+
+    monkeypatch.setattr(look_module, "score_canary", score_then_switch)
+
+    result = look(vault, Scripted())
+
+    assert isinstance(result, Refused)
+    assert result.commit_failure is CommitFailure.BRANCH_SWITCHED
+    said = refusal(result)
+    assert "default branch is no longer checked out" in said
+    assert "billed" in said and "not recorded" in said
+    assert git_head_sha(vault) == head
 
 
 def test_the_result_is_built_from_the_reading_as_the_vault_stored_it(vault: Path) -> None:

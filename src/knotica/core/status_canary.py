@@ -34,9 +34,15 @@ from knotica.core.canary_comparisons import EvaluationLine, QualityMatrix
 from knotica.core.canary_looks import looks_taken, read_measurements, read_readings
 from knotica.core.comparison import Verdict
 from knotica.core.gate_inputs import read_golden_manifest_sha
-from knotica.core.loop_state import LoopState, eval_records
-from knotica.core.metrics import BASELINE_PROBE_ARTIFACT_PREFIX
-from knotica.core.records import NoiseMeasurement
+from knotica.core.loop_state import LoopState
+from knotica.core.metrics import (
+    BASELINE_PROBE_ARTIFACT_PREFIX,
+    BASELINE_PROBE_HARNESS_VERSION,
+    LEGACY_BASELINE_PROBE_HARNESS_VERSIONS,
+    MAX_METRICS_LIMIT,
+    read_metrics_window,
+)
+from knotica.core.records import MetricsRecord, NoiseMeasurement
 from knotica.core.records.canary import CanaryReading, Decided, MainWord, ScoredReading, Unarmed
 from knotica.core.records.canary_measurement import CanaryMeasurement
 from knotica.core.status_noise import RECORDED_MEASUREMENTS_LIMIT, band_status_of
@@ -56,6 +62,7 @@ __all__ = [
     "alarm_now",
     "attention_alarm",
     "canary_report",
+    "main_evaluations",
     "main_records",
     "manifest_weights",
     "metrics_canary",
@@ -205,7 +212,7 @@ def _baseline_lines(store: VaultStore, topic: str, state: LoopState) -> tuple[Ev
     lines must all agree and an unweighed one cannot be told to."""
     taken = (state.baseline_corpus_ref, state.baseline_harness_version, state.baseline_scalar)
     lines: list[EvaluationLine] = []
-    for record in eval_records(store, topic):
+    for record in main_evaluations(store, topic):
         if (record.corpus_ref, record.harness_version, record.scalar) != taken:
             continue
         weights = manifest_weights(store, record.artifact_ref)
@@ -223,6 +230,31 @@ def _baseline_lines(store: VaultStore, topic: str, state: LoopState) -> tuple[Ev
             )
         )
     return tuple(lines)
+
+
+def main_evaluations(store: VaultStore, topic: str) -> list[MetricsRecord]:
+    """The topic's whole history of main evaluations, oldest first: every line of
+    ``metrics.jsonl`` that is an evaluation and not a baseline probe.
+
+    The canary's one reader of them. The pairing of a look and the baseline's answer quality
+    are read from the lines that are there, not from the newest hundred that the loop and the
+    gate rank on (``loop_state.eval_records``): a one-run baseline stays in force while the
+    loop appends a line each pass, and a window would lose the line it was taken from.
+    """
+    probes = {BASELINE_PROBE_HARNESS_VERSION, *LEGACY_BASELINE_PROBE_HARNESS_VERSIONS}
+    history: list[MetricsRecord] = []
+    before: int | None = None
+    while True:
+        page = read_metrics_window(store, topic, limit=MAX_METRICS_LIMIT, before_generation=before)
+        history = [*page["records"], *history]
+        if not page["has_more"]:
+            break
+        before = page["next_before_generation"]
+    return [
+        record
+        for record in history
+        if record.harness_version not in probes and int(record.n_examples or 0) > 0
+    ]
 
 
 def manifest_weights(store: VaultStore, artifact_ref: str | None) -> tuple[float, float] | None:

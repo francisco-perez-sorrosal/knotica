@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from support.bound import create_topic
+from support.diagnostic_history import golden_text
 from test_canary_alarm_on_read import QUESTION, fired, quiet
 from test_canary_in_force import QUESTIONS
 from test_canary_measurement_record import DIGEST, FIRST, OTHER_DIGEST, SECOND, measurement
@@ -26,6 +27,7 @@ from knotica.core.canary_words import nudge_clause
 from knotica.core.config import ResolvedVault
 from knotica.core.loop_state import loop_state_path
 from knotica.core.status import gather_wiki_status
+from knotica.evals.golden import golden_manifest_path
 from knotica.core.status_canary import attention_alarm, canary_report, metrics_canary
 from knotica.mcp_server.tools_status import _metrics_payload
 from knotica.store import LocalFSStore
@@ -527,12 +529,19 @@ def test_no_text_of_the_canary_reaches_any_surface(template_vault: Path) -> None
     assert leaked == []
 
 
-#: The attention view's reads of the store for the template's own topic alone, which the canary's
-#: folder adds one ``exists`` to; a topic with a canary adds its files, state, readings and
-#: measurements and the main side's records, and one read for each look on record.
-READS_OF_A_VAULT_WITH_NO_CANARY = 15
-#: The same view over that topic and a second whose canary has a band in use and three looks.
-READS_WITH_THREE_LOOKS = 48
+# What the attention view reads of the store, counted at the store's own three read methods
+# (`exists`, `read_text`, `list_dir`); the runner's heartbeat file and the one git read of the
+# touch metric are reached by other ways and are not in these figures. A vault costs 3 reads
+# (the root's listing and the log), and each topic below costs:
+READS_OF_A_TOPIC_WITH_NO_CANARY = 12  # one of them is the canary folder's `exists`
+#: A golden set adds its file's read and its manifest's, which two places read.
+READS_A_GOLDEN_SET_ADDS = 4
+#: A canary with a band in use and no look adds the report's reads to the topic's 12: its two
+#: files and the other sets' digests, `state.json`, the folders of readings and measurements,
+#: and the main side's records.
+READS_OF_A_TOPIC_WITH_A_CANARY_AND_A_BAND = 29
+#: The first look adds the readings folder's listing and its own read; each look after, one.
+READS_OF_THE_FIRST_LOOK, READS_OF_EACH_LOOK_AFTER = 2, 1
 
 
 def _attention_reads(vault: Path) -> int:
@@ -541,19 +550,30 @@ def _attention_reads(vault: Path) -> int:
     return len(store.reads)
 
 
-def test_a_vault_with_no_canary_costs_the_attention_view_one_read_a_topic_more(
+def test_the_attention_view_reads_12_a_topic_with_no_canary_and_29_with_one_then_2_and_1_a_look(
     template_vault: Path,
 ) -> None:
-    assert _attention_reads(template_vault) == READS_OF_A_VAULT_WITH_NO_CANARY
+    alone = _attention_reads(template_vault)
+    assert alone == 3 + READS_OF_A_TOPIC_WITH_NO_CANARY  # the vault's 3 and the one topic's 12
 
+    create_topic(LocalFSStore(template_vault), template_vault, "plain-topic")
+    with_a_plain_topic = _attention_reads(template_vault)
+    assert with_a_plain_topic - alone == READS_OF_A_TOPIC_WITH_NO_CANARY
 
-def test_the_attention_views_reads_grow_with_the_looks_on_record(template_vault: Path) -> None:
     world = _armed(template_vault)
-    counts = [_attention_reads(template_vault)]
+    with_a_canary = _attention_reads(template_vault)
+    assert with_a_canary - with_a_plain_topic == READS_OF_A_TOPIC_WITH_A_CANARY_AND_A_BAND
+
+    reads = [with_a_canary]
     for number, generation in ((1, 5), (2, 6), (3, 7)):
         world.look(quiet(number, generation, canary_manifest_sha=world.sha))
-        counts.append(_attention_reads(template_vault))
+        reads.append(_attention_reads(template_vault))
+    assert [after - before for before, after in zip(reads, reads[1:], strict=False)] == [
+        READS_OF_THE_FIRST_LOOK,
+        READS_OF_EACH_LOOK_AFTER,
+        READS_OF_EACH_LOOK_AFTER,
+    ]
 
-    # The first look adds the readings folder's listing and its own read, each after it one.
-    assert [after - before for before, after in zip(counts, counts[1:], strict=False)] == [2, 1, 1]
-    assert counts[-1] == READS_WITH_THREE_LOOKS
+    put(template_vault, f"{TOPIC}/.knotica/datasets/golden.jsonl", golden_text({"q": ["a"]}))
+    put(template_vault, golden_manifest_path(TOPIC), json.dumps({"sha256": "a" * 64}))
+    assert _attention_reads(template_vault) - reads[-1] == READS_A_GOLDEN_SET_ADDS

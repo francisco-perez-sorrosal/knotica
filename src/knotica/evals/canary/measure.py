@@ -126,7 +126,7 @@ def run_measurement(
         )
     except KnoticaError as refusal:
         return Refused(
-            reason=RefusalReason.COMMIT_FAILED, commit_failure=commit_failure_of(refusal.code)
+            reason=RefusalReason.COMMIT_FAILED, commit_failure=commit_failure_of(refusal)
         )
     return MeasurementRecorded.from_record(record)
 

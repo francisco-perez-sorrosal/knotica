@@ -22,9 +22,10 @@ from knotica.core.canary_looks import (
     read_measurements,
     read_readings,
 )
-from knotica.core.loop_state import eval_records, read_loop_state
+from knotica.core.loop_state import read_loop_state
 from knotica.core.records import MetricsRecord
 from knotica.core.records.canary import LookModels
+from knotica.core.status_canary import main_evaluations
 from knotica.core.vault_layout import SOURCES_DIR
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.canary.generate import UnknownRefError, commit_named
@@ -243,7 +244,7 @@ def plan_look(
     return LookPlan(
         **_fields_of(base),
         why=_why_of_a_look(based.why),
-        paired=paired_generation(eval_records(store, topic), base.commit, instrument),
+        paired=paired_generation(main_evaluations(store, topic), base.commit, instrument),
         band=canary_band_status(
             read_canary_state(store, topic), canary_manifest_sha=base.canary_manifest_sha
         ),
@@ -279,7 +280,7 @@ def paired_generation(
     """The generation of the newest main evaluation at ``commit`` on ``instrument``, or None.
 
     The one function the preview and the scoring both call. ``evaluations`` are the topic's
-    evaluation records as ``eval_records`` gives them: a baseline probe is not among them.
+    evaluation records as ``main_evaluations`` gives them: a baseline probe is not among them.
     """
     generations = [
         record.generation
@@ -340,7 +341,7 @@ def _base(
     checked_out = vcs.current_branch() or _DETACHED
     if checked_out != default:
         return BranchNotDefault(branch=checked_out, default=default)
-    evaluations = eval_records(store, topic)
+    evaluations = main_evaluations(store, topic)
     chosen = _commit(vcs, store, topic, ref, evaluations, instrument, default, measuring=measuring)
     if isinstance(chosen, CommitOffLine):
         return chosen

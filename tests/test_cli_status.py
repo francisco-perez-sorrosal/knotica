@@ -22,6 +22,7 @@ from pathlib import Path
 
 from knotica.cli.common import UNCONFIGURED_MESSAGE
 from support.vault import run_git
+from test_canary_in_force import QUESTIONS, write_canary
 
 SEED_TOPIC = "agentic-systems"
 
@@ -314,3 +315,68 @@ def test_the_table_shows_no_band_no_verdict_and_no_scalar(vault_config: Path, te
 
     for word in ("band", "verdict", "scalar", "baseline"):
         assert word not in table, f"the table must not mention {word!r}: {table!r}"
+
+
+# ---------------------------------------------------------------------------
+# A vault with no canary prints what it always printed, but for one key a row
+# ---------------------------------------------------------------------------
+
+KEYS_OF_A_TOPIC_ROW_BEFORE_THE_CANARY = ["topic", "pages", "curated", "to_compile_ready", "band"]
+KEYS_OF_THE_PAYLOAD = [
+    "schema_version", "vault", "compile_ready_threshold", "topics", "totals", "last_lint",
+    "unpushed", "human_touch", "gate", "loop",
+]  # fmt: skip
+
+
+def test_the_json_of_a_vault_with_no_canary_keeps_every_key_it_had(
+    vault_config: Path, template_vault: Path
+):
+    payload = json.loads(_run("status", "--json").stdout)
+
+    assert list(payload) == KEYS_OF_THE_PAYLOAD
+    for row in payload["topics"]:
+        assert [key for key in row if key != "canary"] == KEYS_OF_A_TOPIC_ROW_BEFORE_THE_CANARY
+
+
+def test_the_table_of_a_vault_with_no_canary_prints_what_it_always_printed(
+    vault_config: Path, template_vault: Path
+):
+    assert _content_page_count(template_vault, SEED_TOPIC) == 3
+    lines = _run("status").stdout.splitlines()
+
+    assert lines[1:5] == [
+        "",
+        "  topic            pages  curated  to-compile",
+        "  agentic-systems      3        0          30",
+        "",
+    ]
+    assert lines[5].startswith("1 topic(s), ")
+    assert "canary" not in "\n".join(lines).lower()
+
+
+def test_json_prints_the_canary_object_of_every_topic_row_reading_none_without_a_canary(
+    vault_config: Path, template_vault: Path
+):
+    (template_vault / "other-topic").mkdir()
+    (template_vault / "other-topic" / "one.md").write_text("# one\n", encoding="utf-8")
+    run_git(template_vault, "add", "-A")
+    run_git(template_vault, "commit", "-m", "test: add a second topic")
+
+    topics = json.loads(_run("status", "--json").stdout)["topics"]
+
+    assert len(topics) == 2
+    assert [row["canary"] for row in topics] == [{"state": "none"}] * 2
+
+
+def test_json_prints_a_topics_frozen_canary_as_the_report_builds_it(
+    vault_config: Path, template_vault: Path
+):
+    write_canary(template_vault, QUESTIONS, topic=SEED_TOPIC)
+    run_git(template_vault, "add", "-A")
+    run_git(template_vault, "commit", "-m", "test: freeze a canary")
+
+    (row,) = json.loads(_run("status", "--json").stdout)["topics"]
+
+    assert row["canary"]["state"] == "frozen"
+    assert row["canary"]["size"] == len(QUESTIONS)
+    assert (row["canary"]["looks"], row["canary"]["band"]) == (0, NO_BAND)

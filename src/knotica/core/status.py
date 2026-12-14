@@ -336,16 +336,17 @@ def _attention_status(store: VaultStore, vault_path: Path, vault_name: str) -> d
 def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str, Any]:
     """One topic's attention row -- small file reads only, no git, no lint.
 
-    ``gaps`` and ``arena`` add **one small file read each** (``gaps.jsonl`` and
-    the arena state file), and ``gate`` three more (loop state, the metrics
-    tail and the golden manifest the band's margin is read against), taking the
-    row from four reads to nine. ``canary_alarm`` adds one more for a topic with
-    no canary (the existence of its folder) and, for a topic with one, 11 to 14
-    reads of the canary's files, state and the main side's records, then one for
-    each look and each measurement on record (the loop state is read once, for
-    both). All stay inside the dec-092 budget: no git subprocess, no lint walk,
-    no note-anchor resolution, and cost still linear in topic count and in the
-    looks a canary has.
+    Counted at the store's read methods (``exists``, ``read_text``, ``list_dir``), a vault
+    costs 3 reads and a topic with no canary 12, the canary folder's ``exists`` among them,
+    plus 4 for a golden set (its file, and its manifest, which two places read). A topic with a
+    canary whose band is in use and no look on record costs 29: the 12, then the canary's two
+    files and the other sets' digests, ``state.json``, the folders of readings and
+    measurements, and the main side's records (the loop state is read once, for both). Each
+    look then adds 2 reads for the first (the folder's listing and the look) and 1 for each
+    after, and a measurement the same.
+    Not counted: the runner's heartbeat file and the one git read of the touch metric. All stay
+    inside the dec-092 budget: no git subprocess per topic, no lint walk, no note-anchor
+    resolution, and cost linear in topic count and in the looks a canary has.
 
     The ``gaps`` block's ``answered_in_vault`` costs nothing beyond that same
     read: it counts open gaps carrying the drain's ``answered_in_vault_at``

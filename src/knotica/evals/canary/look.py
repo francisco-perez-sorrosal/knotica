@@ -28,7 +28,6 @@ from pathlib import Path
 
 from knotica.core.canary_alarm import LookInputs, ReadingFacts, decide_at_look, loss_figures
 from knotica.core.errors import KnoticaError
-from knotica.core.loop_state import eval_records
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.record_canary import commit_reading
 from knotica.core.principal import Principal
@@ -41,6 +40,7 @@ from knotica.core.records.canary import (
     UnscoredReading,
     new_measurement_id,
 )
+from knotica.core.status_canary import main_evaluations
 from knotica.evals.canary.look_inputs import paired_main, stored_facts
 from knotica.evals.canary.look_output import CanaryBandView, LookRecorded
 from knotica.evals.canary.look_plan import (
@@ -111,9 +111,7 @@ def run_evaluation(
             principal=principal,
         )
     except KnoticaError as failed:
-        return Refused(
-            reason=RefusalReason.COMMIT_FAILED, commit_failure=commit_failure_of(failed.code)
-        )
+        return Refused(reason=RefusalReason.COMMIT_FAILED, commit_failure=commit_failure_of(failed))
     return LookRecorded.from_record(reading, band)
 
 
@@ -131,11 +129,12 @@ def _decided(
 ) -> tuple[ScoredReading, CanaryBandView | None]:
     """Pair the look again, and decide it from what the vault stores now.
 
-    The pairing is the plan's own function over the vault's history as it stands when the look
-    is scored, so a main reading recorded since the preview is the one it is read beside.
+    The pairing is the plan's own function over the vault's whole history as it stands when the
+    look is scored, so a main reading recorded since the preview is the one it is read beside.
+    A line whose weights cannot be read pairs with nothing, and the reading records no pairing.
     """
     generation = paired_generation(
-        eval_records(store, plan.topic), plan.commit, scored.harness_version
+        main_evaluations(store, plan.topic), plan.commit, scored.harness_version
     )
     paired = (
         None
@@ -167,7 +166,7 @@ def _decided(
     result = ScoredReading(
         scalar=scored.scalar,
         per_question=scored.per_question,
-        paired_generation=generation,
+        paired_generation=None if paired is None else paired.generation,
         alarm=alarm,
         loss=loss,
     )

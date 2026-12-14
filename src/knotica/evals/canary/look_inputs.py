@@ -14,8 +14,13 @@ from knotica.core.band import CanaryState, canary_band_status
 from knotica.core.canary_alarm import PairedMain, StoredFacts
 from knotica.core.canary_comparisons import EvaluationLine
 from knotica.core.gate_inputs import read_golden_manifest_sha
-from knotica.core.loop_state import eval_records, read_loop_state
-from knotica.core.status_canary import main_records, manifest_weights, read_state
+from knotica.core.loop_state import read_loop_state
+from knotica.core.status_canary import (
+    main_evaluations,
+    main_records,
+    manifest_weights,
+    read_state,
+)
 from knotica.core.status_noise import band_status_of
 from knotica.store import VaultStore
 
@@ -57,7 +62,7 @@ def paired_main(
     """
     matching = [
         record
-        for record in eval_records(store, topic)
+        for record in main_evaluations(store, topic)
         if (record.generation, record.corpus_ref, record.harness_version)
         == (generation, f"git:{commit}", instrument)
     ]

@@ -29,7 +29,7 @@ from knotica.evals.canary.look_plan import Confirmed, LookEstimate, MeasurementP
 from knotica.evals.canary.measure import run_measurement
 from knotica.evals.canary.output import Refused
 from knotica.evals.canary.quiet import sealed_channels
-from knotica.evals.canary.refusals import CommitFailure, RefusalReason
+from knotica.evals.canary.refusals import CommitFailure, RefusalReason, refusal
 from knotica.evals.canary.scored import Scored, score_canary
 from knotica.evals.canary.seal import CommitSha
 from knotica.evals.config import DEFAULT_CONFIG, HarnessConfig
@@ -564,6 +564,27 @@ def test_a_principal_that_is_not_a_person_gets_a_refusal_and_no_record(vault: Pa
     assert refused.commit_failure is CommitFailure.ACCESS_DENIED
     assert git_commit_count(vault) == commits
     assert not (vault / TOPIC / ".knotica/canary/measurements").exists()
+
+
+def test_a_measurement_refused_because_the_branch_was_switched_says_it_was_billed_and_not_recorded(
+    vault: Path,
+) -> None:
+    class SwitchingModel(ScriptedModel):
+        def complete(self, **call: Any) -> Completion:
+            if self.worker_calls == 0:
+                run_git(vault, "checkout", "-q", "-b", "elsewhere")
+            return super().complete(**call)
+
+    head = git_head_sha(vault)
+
+    refused = measure(vault, SwitchingModel(), 2)
+
+    assert isinstance(refused, Refused)
+    assert refused.commit_failure is CommitFailure.BRANCH_SWITCHED
+    said = refusal(refused)
+    assert "default branch is no longer checked out" in said
+    assert "billed" in said and "not recorded" in said
+    assert git_head_sha(vault) == head
 
 
 def test_a_second_measurement_never_rewrites_the_first(vault: Path) -> None:
