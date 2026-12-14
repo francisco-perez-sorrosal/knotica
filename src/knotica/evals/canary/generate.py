@@ -37,8 +37,9 @@ from knotica.evals.canary.output import (
 )
 from knotica.evals.canary.refusals import Act, RefusalReason
 from knotica.evals.canary.prompts import (
+    CRITERIA_REVIEW_MAX_TOKENS,
     GENERATOR_MAX_TOKENS,
-    REVIEW_MAX_TOKENS,
+    OVERLAP_REVIEW_MAX_TOKENS,
     Candidate,
     Request,
     criteria_review_request,
@@ -161,8 +162,8 @@ class Plan:
 
 CEILINGS = Ceilings(
     generator=GENERATOR_MAX_TOKENS,
-    criteria_review=REVIEW_MAX_TOKENS,
-    overlap_review=REVIEW_MAX_TOKENS,
+    criteria_review=CRITERIA_REVIEW_MAX_TOKENS,
+    overlap_review=OVERLAP_REVIEW_MAX_TOKENS,
 )
 
 
@@ -237,12 +238,12 @@ def candidate_tokens(record_text: str, held_questions: Collection[str]) -> Token
     generator = Tokens(_prompt_bytes(generator_request(record_text)), GENERATOR_MAX_TOKENS)
     criteria = Tokens(
         _prompt_bytes(criteria_review_request(stand_in, record_text)) + GENERATOR_MAX_TOKENS,
-        REVIEW_MAX_TOKENS,
+        CRITERIA_REVIEW_MAX_TOKENS,
     )
     overlap = Tokens(
         _prompt_bytes(overlap_review_request(_STAND_IN, _STAND_IN, tuple(held_questions)))
         + GENERATOR_MAX_TOKENS,
-        REVIEW_MAX_TOKENS,
+        OVERLAP_REVIEW_MAX_TOKENS,
     )
     return generator + criteria + overlap
 

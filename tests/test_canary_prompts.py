@@ -22,8 +22,9 @@ from knotica.evals.canary.prompts import (
     CRITERIA_REVIEW_INSTRUCTIONS,
     GENERATOR_INSTRUCTIONS,
     GENERATOR_MAX_TOKENS,
+    CRITERIA_REVIEW_MAX_TOKENS,
     OVERLAP_REVIEW_INSTRUCTIONS,
-    REVIEW_MAX_TOKENS,
+    OVERLAP_REVIEW_MAX_TOKENS,
     REVIEWER_REASONS,
     Accepted,
     Candidate,
@@ -230,11 +231,20 @@ def test_the_instructions_say_the_reply_is_one_json_object_of_the_fixed_keys() -
         assert "verdict" in reviewer and "reason" in reviewer
 
 
-def test_the_three_ceilings_are_1024_for_the_generator_and_256_for_each_review() -> None:
+def test_the_ceilings_are_1024_to_write_2048_to_check_the_criteria_and_256_to_check_overlap() -> (
+    None
+):
+    """The criteria review's ceiling leaves room for the model's thinking, which shares it.
+
+    Measured on the judge model: a criteria review of a doubtful candidate thinks for up to
+    about a thousand tokens before its verdict, and at 256 three candidates in ten were cut
+    short and dropped as outside the format. The overlap review answers in a dozen tokens.
+    """
     assert GENERATOR_MAX_TOKENS == 1024
-    assert REVIEW_MAX_TOKENS == 256
+    assert CRITERIA_REVIEW_MAX_TOKENS == 2048
+    assert OVERLAP_REVIEW_MAX_TOKENS == 256
     assert generator_request(RECORD).max_tokens == 1024
-    assert criteria_review_request(CANDIDATE, RECORD).max_tokens == 256
+    assert criteria_review_request(CANDIDATE, RECORD).max_tokens == 2048
     assert overlap_review_request("A?", "B.", ()).max_tokens == 256
 
 

@@ -31,11 +31,12 @@ from knotica.evals.llm import Message
 __all__ = [
     "CRITERIA",
     "CRITERIA_REVIEW_INSTRUCTIONS",
+    "CRITERIA_REVIEW_MAX_TOKENS",
     "GENERATOR_INSTRUCTIONS",
     "GENERATOR_MAX_TOKENS",
     "OVERLAP_REVIEW_INSTRUCTIONS",
+    "OVERLAP_REVIEW_MAX_TOKENS",
     "REVIEWER_REASONS",
-    "REVIEW_MAX_TOKENS",
     "Accepted",
     "Candidate",
     "Dropped",
@@ -49,10 +50,15 @@ __all__ = [
     "parse_verdict",
 ]
 
-#: The most a generator's reply may run to, and the most a reviewer's: a candidate is a few lines
-#: and a verdict a few words, and the ceiling is also what the spend rule counts a call at.
+#: The most each call's reply may run to; the ceiling is also what the spend rule counts a call
+#: at. A candidate is a few lines and a verdict a few words, but the judge model thinks before it
+#: answers when the field that would say otherwise is absent, and its thinking shares the ceiling.
+#: Measured on it: the generator stays under 750 tokens, the overlap review answers in a dozen,
+#: and the criteria review of a doubtful candidate thinks for up to about a thousand. At 256 the
+#: criteria review was cut short on three candidates in ten, each dropped as outside the format.
 GENERATOR_MAX_TOKENS: Final = 1024
-REVIEW_MAX_TOKENS: Final = 256
+CRITERIA_REVIEW_MAX_TOKENS: Final = 2048
+OVERLAP_REVIEW_MAX_TOKENS: Final = 256
 
 #: The reasons the act gives a drop itself, which a reviewer may not give.
 _ACT_REASONS: Final = frozenset(
@@ -236,7 +242,7 @@ def criteria_review_request(candidate: Candidate, record_text: str) -> Request:
         f"Candidate quote:\n{candidate.support}\n\n"
         f"Record:\n{record_text}"
     )
-    return _review(CRITERIA_REVIEW_INSTRUCTIONS, content)
+    return _review(CRITERIA_REVIEW_INSTRUCTIONS, content, CRITERIA_REVIEW_MAX_TOKENS)
 
 
 def overlap_review_request(
@@ -252,14 +258,14 @@ def overlap_review_request(
         f"Candidate reference answer:\n{reference_answer}\n\n"
         f"Questions already held:\n{held}"
     )
-    return _review(OVERLAP_REVIEW_INSTRUCTIONS, content)
+    return _review(OVERLAP_REVIEW_INSTRUCTIONS, content, OVERLAP_REVIEW_MAX_TOKENS)
 
 
-def _review(system: str, content: str) -> Request:
+def _review(system: str, content: str, max_tokens: int) -> Request:
     return Request(
         system,
         Message("user", content),
-        REVIEW_MAX_TOKENS,
+        max_tokens,
         _schema(_verdict_properties(), required=["verdict"]),
     )
 

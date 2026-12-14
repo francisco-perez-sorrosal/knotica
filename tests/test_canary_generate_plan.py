@@ -34,8 +34,9 @@ from knotica.evals.canary.output import (
     Refused,
 )
 from knotica.evals.canary.prompts import (
+    CRITERIA_REVIEW_MAX_TOKENS,
     GENERATOR_MAX_TOKENS,
-    REVIEW_MAX_TOKENS,
+    OVERLAP_REVIEW_MAX_TOKENS,
     Candidate,
     Request,
     criteria_review_request,
@@ -692,7 +693,7 @@ def hand_estimate(
         tokens_in += prompt_bytes(criteria_review_request(candidate, text)) + GENERATOR_MAX_TOKENS
         tokens_in += prompt_bytes(overlap_review_request(STAND_IN, STAND_IN, held))
         tokens_in += GENERATOR_MAX_TOKENS
-        tokens_out += GENERATOR_MAX_TOKENS + 2 * REVIEW_MAX_TOKENS
+        tokens_out += GENERATOR_MAX_TOKENS + CRITERIA_REVIEW_MAX_TOKENS + OVERLAP_REVIEW_MAX_TOKENS
     rate_in, rate_out = rates
     return tokens_in, tokens_out, (tokens_in * rate_in + tokens_out * rate_out) / 1_000_000
 
@@ -717,7 +718,7 @@ def test_the_estimate_prices_the_costliest_candidates_twice_the_target_three_cal
     tokens_in, tokens_out, usd = hand_estimate(priced_texts, held, price_of(JUDGE_SNAPSHOT))
 
     assert result.target == 2
-    assert tokens_out == 4 * (1024 + 256 + 256)
+    assert tokens_out == 4 * (1024 + 2048 + 256)
     assert result.estimate.candidates_priced == 4
     assert result.estimate.basis == "ceiling"
     assert result.estimate.usd == pytest.approx(usd, rel=1e-12)
@@ -785,7 +786,7 @@ def test_the_preview_is_built_from_the_plan_and_holds_no_seed(world: World) -> N
         eligible_records=3,
         eligible_documents=2,
         models=result.models,
-        ceilings=Ceilings(generator=1024, criteria_review=256, overlap_review=256),
+        ceilings=Ceilings(generator=1024, criteria_review=2048, overlap_review=256),
         estimate=Estimate(candidates_priced=3, usd=result.estimate.usd, basis="ceiling"),
     )
     assert (result.models.generator, result.models.reviewer) == (JUDGE_SNAPSHOT, JUDGE_SNAPSHOT)

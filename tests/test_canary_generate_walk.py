@@ -416,8 +416,8 @@ def test_every_call_uses_the_judges_model_at_temperature_zero_with_its_requests_
     }
     ceilings = {
         "generator": prompts.GENERATOR_MAX_TOKENS,
-        "criteria": prompts.REVIEW_MAX_TOKENS,
-        "overlap": prompts.REVIEW_MAX_TOKENS,
+        "criteria": prompts.CRITERIA_REVIEW_MAX_TOKENS,
+        "overlap": prompts.OVERLAP_REVIEW_MAX_TOKENS,
     }
     assert len(client.calls) >= 3
     for call in client.calls:
