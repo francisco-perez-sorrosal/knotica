@@ -22,10 +22,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
 
-from knotica.core.errors import KnoticaWarning
+from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.records import QARecord, body_sha256
+from knotica.core.records.qa import question_digest
 from knotica.core.scrub import scrub
 from knotica.core.transaction import VaultTransaction
 from knotica.evals.golden.candidates import (
@@ -131,11 +132,15 @@ def freeze(
         GoldenCandidateError: If an accepted candidate lacks a question/answer.
         GoldenSetContaminationError: If a frozen question also appears in the
             topic's flywheel ``qa.jsonl`` -- nothing is written.
+        KnoticaError: ``INVALID_ARGUMENT`` if a frozen question equals, up to case,
+            punctuation and spacing, a question of the topic's frozen canary -- nothing
+            is written, and the refusal quotes no question.
     """
     records = [_build_golden_record(topic, candidate) for candidate in accepted]
     # Held-out-split guard at freeze time (not only at read time): a contaminated
     # set is refused before any byte is written, so nothing is committed.
     verify_disjoint_from_trainset(store, topic, records)
+    _refuse_canary_questions(store, topic, records)
 
     below_floor = len(records) < EVAL_MIN_GOLDEN
     if below_floor:
@@ -174,6 +179,27 @@ def freeze(
         # receives -- it is the same conversion the probe performs on its first line.
         maybe_auto_baseline_probe(store, Path(vault_root), topic, principal)
     return freeze_result
+
+
+def _refuse_canary_questions(store: VaultStore, topic: str, records: Sequence[QARecord]) -> None:
+    """Refuse a set that holds a question the topic's canary holds, reading digests only.
+
+    The canary's package reaches this module through the golden contract, so importing
+    it at module level is a cycle. The manifest's digests answer the question whatever
+    the state of the canary's own file, and no question of either side is quoted.
+    """
+    from knotica.evals.canary.seal import digests_held
+
+    held = digests_held(store, topic)
+    shared = {question_digest(record.query) for record in records} & held
+    if shared:
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"golden freeze failed because {len(shared)} accepted question(s) equal, up to "
+            "case, punctuation and spacing, a question of the topic's canary set; "
+            "nothing was written.",
+            fix="Drop those candidates from the reviewed set, then freeze again.",
+        )
 
 
 def _build_golden_record(topic: str, candidate: Mapping[str, object]) -> QARecord:
