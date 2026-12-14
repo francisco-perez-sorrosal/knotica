@@ -53,7 +53,14 @@ from knotica.core.transaction import vault_mutation_span
 from knotica.core.vault_layout import NOISE_RECORDS_FOLDER
 from knotica.store import VaultStore
 
-__all__ = ["OUT_OF_USE", "BaselineFrom", "adopt_band"]
+__all__ = [
+    "OUT_OF_USE",
+    "BaselineFrom",
+    "adopt_band",
+    "merged_multiples",
+    "refuse",
+    "refuse_off_form",
+]
 
 #: The single id that takes the band out of use instead of naming a measurement.
 OUT_OF_USE = "none"
@@ -140,15 +147,31 @@ def _out_of_use(
     multiples: Mapping[MultipleName, float],
 ) -> LoopState:
     """The stored state with no band: its baseline, every baseline field, as stored."""
-    if len(ids) != 1:
-        _refuse(f"'{OUT_OF_USE}' takes the band out of use and names no measurement besides it")
-    if baseline_from == "mean":
-        _refuse(f"'{OUT_OF_USE}' sets no baseline, so it cannot take baseline_from 'mean'")
-    if multiples:
-        _refuse(f"'{OUT_OF_USE}' removes the band with its multiples, so it takes none")
-    if stored.band is None:
-        _refuse(f"topic '{stored.topic}' has no band to take out of use")
+    refuse_off_form(stored.topic, ids, baseline_from, multiples, has_band=stored.band is not None)
     return stored.model_copy(update={"band": None})
+
+
+def refuse_off_form(
+    topic: str,
+    ids: Sequence[str],
+    baseline_from: BaselineFrom,
+    multiples: Mapping[MultipleName, float],
+    *,
+    has_band: bool,
+) -> None:
+    """Refuse the off form (``none``) when anything is beside it or there is no band to remove.
+
+    The checks run in this order and the first that holds speaks: another id, a ``mean``
+    baseline, a multiple, then a topic with no band in use (``has_band`` false).
+    """
+    if len(ids) != 1:
+        refuse(f"'{OUT_OF_USE}' takes the band out of use and names no measurement besides it")
+    if baseline_from == "mean":
+        refuse(f"'{OUT_OF_USE}' sets no baseline, so it cannot take baseline_from 'mean'")
+    if multiples:
+        refuse(f"'{OUT_OF_USE}' removes the band with its multiples, so it takes none")
+    if not has_band:
+        refuse(f"topic '{topic}' has no band to take out of use")
 
 
 # --- putting measurements into use --------------------------------------------------
@@ -168,15 +191,15 @@ def _into_use(
     first = _one_measurement_of_one_vault(measurements)
     pooled = pool_repeats([_repeat_scores(measurement) for measurement in measurements])
     if len(pooled.scalars) < MIN_BAND_REPEATS:
-        _refuse(
+        refuse(
             f"the measurements hold {len(pooled.scalars)} repeats in all, fewer than the "
             f"{MIN_BAND_REPEATS} a band rests on"
         )
     summary = summarize(pooled)
     if summary.spread <= 0:
-        _refuse("the pooled spread is zero: the repeats show no movement to set a band by")
+        refuse("the pooled spread is zero: the repeats show no movement to set a band by")
     if first.golden_manifest_sha != golden_in_force:
-        _refuse(
+        refuse(
             f"the measurements' golden set {first.golden_manifest_sha} is not the one in force "
             f"for topic '{stored.topic}' ({golden_in_force})"
         )
@@ -188,7 +211,7 @@ def _into_use(
         harness_version=first.harness_version,
         golden_manifest_sha=first.golden_manifest_sha,
         adopted_at=now,
-        multiples=_multiples(stored.band, multiples),
+        multiples=merged_multiples(stored.band.multiples if stored.band else None, multiples),
     )
     match baseline_from:
         case "keep":
@@ -201,9 +224,9 @@ def _into_use(
 
 def _load(store: VaultStore, topic: str, ids: Sequence[str]) -> list[NoiseMeasurement]:
     if not ids:
-        _refuse("no measurement was named")
+        refuse("no measurement was named")
     if len(set(ids)) != len(ids):
-        _refuse(f"the measurements {list(ids)} name one measurement twice")
+        refuse(f"the measurements {list(ids)} name one measurement twice")
     return [_load_one(store, topic, measurement_id) for measurement_id in ids]
 
 
@@ -213,10 +236,10 @@ def _load_one(store: VaultStore, topic: str, measurement_id: str) -> NoiseMeasur
         found = store.exists(path)
         record = NoiseMeasurement.from_json(store.read_text(path)) if found else None
     except (ValueError, OSError) as unreadable:
-        _refuse(f"the record of measurement '{measurement_id}' is unreadable: {unreadable}")
+        refuse(f"the record of measurement '{measurement_id}' is unreadable: {unreadable}")
     # The id is the caller's text: only a record that names itself so, of this topic, is it.
     if record is None or (record.measurement_id, record.topic) != (measurement_id, topic):
-        _refuse(f"'{measurement_id}' names no measurement of topic '{topic}'")
+        refuse(f"'{measurement_id}' names no measurement of topic '{topic}'")
     return record
 
 
@@ -226,7 +249,7 @@ def _one_measurement_of_one_vault(measurements: list[NoiseMeasurement]) -> Noise
     for field in _SHARED_FIELDS:
         values = sorted({getattr(measurement, field) for measurement in measurements})
         if len(values) > 1:
-            _refuse(
+            refuse(
                 _taken_at_different_commits(first, values)
                 if field == "corpus_ref"
                 else f"the measurements differ in {field} ({', '.join(values)})"
@@ -258,13 +281,13 @@ def _repeat_scores(measurement: NoiseMeasurement) -> RepeatScores:
     )
 
 
-def _multiples(stored: Band | None, given: Mapping[MultipleName, float]) -> Multiples:
-    """Each multiple given, else the topic's (its band's), else the default."""
-    base = stored.multiples if stored is not None else Multiples()
+def merged_multiples(stored: Multiples | None, given: Mapping[MultipleName, float]) -> Multiples:
+    """Each multiple given, else the ``stored`` one, else the default."""
+    base = stored if stored is not None else Multiples()
     try:
         return Multiples.model_validate({**base.model_dump(), **given})
     except ValidationError:
-        _refuse(
+        refuse(
             f"a multiple must be a number from {MIN_MULTIPLE:g} to {MAX_MULTIPLE:g}, "
             f"got {dict(given)}"
         )
@@ -273,12 +296,12 @@ def _multiples(stored: Band | None, given: Mapping[MultipleName, float]) -> Mult
 def _keeping_the_baseline(stored: LoopState, band: Band) -> LoopState:
     """The stored state with ``band``; its baseline, every baseline field, as stored."""
     if stored.baseline_scalar is None:
-        _refuse(
+        refuse(
             f"topic '{stored.topic}' has no baseline to keep; put the measurements into use "
             "with baseline_from 'mean', or set a baseline first"
         )
     if stored.baseline_harness_version != band.harness_version:
-        _refuse(
+        refuse(
             f"the baseline was set under instrument {stored.baseline_harness_version}, the "
             f"measurements under {band.harness_version}: a band gates only its own instrument"
         )
@@ -313,7 +336,8 @@ def _with_the_mean(
     )
 
 
-def _refuse(reason: str) -> NoReturn:
+def refuse(reason: str) -> NoReturn:
+    """Refuse the act with ``reason``: nothing was written, and the person is told how to go on."""
     raise KnoticaError(
         ErrorCode.INVALID_ARGUMENT,
         f"adopt_band failed because {reason}.",
