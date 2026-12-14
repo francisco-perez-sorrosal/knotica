@@ -115,7 +115,12 @@ def test_the_census_reaches_a_nested_value_and_a_string_inside_a_mapping_of_one(
 
 
 def test_a_generation_done_carries_a_summary_and_a_path_and_nothing_else() -> None:
-    assert [f.name for f in dataclasses.fields(GenerationDone)] == ["topic", "summary", "sheet"]
+    assert [f.name for f in dataclasses.fields(GenerationDone)] == [
+        "topic",
+        "summary",
+        "sheet",
+        "confirmed_usd",
+    ]
 
 
 # --- The closed values: refusals and exceptions -----------------------------------
@@ -132,6 +137,7 @@ def test_the_refusal_reasons_are_the_closed_set_the_acts_name() -> None:
         "digest-differs",
         "fewer-accepted-than-size",
         "disjointness",
+        "canary-unloadable",
         "unknown-drop-id",
         "staging-unparseable",
         "failed",
@@ -187,9 +193,10 @@ def test_an_exception_is_mapped_to_a_closed_reason_without_its_text(
 _HEAVY_LIBRARIES = {"anthropic", "dspy", "litellm", "httpx", "httpcore", "openai"}
 _SEAL = "knotica.evals.canary.seal"
 _SUMMARY = "knotica.evals.canary.summary"
+_TABLES = "knotica.evals.canary.tables"
 #: What each module of the act's output may import of knotica, and nothing more.
 _KNOTICA_IMPORTS = [
-    (output, {_SEAL, _SUMMARY}),
+    (output, {_SEAL, _SUMMARY, _TABLES}),
     (summary, {_SEAL}),
     (quiet, set()),
 ]

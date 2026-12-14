@@ -1,6 +1,7 @@
-"""What a canary act lets out of its process: the act's closed output values.
+"""What a canary act lets out of its process: the act's closed output values and their one renderer.
 
-A canary act's result is one of the closed values below, whose fields are numbers, bools,
+A canary act's result is one of the closed values below, printed by :func:`render` and by
+nothing else (its layouts are :mod:`knotica.evals.canary.tables`'s, called from here only), whose fields are numbers, bools,
 closed literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare
 ``str`` (a census test fails on one). A failure inside the act's span reaches the output
 only as :func:`refusal_for_failure`'s closed reason, never as its text. The span itself,
@@ -12,10 +13,12 @@ What the span cannot close is stated in ``quiet``. The newtypes are held by the 
 checker and the census; the closed sets and a refusal's reason, when a value is built.
 """
 
+import json
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
-from typing import Literal, NewType
+from typing import Literal, NamedTuple, NewType, assert_never
+
 
 from knotica.evals.canary.seal import (
     SHEET_FILENAME,
@@ -25,10 +28,26 @@ from knotica.evals.canary.seal import (
     CommitSha,
     Digest,
     DocumentKey,
+    DropReason,
+    Flag,
     OtherSet,
     Seed,
+    UnloadableReason,
 )
-from knotica.evals.canary.summary import GenerationSummary, ModelName, ModelPair, PrincipalId
+from knotica.evals.canary.tables import (
+    generation_preview,
+    generation_run,
+    git_ref,
+    refusal,
+    stop_message,
+)
+from knotica.evals.canary.summary import (
+    GenerationSummary,
+    ModelName,
+    ModelPair,
+    PrincipalId,
+    PrincipalRef,
+)
 
 
 # --- Identifiers ------------------------------------------------------------------
@@ -97,6 +116,7 @@ class GenerationPreview:
 
     topic: TopicName
     corpus_ref: CommitSha
+    ref_named: bool
     size: int
     target: int
     seed_drawn: bool
@@ -110,11 +130,12 @@ class GenerationPreview:
 
 @dataclass(frozen=True, kw_only=True)
 class GenerationDone:
-    """A confirmed generation's end: its summary and where its review sheet lies."""
+    """A confirmed generation's end: its summary, where its review sheet lies and the amount confirmed."""
 
     topic: TopicName
     summary: GenerationSummary
     sheet: LocalPath
+    confirmed_usd: float
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -173,10 +194,23 @@ class RefusalReason(StrEnum):
     DIGEST_DIFFERS = "digest-differs"
     FEWER_ACCEPTED_THAN_SIZE = "fewer-accepted-than-size"
     DISJOINTNESS = "disjointness"
+    CANARY_UNLOADABLE = "canary-unloadable"
     UNKNOWN_DROP_ID = "unknown-drop-id"
     STAGING_UNPARSEABLE = "staging-unparseable"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
+
+
+#: How many ``ids`` and amounts each reason's sentence names, in the order it names them: a
+#: commit and the default branch, a branch and the default, the typed amount and the estimate.
+_SENTENCE_SHAPES: dict[RefusalReason, tuple[int, int]] = {
+    RefusalReason.BELOW_ESTIMATE: (0, 2),
+    RefusalReason.UNPRICED_MODEL: (1, 0),
+    RefusalReason.COMMIT_OFF_LINE: (2, 0),
+    RefusalReason.BRANCH_NOT_DEFAULT: (2, 0),
+}
+#: The reasons whose sentence names the topic.
+_NAMES_TOPIC = frozenset({RefusalReason.UNKNOWN_DOCUMENT, RefusalReason.CANARY_UNLOADABLE})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -186,19 +220,39 @@ class Refused:
     The wording is the renderer's, composed from the reason; no field takes a message, so
     an exception's text has nowhere to go. ``usd`` holds amounts (the one typed and the
     one estimated), ``counts`` positions and sizes, ``other_set`` the set a disjointness
-    refusal names.
+    refusal names, ``unloadable`` why the canary in force cannot be read. ``ids`` are named
+    in the order the reason's sentence names them, and a value that does not hold what its
+    reason's sentence names is refused when it is built, never when it is printed.
     """
 
     reason: RefusalReason
+    topic: TopicName | None = None
     counts: tuple[int, ...] = ()
     usd: tuple[float, ...] = ()
     ids: tuple[Identifier, ...] = ()
     paths: tuple[LocalPath, ...] = ()
     other_set: OtherSet | None = None
+    unloadable: UnloadableReason | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.reason, RefusalReason):
             raise TypeError("a refusal's reason is a closed reason, never text")
+        if self.reason in _NAMES_TOPIC and self.topic is None:
+            raise ValueError(f"a {self.reason} refusal names the topic")
+        if self.reason in _SENTENCE_SHAPES and (
+            (len(self.ids), len(self.usd)) != _SENTENCE_SHAPES[self.reason]
+        ):
+            raise ValueError(
+                f"a {self.reason} refusal names {_SENTENCE_SHAPES[self.reason]} ids and amounts"
+            )
+        if self.reason is RefusalReason.UNKNOWN_DOCUMENT and len(self.ids) < 2:
+            raise ValueError("an unknown-document refusal names the commit and a document")
+        if (self.reason is RefusalReason.CANARY_UNLOADABLE) != (self.unloadable is not None):
+            raise ValueError("only an unloadable-canary refusal says why it cannot be loaded")
+        if self.unloadable is UnloadableReason.EQUAL_TEXT and (
+            self.other_set is None or len(self.counts) != 1
+        ):
+            raise ValueError("an equal-text canary is named by the set it equals and a count")
 
 
 def refusal_for_failure(failure: BaseException) -> Refused:
@@ -210,3 +264,126 @@ def refusal_for_failure(failure: BaseException) -> Refused:
     if isinstance(failure, KeyboardInterrupt):
         return Refused(reason=RefusalReason.INTERRUPTED)
     return Refused(reason=RefusalReason.FAILED)
+
+
+# --- The one renderer ---------------------------------------------------------------------
+
+#: What an act's result may be, and so what :func:`render` accepts.
+ActOutput = GenerationPreview | GenerationDone | Refused
+#: The schema version every ``--json`` object of a canary act carries.
+JSON_SCHEMA_VERSION = 1
+
+
+class Printed(NamedTuple):
+    """What an act prints: data for standard output, messages for standard error.
+
+    No trailing newline on either; an empty string is nothing to print.
+    """
+
+    stdout: str
+    stderr: str
+
+
+def render(value: ActOutput, as_json: bool) -> Printed:
+    """Everything a canary act prints, from one closed value: a table, or one JSON object with ``--json``.
+
+    A refusal is a message and goes to standard error either way; data goes to standard
+    output. Nothing here reads a model, a vault or a command line.
+    """
+    match value:
+        case GenerationPreview():
+            document = _preview_object(value)
+            return Printed(_data(document, generation_preview(value), as_json), "")
+        case GenerationDone():
+            document = {
+                **_summary_object(value.summary, preview=False),
+                "sheet_path": value.sheet,
+            }
+            table = generation_run(value)
+            return Printed(_data(document, table, as_json), stop_message(value.summary))
+        case Refused():
+            return Printed("", refusal(value))
+        case _:
+            assert_never(value)
+
+
+def _data(document: dict[str, object], table: str, as_json: bool) -> str:
+    return json.dumps(document, ensure_ascii=False, indent=2) if as_json else table
+
+
+def _preview_object(preview: GenerationPreview) -> dict[str, object]:
+    ceilings = preview.ceilings
+    return {
+        "schema_version": JSON_SCHEMA_VERSION,
+        "preview": True,
+        "topic": preview.topic,
+        "corpus_ref": git_ref(preview.corpus_ref),
+        "size": preview.size,
+        "target": preview.target,
+        "seed_drawn": preview.seed_drawn,
+        "excluded_documents": list(preview.excluded_documents),
+        "eligible_records": preview.eligible_records,
+        "eligible_documents": preview.eligible_documents,
+        "models": _models(preview.models),
+        "max_output_tokens": {
+            "generator": ceilings.generator,
+            "criteria_review": ceilings.criteria_review,
+            "overlap_review": ceilings.overlap_review,
+        },
+        "candidates_priced": preview.estimate.candidates_priced,
+        "estimated_usd": preview.estimate.usd,
+        "estimate_basis": preview.estimate.basis,
+    }
+
+
+def _models(models: ModelPair) -> dict[str, str]:
+    return {"generator": models.generator, "reviewer": models.reviewer}
+
+
+def _principal(ref: PrincipalRef) -> dict[str, str | None]:
+    return {"kind": ref.kind, "id": ref.id}
+
+
+def _summary_object(summary: GenerationSummary, *, preview: bool) -> dict[str, object]:
+    """The summary a person signs, in the order and the names the contract fixes."""
+    held = summary.excluded_in_force
+    return {
+        "schema_version": JSON_SCHEMA_VERSION,
+        "preview": preview,
+        "principal": _principal(summary.principal),
+        "corpus_ref": git_ref(summary.corpus_ref),
+        "seed": summary.seed,
+        "seed_drawn": summary.seed_drawn,
+        "size": summary.size,
+        "candidates": summary.candidates,
+        "accepted": summary.accepted,
+        "dropped": summary.dropped,
+        "by_reason": {reason.value: summary.by_reason[reason] for reason in DropReason},
+        "coverage": {
+            key: {
+                "eligible": entry.eligible,
+                "candidates": entry.candidates,
+                "accepted": entry.accepted,
+                "in_set": entry.in_set,
+                "stored_by": [
+                    {
+                        "principal": _principal(stored.principal),
+                        "date": stored.date.isoformat(),
+                        "records": stored.records,
+                    }
+                    for stored in entry.stored_by
+                ],
+            }
+            for key, entry in summary.coverage.items()
+        },
+        "excluded_documents": list(summary.excluded_documents),
+        "excluded_in_force": None
+        if held is None
+        else {"sha256": held.sha256, "records": held.records},
+        "flags": {flag.value: list(summary.flags[flag]) for flag in Flag},
+        "models": _models(summary.models),
+        "stopped_by": summary.stopped_by.value,
+        "spent_usd": summary.spent_usd,
+        "scrubbed": summary.scrubbed,
+        "digest": summary.digest,
+    }
