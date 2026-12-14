@@ -768,10 +768,10 @@ def discarded_clone(clone_root: Path) -> Iterator[None]:
     the directory, and the narrower parameter keeps this module free of any
     dependency on the loop's ``EvalOutcome``.
 
-    Not every clone consumer wants this. ``evals.harness.run_eval`` deliberately
-    leaves its clone behind, because ``EvalRunResult.clone_root`` is documented
-    as letting a caller point a human at the clone to review the eval commit --
-    a contract that holds only while the directory survives the call.
+    Not every clone consumer wants this. ``evals.harness.run_eval`` hands its
+    clone to its caller: the ordinary evaluation command keeps it, so a person
+    can review the eval commit there, while the arena and a measurement's
+    repeats release theirs once the number is read.
     """
     try:
         yield
