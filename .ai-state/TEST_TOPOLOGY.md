@@ -341,6 +341,7 @@ selectors:
       - tests/test_lint.py
       - tests/test_lint_citation_wikilinks.py
       - tests/test_lock.py
+      - tests/test_named_path_readers.py
       - tests/test_noise_record_schema.py
       - tests/test_noise_stats.py
       - tests/test_op_create_topic.py
