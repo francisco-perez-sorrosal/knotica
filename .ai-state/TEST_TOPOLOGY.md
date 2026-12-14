@@ -368,6 +368,7 @@ selectors:
       - tests/test_prompts.py
       - tests/test_question_digest.py
       - tests/test_record_noise.py
+      - tests/test_record_canary.py
       - tests/test_records.py
       - tests/test_retrieval_diagnostics.py
       - tests/test_retrieval_diagnostics_parse.py
