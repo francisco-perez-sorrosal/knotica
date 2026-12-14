@@ -40,15 +40,63 @@ from knotica.evals.harness.accounting import PACKAGED_PRICES, UsageAccountingCli
 from knotica.evals.harness.errors import SpendCeilingExceededError
 from knotica.evals.harness.score import score_set
 from knotica.evals.judge import JUDGE_PROMPT_HASH
+from knotica.evals.llm import LLMClient, LLMIncompleteResponseError, Message
 from knotica.evals.runner import BaselineRunner, MessagesApiRunner
 
-__all__ = ["LookResult", "RunnerFactory", "Scored", "Unscored", "score_canary"]
+__all__ = ["LookResult", "RunnerFactory", "Scored", "Unscored", "accounted", "score_canary"]
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 #: Builds the runner a look answers with, over the caller's accounting client and the look's
 #: in-memory cache. The default is the main evaluation's runner with retrieval in this process.
 RunnerFactory = Callable[[UsageAccountingClient, ResponseCache, HarnessConfig], BaselineRunner]
+
+
+class _BillingEveryReply(UsageAccountingClient):
+    """The accounting client, counting a reply the API billed though the client would not hand it over.
+
+    A reply cut at its maximum or refused is paid for, and the client reports it as an error that
+    carries the usage; the plain accounting client totals only the replies it is handed, so a look
+    that survived such a reply (the judge retries) or failed on it would record less than it was
+    billed, and a measurement would compare less than it spent with the amount confirmed.
+    """
+
+    def complete(  # noqa: PLR0913 -- the client protocol's own signature
+        self,
+        *,
+        snapshot: str,
+        system: str,
+        messages: list[Message],
+        temperature: float = 0.0,
+        max_tokens: int,
+        json_schema: dict[str, object] | None = None,
+    ) -> Any:
+        try:
+            return super().complete(
+                snapshot=snapshot,
+                system=system,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_schema=json_schema,
+            )
+        except LLMIncompleteResponseError as unfinished:
+            self._count_billed(snapshot, unfinished)
+            raise
+
+    def _count_billed(self, snapshot: str, unfinished: LLMIncompleteResponseError) -> None:
+        usage = unfinished.usage
+        if usage is None:
+            return
+        with self._usage_lock:
+            totals = self._by_snapshot.setdefault(snapshot, [0, 0])
+            totals[0] += usage.input_tokens or 0
+            totals[1] += usage.output_tokens or 0
+
+
+def accounted(client: LLMClient) -> UsageAccountingClient:
+    """``client`` behind the accounting proxy every look, of either act, reads its tokens and cost from."""
+    return _BillingEveryReply(client)
 
 
 @dataclass(frozen=True, kw_only=True)

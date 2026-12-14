@@ -20,6 +20,7 @@ from knotica.evals.canary.seal import CommitSha, OtherSet, StoppedBy, Unloadable
 from knotica.evals.canary.tables import confirmable_usd, git_short, plural, typed_usd
 
 if TYPE_CHECKING:
+    from knotica.core.errors import ErrorCode
     from knotica.evals.canary.output import GenerationDone, Refused
 
 #: A topic's name, as the person typed it on the command line.
@@ -70,6 +71,21 @@ class CommitFailure(StrEnum):
     ACCESS_DENIED = "access-denied"
     GIT_ERROR = "git-error"
     REFUSED = "refused"
+
+
+#: What the writer's refusals read as when a person is told why a record was not kept, keyed by
+#: the error code's own text (this module takes nothing from the core at run time; a test holds
+#: each key to its code); any other cause is the vault refusing the record itself.
+_COMMIT_FAILURES: dict[str, CommitFailure] = {
+    "LOCK_BUSY": CommitFailure.LOCK_BUSY,
+    "ACCESS_DENIED": CommitFailure.ACCESS_DENIED,
+    "GIT_ERROR": CommitFailure.GIT_ERROR,
+}
+
+
+def commit_failure_of(code: ErrorCode) -> CommitFailure:
+    """The closed cause a writer's error code reads as, for a look or a measurement alike."""
+    return _COMMIT_FAILURES.get(code, CommitFailure.REFUSED)
 
 
 class Names(NamedTuple):

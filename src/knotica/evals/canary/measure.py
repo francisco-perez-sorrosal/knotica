@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from knotica.core import noise_stats
-from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.errors import KnoticaError
 from knotica.core.noise_stats import RepeatScores
 from knotica.core.operations.record_canary import commit_measurement
 from knotica.core.principal import Principal
@@ -40,15 +40,13 @@ from knotica.core.records.canary_measurement import (
     QuestionRates,
     StopReason,
 )
-from knotica.evals.canary.load import load
 from knotica.evals.canary.look_output import MeasurementRecorded
-from knotica.evals.canary.look_plan import Confirmed, MeasurementPlan
+from knotica.evals.canary.look_plan import Confirmed, MeasurementPlan, canary_planned_for
 from knotica.evals.canary.output import Refused
-from knotica.evals.canary.refusals import CommitFailure, RefusalReason
-from knotica.evals.canary.scored import LookResult, Scored, Unscored, score_canary
-from knotica.evals.canary.seal import CanaryQuestion, other_sets_held
+from knotica.evals.canary.refusals import RefusalReason, commit_failure_of
+from knotica.evals.canary.scored import LookResult, Scored, Unscored, accounted, score_canary
+from knotica.evals.canary.seal import CanaryQuestion
 from knotica.evals.config import HarnessConfig
-from knotica.evals.harness.accounting import UsageAccountingClient
 from knotica.evals.llm import LLMClient
 from knotica.store import LocalFSStore
 
@@ -60,12 +58,6 @@ _STOPPED_BY = {
     LookOutcome.FAILED: StopReason.FAILED,
     LookOutcome.INTERRUPTED: StopReason.INTERRUPTED,
 }
-_COMMIT_FAILURES = {
-    ErrorCode.LOCK_BUSY: CommitFailure.LOCK_BUSY,
-    ErrorCode.ACCESS_DENIED: CommitFailure.ACCESS_DENIED,
-    ErrorCode.GIT_ERROR: CommitFailure.GIT_ERROR,
-}
-
 #: A kept repeat's grades of one question, and the digest of the answer that earned them.
 _Cell = tuple[QuestionScore, str]
 
@@ -83,7 +75,7 @@ def run_measurement(
     if not isinstance(plan, MeasurementPlan):
         raise TypeError("a measurement is run from a measurement's plan")
     store = LocalFSStore(source_root)
-    canary = load(store, plan.topic, other_sets_held(store, plan.topic))
+    canary = canary_planned_for(store, plan)
     results, stopped = _look_repeatedly(
         confirmed, plan, canary.questions, source_root, client, config
     )
@@ -113,8 +105,9 @@ def run_measurement(
             principal=principal,
         )
     except KnoticaError as refusal:
-        failure = _COMMIT_FAILURES.get(refusal.code, CommitFailure.REFUSED)
-        return Refused(reason=RefusalReason.COMMIT_FAILED, commit_failure=failure)
+        return Refused(
+            reason=RefusalReason.COMMIT_FAILED, commit_failure=commit_failure_of(refusal.code)
+        )
     return MeasurementRecorded.from_record(record)
 
 
@@ -139,7 +132,7 @@ def _look_repeatedly(  # noqa: PLR0913 -- what one look needs, and what the run 
             topic=plan.topic,
             source_root=source_root,
             commit=plan.commit,
-            client=UsageAccountingClient(client),
+            client=accounted(client),
             config=config,
         )
         results.append(result)

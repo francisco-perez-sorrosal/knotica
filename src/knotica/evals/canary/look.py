@@ -22,10 +22,9 @@ requests it made were billed and are not recorded.
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from knotica.core.canary_alarm import LookInputs, ReadingFacts, decide_at_look, loss_figures
-from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.errors import KnoticaError
 from knotica.core.loop_state import eval_records
 from knotica.core.operations.record_canary import commit_reading
 from knotica.core.principal import Principal
@@ -38,74 +37,22 @@ from knotica.core.records.canary import (
     UnscoredReading,
     new_measurement_id,
 )
-from knotica.evals.canary.load import load
 from knotica.evals.canary.look_inputs import paired_main, stored_facts
 from knotica.evals.canary.look_output import CanaryBandView, LookRecorded
-from knotica.evals.canary.look_plan import Confirmed, LookPlan, paired_generation
+from knotica.evals.canary.look_plan import (
+    Confirmed,
+    LookPlan,
+    canary_planned_for,
+    paired_generation,
+)
 from knotica.evals.canary.output import Refused
-from knotica.evals.canary.refusals import CommitFailure, RefusalReason
-from knotica.evals.canary.scored import LookResult, Scored, score_canary
-from knotica.evals.canary.seal import other_sets_held
+from knotica.evals.canary.refusals import RefusalReason, commit_failure_of
+from knotica.evals.canary.scored import LookResult, Scored, accounted, score_canary
 from knotica.evals.config import HarnessConfig
-from knotica.evals.harness.accounting import UsageAccountingClient
-from knotica.evals.llm import LLMClient, LLMIncompleteResponseError, Message
+from knotica.evals.llm import LLMClient
 from knotica.store import LocalFSStore, VaultStore
 
-__all__ = ["accounted", "run_evaluation"]
-
-#: What the writer's refusals read as when a person is told why a look was not recorded; any
-#: other cause is the vault refusing the record itself.
-_COMMIT_FAILURES = {
-    ErrorCode.LOCK_BUSY: CommitFailure.LOCK_BUSY,
-    ErrorCode.ACCESS_DENIED: CommitFailure.ACCESS_DENIED,
-    ErrorCode.GIT_ERROR: CommitFailure.GIT_ERROR,
-}
-
-
-class _BillingEveryReply(UsageAccountingClient):
-    """The accounting client, counting a reply the API billed though the client would not hand it over.
-
-    A reply cut at its maximum or refused is paid for, and the client reports it as an error that
-    carries the usage; the plain accounting client totals only the replies it is handed, so a look
-    that failed on such a reply would record less than it was billed.
-    """
-
-    def complete(  # noqa: PLR0913 -- the client protocol's own signature
-        self,
-        *,
-        snapshot: str,
-        system: str,
-        messages: list[Message],
-        temperature: float = 0.0,
-        max_tokens: int,
-        json_schema: dict[str, object] | None = None,
-    ) -> Any:
-        try:
-            return super().complete(
-                snapshot=snapshot,
-                system=system,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                json_schema=json_schema,
-            )
-        except LLMIncompleteResponseError as unfinished:
-            self._count_billed(snapshot, unfinished)
-            raise
-
-    def _count_billed(self, snapshot: str, unfinished: LLMIncompleteResponseError) -> None:
-        usage = unfinished.usage
-        if usage is None:
-            return
-        with self._usage_lock:
-            totals = self._by_snapshot.setdefault(snapshot, [0, 0])
-            totals[0] += usage.input_tokens or 0
-            totals[1] += usage.output_tokens or 0
-
-
-def accounted(client: LLMClient) -> UsageAccountingClient:
-    """``client`` behind the accounting proxy every look reads its tokens and cost from."""
-    return _BillingEveryReply(client)
+__all__ = ["run_evaluation"]
 
 
 def run_evaluation(
@@ -121,9 +68,8 @@ def run_evaluation(
     if not isinstance(plan, LookPlan):
         raise TypeError("a look is carried out from the plan of a look")
     store = LocalFSStore(source_root)
-    questions = _questions_of_the_plan(store, plan)
     scored = score_canary(
-        questions,
+        canary_planned_for(store, plan).questions,
         topic=plan.topic,
         source_root=source_root,
         commit=plan.commit,
@@ -143,17 +89,10 @@ def run_evaluation(
             principal=principal,
         )
     except KnoticaError as failed:
-        failure = _COMMIT_FAILURES.get(failed.code, CommitFailure.REFUSED)
-        return Refused(reason=RefusalReason.COMMIT_FAILED, commit_failure=failure)
+        return Refused(
+            reason=RefusalReason.COMMIT_FAILED, commit_failure=commit_failure_of(failed.code)
+        )
     return LookRecorded.from_record(reading, band)
-
-
-def _questions_of_the_plan(store: VaultStore, plan: LookPlan) -> tuple[Any, ...]:
-    """The canary's questions, or a refusal to look at a set that is not the one planned for."""
-    canary = load(store, plan.topic, other_sets_held(store, plan.topic))
-    if canary.manifest.sha256 != plan.canary_manifest_sha:
-        raise ValueError("the canary in force is no longer the one this look was planned for")
-    return canary.questions
 
 
 def _result_of(

@@ -19,19 +19,17 @@ from typing import Any, Literal
 from knotica.core.band import CanaryBandStatus, canary_band_status
 from knotica.core.canary_looks import (
     looks_taken,
-    newest_scored_look,
     read_measurements,
     read_readings,
 )
 from knotica.core.loop_state import eval_records, read_loop_state
-from knotica.core.metrics import BASELINE_PROBE_ARTIFACT_PREFIX
 from knotica.core.records import MetricsRecord
-from knotica.core.records.canary import CanaryReading, LookModels
-from knotica.core.records.canary_measurement import CanaryMeasurement
+from knotica.core.records.canary import LookModels
 from knotica.core.vault_layout import SOURCES_DIR
 from knotica.core.vcs import GitError, VaultVcs
-from knotica.evals.canary.generate import Tokens, UnknownRefError, commit_named, usd_of
-from knotica.evals.canary.load import CanaryUnloadableError, citation_keys
+from knotica.evals.canary.generate import UnknownRefError, commit_named
+from knotica.evals.canary.load import CanaryUnloadableError, FrozenCanary, citation_keys, load
+from knotica.evals.canary.look_estimate import LookEstimate, estimate_look
 from knotica.evals.canary.look_inputs import read_canary_state
 from knotica.evals.canary.seal import (
     CitationKey,
@@ -44,10 +42,9 @@ from knotica.evals.canary.seal import (
     other_sets_held,
 )
 from knotica.evals.config import HarnessConfig
-from knotica.evals.harness.repeat import MIN_REPEATS, _parse_manifest_usage, _unpriced_models
+from knotica.evals.harness.repeat import MIN_REPEATS, _unpriced_models
 from knotica.store import VaultStore
 
-EstimateBasis = Literal["last-canary", "last-evaluation-scaled", "ceiling"]
 #: Why a look is at its commit: the newest main reading's, ``--ref``, or the head. The preview
 #: prints these words (``look_output`` spells the same two sets; a test holds them equal).
 LookCommitWhy = Literal["main-reading", "ref", "head"]
@@ -124,14 +121,6 @@ class BelowEstimate:
 PlanRefusal = (
     NoFrozenCanary | CanaryUnloadable | BranchNotDefault | CommitOffLine | Unpriced | RecordsMissing
 )
-
-
-@dataclass(frozen=True, kw_only=True)
-class LookEstimate:
-    """What one look is expected to cost and what the figure rests on."""
-
-    per_look_usd: float
-    basis: EstimateBasis
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -216,6 +205,18 @@ def decide_start(plan: Plan, confirm_usd: float | None) -> Previewed | BelowEsti
     if confirm_usd < plan.estimated_usd:
         return BelowEstimate(confirmed=confirm_usd, estimate=plan.estimated_usd)
     return Confirmed(plan=plan, confirmed_usd=confirm_usd)
+
+
+def canary_planned_for(store: VaultStore, plan: Plan) -> FrozenCanary:
+    """The canary in force, loaded: the set ``plan`` was made for, else a refusal before any request.
+
+    The person confirmed an estimate for the set the preview showed. A freeze since then makes
+    it another set, and neither act may look at it; the error names no question.
+    """
+    canary = load(store, plan.topic, other_sets_held(store, plan.topic))
+    if canary.manifest.sha256 != plan.canary_manifest_sha:
+        raise ValueError("the canary in force is no longer the one this plan was made for")
+    return canary
 
 
 # --- Planning ------------------------------------------------------------------------------
@@ -351,7 +352,16 @@ def _base(
     models = LookModels(judge=config.judge_snapshot, worker=config.worker_snapshot)
     readings = read_readings(store, topic)
     measurements = read_measurements(store, topic)
-    estimate = _estimate(store, evaluations, config, models, canary, readings, measurements)
+    estimate = estimate_look(
+        store,
+        evaluations,
+        config,
+        models,
+        canary_manifest_sha=canary.manifest_sha,
+        questions=len(canary.keys),
+        readings=readings,
+        measurements=measurements,
+    )
     plan = _PlanBase(
         topic=topic,
         commit=commit,
@@ -444,59 +454,3 @@ def _records_missing(
     except GitError:
         names = frozenset()
     return sum(1 for key in keys if f"{key}.md" not in names)
-
-
-# --- The estimate: pure over what was read -----------------------------------------------
-
-
-def _estimate(
-    store: VaultStore,
-    evaluations: Sequence[MetricsRecord],
-    config: HarnessConfig,
-    models: LookModels,
-    canary: _Canary,
-    readings: Sequence[CanaryReading],
-    measurements: Sequence[CanaryMeasurement],
-) -> LookEstimate:
-    """One look's cost: the last canary look repriced, else a main evaluation scaled, else the ceiling."""
-    last = newest_scored_look(readings, measurements, canary.manifest_sha, models)
-    rows = [] if last is None else [(e.model, e.input_tokens, e.output_tokens) for e in last.tokens]
-    if repriced := _repriced(rows, models):
-        return LookEstimate(per_look_usd=repriced, basis="last-canary")
-    if scaled := _scaled_evaluation(store, evaluations, models, len(canary.keys)):
-        return LookEstimate(per_look_usd=scaled, basis="last-evaluation-scaled")
-    return LookEstimate(per_look_usd=config.max_usd, basis="ceiling")
-
-
-def _scaled_evaluation(
-    store: VaultStore, evaluations: Sequence[MetricsRecord], models: LookModels, questions: int
-) -> float | None:
-    """The newest main evaluation's usage repriced and scaled to ``questions``, or None.
-
-    Only the newest evaluation that wrote a manifest counts, and only when it ran on the two
-    models in use: an older one is not what the instrument does now.
-    """
-    written = [
-        record
-        for record in evaluations
-        if record.artifact_ref
-        and not record.artifact_ref.startswith(BASELINE_PROBE_ARTIFACT_PREFIX)
-    ]
-    usage = _parse_manifest_usage(store, written[-1].artifact_ref or "") if written else None
-    if usage is None or (usage.judge_snapshot, usage.worker_snapshot) != (
-        models.judge,
-        models.worker,
-    ):
-        return None
-    rows = [(name, tokens[0], tokens[1]) for name, tokens in usage.tokens_by_snapshot.items()]
-    repriced = _repriced(rows, models)
-    return None if repriced is None else repriced * (questions / written[-1].n_examples)
-
-
-def _repriced(usage: Sequence[tuple[str, int, int]], models: LookModels) -> float | None:
-    """What ``usage`` (model, tokens in, tokens out) costs at today's rates; None if a model is not in use."""
-    if any(model not in (models.judge, models.worker) for model, _, _ in usage):
-        return None
-    return sum(
-        usd_of(model, Tokens(tokens_in, tokens_out)) for model, tokens_in, tokens_out in usage
-    )

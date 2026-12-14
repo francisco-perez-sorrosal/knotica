@@ -56,7 +56,10 @@ __all__ = [
     "alarm_now",
     "attention_alarm",
     "canary_report",
+    "main_records",
+    "manifest_weights",
     "metrics_canary",
+    "read_state",
     "topic_alarm",
 ]
 
@@ -150,12 +153,12 @@ def _read(
         return None
     presence = judge_canary(files, other_sets_held(store, topic))
     sha = None if presence.manifest is None else presence.manifest.sha256
-    state = _read_state(store, topic)
+    state = read_state(store, topic)
     status = canary_band_status(state, canary_manifest_sha=sha)
     readings = tuple(r for r in read_readings(store, topic) if r.canary_manifest_sha == sha)
     inputs: canary_alarm.TopicInputs = canary_alarm.UnloadableCanary()
     if isinstance(presence, Frozen):
-        lines, repeats = _main_records(store, topic, loop_state, status)
+        lines, repeats = main_records(store, topic, loop_state, status)
         stored = canary_alarm.StoredFacts(
             canary_status=status,
             canary_baseline=state.baseline,
@@ -176,7 +179,7 @@ def _read(
     )
 
 
-def _read_state(store: VaultStore, topic: str) -> CanaryState:
+def read_state(store: VaultStore, topic: str) -> CanaryState:
     """``state.json`` as stored; a missing, unreadable or malformed file is an empty state."""
     try:
         return parse_canary_state(store.read_text(canary_state_path(topic)), topic=topic)
@@ -184,7 +187,7 @@ def _read_state(store: VaultStore, topic: str) -> CanaryState:
         return CanaryState(topic=topic)
 
 
-def _main_records(
+def main_records(
     store: VaultStore, topic: str, state: LoopState | None, status: CanaryBandStatus
 ) -> tuple[tuple[EvaluationLine, ...], Mapping[str, QualityMatrix]]:
     """The evaluation lines or the measurements' grades the baseline's answer quality is
@@ -205,7 +208,7 @@ def _baseline_lines(store: VaultStore, topic: str, state: LoopState) -> tuple[Ev
     for record in eval_records(store, topic):
         if (record.corpus_ref, record.harness_version, record.scalar) != taken:
             continue
-        weights = _manifest_weights(store, record.artifact_ref)
+        weights = manifest_weights(store, record.artifact_ref)
         if weights is None:
             return ()
         lines.append(
@@ -222,7 +225,7 @@ def _baseline_lines(store: VaultStore, topic: str, state: LoopState) -> tuple[Ev
     return tuple(lines)
 
 
-def _manifest_weights(store: VaultStore, artifact_ref: str | None) -> tuple[float, float] | None:
+def manifest_weights(store: VaultStore, artifact_ref: str | None) -> tuple[float, float] | None:
     if artifact_ref is None or artifact_ref.startswith(BASELINE_PROBE_ARTIFACT_PREFIX):
         return None
     try:

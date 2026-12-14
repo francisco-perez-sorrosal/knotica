@@ -142,6 +142,7 @@ def plan_of(vault: Path, repeats: int, per_look_usd: float = 1.0) -> Measurement
         estimate=LookEstimate(per_look_usd=per_look_usd, basis="ceiling"),
         max_usd=DEFAULT_CONFIG.max_usd,
         max_total_tokens=DEFAULT_CONFIG.max_total_tokens,
+        why="head",
         repeats_asked=repeats,
     )
 

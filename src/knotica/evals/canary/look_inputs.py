@@ -15,7 +15,7 @@ from knotica.core.canary_alarm import PairedMain, StoredFacts
 from knotica.core.canary_comparisons import EvaluationLine
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import eval_records, read_loop_state
-from knotica.core.status_canary import _main_records, _manifest_weights, _read_state
+from knotica.core.status_canary import main_records, manifest_weights, read_state
 from knotica.core.status_noise import band_status_of
 from knotica.store import VaultStore
 
@@ -27,7 +27,7 @@ _GOLDEN_DIGEST_KEY = "dataset_sha256"
 
 def read_canary_state(store: VaultStore, topic: str) -> CanaryState:
     """``state.json`` as stored; a missing, unreadable or malformed file is an empty state."""
-    return _read_state(store, topic)
+    return read_state(store, topic)
 
 
 def stored_facts(store: VaultStore, topic: str, *, canary_manifest_sha: str) -> StoredFacts:
@@ -35,7 +35,7 @@ def stored_facts(store: VaultStore, topic: str, *, canary_manifest_sha: str) -> 
     state = read_canary_state(store, topic)
     status = canary_band_status(state, canary_manifest_sha=canary_manifest_sha)
     loop_state = read_loop_state(store, topic)
-    lines, repeats = _main_records(store, topic, loop_state, status)
+    lines, repeats = main_records(store, topic, loop_state, status)
     return StoredFacts(
         canary_status=status,
         canary_baseline=state.baseline,
@@ -64,7 +64,7 @@ def paired_main(
     if not matching:
         return None
     record = matching[-1]
-    weights = _manifest_weights(store, record.artifact_ref)
+    weights = manifest_weights(store, record.artifact_ref)
     if weights is None:
         return None
     return PairedMain(
