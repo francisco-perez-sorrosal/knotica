@@ -8,8 +8,8 @@ The rules a frozen canary's files follow are the specification's own, applied he
 scenario can build a canary that the freeze would have written, or damage one on purpose:
 
 - a question's normalised text: Unicode NFKC, case-folded, every character that is
-  neither a letter, nor a digit, nor a mark that combines with one replaced by a space,
-  runs of spaces collapsed, trimmed;
+  neither a letter, nor a digit, nor a mark that follows one (or follows another such
+  mark) replaced by a space, runs of spaces collapsed, trimmed;
 - a question's id: ``canary-`` and the first 16 hexadecimal digits of the SHA-256 of the
   question, a NUL character and the reference answer;
 - the manifest: ``sha256`` of ``canary.jsonl``, ``version``, ``source``, ``split``
@@ -58,10 +58,13 @@ SECTION_SEGMENT = re.compile(r"-s\d\d-")
 
 def normalised(text: str) -> str:
     folded = unicodedata.normalize("NFKC", text).casefold()
-    spaced = "".join(
-        ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " " for ch in folded
-    )
-    return " ".join(spaced.split())
+    spaced: list[str] = []
+    in_word = False
+    for ch in folded:
+        # A mark is part of a word only after a letter, a digit or another such mark.
+        in_word = ch.isalnum() or (in_word and unicodedata.category(ch).startswith("M"))
+        spaced.append(ch if in_word else " ")
+    return " ".join("".join(spaced).split())
 
 
 def question_digest(text: str) -> str:
