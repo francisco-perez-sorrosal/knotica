@@ -1,9 +1,10 @@
 """The two canary units on the command line: how they are chosen, who is refused them, what they do now.
 
 Generating a canary (``improve eval --canary --bootstrap``) and freezing it
-(``improve freeze --canary``) are each a unit of class ``instrument`` of their own. Their acts
-are stubs for now: a person reaches the stub and is told so (exit 1), and nothing may carry a
-``--canary`` run into golden's bootstrap, golden's freeze or the repeat measurement.
+(``improve freeze --canary``) are each a unit of class ``instrument`` of their own. The freeze
+is a stub for now: a person reaches it and is told so (exit 1). Generation's flags and its
+preview are ``test_cli_eval_canary``'s. Nothing may carry a ``--canary`` run into golden's
+bootstrap, golden's freeze or the repeat measurement.
 """
 
 from __future__ import annotations
@@ -146,11 +147,10 @@ def test_a_principal_that_is_not_a_person_is_refused_each_canary_act_naming_inst
 # --- what a person reaches ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [GENERATE_ARGV, FREEZE_ARGV], ids=["generation", "freeze"])
-def test_a_person_reaches_the_stub_of_each_canary_act_and_is_told_it_is_not_ready(
-    argv: list[str], no_vault_resolved: None, capsys: pytest.CaptureFixture[str]
+def test_a_person_reaches_the_stub_of_the_canary_freeze_and_is_told_it_is_not_ready(
+    no_vault_resolved: None, capsys: pytest.CaptureFixture[str]
 ):
-    status = cli_mod.main(argv)
+    status = cli_mod.main(FREEZE_ARGV)
 
     captured = capsys.readouterr()
     assert status == EXIT_ERROR
@@ -185,7 +185,7 @@ def test_a_canary_run_with_repeats_never_reaches_the_repeat_flow(
 
 
 def test_a_canary_generation_never_reaches_the_golden_bootstrap(
-    monkeypatch: pytest.MonkeyPatch, no_vault_resolved: None
+    monkeypatch: pytest.MonkeyPatch, vault_config: Path
 ):
     reached: list[str] = []
     monkeypatch.setattr(
@@ -195,7 +195,7 @@ def test_a_canary_generation_never_reaches_the_golden_bootstrap(
     status = cli_mod.main(GENERATE_ARGV)
 
     assert reached == [], "the canary's generation fell through into the golden bootstrap"
-    assert status == EXIT_ERROR
+    assert status == EXIT_SUCCESS
 
 
 def test_a_canary_freeze_never_reaches_the_golden_freeze(

@@ -10,7 +10,8 @@ accepted subset into the held-out set is a separate, human-gated act, so the com
 never auto-accepts a pair.
 
 With ``--canary`` it hands the whole run to :mod:`knotica.cli.eval_canary`, the acts on the
-topic's canary, before any other flag is read.
+topic's canary, before any other flag is read; that module also refuses, first of all, every
+misused combination of the canary's flags (exit ``2``).
 
 With ``--repeats`` or ``--confirm-usd`` it hands the whole run to
 :mod:`knotica.cli.eval_repeats` -- the spend-gated noise measurement, which documents
@@ -164,7 +165,11 @@ def configure(
     parser.add_argument(
         "--bootstrap",
         action="store_true",
-        help="generate and stage golden-set candidates for human review (does not freeze)",
+        help=(
+            "generate and stage golden-set candidates for human review (does not freeze); "
+            "with --canary, generate a canary's candidates instead: without --confirm-usd it "
+            "previews the cost and bills nothing"
+        ),
     )
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     eval_canary.add_canary_flags(parser)
@@ -190,8 +195,8 @@ def _add_repeat_flags(parser: argparse.ArgumentParser) -> None:
         type=float,
         metavar="USD",
         help=(
-            "the most a --repeats run may spend; no repeat is started that would pass it "
-            "(default: none, preview only)"
+            "the most a --repeats run or a --canary --bootstrap generation may spend; no repeat "
+            "or candidate is started that would pass it (default: none, preview only)"
         ),
     )
 
@@ -240,7 +245,11 @@ def run(args: argparse.Namespace) -> int:
     from knotica.cli import eval_repeats
 
     console = console_from_args(args)
-    # First of all, so that no flag typed beside ``--canary`` can reach another act.
+    # Before any configuration or vault work, so that a misused canary flag bills nothing.
+    if (problem := eval_canary.canary_misuse(args)) is not None:
+        console.error(problem)
+        return EXIT_MISUSE
+    # Before every other flag, so that none typed beside ``--canary`` can reach another act.
     if args.canary:
         return eval_canary.run(console, args)
     principal = principal_from_args(args)
