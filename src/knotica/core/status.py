@@ -29,7 +29,7 @@ from knotica.core.metrics import last_eval_summary, read_last_metrics
 from knotica.core.notes.store import ResolvedNote, list_notes
 from knotica.core.notes_config import resolve_notes_config
 from knotica.core.page import TopicNotFoundError
-from knotica.core import process_model
+from knotica.core import process_model, status_canary
 from knotica.core.records import (
     parse_log_entries,
 )
@@ -107,6 +107,7 @@ class TopicStatus:
     notes: dict[str, int]
     lanes: dict[str, tuple[dict[str, Any], ...]]
     band: dict[str, object]
+    canary: dict[str, object]
 
     @property
     def to_compile_ready(self) -> int:
@@ -131,6 +132,7 @@ class TopicStatus:
             "notes": self.notes,
             "lanes": self.lanes,
             "band": self.band,
+            "canary": self.canary,
         }
 
 
@@ -337,9 +339,13 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
     ``gaps`` and ``arena`` add **one small file read each** (``gaps.jsonl`` and
     the arena state file), and ``gate`` three more (loop state, the metrics
     tail and the golden manifest the band's margin is read against), taking the
-    row from four reads to nine. All stay inside the
-    dec-092 budget: no git subprocess, no lint walk, no note-anchor
-    resolution, and cost still linear in topic count.
+    row from four reads to nine. ``canary_alarm`` adds one more for a topic with
+    no canary (the existence of its folder) and, for a topic with one, 11 to 14
+    reads of the canary's files, state and the main side's records, then one for
+    each look and each measurement on record (the loop state is read once, for
+    both). All stay inside the dec-092 budget: no git subprocess, no lint walk,
+    no note-anchor resolution, and cost still linear in topic count and in the
+    looks a canary has.
 
     The ``gaps`` block's ``answered_in_vault`` costs nothing beyond that same
     read: it counts open gaps carrying the drain's ``answered_in_vault_at``
@@ -363,6 +369,7 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
     """
     trainset_n = count_query_train_examples(store, topic)
     gaps = gap_block(store, topic)
+    loop_state = read_loop_state(store, topic)
     return {
         "topic": topic,
         "suggestions": suggestion_block(store, topic),
@@ -377,10 +384,13 @@ def _attention_row(store: VaultStore, vault_path: Path, topic: str) -> dict[str,
             "baseline_unreachable": _baseline_unreachable(
                 topic,
                 last_eval_summary(read_last_metrics(store, topic)),
-                read_loop_state(store, topic),
+                loop_state,
                 read_golden_manifest_sha(store, topic),
             )
         },
+        "canary_alarm": status_canary.attention_alarm(
+            status_canary.canary_report(store, topic, loop_state)
+        ),
     }
 
 
@@ -432,14 +442,27 @@ def _topic_statuses(
 
     lint_counts, vault_level = _lint_counts_by_topic(store, scope=scope)
     rows = [
-        _topic_status(store, vcs, vault_path, name, lint_violations=lint_counts.get(name, 0))
+        _topic_status(
+            store,
+            vcs,
+            vault_path,
+            name,
+            lint_violations=lint_counts.get(name, 0),
+            one_topic=bool(scope),
+        )
         for name in names
     ]
     return rows, vault_level
 
 
 def _topic_status(
-    store: VaultStore, vcs: VaultVcs, vault_path: Path, name: str, *, lint_violations: int
+    store: VaultStore,
+    vcs: VaultVcs,
+    vault_path: Path,
+    name: str,
+    *,
+    lint_violations: int,
+    one_topic: bool,
 ) -> TopicStatus:
     trainset_n = count_query_train_examples(store, name)
     golden_n = golden_count(store, name)
@@ -457,9 +480,13 @@ def _topic_status(
     compile_ready = _is_compile_ready(trainset_n, golden_n)
     notes = _notes_summary(store, vcs, name)
     last_eval = last_eval_summary(read_last_metrics(store, name))
+    loop_state = read_loop_state(store, name)
     return TopicStatus(
         topic=name,
-        band=band_of(read_loop_state(store, name), read_golden_manifest_sha(store, name)),
+        band=band_of(loop_state, read_golden_manifest_sha(store, name)),
+        # The canary's measurements are listed for one topic only: a whole-vault summary
+        # would read every topic's records.
+        canary=status_canary.canary_report(store, name, loop_state, measurements=one_topic),
         pages=page_count(store, name),
         # ``curated`` is the legacy status column; it now means query-train count
         # (ingest-style qa lines are excluded — same as ``trainset_n``).

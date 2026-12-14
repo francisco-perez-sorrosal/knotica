@@ -215,6 +215,24 @@ def test_the_two_commits_are_named_as_git_and_the_first_eight_digits() -> None:
     assert CANARY_COMMIT[:FIRST] not in text
 
 
+def test_two_baselines_now_at_one_commit_are_not_called_different_ones() -> None:
+    text = unarmed_message(
+        "main-baseline-commit", canary_commit=f"git:{MAIN_COMMIT}", main_commit=MAIN_COMMIT
+    )
+
+    assert text == (
+        "Unarmed: the newest look was recorded while the canary's baseline and the main "
+        "baseline were at different commits; both are at git:9dc7c25e now. "
+        "A person takes a new canary look."
+    )
+
+
+def test_a_main_baseline_that_records_no_commit_has_a_sentence_of_its_own() -> None:
+    assert canary_words.no_main_commit_message() == (
+        "Unarmed: the main baseline records no commit. A person takes it again."
+    )
+
+
 @pytest.mark.parametrize(
     ("reason", "missing"),
     [

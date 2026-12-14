@@ -32,6 +32,7 @@ __all__ = [
     "canary_scalar_line",
     "fired_fix",
     "fired_message",
+    "no_main_commit_message",
     "nudge_clause",
     "quiet_message",
     "unarmed_message",
@@ -132,6 +133,16 @@ UNARMED_SENTENCES: Mapping[UnarmedReason, str] = {
     ),
 }
 
+#: ``main-baseline-commit`` read where the table's sentence would be false: a loop state from
+#: before baselines recorded a commit, or a look recorded while the two baselines differed and
+#: read after they were brought to one commit.
+_NO_MAIN_COMMIT = "Unarmed: the main baseline records no commit. A person takes it again."
+_COMMITS_NOW_AGREE = (
+    "Unarmed: the newest look was recorded while the canary's baseline and the main "
+    "baseline were at different commits; both are at {commit} now. "
+    "A person takes a new canary look."
+)
+
 _UNLOADABLE_WORDS: Mapping[UnloadableReason, str] = {
     UnloadableReason.MANIFEST: "its manifest cannot be read as a canary's",
     UnloadableReason.SEAL: "the canary's set no longer matches its manifest",
@@ -182,7 +193,14 @@ def unarmed_message(
         details = _unloadable_details(unloadable)
     elif reason == "main-baseline-commit":
         details = {"canary": _short_commit(canary_commit), "main": _short_commit(main_commit)}
+        if details["canary"] == details["main"]:
+            return _COMMITS_NOW_AGREE.format(commit=details["main"])
     return UNARMED_SENTENCES[reason].format(**details)
+
+
+def no_main_commit_message() -> str:
+    """The sentence for ``main-baseline-commit`` when the main baseline records no commit."""
+    return _NO_MAIN_COMMIT
 
 
 def quiet_message(generation: int, *, main_fell: bool) -> str:

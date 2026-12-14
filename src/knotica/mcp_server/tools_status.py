@@ -57,6 +57,7 @@ from knotica.core.retrieval_diagnostics_read import (
     refused_argument,
 )
 from knotica.core.status import VALID_STATUS_VIEWS, gather_wiki_status
+from knotica.core.status_canary import metrics_canary
 from knotica.core.status_noise import band_of
 from knotica.core.vcs import VaultVcs
 from knotica.mcp_server import envelope, tool_params
@@ -276,8 +277,9 @@ def _metrics_payload(
             fix="Pass a non-negative before_generation, or omit it to read the newest window.",
         )
     window = render_metrics_window(store, cleaned, limit=limit, before_generation=before_generation)
-    band = band_of(read_loop_state(store, cleaned), read_golden_manifest_sha(store, cleaned))
-    return {**window, "band": band}
+    loop_state = read_loop_state(store, cleaned)
+    band = band_of(loop_state, read_golden_manifest_sha(store, cleaned))
+    return {**window, "band": band, "canary": metrics_canary(store, cleaned, loop_state)}
 
 
 def _diagnostics_payload(

@@ -326,6 +326,23 @@ def test_a_main_baseline_that_records_no_commit_still_reads(tmp_path: Path) -> N
     assert str(alarm["message"]).startswith("Unarmed: the main baseline records no commit")
 
 
+def test_a_look_recorded_at_two_commits_and_read_after_they_became_one_says_so(
+    tmp_path: Path,
+) -> None:
+    world = build(tmp_path)
+    recorded = Unarmed(reason=LookReason.MAIN_BASELINE_COMMIT, adopted_at=ADOPTED_AT)
+    world.look(_scored(1, recorded, None, canary_manifest_sha=world.sha))
+
+    alarm = _alarm(world.report())
+
+    assert alarm["reason"] == "main-baseline-commit"
+    assert alarm["message"] == (
+        "Unarmed: the newest look was recorded while the canary's baseline and the main "
+        f"baseline were at different commits; both are at git:{COMMIT[4:12]} now. "
+        "A person takes a new canary look."
+    )
+
+
 def test_the_main_baseline_without_a_derivable_answer_quality_unarms(tmp_path: Path) -> None:
     world = build(tmp_path)
     (tmp_path / EVAL_MANIFEST).unlink()  # the weights its evaluation used are not stored

@@ -62,9 +62,6 @@ __all__ = [
 
 _NONE: Mapping[str, object] = {"state": "none"}
 
-#: For a loop state written before baselines recorded a commit: the words module names two.
-_NO_MAIN_COMMIT = "Unarmed: the main baseline records no commit. A person takes it again."
-
 
 def canary_report(
     store: VaultStore, topic: str, loop_state: LoopState | None, *, measurements: bool = False
@@ -322,7 +319,7 @@ def _fired_word(word: MainWord) -> canary_words.FiredWord:
 
 def _unarmed_sentence(reason: canary_words.UnarmedReason, read: _Read) -> str:
     if reason == "main-baseline-commit" and read.main_commit is None:
-        return _NO_MAIN_COMMIT
+        return canary_words.no_main_commit_message()
     baseline = read.state.baseline
     return canary_words.unarmed_message(
         reason,
