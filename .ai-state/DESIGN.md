@@ -125,7 +125,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | Package | Modules |
 |---|---|
 | `src/knotica/` | 1 |
-| `src/knotica/cli/` | 25 |
+| `src/knotica/cli/` | 26 |
 | `src/knotica/core/` | 80 |
 | `src/knotica/core/gapfill/` | 7 |
 | `src/knotica/core/notes/` | 8 |
@@ -134,7 +134,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | `src/knotica/dashboard/` | 1 |
 | `src/knotica/discovery/` | 10 |
 | `src/knotica/evals/` | 14 |
-| `src/knotica/evals/canary/` | 10 |
+| `src/knotica/evals/canary/` | 13 |
 | `src/knotica/evals/golden/` | 8 |
 | `src/knotica/evals/harness/` | 9 |
 | `src/knotica/guillotine/` | 9 |
