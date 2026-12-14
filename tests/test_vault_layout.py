@@ -375,9 +375,6 @@ def test_nothing_but_a_folder_may_stand_where_a_topics_datasets_folder_belongs(
     "rel_path",
     (
         pytest.param("agentic-systems/.knotica/datasets/golden.staging.jsonl", id="staging"),
-        pytest.param(
-            "agentic-systems/.knotica/datasets/golden.staging.reviewed.jsonl", id="reviewed"
-        ),
         pytest.param("agentic-systems/.knotica/datasets/qa.jsonl", id="the-training-set"),
         pytest.param("agentic-systems/.knotica/compiled/MANIFEST.json", id="a-compiles-manifest"),
         pytest.param("agentic-systems/datasets/golden.jsonl", id="a-page-folder-named-datasets"),
@@ -387,6 +384,69 @@ def test_nothing_but_a_folder_may_stand_where_a_topics_datasets_folder_belongs(
 )
 def test_every_other_file_beside_or_named_like_the_golden_set_may_merge(rel_path: str) -> None:
     assert merge_refusal(rel_path, "file") is None
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "landing", "refusal"),
+    (
+        pytest.param("agentic-systems/.knotica/loop-state.json", "nothing", "a topic's loop state", id="state"),
+        pytest.param("agentic-systems/.knotica/noise/n1.json", "file", "a measurement record", id="noise"),
+    ),
+)  # fmt: skip
+def test_a_merge_refused_before_the_canary_is_refused_with_the_same_words(
+    rel_path: str, landing: Landing, refusal: str
+) -> None:
+    assert merge_refusal(rel_path, landing) == refusal
+
+
+@pytest.mark.parametrize("landing", ("file", "nothing"))
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param("agentic-systems/canary/x.md", id="a-page-folder-named-canary"),
+        pytest.param("agentic-systems/.knotica/canaryx/x.md", id="a-longer-name"),
+        pytest.param(".knotica/canary/x.md", id="the-root-machine-folder"),
+    ),
+)
+def test_a_folder_or_name_that_only_resembles_the_canary_folder_still_merges(
+    rel_path: str, landing: Landing
+) -> None:
+    assert merge_refusal(rel_path, landing) is None
+
+
+CANARY_REFUSAL = "a file of a topic's canary folder"
+REVIEWED_REFUSAL = "a topic's reviewed golden candidates"
+CANARY_FILES = (
+    pytest.param("agentic-systems/.knotica/canary/canary.jsonl", id="the-questions"),
+    pytest.param("agentic-systems/.knotica/canary/readings/r1.json", id="a-reading"),
+    pytest.param("new-topic/.KNOTICA/Canary/State.JSON", id="case-folded-a-topic-with-none"),
+)
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize("rel_path", CANARY_FILES)
+def test_a_merge_may_not_change_a_file_of_a_topics_canary_folder(
+    rel_path: str, landing: Landing
+) -> None:
+    assert merge_refusal(rel_path, landing) == CANARY_REFUSAL
+
+
+@pytest.mark.parametrize("landing", ("file", "link"))
+def test_nothing_but_a_folder_may_stand_where_a_topics_canary_folder_belongs(
+    landing: Landing,
+) -> None:
+    assert merge_refusal("agentic-systems/.KNOTICA/CANARY", landing) == (
+        f"a {landing} where a topic's canary folder belongs"
+    )
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+def test_a_merge_may_not_change_a_topics_reviewed_golden_candidates(landing: Landing) -> None:
+    from knotica.core.golden_review import reviewed_relative_path
+
+    reviewed = reviewed_relative_path("agentic-systems")
+    assert merge_refusal(reviewed.upper(), landing) == REVIEWED_REFUSAL
+    assert merge_refusal(reviewed, landing) == REVIEWED_REFUSAL
 
 
 # ---------------------------------------------------------------------------

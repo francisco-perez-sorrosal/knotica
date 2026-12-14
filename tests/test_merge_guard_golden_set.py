@@ -24,7 +24,6 @@ from knotica.core.band import InUse, band_status
 from knotica.core.compile_promote import compile_promote
 from knotica.core.errors import KnoticaError
 from knotica.core.gate_inputs import read_golden_manifest_sha
-from knotica.core.golden_review import REVIEWED_NAME
 from knotica.core.loop import LoopRunner
 from knotica.core.loop_promote import loop_promote
 from knotica.core.loop_state import read_loop_state
@@ -273,7 +272,6 @@ def test_the_gate_refuses_to_keep_a_candidate_that_replaces_the_golden_set(
     "relative",
     (
         pytest.param(golden_staging_path(TOPIC), id="the-review-staging"),
-        pytest.param(f"{GOLDEN_SET.rsplit('/', 1)[0]}/{REVIEWED_NAME}", id="the-reviewed-staging"),
         pytest.param(qa_dataset_path(TOPIC), id="the-training-set"),
         pytest.param(f"{TOPIC}/.knotica/compiled/MANIFEST.json", id="a-compiles-manifest"),
     ),

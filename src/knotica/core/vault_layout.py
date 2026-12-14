@@ -139,26 +139,31 @@ CANARY_DIR = "canary"
 #: as every name here is compared.
 _DATASETS_DIR = "datasets"
 _GOLDEN_SET_FILENAMES = frozenset({"golden.jsonl", "manifest.json"})
+#: The golden review's reviewed file, which only the review's own save writes. If the name
+#: moves, ``core.golden_review`` moves with it (``tests/test_vault_layout.py`` pins the two).
+_GOLDEN_REVIEWED_FILENAME = "golden.staging.reviewed.jsonl"
 
 #: Where a topic's measurement records live, relative to the topic's folder.
 NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
 
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,
-#: or one of the two files of its frozen golden set.
-MachineRecord = Literal["loop-state", "measurement", "golden-set"]
+#: one of the two files of its frozen golden set, the golden review's reviewed file, or a
+#: file of its canary folder.
+MachineRecord = Literal["loop-state", "measurement", "golden-set", "golden-review", "canary"]
 
 
 def is_protected_machine_record(rel_path: str) -> bool:
-    """Return whether ``rel_path`` is a topic's loop state, a measurement record or golden set.
+    """Return whether ``rel_path`` is one of the records only knotica writes (:data:`MachineRecord`).
 
-    ``<topic>/.knotica/loop-state.json``, any path under ``<topic>/.knotica/noise/``, and
-    ``golden.jsonl`` and ``MANIFEST.json`` in ``<topic>/.knotica/datasets/``. No merge may
-    bring one in: a branch built outside knotica could otherwise carry a baseline, a band
-    or a measurement past every writer's guard, or replace the golden set a band in use
-    was measured on, which takes that band out of use with no person's act. The other
-    files of the datasets folder (the review's staging files, the training set) are not
-    protected.
+    ``<topic>/.knotica/loop-state.json``, any path under ``<topic>/.knotica/noise/`` or
+    ``<topic>/.knotica/canary/``, and ``golden.jsonl``, ``MANIFEST.json`` and
+    ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``. No merge may bring
+    one in: a branch built outside knotica could otherwise carry a baseline, a band or a
+    measurement past every writer's guard, replace the golden set a band in use was
+    measured on (which takes that band out of use with no person's act), or write the
+    canary or the review a person signed. The other files of the datasets folder (the
+    review's staging file, the training set) are not protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -179,12 +184,19 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
             return "loop-state"
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
             return "measurement"
-        case (_, folder, subfolder, name) if (
-            folder == _MACHINE_DIR and subfolder == _DATASETS_DIR and name in _GOLDEN_SET_FILENAMES
-        ):
-            return "golden-set"
+        case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == CANARY_DIR:
+            return "canary"
+        case (_, folder, subfolder, name) if folder == _MACHINE_DIR and subfolder == _DATASETS_DIR:
+            return _dataset_record_kind(name)
         case _:
             return None
+
+
+def _dataset_record_kind(name: str) -> MachineRecord | None:
+    """Which protected record the case-folded ``name`` is in a topic's datasets folder."""
+    if name in _GOLDEN_SET_FILENAMES:
+        return "golden-set"
+    return "golden-review" if name == _GOLDEN_REVIEWED_FILENAME else None
 
 
 def is_dot_location(location: PurePosixPath) -> bool:
@@ -225,6 +237,8 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
     "loop-state": "a topic's loop state",
     "measurement": "a measurement record",
     "golden-set": "a topic's frozen golden set",
+    "golden-review": "a topic's reviewed golden candidates",
+    "canary": "a file of a topic's canary folder",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
@@ -243,6 +257,7 @@ _FOLDERS_READ_THROUGH = {
     (): "machine folder",
     (_NOISE_DIR,): "records folder",
     (_DATASETS_DIR,): "datasets folder",
+    (CANARY_DIR,): "canary folder",
 }
 
 
@@ -253,7 +268,7 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     there, a deletion included), a merge may leave no stand-in for a folder they are read
     through: a link at the vault's top level (where a topic's folder belongs), at a
     topic's machine folder or anywhere in it, or a file where the machine folder, its
-    records folder or its datasets folder belongs. Nor a link anywhere under the vault
+    records folder, its datasets folder or its canary folder belongs. Nor a link anywhere under the vault
     root's own machine folder: the ingest journal, the loop's markers and the nonces are
     written there directly, not through the store, and such a write follows a link. Through a link the store reads a
     forged state or record kept under a name no guard protects; a file there leaves the
