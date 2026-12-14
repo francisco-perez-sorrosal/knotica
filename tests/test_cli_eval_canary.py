@@ -71,6 +71,7 @@ def no_vault_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("knotica.cli.eval.diagnose", _resolved)
     monkeypatch.setattr("knotica.cli.eval_canary.diagnose", _resolved)
     monkeypatch.setattr("knotica.cli.eval_canary.resolve_models_config", _resolved)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.resolve_models_config", _resolved)
 
 
 def _state(vault: Path) -> tuple[str, str]:
@@ -450,3 +451,23 @@ def test_a_failure_inside_the_span_is_a_closed_refusal_that_carries_no_text_of_t
     assert out == ""
     assert "must never be printed" not in err
     assert "the canary act failed" in err
+
+
+def test_the_help_of_the_canary_flag_tells_its_four_uses_apart_with_what_each_costs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        cli_mod.main(["improve", "eval", "--help"])
+
+    text = " ".join(capsys.readouterr().out.split())
+
+    assert "the plain evaluation of the golden set bills one evaluation of its questions" in text
+    assert (
+        "with --bootstrap it generates the canary's candidate questions (billed per candidate"
+        in text
+    )
+    assert (
+        "alone it takes one look" in text and "(billed once; --max-usd, --max-total-tokens" in text
+    )
+    assert "with --repeats K it measures the canary's noise, up to K looks (billed per look" in text
+    assert "improve loop --adopt-band --canary" in text

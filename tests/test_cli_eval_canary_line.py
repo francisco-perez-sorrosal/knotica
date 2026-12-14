@@ -117,7 +117,7 @@ def payload_of(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 
 
 def canary_lines(lines: list[str]) -> list[str]:
-    return [line for line in lines if "canary" in line]
+    return [line for line in lines if line.startswith(("  canary", "  no canary"))]
 
 
 def marked_question(number: int) -> CanaryQuestion:
@@ -213,7 +213,8 @@ def test_the_table_is_todays_with_that_one_line_added_and_nothing_else_changed(
 
     lines = table_of(capsys)
 
-    assert [line for line in lines if "canary" not in line] == TODAYS_TABLE.splitlines()
+    # The closing note of a topic with a canary is two lines after a blank one: today's table, then those.
+    assert [line for line in lines if "canary" not in line][:-2] == TODAYS_TABLE.splitlines()
 
 
 @pytest.mark.usefixtures("evaluation")
@@ -309,3 +310,40 @@ def test_nothing_of_the_canary_set_reaches_either_stream_of_an_ordinary_evaluati
     streams = [*eval_command(capsys), *eval_command(capsys, "--json")]
 
     assert [stream for stream in streams if MARKER in stream] == []
+
+
+@pytest.mark.usefixtures("evaluation")
+def test_a_new_freeze_with_no_look_yet_still_says_the_adopted_band_is_stale(
+    template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build(template_vault)
+    write_canary(template_vault, (a_question(7), a_question(8), a_question(9)))
+
+    (line,) = canary_lines(table_of(capsys))
+
+    assert line == (
+        "  canary scalar      no look yet (no canary band in use: the adopted band is stale)"
+    )
+
+
+@pytest.mark.usefixtures("evaluation")
+def test_on_a_topic_with_a_frozen_canary_the_closing_lines_say_the_clone_holds_its_set(
+    template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build(template_vault)
+
+    lines = table_of(capsys)
+
+    assert lines[-2:] == [
+        "  The clone also holds the canary's frozen questions, which the live vault keeps",
+        "  apart from every other set: remove the clone when you are done with it.",
+    ]
+
+
+@pytest.mark.usefixtures("evaluation")
+def test_on_a_topic_with_no_canary_the_closing_lines_say_nothing_of_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lines = table_of(capsys)
+
+    assert not [line for line in lines if "frozen questions" in line]

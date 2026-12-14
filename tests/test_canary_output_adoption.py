@@ -129,8 +129,15 @@ def test_the_alarm_line_names_the_reason_and_the_two_commits_when_the_baselines_
             "  alarm      quiet: the look held.",
         ),
         (
-            {"state": "fired", "message": "The canary fell 5.0 standard errors."},
-            "  alarm      fired: The canary fell 5.0 standard errors.",
+            {
+                "state": "fired",
+                "message": "The canary fell 5.0 standard errors.",
+                "rests_on": ["20261201T100000Z-00000001"],
+                "generation": 7,
+                "fix": "A person decides.",
+            },
+            "  alarm      fired, resting on reading 20261201T100000Z-00000001 at main "
+            "generation 7: a look at the same or a lower generation does not clear it",
         ),
         ({"state": "none"}, "  alarm      none: the topic has no frozen canary"),
     ],
@@ -153,7 +160,8 @@ def test_a_band_taken_out_of_use_says_so_and_what_that_ends() -> None:
     assert printed(AdoptionOff(topic=TOPIC, alarm=alarm)) == [
         "knotica loop: canary band for topic=memory-core taken out of use; its baseline is kept",
         "  ends       the alarm for this band: it reads unarmed, a firing that stood ends with "
-        "it, and the looks taken under the band no longer count",
+        "it, and the looks taken under the band no longer decide the alarm (they stay counted "
+        "among this set's looks)",
         "  alarm      unarmed (no-band): no canary band is in use. A person measures the "
         "canary's noise and puts its band into use.",
     ]

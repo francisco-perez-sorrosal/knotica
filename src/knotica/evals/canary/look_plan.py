@@ -32,6 +32,7 @@ from knotica.evals.canary.generate import UnknownRefError, commit_named
 from knotica.evals.canary.load import CanaryUnloadableError, FrozenCanary, citation_keys, load
 from knotica.evals.canary.look_estimate import LookEstimate, estimate_look
 from knotica.evals.canary.look_inputs import read_canary_state
+from knotica.evals.canary.refusals import CanaryChanged
 from knotica.evals.canary.seal import (
     CitationKey,
     CommitSha,
@@ -216,7 +217,7 @@ def canary_planned_for(store: VaultStore, plan: Plan) -> FrozenCanary:
     """
     canary = load(store, plan.topic, other_sets_held(store, plan.topic))
     if canary.manifest.sha256 != plan.canary_manifest_sha:
-        raise ValueError("the canary in force is no longer the one this plan was made for")
+        raise CanaryChanged()
     return canary
 
 

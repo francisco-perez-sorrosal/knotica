@@ -155,6 +155,13 @@ ALLOWED: Mapping[str, Allowance] = {
     ),  # fmt: skip
     # The canary's command line, and the units that keep its questions out of the other sets.
     "cli/eval_canary.py": _allow("the evaluation and its repeat", PARSE, HASH, DIGESTS),
+    "cli/eval_canary_looks.py": _allow(
+        "the evaluation and its repeat; names the measurement a new one pairs with",
+        PARSE,
+        HASH,
+        DIGESTS,
+        MEASUREMENTS,
+    ),
     "cli/datasets.py": _allow("generation and the freeze", LOCAL_FILES, HASH, DIGESTS),
     "core/vault_layout.py": _allow("names the folder for the merge guard", PATHS),
     "core/named_paths.py": _allow("reads a path something names", PATHS),
@@ -516,15 +523,16 @@ def test_a_docstring_that_mentions_the_canarys_file_names_nothing(tmp_path: Path
 
 CANARY_PACKAGE = "knotica.evals.canary"
 CANARY_OWN = "evals/canary/*"
-THE_COMMAND = "cli/eval_canary.py"
+#: The command, and the module it hands a look and a measurement to.
+THE_COMMAND = ("cli/eval_canary.py", "cli/eval_canary_looks.py")
 #: What a look is made of: the acts that answer the questions, the values they return and the
 #: layouts that print them.
 LOOK_MODULES = ("look", "measure", "scored", "look_output", "look_tables")
 #: Module of the canary's package -> the modules (by path, relative to ``src/knotica``) that may
 #: import it. The output is also the printer of the freeze's and the loop's own canary refusals.
 IMPORTERS: Mapping[str, tuple[str, ...]] = {
-    **{name: (CANARY_OWN, THE_COMMAND) for name in LOOK_MODULES},
-    "output": (CANARY_OWN, THE_COMMAND, "cli/datasets.py", "cli/loop.py"),
+    **{name: (CANARY_OWN, *THE_COMMAND) for name in LOOK_MODULES},
+    "output": (CANARY_OWN, *THE_COMMAND, "cli/datasets.py", "cli/loop.py"),
 }
 
 

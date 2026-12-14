@@ -300,22 +300,22 @@ def test_the_fix_of_a_fired_alarm_is_the_designs_and_names_a_persons_acts() -> N
         (
             0,
             1,
-            "1 canary alarm(s) fired -- main answers rose on 0, held on 1, a person's look needed",
+            "1 canary alarm(s) fired -- main answers rose on 0, held on 1, a person's review needed",
         ),
         (
             1,
             0,
-            "1 canary alarm(s) fired -- main answers rose on 1, held on 0, a person's look needed",
+            "1 canary alarm(s) fired -- main answers rose on 1, held on 0, a person's review needed",
         ),
         (
             1,
             1,
-            "2 canary alarm(s) fired -- main answers rose on 1, held on 1, a person's look needed",
+            "2 canary alarm(s) fired -- main answers rose on 1, held on 1, a person's review needed",
         ),
         (
             3,
             4,
-            "7 canary alarm(s) fired -- main answers rose on 3, held on 4, a person's look needed",
+            "7 canary alarm(s) fired -- main answers rose on 3, held on 4, a person's review needed",
         ),
     ],
 )

@@ -106,6 +106,7 @@ def no_vault_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("knotica.cli.eval.diagnose", _resolved)
     monkeypatch.setattr("knotica.cli.eval_canary.diagnose", _resolved)
     monkeypatch.setattr("knotica.cli.eval_canary.resolve_models_config", _resolved)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.resolve_models_config", _resolved)
 
 
 @pytest.fixture
@@ -251,8 +252,8 @@ def test_the_three_caps_are_honoured_by_a_look_and_reach_the_act_in_its_configur
         seen.append((confirmed, kwargs["config"]))
         return Refused(reason=RefusalReason.FAILED)
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _act)
-    monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: object())
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _act)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.AnthropicClient", lambda: object())
     flags = ["--max-usd", "3", "--max-total-tokens", "1234", "--num-threads", "2"]
 
     _run([*EVALUATE, *flags, "--confirm-usd", "10"], capsys)
@@ -601,9 +602,9 @@ def test_the_amount_the_preview_printed_is_enough_and_one_unit_below_it_is_not(
         reached.append(confirmed.confirmed_usd)
         return Refused(reason=RefusalReason.FAILED)
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _act)
-    monkeypatch.setattr("knotica.cli.eval_canary.run_measurement", _act)
-    monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: object())
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _act)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_measurement", _act)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.AnthropicClient", lambda: object())
     estimate = float(_preview(capsys, mode)["estimated_usd"])
 
     _run([*mode, "--confirm-usd", f"{estimate - 0.01:.6f}"], capsys)
@@ -625,8 +626,8 @@ def test_a_confirmed_look_reaches_the_evaluation_with_its_plan_and_nothing_else(
         seen.append({"confirmed": confirmed, **kwargs})
         return Refused(reason=RefusalReason.FAILED)
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _act)
-    monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: "the client")
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _act)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.AnthropicClient", lambda: "the client")
 
     _run([*EVALUATE, "--confirm-usd", "50"], capsys)
 
@@ -656,8 +657,8 @@ def test_a_look_exits_0_only_when_it_scored(
 ):
     record = reading() if outcome is None else reading(UnscoredReading(outcome=outcome))
     done = LookRecorded.from_record(record, None)
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", lambda *_a, **_k: done)
-    monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: object())
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", lambda *_a, **_k: done)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.AnthropicClient", lambda: object())
 
     got, out, _ = _run([*EVALUATE, "--json", "--confirm-usd", "50"], capsys)
 
@@ -677,8 +678,8 @@ def test_a_measurement_exits_0_only_when_it_kept_every_repeat_it_was_asked(
     capsys: pytest.CaptureFixture[str],
 ):
     done = MeasurementRecorded.from_record(measurement() if kept_all else stopped_after_one())
-    monkeypatch.setattr("knotica.cli.eval_canary.run_measurement", lambda *_a, **_k: done)
-    monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: object())
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_measurement", lambda *_a, **_k: done)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.AnthropicClient", lambda: object())
 
     got, out, _ = _run([*MEASURE, "--json", "--confirm-usd", "50"], capsys)
 
@@ -726,8 +727,8 @@ def test_a_failure_of_any_kind_inside_a_look_is_a_closed_refusal_that_carries_no
     def _raises(*_a: object, **_k: object) -> NoReturn:
         raise failure
 
-    monkeypatch.setattr("knotica.cli.eval_canary.plan_look", _raises)
-    monkeypatch.setattr("knotica.cli.eval_canary.plan_measurement", _raises)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.plan_look", _raises)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.plan_measurement", _raises)
 
     status, out, err = _run(mode, capsys)
 
@@ -761,7 +762,7 @@ def test_whatever_planning_prints_is_closed_by_the_seal(
         print("LEAK-TO-STDERR", file=sys.stderr)
         return plan_look(*args, **kwargs)
 
-    monkeypatch.setattr("knotica.cli.eval_canary.plan_look", _chatty)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.plan_look", _chatty)
 
     status, out, err = _run([*EVALUATE, "--json"], capsys)
 

@@ -460,8 +460,8 @@ def an_act(monkeypatch: pytest.MonkeyPatch, vault_config: Path, vault: Path) -> 
         stops.append(stop)
         return acted(stop)
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _act)
-    monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: object())
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _act)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.AnthropicClient", lambda: object())
     acted = lambda stop: LookRecorded.from_record(  # noqa: E731
         reading(UnscoredReading(outcome=LookOutcome.INTERRUPTED)), None
     )
@@ -490,7 +490,7 @@ def test_an_act_that_left_a_worker_running_shows_its_result_on_the_real_descript
             reading(UnscoredReading(outcome=LookOutcome.INTERRUPTED)), None
         )
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _interrupted)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _interrupted)
 
     with pytest.raises(_Ended):
         cli_mod.main(LOOK)
@@ -514,7 +514,7 @@ def test_a_signal_in_the_act_is_an_interrupt_that_sets_the_stop_and_the_command_
         os.kill(os.getpid(), sent)
         raise AssertionError("the signal was not handled")
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _signalled)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _signalled)
 
     status = cli_mod.main(LOOK)
 
@@ -542,7 +542,7 @@ def test_a_signal_the_process_was_told_to_ignore_stays_ignored_in_the_act(
         seen.append(signal.getsignal(signal.SIGHUP))
         return LookRecorded.from_record(reading(), None)
 
-    monkeypatch.setattr("knotica.cli.eval_canary.run_evaluation", _watching)
+    monkeypatch.setattr("knotica.cli.eval_canary_looks.run_evaluation", _watching)
 
     cli_mod.main(LOOK)
 

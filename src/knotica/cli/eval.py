@@ -307,6 +307,15 @@ def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
     return EXIT_NOT_CONFIGURED
 
 
+#: Said only for a topic with a canary: the clone an evaluation leaves holds the canary's set.
+_CANARY_CLONE_NOTE_FIRST = (
+    "  The clone also holds the canary's frozen questions, which the live vault keeps"
+)
+_CANARY_CLONE_NOTE_LAST = (
+    "  apart from every other set: remove the clone when you are done with it."
+)
+
+
 def _run_eval(
     console: Console, vault: ResolvedVault, args: argparse.Namespace, principal: Principal
 ) -> int:
@@ -576,11 +585,11 @@ def _canary_value(canary: Mapping[str, object]) -> str | None:
     if canary["state"] == "unloadable":
         return canary_words.unloadable_line(UnloadableReason(str(canary["reason"])))
     scalar, recorded_at = canary["scalar"], canary["recorded_at"]
-    if not isinstance(scalar, float) or not isinstance(recorded_at, str):
-        return canary_words.NO_LOOK_YET
     band = canary["band"]
     assert isinstance(band, dict)
     note = band["spread"] if band["state"] == "in_use" else band["state"]
+    if not isinstance(scalar, float) or not isinstance(recorded_at, str):
+        return canary_words.no_look_yet_line(note)
     return canary_words.canary_scalar_line(scalar, datetime.fromisoformat(recorded_at), note)
 
 
@@ -671,3 +680,7 @@ def _render_table(
     console.data("  Review: this run evaluated a throwaway clone at the path above; its one")
     console.data("  knotica(eval) commit holds the frozen corpus and this manifest. Inspect or")
     console.data("  diff that clone to review the run -- the live vault was not touched.")
+    if canary["state"] != "none":
+        console.data("")
+        console.data(_CANARY_CLONE_NOTE_FIRST)
+        console.data(_CANARY_CLONE_NOTE_LAST)

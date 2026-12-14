@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal, get_args
 
@@ -32,6 +32,8 @@ __all__ = [
     "canary_scalar_line",
     "fired_fix",
     "fired_message",
+    "fired_standing",
+    "no_look_yet_line",
     "no_main_commit_message",
     "nudge_clause",
     "quiet_message",
@@ -75,6 +77,8 @@ COMMIT_DIGITS = 8
 CANARY_SCALAR_LABEL = "canary scalar"
 NO_LOOK_YET = "no look yet"
 
+#: A reading's id: the time it was taken (UTC) and eight hex digits.
+_READING_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
 _COMMIT_REF = re.compile(r"(?:git:)?([0-9a-f]{8,40})")
 _LOOK_NOTE_GAP = "    "
 _FIX_AFTER_LOAD = (
@@ -158,6 +162,7 @@ _FIRED_FIX = (
     "with a person's canary look paired with a higher main generation, a new canary "
     "freeze, or the canary's band put into use again."
 )
+_STANDS = "a look at the same or a lower generation does not clear it"
 _QUIET_HELD = (
     "Quiet: the canary's look at main generation {generation} did not fall beyond its noise."
 )
@@ -167,7 +172,7 @@ _QUIET_FELL = (
 )
 _NUDGE = (
     "{total} canary alarm(s) fired -- main answers rose on {rose}, held on {held}, "
-    "a person's look needed"
+    "a person's review needed"
 )
 
 # --- The alarm's sentences ----------------------------------------------------------
@@ -222,6 +227,17 @@ def fired_message(standard_errors: float, generation: int, word: FiredWord) -> s
     return _FIRED.format(z=abs(count), generation=_whole(generation, "generation"), word=word)
 
 
+def fired_standing(rests_on: Sequence[str], generation: int) -> str:
+    """Where a standing firing rests, for a look that has just left it fired: the readings and
+    the main generation, and that a look at the same or a lower generation cannot clear it."""
+    ids = [_reading_id(each) for each in rests_on]
+    if not ids:
+        raise ValueError("a firing rests on at least one reading")
+    readings = f"reading {ids[0]}" if len(ids) == 1 else f"readings {_and(ids)}"
+    at = _whole(generation, "generation")
+    return f"fired, resting on {readings} at main generation {at}: {_STANDS}"
+
+
 def fired_fix() -> str:
     """What a fired alarm asks of a person, and the only ways it ends."""
     return _FIRED_FIX
@@ -249,6 +265,11 @@ def canary_scalar_line(scalar: float, recorded_at: datetime, band: BandNote) -> 
     day = recorded_at.astimezone(UTC).date().isoformat()
     value = f"{_number(scalar, 'scalar'):.4f} {_band_note(band)}"
     return f"{value}{_LOOK_NOTE_GAP}newest canary look, {day} (not this run)"
+
+
+def no_look_yet_line(band: BandNote) -> str:
+    """The ordinary table's canary value when no look was scored; a stale band is said, since no scalar shows it."""
+    return f"{NO_LOOK_YET} {_band_note(band)}" if band == "stale" else NO_LOOK_YET
 
 
 def unloadable_line(reason: UnloadableReason) -> str:
@@ -301,6 +322,16 @@ def _short_commit(ref: str | None) -> str:
     if found is None:
         raise ValueError("the main-baseline-commit reason names both commits, as hex digits")
     return f"git:{found.group(1)[:COMMIT_DIGITS]}"
+
+
+def _reading_id(value: object) -> str:
+    if not isinstance(value, str) or _READING_ID.fullmatch(value) is None:
+        raise ValueError("a reading is named by its id: a time and eight hex digits")
+    return value
+
+
+def _and(items: Sequence[str]) -> str:
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def _whole(value: object, name: str) -> int:

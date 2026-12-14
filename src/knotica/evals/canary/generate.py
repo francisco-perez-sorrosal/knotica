@@ -34,7 +34,7 @@ from knotica.evals.canary.output import (
     Refused,
     TopicName,
 )
-from knotica.evals.canary.refusals import RefusalReason
+from knotica.evals.canary.refusals import Act, RefusalReason
 from knotica.evals.canary.prompts import (
     GENERATOR_MAX_TOKENS,
     REVIEW_MAX_TOKENS,
@@ -201,7 +201,11 @@ def plan_generation(
             reason=RefusalReason.UNKNOWN_DOCUMENT, topic=TopicName(topic), ids=(commit, *unknown)
         )
     if not _is_priced(judge_snapshot):
-        return Refused(reason=RefusalReason.UNPRICED_MODEL, ids=(ModelName(judge_snapshot),))
+        return Refused(
+            reason=RefusalReason.UNPRICED_MODEL,
+            ids=(ModelName(judge_snapshot),),
+            act=Act.GENERATION,
+        )
     return _plan(
         store,
         topic=TopicName(topic),

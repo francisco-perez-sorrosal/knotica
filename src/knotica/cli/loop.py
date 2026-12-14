@@ -73,7 +73,7 @@ from knotica.evals.canary.alarm_tables import (
     adoption_refusal,
     adoption_result,
 )
-from knotica.evals.canary.output import Refused, refusal_for_failure, render
+from knotica.evals.canary.output import LocalPath, Refused, refusal_for_failure, render
 from knotica.evals.canary.quiet import sealed_channels
 from knotica.store import LocalFSStore
 
@@ -227,7 +227,8 @@ def _add_adoption_flags(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             f"with {_ADOPTION_MODE}: the ids are canary measurements, and the act sets the "
-            "canary's band and baseline instead of the main band (default: off)"
+            "canary's band and baseline instead of the main band; it calls no model and bills "
+            "nothing, and says where the alarm stands afterwards (default: off)"
         ),
     )
     parser.add_argument(
@@ -337,7 +338,8 @@ def _adoption_misuse(args: argparse.Namespace) -> str | None:
         flags = (_BASELINE_FROM_FLAG, *_MULTIPLE_FLAGS.values())
         given = [flag for flag in flags if getattr(args, _dest(flag)) is not None]
         given = [_CANARY_FLAG, *given] if args.canary else given
-        return f"{', '.join(given)} only go with {_ADOPTION_MODE}" if given else None
+        verb = "goes" if len(given) == 1 else "go"
+        return f"{', '.join(given)} {verb} only with {_ADOPTION_MODE}" if given else None
     if OUT_OF_USE not in ids:
         return None
     if len(ids) != 1:
@@ -427,7 +429,7 @@ def _canary_adoption(
         return adoption_refusal(error) or refusal_for_failure(error)
     except (Exception, KeyboardInterrupt) as failure:
         return refusal_for_failure(failure)
-    return adoption_result(state, baseline_from, alarm)
+    return adoption_result(state, baseline_from, alarm, LocalPath(str(vault)))
 
 
 def _canary_exit(outcome: AdoptionDone | AdoptionOff | AdoptionRefusal | Refused) -> int:

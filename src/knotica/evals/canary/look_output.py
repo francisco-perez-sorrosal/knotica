@@ -14,6 +14,7 @@ A score reaches the screen only through a committed record: ``LookRecorded`` and
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Literal, NewType, Self
 
 from knotica.core.band import CanaryBandStatus, CanaryInUse, CanaryStale
@@ -25,7 +26,7 @@ from knotica.core.records.canary import (
     _alarm_wire,
 )
 from knotica.core.records.canary_measurement import CanaryMeasurement, StopReason
-from knotica.evals.canary.alarm_tables import CanaryObject, LookStanding
+from knotica.evals.canary.alarm_tables import ActVault, CanaryObject, LookStanding, ReadingId
 from knotica.evals.canary.refusals import LocalPath, TopicName
 from knotica.evals.canary.seal import CommitSha, Digest
 from knotica.evals.canary.summary import ModelName
@@ -39,7 +40,7 @@ RecordId = NewType("RecordId", str)
 InstrumentVersion = NewType("InstrumentVersion", str)
 #: What a look's values may hold beyond ``output``'s identifiers: the standing after the look.
 LOOK_IDENTIFIERS: frozenset[object] = frozenset(
-    {RecordId, InstrumentVersion, CanaryObject, LookStanding}
+    {RecordId, InstrumentVersion, CanaryObject, LookStanding, ReadingId, ActVault}
 )
 
 EstimateBasis = Literal["last-canary", "last-evaluation-scaled", "ceiling"]
@@ -124,6 +125,7 @@ class _Preview:
     max_total_tokens: int
     estimated_usd: float
     estimate_basis: EstimateBasis
+    vault: ActVault | None = None
 
     @property
     def corpus_ref(self) -> str:
@@ -146,6 +148,36 @@ class MeasurementPreview(_Preview):
 
     why: MeasurementCommitWhy
     repeats_asked: int
+
+
+# --- The ceiling a look met ----------------------------------------------------------------
+
+
+class CeilingKind(StrEnum):
+    """Which limit ended a look: the per-run amount, the amount confirmed, or the token ceiling."""
+
+    MAX_USD = "--max-usd"
+    CONFIRMED = "--confirm-usd"
+    MAX_TOTAL_TOKENS = "--max-total-tokens"
+
+
+@dataclass(frozen=True, kw_only=True)
+class CeilingMet:
+    """The limit a look ended at and its value; only a look recorded ``ceiling`` has one."""
+
+    kind: CeilingKind
+    limit: float
+
+    @classmethod
+    def of(
+        cls, spent_usd: float, *, max_usd: float, confirmed_usd: float, max_total_tokens: int
+    ) -> Self:
+        """The limit the recorded spend reached: the per-run amount, then the amount confirmed, else the tokens."""
+        if spent_usd >= max_usd:
+            return cls(kind=CeilingKind.MAX_USD, limit=max_usd)
+        if spent_usd >= confirmed_usd:
+            return cls(kind=CeilingKind.CONFIRMED, limit=confirmed_usd)
+        return cls(kind=CeilingKind.MAX_TOTAL_TOKENS, limit=max_total_tokens)
 
 
 # --- The records, as a look and a measurement show them ------------------------------------
@@ -185,6 +217,7 @@ class LookRecorded:
     detectable_loss_upper_questions: float | None
     cost_usd: float
     standing: LookStanding | None = None
+    ceiling: CeilingMet | None = None
 
     @classmethod
     def from_record(cls, reading: CanaryReading, band: CanaryBandView | None) -> Self:
@@ -223,6 +256,10 @@ class LookRecorded:
         """This look, with where the alarm and the canary stand once its record was committed."""
         return _sealed(type(self), **{**vars(self), "standing": standing})
 
+    def passed(self, ceiling: CeilingMet) -> Self:
+        """This look, with the limit it ended at (a look recorded ``ceiling``)."""
+        return _sealed(type(self), **{**vars(self), "ceiling": ceiling})
+
     @property
     def corpus_ref(self) -> str:
         return f"git:{self.commit}"
@@ -252,6 +289,7 @@ class MeasurementRecorded:
     stopped_reason: StopReason | None
     runs: tuple[LookRun, ...]
     cost_usd: float
+    earlier: RecordId | None = None
 
     @classmethod
     def from_record(cls, measurement: CanaryMeasurement) -> Self:
@@ -266,7 +304,12 @@ class MeasurementRecorded:
             stopped_reason=measurement.stopped_reason,
             runs=tuple(LookRun(look=run.look, outcome=run.outcome) for run in measurement.runs),
             cost_usd=measurement.cost_usd,
+            earlier=None,
         )
+
+    def after(self, earlier: RecordId | None) -> Self:
+        """This measurement, with the id of the newest measurement of this set and commit before it."""
+        return _sealed(type(self), **{**vars(self), "earlier": earlier})
 
     @property
     def corpus_ref(self) -> str:
@@ -312,6 +355,11 @@ def _preview_fields(preview: _Preview) -> dict[str, object]:
     }
 
 
+def _vault_key(vault: ActVault | None) -> dict[str, object]:
+    """The vault a preview was made on, as one additive key; none when the caller did not say."""
+    return {} if vault is None else {"vault": {"name": vault.name, "path": vault.path}}
+
+
 def _look_preview(preview: LookPreview) -> dict[str, object]:
     return {
         "schema_version": JSON_SCHEMA_VERSION,
@@ -323,6 +371,7 @@ def _look_preview(preview: LookPreview) -> dict[str, object]:
         "looks": preview.looks,
         "band": band_object(preview.band),
         **_preview_fields(preview),
+        **_vault_key(preview.vault),
     }
 
 
@@ -336,6 +385,7 @@ def _measurement_preview(preview: MeasurementPreview) -> dict[str, object]:
         "repeats_asked": preview.repeats_asked,
         **_preview_fields(preview),
         "looks": preview.looks,
+        **_vault_key(preview.vault),
     }
 
 

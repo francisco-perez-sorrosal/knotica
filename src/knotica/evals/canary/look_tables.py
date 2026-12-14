@@ -8,6 +8,7 @@ per-question row; an unscored one prints no score of any kind (its values hold n
 """
 
 import json
+import textwrap
 
 from knotica.core.comparison import Verdict
 from knotica.core.records.canary import (
@@ -18,9 +19,11 @@ from knotica.core.records.canary import (
     LookReason,
     Unarmed,
 )
-from knotica.evals.canary.alarm_tables import alarm_words
+from knotica.evals.canary.alarm_tables import ActVault, alarm_words
 from knotica.evals.canary.look_output import (
     CanaryBandView,
+    CeilingKind,
+    CeilingMet,
     LookCommitWhy,
     LookOutput,
     LookPreview,
@@ -49,8 +52,15 @@ _ELLIPSIS = "…"
 _SEPARATOR = " · "
 _NO_BAND = "(no canary band in use)"
 _STALE_BAND = "(no canary band in use: the adopted band is stale)"
+#: What a look without a band in use can and cannot do: it records a scalar and decides nothing.
+_CANNOT_FIRE = (
+    "this look cannot fire or clear the alarm, though it still records a scalar; to arm "
+    "the alarm, measure first with --repeats and put the band into use"
+)
 _PREVIEW_ONLY = f"{INDENT}Preview only: no model was called and nothing was written."
 _AT_THIS_SET = "at this canary set"
+#: A row's value is wrapped to the width the house's rows wrap at, under the label's column.
+_VALUE_WIDTH = 88 - len(row("", ""))
 
 _LOOK_COMMIT_WHY: dict[LookCommitWhy, str] = {
     "main-reading": "the newest main reading's",
@@ -135,10 +145,11 @@ def look_preview(preview: LookPreview) -> str:
     lines = [
         f"{_LOOK_COMMAND}    topic: {preview.topic}    (preview)",
         "",
+        *_vault_rows(preview.vault),
         row("canary", f"{plural(preview.questions, 'question')} · sha256 {digest}"),
         row("commit", f"{git_short(preview.commit)}  ({_LOOK_COMMIT_WHY[preview.why]})"),
         row("paired with", paired),
-        row("canary band", _band_state(preview.band)),
+        *_wrapped_row("canary band", _band_state(preview.band)),
         row(
             "looks so far", _looks_so_far(preview.looks, f"this would be look {preview.looks + 1}")
         ),
@@ -157,6 +168,7 @@ def measurement_preview(preview: MeasurementPreview) -> str:
     lines = [
         f"{_MEASUREMENT_COMMAND}    topic: {preview.topic}    (preview)",
         "",
+        *_vault_rows(preview.vault),
         row("corpus", f"{git_short(preview.commit)}  ({why})"),
         row("questions", str(preview.questions)),
         row("repeats asked", str(preview.repeats_asked)),
@@ -176,10 +188,25 @@ def _looks_so_far(looks: int, then: str) -> str:
     return f"{looks} {_AT_THIS_SET}; {then}"
 
 
+def _vault_rows(vault: ActVault | None) -> list[str]:
+    """The vault the act reads and writes: these commands take no flag to change it."""
+    if vault is None:
+        return []
+    return [
+        row(
+            "vault",
+            f"{vault.name}  {vault.path}  (the configuration's default; no flag names another)",
+        )
+    ]
+
+
 def _band_state(band: CanaryBandView | None) -> str:
+    """The band a look would be decided under; with none, that the look cannot fire, and why take it."""
     if band is None:
-        return _NO_BAND
-    return f"± {band.spread:.4f} in use" if band.stale is None else _STALE_BAND
+        return f"{_NO_BAND[:-1]}: {_CANNOT_FIRE})"
+    if band.stale is not None:
+        return f"{_STALE_BAND[:-1]}; {_CANNOT_FIRE})"
+    return f"± {band.spread:.4f} in use"
 
 
 def _preview_rows(
@@ -197,34 +224,38 @@ def _preview_rows(
 
 
 def look_run(look: LookRecorded) -> str:
-    return "\n".join(
-        [
-            f"{_LOOK_COMMAND}    topic: {look.topic}",
+    rows = [
+        f"{_LOOK_COMMAND}    topic: {look.topic}",
+        "",
+        *_scored_rows(look),
+        *_counted_rows(look),
+        row("cost", f"${look.cost_usd:.4f}"),
+        row("reading", look.record_path),
+    ]
+    if look.ceiling is not None:
+        rows += [
             "",
-            *_scored_rows(look),
-            *_counted_rows(look),
-            row("cost", f"${look.cost_usd:.4f}"),
-            row("reading", look.record_path),
+            f"{NEXT}look again with a higher {look.ceiling.kind}; this look stays counted.",
         ]
-    )
+    return "\n".join(rows)
 
 
 def _scored_rows(look: LookRecorded) -> list[str]:
     """The score and what was decided about it; a look that was not scored says only why not."""
     if look.scalar is None or look.alarm is None:
-        return [row("outcome", f"{look.outcome}: {_UNSCORED[look.outcome]}")]
+        return [
+            row("outcome", f"{look.outcome}: {_unscored_words(look)}"),
+            *_alarm_rows(look, only_if_fired=True),
+        ]
     first, *rest = _this_look(look.alarm)
     rows = [
         row("canary scalar", _scalar_line(look.scalar, look.band)),
         row("this look", first),
         *(continued(line) for line in rest),
-        *(
-            []
-            if look.standing is None
-            else [row("alarm now", alarm_words(look.standing.alarm_now))]
-        ),
+        *_alarm_rows(look, only_if_fired=False),
     ]
-    if look.detectable_loss_upper is not None:
+    # A look that could not fire shows no figure of what it could catch.
+    if look.detectable_loss_upper is not None and not isinstance(look.alarm, Unarmed):
         loss = look.detectable_loss_upper
         questions = look.detectable_loss_upper_questions
         rows.append(
@@ -234,6 +265,47 @@ def _scored_rows(look: LookRecorded) -> list[str]:
             )
         )
     return rows
+
+
+def _unscored_words(look: LookRecorded) -> str:
+    """Why no score is recorded; a look that met a ceiling names the ceiling and what it cost."""
+    if look.ceiling is None:
+        return _UNSCORED[look.outcome]
+    return (
+        f"the look cost ${look.cost_usd:.4f}, past {_limit(look.ceiling)} "
+        "(found when it ended); no score is recorded"
+    )
+
+
+def _limit(ceiling: CeilingMet) -> str:
+    amount = (
+        f"${ceiling.limit:.4f}"
+        if ceiling.kind is not CeilingKind.MAX_TOTAL_TOKENS
+        else f"{ceiling.limit:.0f}"
+    )
+    return f"{ceiling.kind} {amount}"
+
+
+def _alarm_rows(look: LookRecorded, *, only_if_fired: bool) -> list[str]:
+    """Where the alarm stands after this look, and what to do when it stands fired.
+
+    A fired alarm that a look leaves standing is the one case a person acts on: whatever the
+    look decided, another look at the same generation cannot clear it, so the row says what
+    does. A look that was not scored says nothing of the alarm unless it is fired.
+    """
+    if look.standing is None:
+        return []
+    alarm = look.standing.alarm_now
+    fired = alarm.state == "fired"
+    if only_if_fired and not fired:
+        return []
+    rows = _wrapped_row("alarm now", alarm_words(alarm))
+    return [*rows, *_wrapped_row("what to do", alarm.fix)] if alarm.fix else rows
+
+
+def _wrapped_row(label: str, text: str) -> list[str]:
+    first, *rest = textwrap.wrap(text, width=_VALUE_WIDTH)
+    return [row(label, first), *(continued(line) for line in rest)]
 
 
 def _counted_rows(look: LookRecorded) -> list[str]:
@@ -318,15 +390,19 @@ def _recorded_rows(done: MeasurementRecorded) -> list[str]:
 
 
 def _next_steps(done: MeasurementRecorded) -> list[str]:
+    """What to do after a kept measurement, from what exists: adopt two, or measure again another day."""
+    if done.earlier is not None:
+        adopt = (
+            f"knotica improve loop --topic {done.topic} --adopt-band {done.earlier} "
+            f"{done.measurement_id} --canary --baseline-from mean"
+        )
+        return [
+            f"{NEXT}put these two measurements, taken at {git_short(done.commit)}, into use: {adopt}"
+        ]
     again = (
         f"knotica improve eval --canary --repeats {done.repeats_asked} "
         f"--ref {done.commit[:_SHORT_REF]} --topic {done.topic}"
     )
-    adopt = (
-        f"knotica improve loop --topic {done.topic} --adopt-band <id> <id> --canary "
-        "--baseline-from mean"
-    )
     return [
-        f"{NEXT}a second session on a later day, at the same commit: {again}",
-        f"{' ' * len(NEXT)}Then put both into use: {adopt}",
+        f"{NEXT}measure again on another day, at this commit ({git_short(done.commit)}): {again}"
     ]

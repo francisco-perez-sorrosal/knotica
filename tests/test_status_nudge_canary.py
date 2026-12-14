@@ -103,7 +103,7 @@ def test_a_fired_alarm_adds_one_clause_counting_its_word() -> None:
 
     assert line == (
         "Needs attention: 1 canary alarm(s) fired -- main answers rose on 0, held on 1, "
-        "a person's look needed"
+        "a person's review needed"
     )
 
 
@@ -126,7 +126,7 @@ def test_the_clause_comes_after_the_blocked_signals_and_before_the_pending_sugge
     assert _attention_line(_render(topics)) == (
         "Needs attention: 1 gate(s) blocked -- baseline unreachable, rebaseline needed, "
         "1 refused-awaiting-rework, 1 arena race(s) aborted, "
-        "1 canary alarm(s) fired -- main answers rose on 1, held on 0, a person's look needed, "
+        "1 canary alarm(s) fired -- main answers rose on 1, held on 0, a person's review needed, "
         "2 pending suggestion(s), 1 topic(s) compile-ready, 1 runner(s) running"
     )
 

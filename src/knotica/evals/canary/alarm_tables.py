@@ -18,14 +18,22 @@ from typing import Literal, NewType, Self, assert_never, get_args
 
 from knotica.core.band import CanaryState, canary_band_status
 from knotica.core.canary_alarm import loss_figures
-from knotica.core.canary_words import COMMIT_DIGITS, UNARMED_REASONS, UnarmedReason
+from knotica.core.canary_words import (
+    COMMIT_DIGITS,
+    UNARMED_REASONS,
+    UnarmedReason,
+    fired_standing,
+)
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.adopt_band import BaselineFrom
-from knotica.evals.canary.refusals import TopicName
+from knotica.evals.canary.refusals import LocalPath, TopicName, VaultName
 from knotica.evals.canary.seal import CommitSha
 
 #: A sentence of the alarm's, or one of the adoption's refusals: text built from closed values.
 Sentence = NewType("Sentence", str)
+
+#: The id of a reading a firing rests on: a time and eight hex digits, checked by the words module.
+ReadingId = NewType("ReadingId", str)
 
 #: Where the alarm stands: no canary, or one of its three states.
 AlarmState = Literal["none", "unarmed", "quiet", "fired"]
@@ -47,7 +55,8 @@ _LABEL_WIDTH = 11
 _NO_CANARY = "none: the topic has no frozen canary"
 _ENDS = (
     "the alarm for this band: it reads unarmed, a firing that stood ends with it, and the "
-    "looks taken under the band no longer count"
+    "looks taken under the band no longer decide the alarm (they stay counted among this "
+    "set's looks)"
 )
 #: The alarm's words start with the state's own name, which the line has said already.
 _STATE_PREFIX = "{}: "
@@ -63,12 +72,29 @@ class AlarmNow:
     state: AlarmState
     reason: UnarmedReason | None
     message: Sentence | None
+    rests_on: tuple[ReadingId, ...] = ()
+    generation: int | None = None
+    fix: Sentence | None = None
 
     def __post_init__(self) -> None:
         if (self.reason is not None) != (self.state == "unarmed"):
             raise ValueError("an unarmed alarm names its reason, and no other state does")
         if (self.message is None) != (self.state == "none"):
             raise ValueError("every state of the alarm but none carries its sentence")
+        if self.state != "fired":
+            if self.rests_on or self.generation is not None or self.fix is not None:
+                raise ValueError("only a fired alarm names the readings it rests on and its fix")
+            return
+        if self.generation is None or self.fix is None:
+            raise ValueError("a fired alarm names the generation it rests on and its fix")
+        fired_standing(self.rests_on, self.generation)
+
+    @property
+    def standing(self) -> Sentence:
+        """What a look that leaves this fired alarm says of it: where it rests, and that it stands."""
+        if self.generation is None:
+            raise ValueError("only a fired alarm stands on readings")
+        return Sentence(fired_standing(self.rests_on, self.generation))
 
     @classmethod
     def of(cls, report: Mapping[str, object]) -> Self:
@@ -80,11 +106,33 @@ class AlarmNow:
             raise ValueError("the alarm's reason is not one of the closed set")
         if message is not None and not isinstance(message, str):
             raise ValueError("the alarm's sentence is text")
+        fix, rests_on = report.get("fix"), report.get("rests_on")
+        if state == "fired":
+            return cls(
+                state=state,
+                reason=reason,
+                message=None if message is None else Sentence(message),
+                rests_on=_reading_ids(rests_on),
+                generation=_whole_number(report.get("generation")),
+                fix=None if not isinstance(fix, str) else Sentence(fix),
+            )
         return cls(
             state=state,
             reason=reason,
             message=None if message is None else Sentence(message),
         )
+
+
+def _reading_ids(value: object) -> tuple[ReadingId, ...]:
+    if not isinstance(value, list) or not all(isinstance(each, str) for each in value):
+        raise ValueError("a fired alarm rests on a list of readings")
+    return tuple(ReadingId(each) for each in value)
+
+
+def _whole_number(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("a fired alarm rests at a whole main generation")
+    return value
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -102,6 +150,14 @@ class LookStanding:
             raise ValueError("a canary object carries its alarm")
         kept = {key: value for key, value in report.items() if key != "readings"}
         return cls(alarm_now=AlarmNow.of(alarm), canary=CanaryObject(kept))
+
+
+@dataclass(frozen=True, kw_only=True)
+class ActVault:
+    """The vault a look, a measurement or an adoption reads and writes, which its command can be told to change."""
+
+    name: VaultName
+    path: LocalPath
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -149,6 +205,7 @@ class AdoptionDone:
     multiples: AdoptedMultiples
     loss: AdoptedLoss | None
     alarm: AlarmNow
+    vault: LocalPath | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -157,6 +214,7 @@ class AdoptionOff:
 
     topic: TopicName
     alarm: AlarmNow
+    vault: LocalPath | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -176,12 +234,15 @@ ADOPTION_VALUES = (AdoptionDone, AdoptionOff, AdoptionRefusal)
 
 
 def adoption_result(
-    state: CanaryState, baseline_from: BaselineFrom, alarm: AlarmNow
+    state: CanaryState,
+    baseline_from: BaselineFrom,
+    alarm: AlarmNow,
+    vault: LocalPath | None = None,
 ) -> AdoptionDone | AdoptionOff:
     """What the act stored, as a person is told: a band in use, or none (taken out of use)."""
     topic, band = TopicName(state.topic), state.band
     if band is None:
-        return AdoptionOff(topic=topic, alarm=alarm)
+        return AdoptionOff(topic=topic, alarm=alarm, vault=vault)
     multiples = band.multiples
     return AdoptionDone(
         topic=topic,
@@ -197,6 +258,7 @@ def adoption_result(
         ),
         loss=_loss(state),
         alarm=alarm,
+        vault=vault,
     )
 
 
@@ -253,7 +315,7 @@ def adoption_printed(value: AdoptionOutput) -> str:
         case AdoptionOff():
             lines = [
                 f"knotica loop: canary band for topic={value.topic} taken out of use; "
-                "its baseline is kept",
+                f"its baseline is kept{_in_vault(value.vault)}",
                 _row("ends", _ENDS),
                 _alarm_row(value.alarm),
             ]
@@ -267,7 +329,7 @@ def adoption_printed(value: AdoptionOutput) -> str:
 def _done_lines(done: AdoptionDone) -> list[str]:
     band, multiples = done.band, done.multiples
     lines = [
-        f"knotica loop: canary band for topic={done.topic} put into use",
+        f"knotica loop: canary band for topic={done.topic} put into use{_in_vault(done.vault)}",
         _row(
             "band",
             f"± {band.spread:.4f}  over {band.repeats} kept repeats of "
@@ -307,9 +369,16 @@ def alarm_words(alarm: AlarmNow) -> str:
     """Where the alarm stands, as the value of an ``alarm`` row: its state, its reason, its sentence."""
     if alarm.message is None:
         return _NO_CANARY
+    if alarm.state == "fired":
+        return alarm.standing
     head = alarm.state if alarm.reason is None else f"{alarm.state} ({alarm.reason})"
     sentence = alarm.message.removeprefix(_STATE_PREFIX.format(alarm.state.capitalize()))
     return f"{head}: {sentence}"
+
+
+def _in_vault(vault: LocalPath | None) -> str:
+    """Which vault the act changed: its command takes ``--vault``, and the default is the configuration's."""
+    return "" if vault is None else f"  (vault {vault})"
 
 
 def _alarm_row(alarm: AlarmNow) -> str:

@@ -70,14 +70,14 @@ def test_the_row_of_the_alarm_now_follows_the_look_s_own_decision(tmp_path: Path
     assert lines[decision + 2].startswith(LABEL), lines
 
 
-def test_a_fired_alarm_is_stated_in_the_report_builder_s_sentence_word_for_word(
+def test_a_fired_alarm_says_where_it_rests_and_that_it_stands_in_lower_case(
     tmp_path: Path,
 ) -> None:
     world, first = a_fired_world(tmp_path)
 
     lines = table(shown(world, first))
 
-    assert f"{LABEL}fired: {FIRED_SENTENCE}" in lines
+    assert f"{LABEL}fired, resting on reading {first.reading_id} at main" in lines
 
 
 def test_the_sentence_is_the_words_module_s_for_the_standing_firing() -> None:
@@ -94,7 +94,7 @@ def test_a_quiet_look_beside_a_standing_firing_says_the_alarm_still_stands(
     lines = table(shown(world, second))
 
     assert any(line.startswith("  this look") and "quiet --" in line for line in lines)
-    assert any(line.startswith(f"{LABEL}fired:") for line in lines), lines
+    assert any(line.startswith(f"{LABEL}fired, resting on") for line in lines), lines
 
 
 def test_an_unarmed_alarm_names_its_reason_after_the_state(tmp_path: Path) -> None:

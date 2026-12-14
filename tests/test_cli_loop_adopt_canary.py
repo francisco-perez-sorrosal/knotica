@@ -81,7 +81,7 @@ def test_putting_the_band_into_use_prints_the_lines_of_the_design_on_standard_er
     lines = err.rstrip("\n").split("\n")
     assert (exit_code, out) == (EXIT_SUCCESS, "")
     assert lines[:4] == [
-        f"knotica loop: canary band for topic={TOPIC} put into use",
+        f"knotica loop: canary band for topic={TOPIC} put into use  (vault {world})",
         f"  band       ± {band.spread:.4f}  over 5 kept repeats of 3 questions "
         f"(upper bound {band.spread_upper:.4f})",
         f"  baseline   {baseline.scalar:.4f}, mean of 5 repeats, at git:{'1' * 8}",
@@ -183,9 +183,10 @@ def test_taking_the_band_out_of_use_says_what_that_ends_and_where_the_alarm_stan
     out, err = _heard(capsys)
     assert (exit_code, out) == (EXIT_SUCCESS, "")
     assert err.rstrip("\n").split("\n") == [
-        f"knotica loop: canary band for topic={TOPIC} taken out of use; its baseline is kept",
+        f"knotica loop: canary band for topic={TOPIC} taken out of use; its baseline is kept  (vault {world})",
         "  ends       the alarm for this band: it reads unarmed, a firing that stood ends with "
-        "it, and the looks taken under the band no longer count",
+        "it, and the looks taken under the band no longer decide the alarm (they stay counted "
+        "among this set's looks)",
         "  alarm      unarmed (no-band): no canary band is in use. A person measures the "
         "canary's noise and puts its band into use.",
     ]
@@ -368,3 +369,23 @@ def test_a_canary_planted_with_markers_prints_none_of_them(
 
     out, err = _heard(capsys)
     assert MARKER not in out + err
+
+
+@pytest.mark.parametrize(
+    ("flags", "said"),
+    [
+        (["--canary"], "--canary goes only with --adopt-band"),
+        (
+            ["--canary", "--baseline-from", "mean"],
+            "--canary, --baseline-from go only with --adopt-band",
+        ),
+        (["--baseline-from", "mean"], "--baseline-from goes only with --adopt-band"),
+    ],
+)
+def test_a_flag_left_without_adopt_band_is_said_in_a_sentence_that_agrees_with_its_count(
+    world: Path, capsys: pytest.CaptureFixture[str], flags: list[str], said: str
+) -> None:
+    exit_code = main(["improve", "loop", "--topic", TOPIC, "--vault", str(world), *flags])
+
+    _, err = _heard(capsys)
+    assert (exit_code, err.strip()) == (EXIT_MISUSE, f"knotica loop: {said}")

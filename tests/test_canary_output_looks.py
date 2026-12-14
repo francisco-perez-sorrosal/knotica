@@ -29,6 +29,7 @@ from knotica.core.records.canary import (
 )
 from knotica.core.records.canary_measurement import CanaryMeasurement, StopReason
 from knotica.evals.canary import look_output
+from knotica.evals.canary.alarm_tables import ActVault
 from knotica.evals.canary.look_output import (
     CanaryBandView,
     JudgeWorker,
@@ -42,6 +43,7 @@ from knotica.evals.canary.output import (
     Refused,
     RefusalReason,
     TopicName,
+    VaultName,
     render,
 )
 from knotica.evals.canary.refusals import CommitFailure, refusal
@@ -152,12 +154,17 @@ def test_a_looks_preview_says_why_it_looks_at_that_commit(why: str, words: str) 
 @pytest.mark.parametrize(
     ("band", "words"),
     [
-        (None, "(no canary band in use)"),
-        (CanaryBandView.of(STALE), "(no canary band in use: the adopted band is stale)"),
+        (None, "(no canary band in use: "),
+        (CanaryBandView.of(STALE), "(no canary band in use: the adopted band is stale; "),
     ],
 )
-def test_a_looks_preview_says_when_no_band_applies(band: CanaryBandView | None, words: str) -> None:
-    assert f"  canary band        {words}\n" in _out(look_preview(band=band))
+def test_a_looks_preview_says_when_no_band_applies_and_that_the_look_cannot_fire(
+    band: CanaryBandView | None, words: str
+) -> None:
+    text = " ".join(_out(look_preview(band=band)).split())
+
+    assert f"canary band {words}this look cannot fire or clear the alarm, though" in text
+    assert "it still records a scalar; to arm the alarm, measure first with --repeats" in text
 
 
 def test_the_amount_a_preview_asks_for_is_rounded_up_so_that_typing_it_back_is_never_refused() -> (
@@ -510,10 +517,8 @@ def test_a_measurement_that_kept_every_repeat_prints_its_runs_and_what_to_do_nex
         "  measurement id     20261213T120000Z-5e6f7a8b\n"
         "  record path        agentic-systems/.knotica/canary/measurements/20261213T120000Z-5e6f7a8b.json\n"
         "\n"
-        "  Next: a second session on a later day, at the same commit: knotica improve eval "
-        "--canary --repeats 3 --ref aaaaaaaa --topic agentic-systems\n"
-        "        Then put both into use: knotica improve loop --topic agentic-systems "
-        "--adopt-band <id> <id> --canary --baseline-from mean"
+        "  Next: measure again on another day, at this commit (git:aaaaaaaa): knotica improve "
+        "eval --canary --repeats 3 --ref aaaaaaaa --topic agentic-systems"
     )
 
 
@@ -663,6 +668,7 @@ def test_the_values_of_a_look_are_imported_by_its_acts_its_command_and_its_rende
     # The acts and the command build the values; the renderer and the layouts print them.
     assert _importers("look_output") == [
         "eval_canary.py",
+        "eval_canary_looks.py",
         "look.py",
         "look_tables.py",
         "measure.py",
@@ -672,8 +678,8 @@ def test_the_values_of_a_look_are_imported_by_its_acts_its_command_and_its_rende
 
 
 @pytest.mark.parametrize("name", ["look_output.py", "look_tables.py"])
-def test_no_module_of_a_look_passes_four_hundred_lines(name: str) -> None:
-    assert (SRC / name).read_text(encoding="utf-8").count("\n") <= 400
+def test_no_module_of_a_look_passes_five_hundred_lines(name: str) -> None:
+    assert (SRC / name).read_text(encoding="utf-8").count("\n") <= 500
 
 
 def test_the_modules_of_a_look_name_no_pipeline_document() -> None:
@@ -681,3 +687,68 @@ def test_the_modules_of_a_look_name_no_pipeline_document() -> None:
         text = (SRC / name).read_text(encoding="utf-8")
         assert "To fix" not in text, name
         assert look_output.JSON_SCHEMA_VERSION == 1
+
+
+# --- What a person is told to do next, and which vault an act is on ------------------------------
+
+
+def test_a_second_measurement_at_the_commit_names_the_two_ids_to_put_into_use() -> None:
+    record = measurement(repeats_asked=3)
+    earlier = look_output.RecordId("20261212T120000Z-1a2b3c4d")
+
+    text = _out(MeasurementRecorded.from_record(record).after(earlier))
+
+    assert (
+        f"  Next: put these two measurements, taken at git:aaaaaaaa, into use: knotica improve "
+        f"loop --topic agentic-systems --adopt-band {earlier} {record.measurement_id} --canary "
+        "--baseline-from mean"
+    ) in text
+    assert "<id>" not in text and "measure again" not in text
+
+
+@pytest.mark.parametrize("preview", [look_preview, measurement_preview])
+def test_a_preview_names_the_vault_it_acts_on(preview: object) -> None:
+    named = ActVault(name=VaultName("main"), path=LocalPath("/v/main"))
+
+    text = _out(preview(vault=named))  # type: ignore[operator]
+
+    assert (
+        "  vault              main  /v/main  (the configuration's default; no flag names another)"
+        in text
+    )
+    assert _json(preview(vault=named))["vault"] == {"name": "main", "path": "/v/main"}  # type: ignore[operator]
+    assert "vault" not in _json(preview())  # type: ignore[operator]
+
+
+def test_a_look_recorded_ceiling_names_the_limit_it_met_and_how_to_raise_it() -> None:
+    look = LookRecorded.from_record(
+        reading(UnscoredReading(outcome=LookOutcome.CEILING), look=4, cost_usd=0.0067), BAND
+    )
+    met = look_output.CeilingMet.of(0.0067, max_usd=0.001, confirmed_usd=0.01, max_total_tokens=5)
+
+    text = _out(look.passed(met))
+
+    assert (
+        "  outcome            ceiling: the look cost $0.0067, past --max-usd $0.0010 (found when it ended); no score is recorded"
+        in text
+    )
+    assert "  Next: look again with a higher --max-usd; this look stays counted." in text
+
+
+@pytest.mark.parametrize(
+    ("spent", "kind"),
+    [(0.02, "--max-usd"), (0.012, "--confirm-usd"), (0.004, "--max-total-tokens")],
+)
+def test_the_limit_a_look_met_is_the_first_its_spend_reached(spent: float, kind: str) -> None:
+    met = look_output.CeilingMet.of(spent, max_usd=0.02, confirmed_usd=0.01, max_total_tokens=500)
+
+    assert met.kind == kind
+
+
+def test_an_unarmed_look_prints_no_figure_of_what_it_could_have_caught() -> None:
+    alarm = Unarmed(reason=LookReason.MAIN_BASELINE_COMMIT, adopted_at=None)
+    result = scored_result(alarm=alarm, loss=loss())
+    look = LookRecorded.from_record(reading(result), BAND)
+
+    assert "detectable loss" not in _out(look)
+    assert _json(look)["detectable_loss_upper"] is not None

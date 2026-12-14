@@ -612,7 +612,9 @@ def command(
     """Run the command against the vault with a scripted model: its status, output and error."""
 
     def run(argv: list[str], model: Scripted | None = None) -> tuple[int, str, str]:
-        monkeypatch.setattr("knotica.cli.eval_canary.AnthropicClient", lambda: model or Scripted())
+        monkeypatch.setattr(
+            "knotica.cli.eval_canary_looks.AnthropicClient", lambda: model or Scripted()
+        )
         status = cli_mod.main(argv)
         out, err = capfd.readouterr()
         return status, out, err
