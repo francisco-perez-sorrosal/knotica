@@ -2,7 +2,8 @@
 
 **Status:** rules fixed; nothing run on `knotica-memory`. The canary of `memory-core` does not exist yet. Every command below was rehearsed on a copy of the vault on 2026-12-14 (see "The rehearsal on a copy").
 **Date the rules were fixed:** 2026-12-14, in the commit that adds this file, before the first billed canary repeat.
-**Topic and vault:** `memory-core` in `knotica-memory`. Every act on a canary is a person's by its class, and on `memory-core` it is the owner's, as is every billed run; no agent generates, freezes, evaluates, measures or adopts.
+**Topic and vault:** `memory-core` in `knotica-memory`. Every act on a canary is a person's by its class, and on `memory-core` it is the owner's, as is every billed run.
+**Who types the acts:** on 2026-12-14 the owner, shown each act below with its cost, told the step's coordinator, an agent, to run them in the owner's stead ("I want you to drive so run them as me"). The coordinator types each command, in the order below, from the owner's checkout and under the owner's credential, and decides none of them. The records say `human` / `owner`: that is what a call from the command line with no declaration is recorded as, and it stands here for the owner's word, not for the owner's hands. The owner reads the review sheet and says what is dropped before the freeze; the coordinator opens no file of the canary's set, its sheet or its staging file.
 
 This file holds the four rules that govern the measurement, then the report. The rules are fixed
 here and are not edited after the first billed canary repeat: a verdict reached by changing them is
@@ -31,7 +32,7 @@ figure of zero against one above zero included, in either direction.
 
 ## What is run, in order
 
-Each act is the owner's, in the owner's terminal, with `--topic memory-core` on every call. `improve
+Each act is the owner's, typed as the head of this file says, with `--topic memory-core` on every call. `improve
 eval` and `improve freeze` take no `--vault`: they act on the vault the configuration in force
 names as its default, so each is run under the configuration that names `knotica-memory`, as the
 noise-floor measurement was, and never by changing the stored default; `improve loop` takes
