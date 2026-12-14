@@ -17,20 +17,20 @@ generator was asked in. Each request reports, by default, tokens at its own ceil
 its input at the byte length of its text and its output at the ``max_tokens`` it asked
 for, so the spend it reports is the most such a call can cost.
 
-What is not bound yet is the wording of the two replies: the encoding in which the
-generator returns a question, its reference answer and its supporting quote, and the one
-in which the reviewer returns ``accept`` or ``drop`` with a reason. Both raise until a
-driver-binding step names them.
+The two replies are JSON texts: the generator returns one object with exactly the keys
+``question``, ``reference_answer`` and ``support``; the reviewer returns
+``{"verdict": "accept"}`` or ``{"verdict": "drop", "reason": R}``. A ``garbled`` verdict is
+encoded as a reply outside that set.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from drivers import UnboundDriverError
 from drivers.canary_sets import Record
 from drivers.scripted_models import PRICE_PER_MILLION
 
@@ -181,22 +181,27 @@ def _conversation_text(system: str, messages: list[Any]) -> str:
 
 
 def encode_candidate(candidate: Candidate) -> str:
-    """The generator's reply carrying one candidate."""
-    raise UnboundDriverError(
-        "the generator's reply: the text in which the generator returns one candidate, "
-        "its question, its reference answer and its supporting quote, as generation reads it"
+    """The generator's reply carrying one candidate: one JSON object with its three fields."""
+    return json.dumps(
+        {
+            "question": candidate.question,
+            "reference_answer": candidate.reference_answer,
+            "support": candidate.support,
+        }
     )
 
 
 def encode_verdict(verdict: Verdict) -> str:
     """The reviewer's reply: ``accept``, or ``drop`` with a reason; ``garbled`` is neither."""
-    raise UnboundDriverError(
-        "the reviewer's reply: the text in which the reviewer answers accept, or drop with "
-        "one reason of the closed set, as generation reads it; and a reply outside that set"
-    )
+    if verdict.verdict == GARBLED:
+        return json.dumps({"verdict": "maybe"})
+    reply: dict[str, str] = {"verdict": verdict.verdict}
+    if verdict.reason is not None:
+        reply["reason"] = verdict.reason
+    return json.dumps(reply)
 
 
 def require_bound_replies() -> None:
-    """Fail fast, with the assumption's words, while the two replies are not bound."""
+    """Fail fast if either reply encoder cannot encode: both are bound, so this returns."""
     encode_candidate(Candidate("", "", ""))
     encode_verdict(ACCEPTED)
