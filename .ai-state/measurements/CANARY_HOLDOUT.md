@@ -56,7 +56,10 @@ so every record a canary question is written from exists at the commit both base
 
 Run each from a checkout of the build that carries this step, in one shell whose `KNOTICA_CONFIG`
 names the configuration file that has `knotica-memory` as its default vault (the variable holds
-for that shell only and changes no stored default). Before the first act: `knotica-memory` is on
+for that shell only and changes no stored default). The acts of this measurement are all typed
+from the build at `70784f3`, the one the commands were rehearsed at, so that no code changes under
+the canary between its sessions. Later builds also take `--vault knotica-memory` on `improve eval`
+and `improve freeze`, and print it in every command they suggest; the measurement does not use it. Before the first act: `knotica-memory` is on
 its default branch, clean, and up to date with its remote.
 
 **Check before every confirmation:** each preview names the vault it will act on in a row labelled
