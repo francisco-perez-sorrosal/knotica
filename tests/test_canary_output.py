@@ -8,14 +8,15 @@ seal is ``test_canary_quiet.py``; the summary types' invariants, ``test_canary_s
 import ast
 import dataclasses
 import typing
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Literal, NewType
 
 import pytest
 
-from knotica.evals.canary import output, quiet, summary
+from knotica.core.records.canary import Decided, Unarmed
+from knotica.evals.canary import look_output, look_tables, output, quiet, summary
 from knotica.evals.canary.output import (
     IDENTIFIERS,
     GenerationDone,
@@ -31,14 +32,16 @@ SECRET = "a question the failure's message quotes"
 
 # --- The closed values: the census ------------------------------------------------
 
-_SCALARS: tuple[type, ...] = (int, float, bool, date, type(None))
+_SCALARS: tuple[type, ...] = (int, float, bool, date, datetime, type(None))
+#: A look's recorded decision: its one string, a commit reference, is closed by its record's own check.
+_CLOSED_BY_THEIR_RECORD: tuple[type, ...] = (Unarmed, Decided)
 
 
 def _output_values() -> tuple[type, ...]:
-    """Every dataclass the two modules define: the output values and the summary's types."""
+    """Every dataclass the modules define: the output values, a look's, and the summary's types."""
     return tuple(
         member
-        for module in (output, summary)
+        for module in (output, look_output, summary)
         for member in vars(module).values()
         if dataclasses.is_dataclass(member)
         and isinstance(member, type)
@@ -54,7 +57,8 @@ def _problems(annotation: object) -> list[str]:
     if origin is not None:
         arguments = [arg for arg in typing.get_args(annotation) if arg is not Ellipsis]
         return [problem for arg in arguments for problem in _problems(arg)]
-    if annotation in IDENTIFIERS or annotation in _SCALARS or annotation in _output_values():
+    closed = (*_SCALARS, *_CLOSED_BY_THEIR_RECORD, *_output_values())
+    if annotation in IDENTIFIERS or annotation in closed:
         return []
     if isinstance(annotation, type) and issubclass(annotation, Enum):
         return []
@@ -82,6 +86,10 @@ def test_every_output_value_is_found_and_the_census_finds_it_closed() -> None:
         "FreezeFinished",
         "Refused",
         "GenerationSummary",
+        "LookPreview",
+        "LookRecorded",
+        "MeasurementPreview",
+        "MeasurementRecorded",
     } <= found
     assert bare_fields(_output_values()) == []
 
@@ -145,6 +153,9 @@ def test_the_refusal_reasons_are_the_closed_set_the_acts_name() -> None:
         "no-credential",
         "ignore-rule",
         "unstorable-set",
+        "no-canary",
+        "records-missing",
+        "commit-failed",
         "failed",
         "interrupted",
     }
@@ -198,9 +209,29 @@ _SEAL = "knotica.evals.canary.seal"
 _SUMMARY = "knotica.evals.canary.summary"
 _TABLES = "knotica.evals.canary.tables"
 _REFUSALS = "knotica.evals.canary.refusals"
+_LOOK_OUTPUT = "knotica.evals.canary.look_output"
+_LOOK_TABLES = "knotica.evals.canary.look_tables"
+_TABLES_OF_A_LOOK = {
+    "knotica.core.comparison",
+    "knotica.core.records.canary",
+    _LOOK_OUTPUT,
+    _TABLES,
+}
 #: What each module of the act's output may import of knotica, and nothing more.
 _KNOTICA_IMPORTS = [
-    (output, {_SEAL, _SUMMARY, _TABLES, _REFUSALS}),
+    (output, {_SEAL, _SUMMARY, _TABLES, _REFUSALS, _LOOK_OUTPUT, _LOOK_TABLES}),
+    (
+        look_output,
+        {
+            "knotica.core.band",
+            "knotica.core.records.canary",
+            "knotica.core.records.canary_measurement",
+            _REFUSALS,
+            _SEAL,
+            _SUMMARY,
+        },
+    ),
+    (look_tables, _TABLES_OF_A_LOOK),
     (summary, {_SEAL}),
     (quiet, set()),
 ]
@@ -216,7 +247,9 @@ def _imported_modules(path: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("module", [output, summary, quiet], ids=lambda m: m.__name__)
+@pytest.mark.parametrize(
+    "module", [output, look_output, look_tables, summary, quiet], ids=lambda m: m.__name__
+)
 def test_the_module_imports_no_heavy_library(module: object) -> None:
     roots = {name.split(".")[0] for name in _imported_modules(module.__file__)}  # type: ignore[attr-defined]
 

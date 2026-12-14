@@ -31,10 +31,10 @@ if TYPE_CHECKING:
 
 # --- Layout ------------------------------------------------------------------------
 
-_INDENT = "  "
+INDENT = "  "
 #: A row's label is padded to this width, so every value starts at column 21.
 _LABEL_WIDTH = 19
-_CONTINUATION = " " * (len(_INDENT) + _LABEL_WIDTH)
+_CONTINUATION = " " * (len(INDENT) + _LABEL_WIDTH)
 #: A count that has a second column after it takes this much room, so the column holds
 #: whether the count has two digits or three.
 _COUNT_WIDTH = 6
@@ -56,12 +56,12 @@ _FREEZE_COMMAND = "knotica freeze --canary"
 _FREEZE_COMMAND_LINE = "knotica improve freeze --canary"
 _NOISE_REPEATS = 5
 _ELLIPSIS = "…"
-_NEXT = f"{_INDENT}Next: "
+NEXT = f"{INDENT}Next: "
 
 
 def row(label: str, value: str) -> str:
     """One label/value row."""
-    return f"{_INDENT}{label:<{_LABEL_WIDTH}}{value}"
+    return f"{INDENT}{label:<{_LABEL_WIDTH}}{value}"
 
 
 def continued(value: str) -> str:
@@ -105,7 +105,7 @@ def typed_usd(amount: float) -> str:
     return format(Decimal(repr(amount)), "f").removesuffix(".0")
 
 
-def _money(amount: float) -> str:
+def money(amount: float) -> str:
     """An amount with at least two decimals, and more only when the amount has them."""
     text = typed_usd(amount)
     whole, _, decimals = text.partition(".")
@@ -158,10 +158,10 @@ def generation_preview(preview: output.GenerationPreview) -> str:
             f"{_CALLS_PER_CANDIDATE} calls each, at their ceilings)",
         ),
         "",
-        f"{_INDENT}Preview only: no model was called and nothing was written.",
-        f"{_INDENT}To run it, repeat the command with --confirm-usd {amount} (or more).",
-        f"{_INDENT}It writes two local files in the topic's canary folder, commits nothing and",
-        f"{_INDENT}never spends past the amount you confirm.",
+        f"{INDENT}Preview only: no model was called and nothing was written.",
+        f"{INDENT}To run it, repeat the command with --confirm-usd {amount} (or more).",
+        f"{INDENT}It writes two local files in the topic's canary folder, commits nothing and",
+        f"{INDENT}never spends past the amount you confirm.",
     ]
     return "\n".join(lines)
 
@@ -186,8 +186,8 @@ def generation_run(done: output.GenerationDone) -> str:
         "",
         digest_row(summary),
         "",
-        f"{_NEXT}spot-check  {done.sheet}",
-        f"{' ' * len(_NEXT)}then preview what you would sign:  "
+        f"{NEXT}spot-check  {done.sheet}",
+        f"{' ' * len(NEXT)}then preview what you would sign:  "
         f"knotica improve freeze --canary --topic {done.topic}",
     ]
     return "\n".join(lines)
@@ -196,7 +196,7 @@ def generation_run(done: output.GenerationDone) -> str:
 def head_rows(summary: GenerationSummary, confirmed_usd: float | None) -> list[str]:
     models = summary.models
     seed_how = "drawn" if summary.seed_drawn else "passed"
-    of_amount = "" if confirmed_usd is None else f" of ${_money(confirmed_usd)}"
+    of_amount = "" if confirmed_usd is None else f" of ${money(confirmed_usd)}"
     stopped = (
         f"{summary.stopped_by}: {summary.accepted} accepted    "
         f"spent ${summary.spent_usd:.4f}{of_amount}"
@@ -340,9 +340,9 @@ def freeze_preview(preview: output.FreezePreview) -> str:
             row("digest", f"sha256:{summary.digest}  (all 64 digits, unbroken)"),
             continued("the sha256 the frozen set's manifest will carry"),
             "",
-            f"{_INDENT}Preview only: nothing was written.",
-            f"{_INDENT}To freeze exactly this set:",
-            f"{_INDENT * 2}{freeze_command(preview)}",
+            f"{INDENT}Preview only: nothing was written.",
+            f"{INDENT}To freeze exactly this set:",
+            f"{INDENT * 2}{freeze_command(preview)}",
         ]
     )
 
@@ -366,8 +366,8 @@ def freeze_run(done: output.Frozen) -> str:
             *_replaced_rows(done.replaced_sha256),
             _local_files_row(done.removed),
             "",
-            f"{_NEXT}measure the canary's noise where the main baseline was taken:",
-            f"{' ' * len(_NEXT)}{repeat}   (previews first)",
+            f"{NEXT}measure the canary's noise where the main baseline was taken:",
+            f"{' ' * len(NEXT)}{repeat}   (previews first)",
         ]
     )
 

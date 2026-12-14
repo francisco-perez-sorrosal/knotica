@@ -14,13 +14,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from enum import StrEnum
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, NewType, cast
 
-from knotica.evals.canary.seal import CommitSha, OtherSet, UnloadableReason
+from knotica.evals.canary.seal import CommitSha, OtherSet, StoppedBy, UnloadableReason
 from knotica.evals.canary.tables import confirmable_usd, git_short, plural, typed_usd
 
 if TYPE_CHECKING:
-    from knotica.evals.canary.output import Refused
+    from knotica.evals.canary.output import GenerationDone, Refused
+
+#: A topic's name, as the person typed it on the command line.
+TopicName = NewType("TopicName", str)
+#: A git branch's name.
+BranchName = NewType("BranchName", str)
+#: A path in the vault, or on the person's disk, that an act names.
+LocalPath = NewType("LocalPath", str)
 
 _SHORT_COMMIT = 7
 #: The two environment variables the model's client reads its credential from, spelled out
@@ -48,8 +55,20 @@ class RefusalReason(StrEnum):
     NO_CREDENTIAL = "no-credential"
     IGNORE_RULE = "ignore-rule"
     UNSTORABLE_SET = "unstorable-set"
+    NO_CANARY = "no-canary"
+    RECORDS_MISSING = "records-missing"
+    COMMIT_FAILED = "commit-failed"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
+
+
+class CommitFailure(StrEnum):
+    """Why the vault would not take a look's record: the closed causes a refusal can name."""
+
+    LOCK_BUSY = "lock-busy"
+    ACCESS_DENIED = "access-denied"
+    GIT_ERROR = "git-error"
+    REFUSED = "refused"
 
 
 class Names(NamedTuple):
@@ -72,6 +91,7 @@ _NAMES: dict[RefusalReason, Names] = {
     RefusalReason.DIGEST_DIFFERS: Names(ids=2),
     RefusalReason.FEWER_ACCEPTED_THAN_SIZE: Names(counts=2),
     RefusalReason.STAGING_UNPARSEABLE: Names(counts=1),
+    RefusalReason.RECORDS_MISSING: Names(ids=1, counts=2),
 }
 #: The reasons whose sentence names the topic.
 _NAMES_TOPIC = frozenset(
@@ -80,6 +100,7 @@ _NAMES_TOPIC = frozenset(
         RefusalReason.CANARY_UNLOADABLE,
         RefusalReason.NO_STAGING_FILE,
         RefusalReason.STAGING_UNPARSEABLE,
+        RefusalReason.NO_CANARY,
     }
 )
 
@@ -100,6 +121,8 @@ def check_names(refused: Refused) -> None:
         raise ValueError("an ignore-rule refusal names the two lines to add")
     if (reason is RefusalReason.CANARY_UNLOADABLE) != (refused.unloadable is not None):
         raise ValueError("only an unloadable-canary refusal says why it cannot be loaded")
+    if (reason is RefusalReason.COMMIT_FAILED) != (refused.commit_failure is not None):
+        raise ValueError("only a commit-failed refusal says why the vault would not commit")
     if reason is RefusalReason.DISJOINTNESS:
         _check_disjointness(refused)
     elif refused.unloadable is UnloadableReason.EQUAL_TEXT and (
@@ -138,6 +161,13 @@ def unreadable_notice(reason: UnloadableReason | None) -> str:
     )
 
 
+def run_notes(done: GenerationDone) -> str:
+    """What a generation's run says on standard error: a canary left unread, then why it stopped short, if it did."""
+    stopped = done.summary.stopped_by
+    stop = "" if stopped is StoppedBy.TARGET else f"Stopped: {stopped}"
+    return "\n".join(line for line in (unreadable_notice(done.unreadable_canary), stop) if line)
+
+
 def _equal_words(subject: str, count: int, other_set: OtherSet | None) -> str:
     """How many of a set's questions equal one of another set, in words that name no question."""
     verb = "equals" if count == 1 else "equal"
@@ -162,6 +192,22 @@ def _unloadable_words(refused: Refused) -> str:
         return _UNLOADABLE_WORDS[refused.unloadable]
     (count,) = refused.counts
     return _equal_words("its questions", count, refused.other_set)
+
+
+_COMMIT_FAILURE_WORDS: dict[CommitFailure, str] = {
+    CommitFailure.LOCK_BUSY: "the vault is locked by another process",
+    CommitFailure.ACCESS_DENIED: "only a person may record a look",
+    CommitFailure.GIT_ERROR: "git refused the commit",
+    CommitFailure.REFUSED: "the vault refused the record",
+}
+
+
+def _commit_failed(refused: Refused) -> str:
+    failure = cast(CommitFailure, refused.commit_failure)  # held by check_names when built
+    return (
+        f"the canary reading could not be committed: {_COMMIT_FAILURE_WORDS[failure]}. "
+        "The look is not counted and nothing of its score is shown."
+    )
 
 
 def _fewer_accepted(refused: Refused) -> str:
@@ -267,6 +313,23 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         "the set cannot be stored as signed: the vault writer's secret scrub would change it "
         "once more after the text is stored.",
         "drop the candidates the summary counts as scrubbed, or generate again.",
+    ),
+    RefusalReason.NO_CANARY: lambda r: (
+        f"topic {r.topic} has no frozen canary.",
+        "a person generates candidates (knotica improve eval --canary --bootstrap "
+        f"--topic {r.topic}, previewed first), then freezes them "
+        f"(knotica improve freeze --canary --topic {r.topic}).",
+    ),
+    RefusalReason.RECORDS_MISSING: lambda r: (
+        f"the canary cannot be measured at {git_short(CommitSha(r.ids[0]))}: "
+        f"{r.counts[0]} of its {r.counts[1]} source records are not in the vault at that "
+        "commit. No request was made.",
+        "measure at a commit that holds them (--ref <commit>); the alarm stays unarmed until "
+        "the canary's baseline and the main baseline lie at one commit.",
+    ),
+    RefusalReason.COMMIT_FAILED: lambda r: (
+        _commit_failed(r),
+        "run the command again; the requests of this look were made and are not recorded.",
     ),
     RefusalReason.FAILED: lambda _: (
         "the canary act failed; no detail is shown, because it could hold a record's text.",

@@ -1,9 +1,11 @@
 """What a canary act lets out of its process: the act's closed output values and their one renderer.
 
-A canary act's result is one of the closed values below, printed by :func:`render` and by
-nothing else (its layouts are :mod:`knotica.evals.canary.tables`', its refusals'
-sentences :mod:`knotica.evals.canary.refusals`'), whose fields are numbers, bools, closed literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare
-``str`` (a census test fails on one). A failure inside the act's span reaches the output
+A canary act's result is one of the closed values below or a look's
+(:mod:`~knotica.evals.canary.look_output`), printed by :func:`render` and by nothing else
+(layouts :mod:`~knotica.evals.canary.tables` and :mod:`~knotica.evals.canary.look_tables`,
+sentences :mod:`~knotica.evals.canary.refusals`), whose fields are numbers, bools, closed
+literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare ``str`` (a
+census test fails on one). A failure inside the act's span reaches the output
 only as :func:`refusal_for_failure`'s closed reason, never as its text. The span itself,
 which closes logging, warnings and both standard streams for the whole act, is
 :func:`knotica.evals.canary.quiet.sealed_channels`; the summary a person signs, one of the
@@ -18,9 +20,23 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, NamedTuple, NewType, assert_never
+from typing import Literal, NamedTuple
 
-from knotica.evals.canary.refusals import RefusalReason, check_names, refusal, unreadable_notice
+from knotica.evals.canary.look_output import JSON_SCHEMA_VERSION, LOOK_IDENTIFIERS, LookOutput
+from knotica.evals.canary.look_tables import look_printed
+
+# Names spelled ``as`` themselves are re-exported: other modules import them from here.
+from knotica.evals.canary.refusals import (
+    BranchName as BranchName,
+    CommitFailure,
+    LocalPath as LocalPath,
+    RefusalReason as RefusalReason,
+    TopicName as TopicName,
+    check_names,
+    refusal,
+    run_notes,
+    unreadable_notice,
+)
 from knotica.evals.canary.seal import (
     SHEET_FILENAME,
     STAGING_FILENAME,
@@ -33,7 +49,6 @@ from knotica.evals.canary.seal import (
     Flag,
     OtherSet,
     Seed,
-    StoppedBy,
     UnloadableReason,
     sheet_path,
 )
@@ -57,13 +72,6 @@ from knotica.evals.canary.summary import (
 
 # --- Identifiers ------------------------------------------------------------------
 
-#: A topic's name, as the person typed it on the command line.
-TopicName = NewType("TopicName", str)
-#: A git branch's name.
-BranchName = NewType("BranchName", str)
-#: A path in the vault, or on the person's disk, that an act names.
-LocalPath = NewType("LocalPath", str)
-
 #: Every string a closed value may hold, and the only ones: a field of any other string
 #: type fails the census, so adding a newtype here is the one deliberate way to let a new
 #: kind of string out.
@@ -80,6 +88,7 @@ IDENTIFIERS: frozenset[object] = frozenset(
         BranchName,
         PrincipalId,
         LocalPath,
+        *LOOK_IDENTIFIERS,
     }
 )
 
@@ -201,9 +210,10 @@ class Refused:
     The wording is ``refusals``', composed from the reason; no field takes a message, so an
     exception's text has nowhere to go. ``usd`` holds amounts (the one typed and the
     one estimated), ``counts`` positions and sizes, ``other_set`` the set a disjointness
-    refusal names, ``unloadable`` why the canary in force cannot be read. ``ids`` are named
-    in the order the reason's sentence names them, and a value that does not hold what its
-    reason's sentence names is refused when it is built, never when it is printed.
+    refusal names, ``unloadable`` why the canary in force cannot be read, ``commit_failure``
+    why the vault would not take a look's record. ``ids`` are named in the order the reason's
+    sentence names them, and a value that does not hold what its reason's sentence names is
+    refused when it is built, never when it is printed.
     """
 
     reason: RefusalReason
@@ -214,6 +224,7 @@ class Refused:
     paths: tuple[LocalPath, ...] = ()
     other_set: OtherSet | None = None
     unloadable: UnloadableReason | None = None
+    commit_failure: CommitFailure | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.reason, RefusalReason):
@@ -234,10 +245,9 @@ def refusal_for_failure(failure: BaseException) -> Refused:
 
 # --- The one renderer ---------------------------------------------------------------------
 
+_GenerationOutput = GenerationPreview | GenerationDone | FreezePreview | Frozen | FreezeFinished
 #: What an act's result may be, and so what :func:`render` accepts.
-ActOutput = GenerationPreview | GenerationDone | FreezePreview | Frozen | FreezeFinished | Refused
-#: The schema version every ``--json`` object of a canary act carries.
-JSON_SCHEMA_VERSION = 1
+ActOutput = _GenerationOutput | Refused | LookOutput
 
 
 class Printed(NamedTuple):
@@ -266,8 +276,7 @@ def render(value: ActOutput, as_json: bool) -> Printed:
                 **_summary_object(value.summary, preview=False),
                 "sheet_path": value.sheet,
             }
-            table = generation_run(value)
-            return Printed(_data(document, table, as_json), _run_notes(value))
+            return Printed(_data(document, generation_run(value), as_json), run_notes(value))
         case FreezePreview():
             document = {
                 **_summary_object(value.summary, preview=True),
@@ -281,14 +290,7 @@ def render(value: ActOutput, as_json: bool) -> Printed:
         case Refused():
             return Printed("", refusal(value))
         case _:
-            assert_never(value)
-
-
-def _run_notes(done: GenerationDone) -> str:
-    """What a run says on standard error: a canary left unread, then why it stopped short, if it did."""
-    stopped = done.summary.stopped_by
-    stop = "" if stopped is StoppedBy.TARGET else f"Stopped: {stopped}"
-    return "\n".join(line for line in (unreadable_notice(done.unreadable_canary), stop) if line)
+            return Printed(*look_printed(value, as_json))
 
 
 def _data(document: dict[str, object], table: str, as_json: bool) -> str:

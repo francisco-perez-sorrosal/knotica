@@ -760,7 +760,7 @@ def test_tables_is_imported_by_the_renderer_and_the_refusals_alone() -> None:
             if any(name.endswith("canary.tables") for name in names):
                 importers.append(path.name)
 
-    assert sorted(set(importers)) == ["output.py", "refusals.py"]
+    assert sorted(set(importers)) == ["look_tables.py", "output.py", "refusals.py"]
 
 
 @pytest.mark.parametrize(("name", "limit"), [("output.py", 410), ("tables.py", 400)])
