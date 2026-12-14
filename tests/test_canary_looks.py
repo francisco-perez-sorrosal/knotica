@@ -16,7 +16,9 @@ from knotica.core.canary_looks import (
     newest_scored_look,
     next_look,
     read_measurements,
+    read_measurements_at,
     read_readings,
+    read_readings_at,
 )
 from knotica.core.records.canary import (
     CanaryReading,
@@ -26,7 +28,9 @@ from knotica.core.records.canary import (
     UnscoredReading,
 )
 from knotica.core.records.canary_measurement import CanaryMeasurement
+from knotica.core.vcs import VaultVcs
 from knotica.store.local import LocalFSStore
+from support.vault import run_git
 from test_canary_measurement_record import (
     interrupted_at_the_first,
     measurement,
@@ -129,6 +133,81 @@ def test_a_measurement_of_another_topic_is_skipped(tmp_path: Path, store: LocalF
     )
 
     assert [m.measurement_id for m in read_measurements(store, TOPIC)] == [EARLY]
+
+
+# ---------------------------------------------------------------------------
+# Reading what a commit holds, not the working tree
+# ---------------------------------------------------------------------------
+
+
+def commit_record(vault: Path, folder: str, name: str, text: str) -> None:
+    stored(vault, folder, name, text)
+    run_git(vault, "add", f"{folder}/{name}.json")
+    run_git(vault, "commit", "-q", "-m", f"keep {name}")
+
+
+def test_a_record_the_commit_holds_is_read_after_its_file_is_deleted_from_the_working_tree(
+    template_vault: Path,
+) -> None:
+    commit_record(template_vault, READINGS, EARLY, reading(reading_id=EARLY).to_json())
+    commit_record(template_vault, MEASUREMENTS, LATE, measurement(measurement_id=LATE).to_json())
+    (template_vault / READINGS / f"{EARLY}.json").unlink()
+    (template_vault / MEASUREMENTS / f"{LATE}.json").unlink()
+    vcs = VaultVcs(template_vault)
+
+    assert read_readings(LocalFSStore(template_vault), TOPIC) == ()
+    assert [r.reading_id for r in read_readings_at(vcs, "HEAD", TOPIC)] == [EARLY]
+    assert [m.measurement_id for m in read_measurements_at(vcs, "HEAD", TOPIC)] == [LATE]
+
+
+def test_a_record_only_the_working_tree_holds_is_not_read_from_the_commit(
+    template_vault: Path,
+) -> None:
+    commit_record(template_vault, READINGS, EARLY, reading(reading_id=EARLY).to_json())
+    keep_reading(template_vault, reading(reading_id=LATE))
+
+    found = read_readings_at(VaultVcs(template_vault), "HEAD", TOPIC)
+
+    assert [r.reading_id for r in found] == [EARLY]
+
+
+def test_a_commit_that_holds_no_canary_folder_holds_no_looks(template_vault: Path) -> None:
+    vcs = VaultVcs(template_vault)
+
+    assert read_readings_at(vcs, "HEAD", TOPIC) == ()
+    assert read_measurements_at(vcs, "HEAD", TOPIC) == ()
+
+
+def test_the_readings_a_commit_holds_come_back_oldest_first_and_only_the_commits_own(
+    template_vault: Path,
+) -> None:
+    for reading_id in (LATE, EARLY):
+        commit_record(
+            template_vault, READINGS, reading_id, reading(reading_id=reading_id).to_json()
+        )
+    earlier = run_git(template_vault, "rev-parse", "HEAD~1").strip()
+
+    assert [r.reading_id for r in read_readings_at(VaultVcs(template_vault), "HEAD", TOPIC)] == [
+        EARLY,
+        LATE,
+    ]
+    assert [r.reading_id for r in read_readings_at(VaultVcs(template_vault), earlier, TOPIC)] == [
+        LATE
+    ]
+
+
+def test_an_unreadable_record_a_commit_holds_is_skipped_with_a_warning_naming_the_path_only(
+    template_vault: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    commit_record(template_vault, READINGS, EARLY, reading(reading_id=EARLY).to_json())
+    commit_record(template_vault, READINGS, MIDDLE, '{"reading_id": "the third paragraph?"}')
+
+    with caplog.at_level(logging.WARNING):
+        found = read_readings_at(VaultVcs(template_vault), "HEAD", TOPIC)
+
+    assert [r.reading_id for r in found] == [EARLY]
+    assert f"{READINGS}/{MIDDLE}.json" in caplog.text
+    assert "third paragraph" not in caplog.text
 
 
 # ---------------------------------------------------------------------------

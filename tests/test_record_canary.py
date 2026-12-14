@@ -9,6 +9,7 @@ could be read from.
 """
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,14 +19,21 @@ from test_canary_records import FIRST, MANIFEST_SHA, READING_ID, SECOND, reading
 
 from knotica.core.canary_looks import read_measurements, read_readings
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.lock import vault_lock
 from knotica.core.operation_classes import read_trailer_block
 from knotica.core.operations import record_canary as record_canary_module
-from knotica.core.operations.record_canary import commit_measurement, commit_reading
+from knotica.core.operations.record_canary import (
+    DefaultBranchNotCheckedOut,
+    commit_measurement,
+    commit_reading,
+)
 from knotica.core.principal import Principal
 from knotica.core.records.canary import CanaryReading, LookOutcome
 from knotica.core.records.canary_measurement import CanaryMeasurement, CanaryRun
 from knotica.core.transaction import VaultTransaction
 from knotica.core.vcs import VaultVcs
+from knotica.evals.canary.output import Refused
+from knotica.evals.canary.refusals import CommitFailure, RefusalReason, commit_failure_of, refusal
 from knotica.store.local import LocalFSStore
 from support.vault import git_commit_count, git_head_sha, git_status_porcelain, run_git
 
@@ -430,3 +438,192 @@ def test_exactly_one_transaction_is_opened_per_record(template_vault, monkeypatc
     take_measurement(template_vault)
 
     assert opened == ["canary-record", "canary-noise-record"]
+
+
+# --- the branch the record lands on: the default one, checked inside the lock ---------------
+
+
+def switch_to_another_branch(vault: Path, name: str = "side") -> None:
+    run_git(vault, "checkout", "-q", "-b", name)
+
+
+@pytest.mark.parametrize("act", ["reading", "measurement"])
+def test_a_vault_switched_to_another_branch_takes_no_record_on_any_branch(template_vault, act):
+    default = VaultVcs(template_vault).default_branch()
+    switch_to_another_branch(template_vault)
+    side_tip = git_head_sha(template_vault)
+    default_tip = run_git(template_vault, "rev-parse", default).strip()
+
+    with pytest.raises(DefaultBranchNotCheckedOut) as refused:
+        take_reading(template_vault) if act == "reading" else take_measurement(template_vault)
+
+    assert (refused.value.checked_out, refused.value.default) == ("side", default)
+    assert git_head_sha(template_vault) == side_tip
+    assert run_git(template_vault, "rev-parse", default).strip() == default_tip
+    assert git_status_porcelain(template_vault) == ""
+    assert read_readings(LocalFSStore(template_vault), TOPIC) == ()
+    assert read_measurements(LocalFSStore(template_vault), TOPIC) == ()
+
+
+def test_a_detached_head_takes_no_record_either(template_vault):
+    run_git(template_vault, "checkout", "-q", "--detach")
+    tip = git_head_sha(template_vault)
+
+    with pytest.raises(DefaultBranchNotCheckedOut) as refused:
+        take_reading(template_vault)
+
+    assert refused.value.checked_out is None
+    assert git_head_sha(template_vault) == tip
+    assert git_status_porcelain(template_vault) == ""
+
+
+def test_the_branch_is_read_after_the_builder_runs_inside_the_lock_not_before_it(
+    template_vault,
+):
+    """The switch lands while the writer holds the lock, at the moment the record is built."""
+    default = VaultVcs(template_vault).default_branch()
+
+    def build_after_a_switch(look: int) -> CanaryReading:
+        switch_to_another_branch(template_vault)
+        return reading(reading_id=READING_ID, look=look)
+
+    with pytest.raises(DefaultBranchNotCheckedOut):
+        take_reading(template_vault, build_after_a_switch)
+
+    assert run_git(template_vault, "rev-parse", "--abbrev-ref", "HEAD").strip() == "side"
+    assert read_readings(LocalFSStore(template_vault), TOPIC) == ()
+    assert default != "side"
+
+
+def test_the_refusal_names_both_branches_and_says_nothing_of_the_record(template_vault):
+    switch_to_another_branch(template_vault, "scratch")
+
+    with pytest.raises(DefaultBranchNotCheckedOut) as refused:
+        take_reading(template_vault)
+
+    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+    assert "scratch" in refused.value.message
+    assert READING_ID not in refused.value.message
+
+
+# --- the look's number: what the default branch's head holds, not the working tree ----------
+
+
+def test_a_reading_deleted_from_the_working_tree_still_counts_so_its_number_is_not_reused(
+    template_vault,
+):
+    first = take_reading(template_vault)
+    second = take_reading(template_vault, reading_id=NEXT_READING_ID)
+    (template_vault / second.record_path).unlink()
+
+    third = take_reading(template_vault, reading_id="20261213T102000Z-3c4d5e6f")
+
+    assert (first.look, second.look, third.look) == (1, 2, 3)
+
+
+def test_a_measurement_deleted_from_the_working_tree_still_counts_its_runs(template_vault):
+    taken = take_measurement(template_vault)
+    (template_vault / taken.record_path).unlink()
+
+    assert take_reading(template_vault).look == RUNS_OF_A_MEASUREMENT + 1
+
+
+def test_a_record_that_is_in_the_working_tree_only_does_not_count(template_vault):
+    """Only what the head holds is a look taken: a stray file is not one."""
+    stray = reading(reading_id=NEXT_READING_ID, look=1)
+    target = template_vault / stray.record_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(stray.to_json(), encoding="utf-8")
+
+    assert take_reading(template_vault).look == 1
+
+
+def test_a_topic_whose_canary_folder_is_not_in_the_head_yet_numbers_its_first_look_1(
+    template_vault,
+):
+    assert take_reading(template_vault).look == 1
+
+
+# --- the wait for the vault's lock: long enough for another process's commit -----------------
+
+HOLD_PAST_THE_DEFAULT_WAIT_SECONDS = 6.0
+
+
+def hold_the_lock(vault: Path, seconds: float) -> threading.Thread:
+    """Take the vault's lock on another thread (a flock of its own) and keep it for ``seconds``."""
+    held = threading.Event()
+
+    def hold() -> None:
+        with vault_lock(vault):
+            held.set()
+            time.sleep(seconds)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert held.wait(timeout=5)
+    return holder
+
+
+def test_a_commit_that_waits_past_the_locks_default_bound_lands_once_the_lock_is_free(
+    template_vault,
+):
+    holder = hold_the_lock(template_vault, HOLD_PAST_THE_DEFAULT_WAIT_SECONDS)
+    try:
+        taken = take_reading(template_vault)
+    finally:
+        holder.join()
+
+    assert taken.look == 1
+    assert read_readings(LocalFSStore(template_vault), TOPIC) == (taken,)
+    assert git_status_porcelain(template_vault) == ""
+
+
+def test_a_commit_that_outwaits_the_bound_gives_up_with_the_lock_busy_refusal_and_writes_nothing(
+    template_vault, monkeypatch
+):
+    monkeypatch.setattr(record_canary_module, "LOCK_WAIT_SECONDS", 0.5)
+    tip = git_head_sha(template_vault)
+    holder = hold_the_lock(template_vault, 2.0)
+    try:
+        with pytest.raises(KnoticaError) as refused:
+            take_reading(template_vault)
+    finally:
+        holder.join()
+
+    assert refused.value.code is ErrorCode.LOCK_BUSY
+    assert git_head_sha(template_vault) == tip
+    assert read_readings(LocalFSStore(template_vault), TOPIC) == ()
+
+
+def test_the_wait_outlasts_the_eight_seconds_another_process_was_seen_to_hold_the_lock():
+    assert record_canary_module.LOCK_WAIT_SECONDS > 8.0
+
+
+# --- how the act tells a person of it: a closed cause, in words that can be acted on ---------
+
+
+def test_the_writers_cause_is_the_one_the_acts_refusal_is_keyed_by():
+    assert DefaultBranchNotCheckedOut.cause == CommitFailure.BRANCH_SWITCHED.value
+
+
+def test_a_refusal_for_the_branch_reads_as_its_own_cause_and_any_other_invalid_argument_does_not():
+    on_side = DefaultBranchNotCheckedOut("side", "main")
+    refused_otherwise = KnoticaError(ErrorCode.INVALID_ARGUMENT, "the record is not the one asked")
+
+    assert commit_failure_of(on_side) is CommitFailure.BRANCH_SWITCHED
+    assert commit_failure_of(refused_otherwise) is CommitFailure.REFUSED
+    assert commit_failure_of(ErrorCode.INVALID_ARGUMENT) is CommitFailure.REFUSED
+    assert commit_failure_of(ErrorCode.LOCK_BUSY) is CommitFailure.LOCK_BUSY
+
+
+def test_the_sentence_says_the_look_was_billed_and_not_recorded_and_what_to_do_and_names_no_branch():
+    said = refusal(
+        Refused(reason=RefusalReason.COMMIT_FAILED, commit_failure=CommitFailure.BRANCH_SWITCHED)
+    )
+
+    sentence, fix = said.split("\nTo fix: ")
+    assert "default branch is no longer checked out" in sentence
+    assert "count" in sentence
+    assert fix.startswith("check out the vault's default branch")
+    assert "billed" in fix and "not recorded" in fix
+    assert "side" not in said

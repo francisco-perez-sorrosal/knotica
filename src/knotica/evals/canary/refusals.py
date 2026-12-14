@@ -20,7 +20,7 @@ from knotica.evals.canary.seal import CommitSha, OtherSet, StoppedBy, Unloadable
 from knotica.evals.canary.tables import confirmable_usd, git_short, plural, typed_usd
 
 if TYPE_CHECKING:
-    from knotica.core.errors import ErrorCode
+    from knotica.core.errors import ErrorCode, KnoticaError
     from knotica.evals.canary.output import GenerationDone, Refused
 
 #: A topic's name, as the person typed it on the command line.
@@ -70,6 +70,7 @@ class CommitFailure(StrEnum):
     LOCK_BUSY = "lock-busy"
     ACCESS_DENIED = "access-denied"
     GIT_ERROR = "git-error"
+    BRANCH_SWITCHED = "branch-switched"
     REFUSED = "refused"
 
 
@@ -83,8 +84,17 @@ _COMMIT_FAILURES: dict[str, CommitFailure] = {
 }
 
 
-def commit_failure_of(code: ErrorCode) -> CommitFailure:
-    """The closed cause a writer's error code reads as, for a look or a measurement alike."""
+def commit_failure_of(failure: ErrorCode | KnoticaError) -> CommitFailure:
+    """The closed cause a writer's refusal reads as, for a look or a measurement alike.
+
+    Given the error itself it reads the cause the writer named, where it named one (the
+    default branch not checked out has no code of its own); given a code, or an error that
+    names none, it reads the code. Never the error's text.
+    """
+    cause = getattr(failure, "cause", None)
+    if cause is not None:
+        return CommitFailure(cause)
+    code = failure if isinstance(failure, str) else failure.code
     return _COMMIT_FAILURES.get(code, CommitFailure.REFUSED)
 
 
@@ -215,8 +225,21 @@ _COMMIT_FAILURE_WORDS: dict[CommitFailure, str] = {
     CommitFailure.LOCK_BUSY: "the vault is locked by another process",
     CommitFailure.ACCESS_DENIED: "only a person may record a look",
     CommitFailure.GIT_ERROR: "git refused the commit",
+    CommitFailure.BRANCH_SWITCHED: (
+        "the vault's default branch is no longer checked out (it was switched while the "
+        "look was scored), and a record kept on another branch would count nowhere"
+    ),
     CommitFailure.REFUSED: "the vault refused the record",
 }
+
+#: What to do, for the causes that call for more than running the command again.
+_COMMIT_FIXES: dict[CommitFailure, str] = {
+    CommitFailure.BRANCH_SWITCHED: (
+        "check out the vault's default branch, then run the command again; the requests of "
+        "this look were made and are billed, and are not recorded."
+    ),
+}
+_RUN_AGAIN = "run the command again; the requests of this look were made and are not recorded."
 
 
 def _commit_failed(refused: Refused) -> str:
@@ -346,7 +369,7 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
     ),
     RefusalReason.COMMIT_FAILED: lambda r: (
         _commit_failed(r),
-        "run the command again; the requests of this look were made and are not recorded.",
+        _COMMIT_FIXES.get(cast(CommitFailure, r.commit_failure), _RUN_AGAIN),
     ),
     RefusalReason.FAILED: lambda _: (
         "the canary act failed; no detail is shown, because it could hold a record's text.",

@@ -1,9 +1,10 @@
 """What one canary look is expected to cost, and what the figure rests on.
 
-The plan's estimate, apart from the plan: the newest canary look repriced at today's rates, else
-the newest main evaluation scaled to the canary's size, else the per-run ceiling. Pure over what
-the caller read (the vault is read only for a main evaluation's manifest) and it makes no
-request. The estimate is a ceiling and the owner pays for the run.
+The plan's estimate, apart from the plan: the newest canary look repriced at today's rates (a
+measurement stands for the mean of its kept repeats), else the newest main evaluation scaled to
+the canary's size, else the per-run ceiling. Pure over what the caller read (the vault is read
+only for a main evaluation's manifest) and it makes no request. The estimate is a ceiling and
+the owner pays for the run.
 """
 
 from collections.abc import Sequence
