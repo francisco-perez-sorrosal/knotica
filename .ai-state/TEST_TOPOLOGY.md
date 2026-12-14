@@ -618,6 +618,7 @@ selectors:
       - tests/test_cli_lanes.py
       - tests/test_cli_loop.py
       - tests/test_cli_loop_adopt_band.py
+      - tests/test_cli_loop_adopt_canary.py
       - tests/test_cli_mcp.py
       - tests/test_cli_migrate.py
       - tests/test_cli_principal_flags.py
@@ -667,6 +668,7 @@ selectors:
       - tests/test_canary_output.py
       - tests/test_canary_output_generation.py
       - tests/test_canary_output_looks.py
+      - tests/test_canary_output_adoption.py
       - tests/test_canary_quiet.py
       - tests/test_canary_summary.py
       - tests/test_canary_refusals.py
@@ -677,6 +679,7 @@ selectors:
       - tests/test_canary_generate_plan.py
       - tests/test_canary_generate_walk.py
       - tests/test_canary_generate_walk_stops.py
+      - tests/test_canary_spend_record.py
       - tests/test_canary_freeze.py
       - tests/test_canary_replacement_coverage.py
       - tests/test_canary_signing_stored.py
