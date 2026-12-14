@@ -19,7 +19,7 @@ from knotica.core.records.canary import (
     LookReason,
     Unarmed,
 )
-from knotica.evals.canary.alarm_tables import VaultRef, alarm_words
+from knotica.evals.canary.alarm_tables import alarm_words
 from knotica.evals.canary.look_output import (
     CanaryBandView,
     CeilingKind,
@@ -42,6 +42,7 @@ from knotica.evals.canary.tables import (
     money,
     plural,
     row,
+    vault_row,
 )
 
 _LOOK_COMMAND = "knotica eval --canary"
@@ -152,7 +153,7 @@ def look_preview(preview: LookPreview) -> str:
     lines = [
         f"{_LOOK_COMMAND}    topic: {preview.topic}    (preview)",
         "",
-        *_vault_rows(preview.vault),
+        *vault_row(preview.vault),
         row("canary", f"{plural(preview.questions, 'question')} · sha256 {digest}"),
         row("commit", f"{git_short(preview.commit)}  ({_LOOK_COMMIT_WHY[preview.why]})"),
         row("paired with", paired),
@@ -174,7 +175,7 @@ def measurement_preview(preview: MeasurementPreview) -> str:
     lines = [
         f"{_MEASUREMENT_COMMAND}    topic: {preview.topic}    (preview)",
         "",
-        *_vault_rows(preview.vault),
+        *vault_row(preview.vault),
         row("corpus", f"{git_short(preview.commit)}  ({why})"),
         row("questions", str(preview.questions)),
         row("repeats asked", str(preview.repeats_asked)),
@@ -192,18 +193,6 @@ def measurement_preview(preview: MeasurementPreview) -> str:
 
 def _looks_so_far(looks: int, then: str) -> str:
     return f"{looks} {_AT_THIS_SET}; {then}"
-
-
-def _vault_rows(vault: VaultRef | None) -> list[str]:
-    """The vault the act reads and writes: these commands take no flag to change it."""
-    if vault is None:
-        return []
-    return [
-        row(
-            "vault",
-            f"{vault.name}  {vault.path}  (the configuration's default; no flag names another)",
-        )
-    ]
 
 
 def _band_state(band: CanaryBandView | None) -> str:

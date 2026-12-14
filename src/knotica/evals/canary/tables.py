@@ -88,15 +88,10 @@ def falls_short(accepted: int, size: int) -> bool:
 
 
 def vault_row(vault: output.VaultRef | None) -> list[str]:
-    """The row that names the vault an act reads and writes: these commands have no flag for it."""
+    """The row that names the vault an act reads and writes, and how it was chosen."""
     if vault is None:
         return []
-    return [
-        row(
-            "vault",
-            f"{vault.name}  {vault.path}  (the configuration's default; no flag names another)",
-        )
-    ]
+    return [row("vault", f"{vault.name}  {vault.path}  ({vault.chosen_words})")]
 
 
 def principal_text(ref: PrincipalRef) -> str:

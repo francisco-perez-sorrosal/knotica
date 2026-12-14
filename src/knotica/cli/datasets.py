@@ -38,7 +38,7 @@ from knotica.cli.common import (
     common_parent,
     console_from_args,
     principal_from_args,
-    unconfigured,
+    vault_not_ready,
 )
 from knotica.core.config import ResolvedVault, diagnose
 from knotica.core.datasets_inventory import freeze_reviewed_dataset
@@ -95,6 +95,11 @@ def configure(
     boot.add_argument(
         "--target", type=int, default=30, metavar="N", help="records to generate (default: 30)"
     )
+    boot.add_argument(
+        "--vault",
+        metavar="NAME",
+        help="a configured vault's name (default: the configured default vault)",
+    )
     boot.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     boot.set_defaults(datasets_command="bootstrap-train")
     freeze_cmd = subparsers.add_parser(
@@ -107,8 +112,8 @@ def configure(
             "on the topic's canary instead: with no --confirm-digest it previews the set a "
             "generation staged and prints the command that freezes it, or says what stands in "
             "the way; with one it freezes that set in one canary-freeze commit and removes the "
-            "two local files. It acts on the configuration's default vault: there is no flag to "
-            "name another."
+            "two local files. It acts on the configuration's default vault unless --vault names "
+            "another."
         ),
     )
     freeze_cmd.add_argument("--topic", required=True, metavar="NAME", help="topic to freeze")
@@ -138,6 +143,11 @@ def configure(
             "(default: none)"
         ),
     )
+    freeze_cmd.add_argument(
+        "--vault",
+        metavar="NAME",
+        help="a configured vault's name (default: the configured default vault)",
+    )
     freeze_cmd.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     freeze_cmd.set_defaults(datasets_command="freeze")
     return boot
@@ -166,9 +176,9 @@ def run(args: argparse.Namespace) -> int:
 
 def _run_bootstrap_train(console: Any, args: argparse.Namespace) -> int:
     principal = principal_from_args(args)
-    diagnosis = diagnose()
+    diagnosis = diagnose(vault=args.vault)
     if diagnosis.vault is None:
-        return unconfigured(console)
+        return vault_not_ready(console, diagnosis, named=args.vault is not None)
 
     vault = diagnosis.vault
     store = LocalFSStore(vault.path)
@@ -214,9 +224,9 @@ def _run_freeze(console: Any, args: argparse.Namespace) -> int:
     if args.canary:
         return _run_canary_freeze(console, args)
     principal = principal_from_args(args)
-    diagnosis = diagnose()
+    diagnosis = diagnose(vault=args.vault)
     if diagnosis.vault is None:
-        return unconfigured(console)
+        return vault_not_ready(console, diagnosis, named=args.vault is not None)
 
     vault = diagnosis.vault
     store = LocalFSStore(vault.path)
@@ -258,9 +268,9 @@ def _freeze_misuse(args: argparse.Namespace) -> str | None:
 def _run_canary_freeze(console: Any, args: argparse.Namespace) -> int:
     """Preview the staged set, or freeze it when its digest is confirmed; print what the renderer builds."""
     principal = principal_from_args(args)
-    diagnosis = diagnose()
+    diagnosis = diagnose(vault=args.vault)
     if diagnosis.vault is None:
-        return unconfigured(console)
+        return vault_not_ready(console, diagnosis, named=args.vault is not None)
     outcome = _canary_outcome(diagnosis.vault, args, principal)
     printed = render(outcome, args.json)
     if printed.stdout:
@@ -290,9 +300,12 @@ def _canary_outcome(
     except (Exception, KeyboardInterrupt) as failure:
         outcome = refusal_for_failure(failure, Act.FREEZE)
     if isinstance(outcome, Refused | FreezePreview):
-        return replace(
-            outcome, vault=VaultRef(name=VaultName(vault.name), path=LocalPath(str(vault.path)))
+        ref = VaultRef(
+            name=VaultName(vault.name),
+            path=LocalPath(str(vault.path)),
+            chosen_by="default" if args.vault is None else "flag",
         )
+        return replace(outcome, vault=ref)
     return outcome
 
 

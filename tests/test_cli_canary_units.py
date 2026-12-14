@@ -250,7 +250,7 @@ def test_a_freeze_without_the_canary_flag_is_the_golden_freeze_unchanged(
         frozen.append(topic)
         return {"topic": topic, "n_frozen": 3, "commit_sha": "0123456789ab", "below_floor": False}
 
-    monkeypatch.setattr("knotica.cli.datasets.diagnose", lambda: _Diagnosis())
+    monkeypatch.setattr("knotica.cli.datasets.diagnose", lambda vault=None: _Diagnosis())
     monkeypatch.setattr("knotica.cli.datasets.freeze_reviewed_dataset", _freeze)
 
     status = cli_mod.main(["improve", "freeze", "--topic", TOPIC])

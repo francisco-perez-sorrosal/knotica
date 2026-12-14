@@ -29,7 +29,7 @@ from knotica.core.records.canary import LookOutcome
 from knotica.core.status_canary import metrics_canary
 from knotica.core.canary_looks import read_measurements
 from knotica.core.vcs import VaultVcs
-from knotica.evals.canary.alarm_tables import VaultRef, LookStanding
+from knotica.evals.canary.alarm_tables import LookStanding
 from knotica.evals.canary.generate import UnknownRefError
 from knotica.evals.canary.look import run_evaluation
 from knotica.evals.canary.look_output import (
@@ -62,7 +62,7 @@ from knotica.evals.canary.look_plan import (
     plan_measurement,
 )
 from knotica.evals.canary.measure import run_measurement
-from knotica.evals.canary.output import BranchName, LocalPath, Refused, TopicName, VaultName
+from knotica.evals.canary.output import BranchName, Refused, TopicName
 from knotica.evals.canary.refusals import Act, RefusalReason
 from knotica.evals.canary.scored import ActStop
 from knotica.evals.canary.seal import CommitSha, Digest
@@ -106,7 +106,7 @@ def look_outcome(
     decision = decide_start(planned, args.confirm_usd)
     match decision:
         case Previewed():
-            return _preview(planned, vault)
+            return _preview(planned)
         case BelowEstimate(confirmed=confirmed_usd, estimate=estimate):
             return Refused(reason=RefusalReason.BELOW_ESTIMATE, usd=(confirmed_usd, estimate))
         case Confirmed():
@@ -191,12 +191,9 @@ class _Shown(TypedDict):
     max_total_tokens: int
     estimated_usd: float
     estimate_basis: EstimateBasis
-    vault: VaultRef
 
 
-def _preview(
-    plan: LookPlan | MeasurementPlan, vault: ResolvedVault
-) -> LookPreview | MeasurementPreview:
+def _preview(plan: LookPlan | MeasurementPlan) -> LookPreview | MeasurementPreview:
     """What a person confirms an amount against: the plan's own commit, reason and band."""
     shown = _Shown(
         topic=TopicName(plan.topic),
@@ -210,7 +207,6 @@ def _preview(
         max_total_tokens=plan.max_total_tokens,
         estimated_usd=plan.estimated_usd,
         estimate_basis=plan.estimate.basis,
-        vault=VaultRef(name=VaultName(vault.name), path=LocalPath(str(vault.path))),
     )
     match plan:
         case LookPlan():

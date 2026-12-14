@@ -297,13 +297,10 @@ def freeze_obstacle(refused: Refused) -> str:
 
 
 def _vault_line(vault: VaultRef | None) -> str:
-    """The vault the act ran on, said last: these commands have no flag for it and use the configuration's default."""
+    """The vault the act ran on, and how it was chosen, said last."""
     if vault is None:
         return ""
-    return (
-        f"\nVault: {vault.name} ({vault.path}), the configuration's default; "
-        "these commands take no flag to name another."
-    )
+    return f"\nVault: {vault.name} ({vault.path}), {vault.chosen_words}."
 
 
 def unreadable_notice(reason: UnloadableReason | None) -> str:

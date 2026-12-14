@@ -149,12 +149,24 @@ class LookStanding:
         return cls(alarm_now=AlarmNow.of(alarm), canary=CanaryObject(kept))
 
 
+#: How the vault was chosen: ``--vault`` named it, or the configuration's default stood.
+VaultChoice = Literal["default", "flag"]
+
+
 @dataclass(frozen=True, kw_only=True)
 class VaultRef:
-    """The vault an act reads and writes: generation, the freeze, a look and a measurement take no flag for it, so a person is told which."""
+    """The vault an act reads and writes, and how it was chosen, so a person is told which."""
 
     name: VaultName
     path: LocalPath
+    chosen_by: VaultChoice
+
+    @property
+    def chosen_words(self) -> str:
+        """How the vault was chosen, in the words every line that names it ends in."""
+        if self.chosen_by == "flag":
+            return "named by --vault"
+        return "the configuration's default; --vault names another"
 
 
 @dataclass(frozen=True, kw_only=True)

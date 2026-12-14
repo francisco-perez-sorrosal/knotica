@@ -326,7 +326,9 @@ def _data(document: dict[str, object], table: str, as_json: bool) -> str:
 
 def _vault_object(vault: VaultRef | None) -> dict[str, object]:
     """The vault a preview was made on, as one additive key; none when the caller did not say."""
-    return {} if vault is None else {"vault": {"name": vault.name, "path": vault.path}}
+    if vault is None:
+        return {}
+    return {"vault": {"name": vault.name, "path": vault.path, "chosen_by": vault.chosen_by}}
 
 
 def _preview_object(preview: GenerationPreview) -> dict[str, object]:

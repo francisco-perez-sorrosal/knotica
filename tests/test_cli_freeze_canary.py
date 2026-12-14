@@ -677,4 +677,4 @@ def test_the_help_of_the_freeze_says_what_the_canary_form_does_and_which_vault_i
 
     text = " ".join(capsys.readouterr().out.split())
     assert "With --canary it acts on the topic's canary instead" in text
-    assert "configuration's default vault: there is no flag to name another" in text
+    assert "configuration's default vault unless --vault names another" in text

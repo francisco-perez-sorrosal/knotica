@@ -729,15 +729,16 @@ def test_a_second_measurement_at_the_commit_names_the_two_ids_to_put_into_use() 
 
 @pytest.mark.parametrize("preview", [look_preview, measurement_preview])
 def test_a_preview_names_the_vault_it_acts_on(preview: object) -> None:
-    named = VaultRef(name=VaultName("main"), path=LocalPath("/v/main"))
+    named = VaultRef(name=VaultName("main"), path=LocalPath("/v/main"), chosen_by="default")
 
     text = _out(preview(vault=named))  # type: ignore[operator]
 
     assert (
-        "  vault              main  /v/main  (the configuration's default; no flag names another)"
+        "  vault              main  /v/main  (the configuration's default; --vault names another)"
         in text
     )
-    assert _json(preview(vault=named))["vault"] == {"name": "main", "path": "/v/main"}  # type: ignore[operator]
+    shown = _json(preview(vault=named))["vault"]  # type: ignore[operator]
+    assert shown == {"name": "main", "path": "/v/main", "chosen_by": "default"}
     assert "vault" not in _json(preview())  # type: ignore[operator]
 
 

@@ -775,13 +775,14 @@ def test_neither_module_passes_its_line_limit(name: str, limit: int) -> None:
 def test_a_generation_run_names_the_vault_as_its_preview_does() -> None:
     from knotica.evals.canary.output import LocalPath, VaultName, VaultRef
 
-    named = VaultRef(name=VaultName("main"), path=LocalPath("/v/main"))
-    shown = "main  /v/main  (the configuration's default; no flag names another)" in _out(
+    named = VaultRef(name=VaultName("main"), path=LocalPath("/v/main"), chosen_by="default")
+    shown = "main  /v/main  (the configuration's default; --vault names another)" in _out(
         _done(vault=named)
     )
 
     assert shown and json.loads(_out(_done(vault=named), as_json=True))["vault"] == {
         "name": "main",
         "path": "/v/main",
+        "chosen_by": "default",
     }
     assert "vault" not in json.loads(_out(_done(), as_json=True))

@@ -62,9 +62,9 @@ from knotica.cli.common import (
     EXIT_SUCCESS,
     Console,
     principal_from_args,
-    unconfigured,
+    vault_not_ready,
 )
-from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
+from knotica.core.config import ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
@@ -249,9 +249,9 @@ def _look_flags_misuse(args: argparse.Namespace) -> str | None:
 
 def run(console: Console, args: argparse.Namespace) -> int:
     """Plan the act the flags name, carry it out if confirmed, and report what it let out."""
-    diagnosis = diagnose()
+    diagnosis = diagnose(vault=args.vault)
     if diagnosis.vault is None:
-        return _report_unconfigured(console, diagnosis)
+        return vault_not_ready(console, diagnosis, named=args.vault is not None)
     notices: list[str] = []
     stop = ActStop()
     threads_before = frozenset(threading.enumerate())
@@ -325,7 +325,7 @@ def _outcome(
             outcome = look_outcome(vault, args, principal, notices, stop)
     except BaseException as failure:
         outcome = refusal_for_failure(failure, _act_of(args))
-    return _naming(vault, outcome)
+    return _naming(vault, outcome, named=args.vault is not None)
 
 
 def _act_of(args: argparse.Namespace) -> Act:
@@ -334,10 +334,16 @@ def _act_of(args: argparse.Namespace) -> Act:
     return Act.LOOK if args.repeats is None else Act.MEASUREMENT
 
 
-def _naming(vault: ResolvedVault, outcome: _Outcome) -> _Outcome:
-    """What an act ends in, with the vault it acted on named where its value has a place for it."""
-    if isinstance(outcome, GenerationPreview | GenerationDone | Refused):
-        ref = VaultRef(name=VaultName(vault.name), path=LocalPath(str(vault.path)))
+def _naming(vault: ResolvedVault, outcome: _Outcome, *, named: bool) -> _Outcome:
+    """What an act ends in, with the vault it acted on, and how it was chosen, where its value has a place for it."""
+    if isinstance(
+        outcome, GenerationPreview | GenerationDone | Refused | LookPreview | MeasurementPreview
+    ):
+        ref = VaultRef(
+            name=VaultName(vault.name),
+            path=LocalPath(str(vault.path)),
+            chosen_by="flag" if named else "default",
+        )
         return replace(outcome, vault=ref)
     return outcome
 
@@ -422,13 +428,3 @@ def _exit_status(outcome: _Outcome) -> int:
             return _REFUSAL_EXIT.get(outcome.reason, EXIT_ERROR)
         case _:
             assert_never(outcome)
-
-
-def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
-    """Non-READY config states all exit 3; render the state-specific remediation."""
-    if diagnosis.state == ConfigState.UNCONFIGURED:
-        return unconfigured(console)
-    console.error(diagnosis.detail)
-    if diagnosis.remediation:
-        console.error(f"To fix: {diagnosis.remediation}")
-    return EXIT_NOT_CONFIGURED

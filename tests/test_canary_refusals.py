@@ -111,16 +111,17 @@ def test_nothing_is_said_of_a_canary_that_was_read_and_one_line_of_one_that_was_
 
 # --- What a person is told: the vault, the shapes, the act ----------------------------------
 
-VAULT = VaultRef(name=VaultName("work"), path=LocalPath("/home/me/vaults/work"))
+VAULT = VaultRef(
+    name=VaultName("work"), path=LocalPath("/home/me/vaults/work"), chosen_by="default"
+)
 FREE_TEXT = "which ferry sails at dawn"
 
 
-def test_a_refusal_names_the_vault_it_acted_on_and_says_there_is_no_flag_for_another() -> None:
+def test_a_refusal_names_the_vault_it_acted_on_and_says_the_flag_names_another() -> None:
     printed = refusals.refusal(Refused(reason=RefusalReason.UNKNOWN_REF, vault=VAULT))
 
     assert printed.splitlines()[-1] == (
-        "Vault: work (/home/me/vaults/work), the configuration's default; "
-        "these commands take no flag to name another."
+        "Vault: work (/home/me/vaults/work), the configuration's default; --vault names another."
     )
 
 

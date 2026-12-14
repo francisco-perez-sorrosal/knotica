@@ -23,6 +23,7 @@ from types import MappingProxyType
 from typing import Any, Protocol, TextIO, cast
 
 from knotica.core import process_model
+from knotica.core.config import ConfigDiagnosis, ConfigState
 from knotica.core.principal import Principal, PrincipalError, parse_declaration
 
 __all__ = [
@@ -46,6 +47,7 @@ __all__ = [
     "principal_from_args",
     "truncate",
     "unconfigured",
+    "vault_not_ready",
 ]
 
 #: Exit codes (documented interface -- hooks and scripts branch on these).
@@ -282,6 +284,20 @@ def console_from_args(
 def unconfigured(console: Console) -> int:
     """Emit the shared unconfigured message to stderr and return exit code 3."""
     console.error(UNCONFIGURED_MESSAGE)
+    return EXIT_NOT_CONFIGURED
+
+
+def vault_not_ready(console: Console, diagnosis: ConfigDiagnosis, *, named: bool) -> int:
+    """Report a vault that did not resolve and return exit code 3.
+
+    A vault the person named with ``--vault`` gets the diagnosis' own detail, which names it; the
+    configuration's default, with nothing configured at all, gets the shared message.
+    """
+    if diagnosis.state == ConfigState.UNCONFIGURED and not named:
+        return unconfigured(console)
+    console.error(diagnosis.detail)
+    if diagnosis.remediation:
+        console.error(f"To fix: {diagnosis.remediation}")
     return EXIT_NOT_CONFIGURED
 
 

@@ -70,11 +70,11 @@ from knotica.cli.common import (
     common_parent,
     console_from_args,
     principal_from_args,
-    unconfigured,
+    vault_not_ready,
 )
 from knotica.core import canary_words
 from knotica.core.band import BandStatus, InUse, Stale, render_band
-from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
+from knotica.core.config import ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import read_loop_state
@@ -180,6 +180,11 @@ def configure(
             "previews the cost and bills nothing"
         ),
     )
+    parser.add_argument(
+        "--vault",
+        metavar="NAME",
+        help="a configured vault's name (default: the configured default vault)",
+    )
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     eval_canary.add_canary_flags(parser)
     _add_repeat_flags(parser)
@@ -280,9 +285,9 @@ def run(args: argparse.Namespace) -> int:
     if args.canary:
         return eval_canary.run(console, args)
     principal = principal_from_args(args)
-    diagnosis = diagnose()
+    diagnosis = diagnose(vault=args.vault)
     if diagnosis.vault is None:
-        return _report_unconfigured(console, diagnosis)
+        return vault_not_ready(console, diagnosis, named=args.vault is not None)
     # Before the bootstrap branch, so that ``--repeats`` with ``--bootstrap`` is refused
     # by the repeat flow rather than quietly running the bootstrap.
     if eval_repeats.requested(args):
@@ -295,16 +300,6 @@ def run(args: argparse.Namespace) -> int:
     if args.bootstrap:
         return _run_bootstrap(console, diagnosis.vault, args)
     return _run_eval(console, diagnosis.vault, args, principal)
-
-
-def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:
-    """Non-READY config states all exit 3; render the state-specific remediation."""
-    if diagnosis.state == ConfigState.UNCONFIGURED:
-        return unconfigured(console)
-    console.error(diagnosis.detail)
-    if diagnosis.remediation:
-        console.error(f"To fix: {diagnosis.remediation}")
-    return EXIT_NOT_CONFIGURED
 
 
 #: Said only for a topic with a canary: the clone an evaluation leaves holds the canary's set.

@@ -612,6 +612,7 @@ selectors:
       - tests/test_cli_eval_canary_run.py
       - tests/test_cli_freeze_canary.py
       - tests/test_cli_canary_looks.py
+      - tests/test_cli_canary_vault_flag.py
       - tests/test_cli_eval_canary_line.py
       - tests/test_mode_selection.py
       - tests/test_cli_help_grouping.py
@@ -670,6 +671,7 @@ selectors:
       - tests/test_canary_output.py
       - tests/test_canary_output_generation.py
       - tests/test_canary_output_looks.py
+      - tests/test_canary_vault_choice.py
       - tests/test_canary_output_adoption.py
       - tests/test_canary_output_alarm.py
       - tests/test_canary_alarm_now.py
