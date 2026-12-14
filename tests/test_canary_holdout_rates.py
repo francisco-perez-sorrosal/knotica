@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+import platform
 import random
 import re
 import sys
@@ -19,6 +20,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import test_adopt_canary_band as adoption
 from test_canary_holdout_numbers import (
     FIRST_ID,
     MARKER_DIGEST,
@@ -36,11 +38,13 @@ from test_canary_holdout_numbers import (
 )
 
 from knotica.core import noise_stats as stats
+from knotica.core.errors import KnoticaError
 
 RATES_PATH = SCRIPT_PATH.with_name("canary_holdout_rates.py")
 DRAWS = 20_000
 FEW = "200"
 SIGMAS = 4.0
+INTERPRETER = "CPython 3.99.1"
 
 
 @pytest.fixture(scope="module")
@@ -181,16 +185,93 @@ def test_simulation_with_an_exact_band_fires_at_the_gaussian_rate_whatever_the_b
     assert within_sigmas(found.rate(1), 0.158655)
 
 
-def test_resampling_one_question_of_scores_0_and_1_in_two_repeats_fires_as_counted_by_hand(
+ZERO_ONE = ((0.0, 1.0, 0.0, 1.0, 1.0),)
+
+
+def test_resampling_one_question_of_scores_0_and_1_in_five_repeats_fires_as_counted_by_hand(
     rates: ModuleType,
 ) -> None:
-    """The baseline is 0, 1/2 or 1 with probabilities 1/4, 1/2, 1/4 and a look reads 0 or 1
-    alike; at a threshold of zero it fires on a 0 below a baseline above 0: 3/4 x (1 - 2^-k)."""
-    one = world(rates, multiple=0.0, qualities=((0.0, 1.0),), degrees=1.0)
+    """A resample of five repeats from three 1s and two 0s is all alike with probability
+    0.6^5 + 0.4^5: then the pooled spread is zero, the adoption puts no band into use and the
+    world fires at no look. Otherwise the baseline is above 0 and, at a multiple of zero, a
+    look fires on a 0 (probability 0.4 each), so a world fires within k looks with
+    probability (1 - 0.6^5 - 0.4^5) x (1 - 0.6^k)."""
+    none = 0.6**5 + 0.4**5
+    one = world(rates, multiple=0.0, qualities=ZERO_ONE, degrees=4.0)
     found = rates.estimate(one, seed=4, draws=DRAWS).resampling
 
     for rate in found.rates:
-        assert within_sigmas(rate, 0.75 * (1 - 0.5**rate.looks))
+        assert within_sigmas(rate, (1 - none) * (1 - 0.6**rate.looks))
+    assert within_share(found.no_band, DRAWS, none)
+
+
+def within_share(count: int, draws: int, exact: float) -> bool:
+    """Is ``count`` of ``draws`` worlds within four standard errors of the exact share?"""
+    return bool(abs(count / draws - exact) <= SIGMAS * math.sqrt(exact * (1 - exact) / draws))
+
+
+# ---------------------------------------------------------------------------
+# A world the adoption would not put a band into use for fires at no look
+# ---------------------------------------------------------------------------
+
+#: One of 42 questions scores 0 once in ten repeats and 1 in the nine others; the rest never move.
+ONE_FLIP = ((1.0,) * 9 + (0.0,),) + ((1.0,) * 10,) * 41
+MULTIPLE = 3.0
+
+
+def fires_with(zeros: int) -> bool:
+    """Whether a look that draws the flipping question's 0 fires in a world whose resample of
+    that question holds ``zeros`` zeros in ten repeats, by the alarm's arithmetic.
+
+    The baseline is the mean of the ten scalars, 1 - zeros / (42 x 10). The question's sample
+    variance is zeros x (10 - zeros) / (10 x 9), the band that root over 42 questions, and a
+    one-run reading that drew its 0 is 1 - 1/42. It fires when it falls below the baseline by
+    more than MULTIPLE x band x sqrt(1 + 1/10)."""
+    baseline = 1 - zeros / 420
+    band = math.sqrt(zeros * (10 - zeros) / 90) / 42
+    return (1 - 1 / 42) < baseline - MULTIPLE * band * math.sqrt(1 + 1 / 10)
+
+
+def test_a_resample_with_a_zero_the_adoption_refuses_and_none_that_it_takes_can_fire(
+    rates: ModuleType,
+) -> None:
+    """With 1 to 9 zeros the baseline's loss is under the threshold whatever the look draws
+    (checked here for each count), and with none or ten every repeat is alike, the pooled
+    spread is zero and no band is put into use: so no world fires at any number of looks."""
+    assert [zeros for zeros in range(1, 10) if fires_with(zeros)] == []
+
+    found = rates.estimate(
+        world(rates, multiple=MULTIPLE, qualities=ONE_FLIP, runs=10, degrees=9.0),
+        seed=20261214,
+        draws=DRAWS,
+    ).resampling
+
+    assert [rate.hits for rate in found.rates] == [0, 0, 0]
+
+
+def test_the_worlds_with_no_band_are_counted_and_are_the_ones_whose_repeats_are_all_alike(
+    rates: ModuleType,
+) -> None:
+    """The flipping question is constant in a resample with probability 0.9^10 + 0.1^10."""
+    share = 0.9**10 + 0.1**10
+
+    found = rates.estimate(
+        world(rates, multiple=MULTIPLE, qualities=ONE_FLIP, runs=10, degrees=9.0),
+        seed=20261214,
+        draws=DRAWS,
+    )
+
+    assert within_share(found.resampling.no_band, DRAWS, share)
+    assert found.simulation.no_band == 0
+
+
+def test_fewer_repeats_than_a_band_rests_on_leave_no_world_a_band(rates: ModuleType) -> None:
+    few = world(rates, multiple=-1000.0, qualities=((0.0, 1.0, 0.0),), degrees=2.0)
+
+    found = rates.estimate(few, seed=1, draws=400).resampling
+
+    assert found.no_band == 400
+    assert [rate.hits for rate in found.rates] == [0, 0, 0]
 
 
 def test_a_shift_between_sessions_raises_the_resampled_rate_and_not_the_simulated_one(
@@ -336,7 +417,7 @@ def test_the_canarys_size_over_the_eligible_records_is_the_share_it_reaches(
 
 def section(rates: ModuleType, eligible: int | None = None) -> str:
     found = rates.estimate(world(rates, multiple=3.0, shift=0.01), seed=7, draws=300)
-    return str(rates.render(found, size=QUESTIONS, eligible=eligible))
+    return str(rates.render(found, size=QUESTIONS, eligible=eligible, interpreter=INTERPRETER))
 
 
 def test_the_section_prints_each_method_with_its_seed_draws_interval_and_its_limits(
@@ -353,6 +434,46 @@ def test_the_section_prints_each_method_with_its_seed_draws_interval_and_its_lim
     assert "assumes" in text and "disagree" in text
     assert "42 questions / 1000 eligible records" in text and "4.20%" in text
     assert "honest figure at 10 looks" in text
+
+
+def test_the_section_names_the_interpreter_and_says_why_a_figure_needs_it(
+    rates: ModuleType,
+) -> None:
+    text = section(rates)
+
+    assert f"drawn on {INTERPRETER}" in text
+    assert "gauss, gammavariate and choices" in text
+    assert "does not promise equal across versions" in text
+    assert "reproducible on the interpreter named" in text
+
+
+def test_the_section_says_how_many_worlds_had_no_band_and_that_the_rates_are_over_all(
+    rates: ModuleType,
+) -> None:
+    one = world(rates, multiple=MULTIPLE, qualities=ONE_FLIP, runs=10, degrees=9.0)
+    found = rates.estimate(one, seed=3, draws=300)
+
+    text = rates.render(found, size=42, eligible=None, interpreter=INTERPRETER)
+
+    no_band = found.resampling.no_band
+    assert no_band > 0
+    assert (
+        f"resampling: {no_band} of 300 worlds had no band (the adoption refuses a spread of zero"
+        in text
+    )
+    assert "fire at no look and count in every rate above" in text
+
+
+def test_the_script_names_the_interpreter_it_drew_on(
+    numbers: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = write_vault(tmp_path, quiet())
+
+    assert numbers.main(["--seed", "5", "--draws", FEW, str(folder)]) == 0
+
+    assert f"drawn on {platform.python_implementation()} {platform.python_version()}" in (
+        capsys.readouterr().out
+    )
 
 
 def test_the_damage_share_is_not_computed_without_the_number_of_eligible_records(
@@ -434,3 +555,68 @@ def test_no_question_id_digest_or_planted_text_reaches_the_section(
         assert FIRST_ID not in stream and SECOND_ID not in stream
         assert TOPIC not in stream
         assert not re.search(r"(?=[0-9a-f]*[a-f])[0-9a-f]{64}", stream)
+
+
+# ---------------------------------------------------------------------------
+# What the adoption would do with a resample is what the script does with it
+# ---------------------------------------------------------------------------
+
+
+BOTH = (adoption.FIRST_ID, adoption.SECOND_ID)
+
+
+def adoption_stands(vault: Path, rows: tuple[tuple[float, ...], ...], ids: tuple[str, ...]) -> bool:
+    """Whether the real adoption puts the measurements of ``rows`` into use."""
+    adoption.build_world(vault, rows)
+    try:
+        adoption.adopt(vault, ids=ids)
+    except KnoticaError:
+        return False
+    return True
+
+
+def script_adopts(rates: ModuleType, rows: tuple[tuple[float, ...], ...]) -> bool:
+    one = world(rates, multiple=MULTIPLE, qualities=rows)
+    recorded = rates._recorded(one)
+    return bool(rates._adopted(recorded, [list(row) for row in recorded.varying]) is not None)
+
+
+@pytest.mark.parametrize(
+    ("rows", "ids"),
+    [
+        (adoption.STEADY, BOTH),
+        (((1.0,) * 5, (0.5,) * 5, (0.8,) * 5), BOTH),
+        (adoption.STEADY, (adoption.FIRST_ID,)),
+    ],
+    ids=["a-spread", "no-spread", "three-repeats"],
+)
+def test_a_resample_gets_a_band_exactly_when_the_real_adoption_would_put_one_into_use(
+    rates: ModuleType,
+    template_vault: Path,
+    rows: tuple[tuple[float, ...], ...],
+    ids: tuple[str, ...],
+) -> None:
+    """The refusal's two conditions live inline in the adoption (no function to call): the
+    script restates them, and this holds the restatement to the adoption's own behaviour."""
+    kept = tuple(row[:3] for row in rows) if len(ids) == 1 else rows
+
+    assert script_adopts(rates, kept) is adoption_stands(template_vault, rows, ids)
+
+
+# ---------------------------------------------------------------------------
+# One figure pinned, so a change of interpreter is seen as one
+# ---------------------------------------------------------------------------
+
+
+def test_the_resampled_rate_and_no_band_count_at_a_fixed_seed_are_these_numbers(
+    rates: ModuleType,
+) -> None:
+    """Drawn on CPython 3.13.1 (`gauss` and `choices` are not promised equal across versions).
+    If another interpreter moves these two literals, that is the drift this test is here to
+    show, not a defect: re-draw on it, state its version in this comment, and replace them,
+    after checking that the hand-counted cases above still pass there (they hold on any)."""
+    shifted = world(rates, multiple=0.0, qualities=ZERO_ONE, shift=0.2, degrees=4.0)
+
+    found = rates.estimate(shifted, seed=8, draws=2000).resampling
+
+    assert (found.rate(10).hits, found.no_band) == (1802, 189)

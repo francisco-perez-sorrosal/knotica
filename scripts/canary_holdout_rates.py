@@ -16,7 +16,9 @@ looks that share them; a world's first firing look answers every look count at o
 * Resampling: each question's recorded scores are resampled into as many repeats as were
   kept, the band and baseline are recomputed from them by the adoption's rules (the spread
   at weight 1, the independence check, the mean), and every look draws each question's score
-  from the recorded ones, shifted by a draw of the between-session component.
+  from the recorded ones, shifted by a draw of the between-session component. A resample the
+  adoption would put no band into use for (too few repeats, a pooled spread of zero) has no
+  alarm: it fires at no look, is counted, and stays among the worlds every rate is taken over.
 
 ``random()`` is the only generator call promised stable across Python versions: a seed
 reproduces a report on the same interpreter, not necessarily on another.
@@ -27,14 +29,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import math
+import platform
 import random
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum
 from statistics import NormalDist
 from typing import Any
 
 from knotica.core import noise_stats as stats
+from knotica.core.band import MIN_BAND_REPEATS
 
 DEFAULT_DRAWS = 40_000
 LOOK_COUNTS = (1, 10, 50)
@@ -46,7 +50,23 @@ DISAGREEMENT = 1.5
 _Z = NormalDist().inv_cdf(0.975)
 _SEED_BYTES = 8
 Matrix = tuple[tuple[float, ...], ...]
-WorldMaker = Callable[["World", random.Random, int], list[int | None]]
+
+
+class NoBand(Enum):
+    """The outcome of a world whose measurements the adoption puts no band into use for."""
+
+    WORLD = "no band"
+
+
+@dataclass(frozen=True)
+class Worlds:
+    """The first firing look of each world (``None``: none fired), and how many had no band."""
+
+    first_fires: list[int | None]
+    no_band: int = 0
+
+
+WorldMaker = Callable[["World", random.Random, int], Worlds]
 
 
 class Method(StrEnum):
@@ -100,6 +120,7 @@ class MethodRun:
     method: Method
     seed: int
     rates: tuple[Rate, ...]
+    no_band: int = 0
 
     def rate(self, looks: int) -> Rate:
         return next(rate for rate in self.rates if rate.looks == looks)
@@ -130,8 +151,8 @@ def derive_seed(seed: int, method: Method) -> int:
 def _run(
     world: World, method: Method, seeds: dict[Method, int], draws: int, make: WorldMaker
 ) -> MethodRun:
-    rng = random.Random(seeds[method])
-    return MethodRun(method, seeds[method], tally(make(world, rng, draws)))
+    worlds = make(world, random.Random(seeds[method]), draws)
+    return MethodRun(method, seeds[method], tally(worlds.first_fires), worlds.no_band)
 
 
 def tally(
@@ -163,8 +184,8 @@ def first_fire(readings: Iterable[float], baseline: float, threshold: float) -> 
 # ---------------------------------------------------------------------------
 
 
-def _simulated_world(world: World, rng: random.Random, draws: int) -> list[int | None]:
-    return [_one_simulated_world(world, rng) for _ in range(draws)]
+def _simulated_world(world: World, rng: random.Random, draws: int) -> Worlds:
+    return Worlds([_one_simulated_world(world, rng) for _ in range(draws)])
 
 
 def _one_simulated_world(world: World, rng: random.Random) -> int | None:
@@ -204,29 +225,46 @@ def _recorded(world: World) -> _Recorded:
     )
 
 
-def _resampled_worlds(world: World, rng: random.Random, draws: int) -> list[int | None]:
+def _resampled_worlds(world: World, rng: random.Random, draws: int) -> Worlds:
     recorded = _recorded(world)
-    return [_one_resampled_world(world, recorded, rng) for _ in range(draws)]
+    drawn = [_one_resampled_world(world, recorded, rng) for _ in range(draws)]
+    return Worlds(
+        [None if isinstance(world_fire, NoBand) else world_fire for world_fire in drawn],
+        no_band=drawn.count(NoBand.WORLD),
+    )
 
 
-def _one_resampled_world(world: World, recorded: _Recorded, rng: random.Random) -> int | None:
+def _one_resampled_world(
+    world: World, recorded: _Recorded, rng: random.Random
+) -> int | None | NoBand:
     rows = [rng.choices(row, k=recorded.repeats) for row in recorded.varying]
-    band, baseline = _adopted(recorded, rows)
+    adopted = _adopted(recorded, rows)
+    if adopted is None:
+        return NoBand.WORLD
+    band, baseline = adopted
     looks = _resampled_readings(world, recorded, rng)
     return first_fire(
         looks, baseline, alarm_threshold(band, world.baseline_runs, world.alarm_multiple)
     )
 
 
-def _adopted(recorded: _Recorded, resampled: list[list[float]]) -> tuple[float, float]:
+def _adopted(recorded: _Recorded, resampled: list[list[float]]) -> tuple[float, float] | None:
     """The band and the baseline the adoption's rules give a resample: the pooled spread at
-    weight 1 unless the spread of the runs shows a shared shock, and the mean of the scalars.
+    weight 1 unless the spread of the runs shows a shared shock, and the mean of the scalars;
+    ``None`` where the adoption puts no band into use.
+
+    The adoption refuses on fewer kept repeats than ``MIN_BAND_REPEATS`` and on a pooled
+    spread of zero (every other refusal is about the records, not the resample). It decides
+    both inline, so no function of its own can be called: this restates them, and a test
+    holds the restatement to the adoption's behaviour.
 
     Only the questions that move contribute to the pooled spread, and the variances are
     plain floating-point ones: `summarize` computes them in exact rationals, which at this
     many worlds is minutes (a test holds the two equal)."""
     scalars = _scalars(recorded, resampled, recorded.repeats)
     pooled = math.sqrt(math.fsum(_variance(row) for row in resampled)) / recorded.questions
+    if recorded.repeats < MIN_BAND_REPEATS or pooled <= 0.0:
+        return None
     direct = math.sqrt(_variance(scalars))
     failed = direct > pooled * recorded.independence_limit
     return (direct if failed else pooled), math.fsum(scalars) / len(scalars)
@@ -317,7 +355,17 @@ def section(analysis: Any, args: argparse.Namespace) -> str:
         alarm_multiple=adoption.band.multiples.alarm,
     )
     result = estimate(world, analysis.seed, args.draws)
-    return render(result, size=analysis.questions, eligible=args.eligible_records)
+    return render(
+        result,
+        size=analysis.questions,
+        eligible=args.eligible_records,
+        interpreter=interpreter_name(),
+    )
+
+
+def interpreter_name() -> str:
+    """The interpreter the draws were made on, as the report names it."""
+    return f"{platform.python_implementation()} {platform.python_version()}"
 
 
 # ---------------------------------------------------------------------------
@@ -325,8 +373,10 @@ def section(analysis: Any, args: argparse.Namespace) -> str:
 # ---------------------------------------------------------------------------
 
 
-def render(result: Estimate, *, size: int, eligible: int | None) -> str:
-    """The section: each figure with its seed, draws and interval, the rule, the limits."""
+def render(result: Estimate, *, size: int, eligible: int | None, interpreter: str) -> str:
+    """The section: each figure with its seed, draws and interval, the rule, the limits, and
+    the interpreter the draws were made on (an input, so the text is a function of its
+    arguments)."""
     world, multiple = result.world, result.world.alarm_multiple
     stood, other, differ = honest(result.simulation, result.resampling)
     verdict = (
@@ -343,6 +393,12 @@ def render(result: Estimate, *, size: int, eligible: int | None) -> str:
             f"degrees of freedom",
             _method_line(result.simulation, result.draws),
             _method_line(result.resampling, result.draws),
+            f"resampling: {result.resampling.no_band} of {result.draws} worlds had no band (the "
+            "adoption refuses a spread of zero and fewer repeats than a band rests on); they "
+            "fire at no look and count in every rate above",
+            f"drawn on {interpreter}, under the seeds above: the draws use gauss, gammavariate "
+            "and choices, which the standard library does not promise equal across versions, "
+            "so a figure is reproducible on the interpreter named",
             f"exact band, Gaussian readings, one look: {_pct(NormalDist().cdf(-multiple))} "
             "(no draws, no seed; the band is taken as known)",
             f"honest figure at {HONEST_AT_LOOKS} looks: {_pct(stood.rate(HONEST_AT_LOOKS).value)} "
