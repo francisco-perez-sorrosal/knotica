@@ -681,3 +681,36 @@ def test_a_vault_that_is_not_a_repository_is_a_refusal(tmp_path: Path) -> None:
         write_files(LocalFSStore(folder), TOPIC, "staged\n", "the sheet\n")
 
     assert not (folder / canary_folder(TOPIC)).exists()
+
+
+# --- A header nobody wrote by program --------------------------------------------------
+
+
+def _with_header(**fields: Any) -> str:
+    lines = render_staging(a_staging()).split("\n")
+    return "\n".join([json.dumps({**json.loads(lines[0]), **fields}), *lines[1:]])
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"seed": "not hexadecimal zz"}, id="seed"),
+        pytest.param({"corpus_ref": "a question typed by hand"}, id="commit"),
+        pytest.param({"models": {"generator": "a model\nwith lines", "reviewer": "m"}}, id="model"),
+        pytest.param({"principal": {"kind": "human", "id": "who typed this?"}}, id="principal"),
+        pytest.param({"excluded_documents": ["a document key with spaces"]}, id="document"),
+        pytest.param({"excluded_in_force": {"sha256": "typed", "records": 1}}, id="digest"),
+    ],
+)
+def test_a_header_field_that_has_not_the_shape_of_what_it_names_is_a_line_that_does_not_parse(
+    fields: dict[str, Any],
+) -> None:
+    with pytest.raises(StagingError) as refused:
+        parse_staging(_with_header(**fields))
+
+    assert refused.value.line_number == 1
+    assert "typed" not in str(refused.value) and "spaces" not in str(refused.value)
+
+
+def test_a_header_a_generation_wrote_has_every_shape_the_parse_asks_for() -> None:
+    assert parse_staging(_with_header()) == a_staging()

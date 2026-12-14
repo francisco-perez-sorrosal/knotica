@@ -102,7 +102,7 @@ knotica freeze --canary    topic: memory-core    (preview)
   run by             human:owner
   seed               5be0d1c49a7f4e0d8b2c63a1f09e7d44  (drawn)
   models             generator claude-sonnet-5 · reviewer claude-sonnet-5
-  stopped by         target: 53 accepted    spent $3.8124
+  stopped by         target    spent $3.8124
 
   candidates         84
   accepted           53    the first 42 in the selection order are the set; 11 are spares
@@ -239,7 +239,10 @@ def test_the_json_preview_is_the_summary_with_the_preview_flag_and_the_command()
     run_keys = list(json.loads(_out(_done(), as_json=True)))
 
     assert printed.stderr == ""
-    assert list(document) == [key for key in run_keys if key != "sheet_path"] + ["confirm"]
+    assert list(document) == [key for key in run_keys if key != "sheet_path"] + [
+        "confirm",
+        "would_refuse",
+    ]
     assert document["preview"] is True and document["schema_version"] == 1
     assert document["digest"] == DIGEST
     assert document["confirm"] == (
@@ -393,7 +396,8 @@ def test_a_missing_staging_file_is_named_with_its_topic() -> None:
     refusal = Refused(reason=RefusalReason.NO_STAGING_FILE, topic=TOPIC)
 
     assert _err(refusal) == (
-        "knotica: no canary staging file for memory-core; generate candidates first.\n"
+        "knotica: no canary staging file for memory-core; generate candidates first. "
+        "Nothing was written.\n"
         "To fix: a person generates candidates (knotica improve eval --canary --bootstrap "
         "--topic memory-core, previewed first), then previews the freeze "
         "(knotica improve freeze --canary --topic memory-core)."
@@ -405,7 +409,7 @@ def test_a_digest_that_is_not_the_staged_sets_prints_both_in_full() -> None:
 
     assert _err(refusal) == (
         f"knotica: the confirmed digest {OLD_DIGEST} is not the staged set's {DIGEST}; "
-        "preview again with the same --drop ids.\n"
+        "preview again with the same --drop ids. Nothing was written.\n"
         "To fix: run the freeze without --confirm-digest to preview the staged set, "
         "then repeat it with the digest and the --drop ids the preview prints."
     )
@@ -423,9 +427,9 @@ def test_fewer_accepted_than_the_size_names_both_numbers(accepted: int, words: s
     refusal = Refused(reason=RefusalReason.FEWER_ACCEPTED_THAN_SIZE, counts=(accepted, 42))
 
     assert _err(refusal) == (
-        f"knotica: {words}, fewer than the size 42.\n"
-        "To fix: generate again, or generate with a smaller --size; "
-        "--drop can only lower the number accepted."
+        f"knotica: {words}, fewer than the size 42. Nothing was written.\n"
+        "To fix: generate again, with a larger --confirm-usd if the generation stopped for its "
+        "amount, or with a smaller --size; --drop can only lower the number accepted."
     )
 
 
@@ -443,7 +447,7 @@ def test_an_equal_question_names_the_set_and_the_count_and_never_the_question(
     refusal = Refused(reason=RefusalReason.DISJOINTNESS, other_set=other, counts=(count,))
 
     assert _err(refusal) == (
-        f"knotica: {words} (normalised text); the freeze is refused.\n"
+        f"knotica: {words} (normalised text); the freeze is refused. Nothing was written.\n"
         "To fix: generate candidates again, so that the screening runs against the sets "
         "as they stand now."
     )
@@ -453,9 +457,9 @@ def test_a_drop_id_that_names_no_candidate_is_named_whole() -> None:
     refusal = Refused(reason=RefusalReason.UNKNOWN_DROP_ID, ids=(DROP,))
 
     assert _err(refusal) == (
-        f"knotica: --drop names no candidate of the staged set: {DROP}.\n"
-        "To fix: give a full candidate id, as the freeze preview's command line has it; "
-        "a shortened id is never accepted."
+        f"knotica: --drop names no candidate of the staged set: {DROP}. Nothing was written.\n"
+        "To fix: give each id in full, canary- and 16 hexadecimal digits, as the review sheet "
+        "and --json list them; a shortened id, as the tables print it, is never accepted."
     )
     several = Refused(reason=RefusalReason.UNKNOWN_DROP_ID, ids=(DROP, _id("0b0b", "11")))
     assert f"staged set: {DROP}, {_id('0b0b', '11')}." in _err(several)
@@ -466,8 +470,9 @@ def test_a_staging_line_that_does_not_parse_is_named_by_its_number_and_never_quo
 
     assert _err(refusal) == (
         "knotica: line 7 of the canary staging file of memory-core does not parse; "
-        "it is not shown.\n"
-        "To fix: generate candidates again; a generation replaces the staging file."
+        "it is not shown. Nothing was written.\n"
+        "To fix: generate candidates again (billed once an amount is confirmed; the preview is "
+        "free); a generation replaces the staging file."
     )
 
 

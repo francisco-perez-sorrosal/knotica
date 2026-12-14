@@ -25,12 +25,16 @@ from knotica.evals.canary.look_tables import look_printed
 
 # Names spelled ``as`` themselves are re-exported: other modules import them from here.
 from knotica.evals.canary.refusals import (
+    Act as Act,
     BranchName as BranchName,
+    CanaryChanged,
     CommitFailure,
     LocalPath as LocalPath,
     RefusalReason as RefusalReason,
     TopicName as TopicName,
+    VaultName as VaultName,
     check_names,
+    freeze_obstacle,
     refusal,
     run_notes,
     unreadable_notice,
@@ -54,6 +58,7 @@ from knotica.evals.canary.tables import (
     freeze_command,
     freeze_preview,
     freeze_rerun,
+    falls_short as falls_short,
     freeze_run,
     generation_preview,
     generation_run,
@@ -86,6 +91,7 @@ IDENTIFIERS: frozenset[object] = frozenset(
         BranchName,
         PrincipalId,
         LocalPath,
+        VaultName,
         *LOOK_IDENTIFIERS,
         alarm_tables.Sentence,
     }
@@ -103,6 +109,14 @@ class LocalFile(StrEnum):
 
 
 # --- Generation and the freeze ----------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class VaultRef:
+    """The vault an act reads and writes: these commands take no flag for it, so a person is told."""
+
+    name: VaultName
+    path: LocalPath
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -140,6 +154,7 @@ class GenerationPreview:
     ceilings: Ceilings
     estimate: Estimate
     unreadable_canary: UnloadableReason | None = None
+    vault: VaultRef | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -160,11 +175,17 @@ def sheet_location(vault_root: Path, topic: TopicName) -> LocalPath:
 
 @dataclass(frozen=True, kw_only=True)
 class FreezePreview:
-    """The summary a person signs, and the ``--drop`` ids the command that freezes it repeats."""
+    """The summary a person signs, and the ``--drop`` ids the command that freezes it repeats.
+
+    ``blocked`` holds every reason the freeze would refuse this set, in the order it states
+    them; with any, there is no command that freezes it, and the preview prints none.
+    """
 
     topic: TopicName
     summary: GenerationSummary
     drops: tuple[CandidateId, ...]
+    blocked: tuple["Refused", ...] = ()
+    vault: VaultRef | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -210,7 +231,9 @@ class Refused:
     exception's text has nowhere to go. ``usd`` holds amounts (the one typed and the
     one estimated), ``counts`` positions and sizes, ``other_set`` the set a disjointness
     refusal names, ``unloadable`` why the canary in force cannot be read, ``commit_failure``
-    why the vault would not take a look's record. ``ids`` are named in the order the reason's
+    why the vault would not take a look's record, ``candidates`` the staged candidates a
+    disjointness refusal counts (to drop by id), ``act`` the act the few sentences that differ
+    by act are for, ``vault`` the vault the act ran on. ``ids`` are named in the order the reason's
     sentence names them, and a value that does not hold what its reason's sentence names is
     refused when it is built, never when it is printed.
     """
@@ -224,6 +247,9 @@ class Refused:
     other_set: OtherSet | None = None
     unloadable: UnloadableReason | None = None
     commit_failure: CommitFailure | None = None
+    candidates: tuple[CandidateId, ...] = ()
+    act: Act | None = None
+    vault: VaultRef | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.reason, RefusalReason):
@@ -231,7 +257,7 @@ class Refused:
         check_names(self)
 
 
-def refusal_for_failure(failure: BaseException) -> Refused:
+def refusal_for_failure(failure: BaseException, act: Act | None = None) -> Refused:
     """Map any failure inside the span to a closed reason, reading its kind and nothing else.
 
     ``str(failure)`` is never called: a model's reply, a record's text or a question can
@@ -239,7 +265,9 @@ def refusal_for_failure(failure: BaseException) -> Refused:
     """
     if isinstance(failure, KeyboardInterrupt):
         return Refused(reason=RefusalReason.INTERRUPTED)
-    return Refused(reason=RefusalReason.FAILED)
+    if isinstance(failure, CanaryChanged):
+        return Refused(reason=RefusalReason.CANARY_CHANGED)
+    return Refused(reason=RefusalReason.FAILED, act=act)
 
 
 # --- The one renderer ---------------------------------------------------------------------
@@ -269,7 +297,7 @@ def render(value: ActOutput, as_json: bool) -> Printed:
         return Printed("", alarm_tables.adoption_printed(value))
     match value:
         case GenerationPreview():
-            document = _preview_object(value)
+            document = {**_preview_object(value), **_vault_object(value.vault)}
             notice = unreadable_notice(value.unreadable_canary)
             return Printed(_data(document, generation_preview(value), as_json), notice)
         case GenerationDone():
@@ -281,9 +309,12 @@ def render(value: ActOutput, as_json: bool) -> Printed:
         case FreezePreview():
             document = {
                 **_summary_object(value.summary, preview=True),
-                "confirm": freeze_command(value),
+                "confirm": None if value.blocked else freeze_command(value),
+                "would_refuse": [blocked.reason.value for blocked in value.blocked],
+                **_vault_object(value.vault),
             }
-            return Printed(_data(document, freeze_preview(value), as_json), "")
+            table = freeze_preview(value, [freeze_obstacle(blocked) for blocked in value.blocked])
+            return Printed(_data(document, table, as_json), "")
         case Frozen():
             return Printed(_data(_freeze_object(value), freeze_run(value), as_json), "")
         case FreezeFinished():
@@ -296,6 +327,11 @@ def render(value: ActOutput, as_json: bool) -> Printed:
 
 def _data(document: dict[str, object], table: str, as_json: bool) -> str:
     return json.dumps(document, ensure_ascii=False, indent=2) if as_json else table
+
+
+def _vault_object(vault: VaultRef | None) -> dict[str, object]:
+    """The vault a preview was made on, as one additive key; none when the caller did not say."""
+    return {} if vault is None else {"vault": {"name": vault.name, "path": vault.path}}
 
 
 def _preview_object(preview: GenerationPreview) -> dict[str, object]:

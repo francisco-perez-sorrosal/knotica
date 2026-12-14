@@ -365,7 +365,7 @@ def test_two_drops_given_apart_are_both_taken(staged: Path, main: Callable[..., 
     run = main(*FREEZE, "--json", "--drop", first, "--drop", second)
 
     assert run.document()["by_reason"]["person"] == 2
-    assert run.document()["confirm"].split().count("--drop") == 2
+    assert run.document()["would_refuse"] == ["fewer-accepted-than-size"]
 
 
 def _candidate_ids(vault: Path) -> list[str]:
@@ -612,3 +612,69 @@ def test_a_golden_freeze_never_reaches_the_canarys(
     run = main("improve", "freeze", "--topic", TOPIC)
 
     assert run.status == EXIT_ERROR and "canary" not in run.err
+
+
+# --- Which vault, and what is not echoed ------------------------------------------------------------
+
+
+def test_a_freeze_preview_and_its_json_name_the_vault_it_acted_on(
+    staged: Path, main: Callable[..., Run]
+) -> None:
+    table = main(*FREEZE)
+    document = main(*FREEZE, "--json").document()
+
+    assert "  vault  " in table.out and str(staged) in table.out
+    assert document["vault"]["path"] == str(staged)
+
+
+def test_a_freeze_refusal_names_the_vault_on_its_last_line(
+    vault: Path, main: Callable[..., Run]
+) -> None:
+    run = main(*FREEZE)
+
+    assert run.status == EXIT_ERROR
+    assert run.err.splitlines()[-1].startswith("Vault: ") and str(vault) in run.err
+
+
+def test_a_drop_that_is_not_an_id_exits_2_before_any_work_and_is_not_echoed(
+    staged: Path, main: Callable[..., Run]
+) -> None:
+    typed = "which-ferry-sails-at-dawn"
+    before = (_history(staged), _written(staged))
+
+    run = main(*FREEZE, "--drop", typed)
+
+    assert (run.status, run.out) == (EXIT_MISUSE, "")
+    assert typed not in run.err and "not a candidate id" in run.err and "Vault: " in run.err
+    assert (_history(staged), _written(staged)) == before
+
+
+def test_a_drop_with_the_shape_of_an_id_that_names_no_candidate_still_exits_2(
+    staged: Path, main: Callable[..., Run]
+) -> None:
+    run = main(*FREEZE, "--drop", NO_SUCH_ID)
+
+    assert run.status == EXIT_MISUSE and NO_SUCH_ID in run.err
+
+
+def test_the_preview_after_a_freeze_says_the_canary_is_in_force_and_what_replaces_it(
+    staged: Path, main: Callable[..., Run]
+) -> None:
+    assert main(*main(*FREEZE).pasted_command()).status == EXIT_SUCCESS
+
+    run = main(*FREEZE)
+
+    assert run.status == EXIT_ERROR
+    assert "the canary in force is sha256" in run.err
+    assert "generate candidates only to replace this canary" in run.err
+
+
+def test_the_help_of_the_freeze_says_what_the_canary_form_does_and_which_vault_it_acts_on(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        cli_mod.main(["improve", "freeze", "--help"])
+
+    text = " ".join(capsys.readouterr().out.split())
+    assert "With --canary it acts on the topic's canary instead" in text
+    assert "configuration's default vault: there is no flag to name another" in text

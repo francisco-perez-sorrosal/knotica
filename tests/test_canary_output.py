@@ -159,6 +159,8 @@ def test_the_refusal_reasons_are_the_closed_set_the_acts_name() -> None:
         "failed",
         "failed-nothing-billed",
         "interrupted",
+        "malformed-drop-id",
+        "canary-changed",
     }
 
 

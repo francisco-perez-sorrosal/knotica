@@ -12,16 +12,23 @@ are the ones a preview uses, and the value only for the checker.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple, NewType, cast
 
-from knotica.evals.canary.seal import CommitSha, OtherSet, StoppedBy, UnloadableReason
+from knotica.evals.canary.seal import (
+    CANARY_ID_PREFIX,
+    CommitSha,
+    OtherSet,
+    StoppedBy,
+    UnloadableReason,
+)
 from knotica.evals.canary.tables import confirmable_usd, git_short, plural, typed_usd
 
 if TYPE_CHECKING:
     from knotica.core.errors import ErrorCode, KnoticaError
-    from knotica.evals.canary.output import GenerationDone, Refused
+    from knotica.evals.canary.output import GenerationDone, Refused, VaultRef
 
 #: A topic's name, as the person typed it on the command line.
 TopicName = NewType("TopicName", str)
@@ -29,12 +36,65 @@ TopicName = NewType("TopicName", str)
 BranchName = NewType("BranchName", str)
 #: A path in the vault, or on the person's disk, that an act names.
 LocalPath = NewType("LocalPath", str)
+#: A configured vault's name, as the configuration spells it.
+VaultName = NewType("VaultName", str)
 
 _SHORT_COMMIT = 7
 #: The two environment variables the model's client reads its credential from, spelled out
 #: here because this module imports no client; a test holds them equal to the client's.
 _OAUTH_TOKEN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN"
 _API_KEY_VARIABLE = "ANTHROPIC_API_KEY"
+
+# --- Shapes ---------------------------------------------------------------------------------
+# A value a person typed, or a file they may have edited, is named by a sentence or taken into a
+# manifest only once it has the shape of what it claims to be. The patterns are the ones the
+# values are made with (a test holds each to its maker); anything else is counted, never shown.
+
+_CANDIDATE_ID = re.compile(re.escape(CANARY_ID_PREFIX) + "[0-9a-f]{16}")
+_DOCUMENT_KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
+_SEED = re.compile(r"[0-9a-fA-F]{1,128}")
+_PRINCIPAL_ID = re.compile(r"[A-Za-z0-9._@-]{1,64}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def is_candidate_id(text: str) -> bool:
+    return _CANDIDATE_ID.fullmatch(text) is not None
+
+
+def is_document_key(text: str) -> bool:
+    return _DOCUMENT_KEY.fullmatch(text) is not None
+
+
+def is_model_name(text: str) -> bool:
+    return _MODEL_NAME.fullmatch(text) is not None
+
+
+def is_seed(text: str) -> bool:
+    return _SEED.fullmatch(text) is not None
+
+
+def is_principal_id(text: str) -> bool:
+    return _PRINCIPAL_ID.fullmatch(text) is not None
+
+
+def is_commit(text: str) -> bool:
+    return _COMMIT.fullmatch(text) is not None
+
+
+def is_digest(text: str) -> bool:
+    return _DIGEST.fullmatch(text) is not None
+
+
+def _named(values: Sequence[str], is_shaped: Callable[[str], bool]) -> str:
+    """The values that have the shape, joined; the others only counted, because they are never echoed."""
+    shaped = [value for value in values if is_shaped(value)]
+    unshaped = len(values) - len(shaped)
+    if not unshaped:
+        return ", ".join(shaped)
+    counted = f"{plural(unshaped, 'value')} of another shape (not shown)"
+    return f"{', '.join(shaped)} and {counted}" if shaped else counted
 
 
 class RefusalReason(StrEnum):
@@ -62,6 +122,27 @@ class RefusalReason(StrEnum):
     FAILED = "failed"
     FAILED_NOTHING_BILLED = "failed-nothing-billed"
     INTERRUPTED = "interrupted"
+    MALFORMED_DROP_ID = "malformed-drop-id"
+    CANARY_CHANGED = "canary-changed"
+
+
+class Act(StrEnum):
+    """The canary act a refusal belongs to, for the sentences whose truth depends on it."""
+
+    GENERATION = "generation"
+    FREEZE = "freeze"
+    LOOK = "look"
+    MEASUREMENT = "measurement"
+
+
+class CanaryChanged(ValueError):
+    """The canary in force is no longer the set a plan was priced for; raised before any request.
+
+    The message names nothing: a refusal for it is the closed reason ``canary-changed``.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("the canary in force is no longer the one this plan was made for")
 
 
 class CommitFailure(StrEnum):
@@ -111,6 +192,7 @@ class Names(NamedTuple):
 #: accepted and the size, the number of a line. (A disjointness refusal's own shape is
 #: :func:`_check_disjointness`'s.)
 _NAMES: dict[RefusalReason, Names] = {
+    RefusalReason.MALFORMED_DROP_ID: Names(counts=1),
     RefusalReason.BELOW_ESTIMATE: Names(usd=2),
     RefusalReason.UNPRICED_MODEL: Names(ids=1),
     RefusalReason.COMMIT_OFF_LINE: Names(ids=2),
@@ -130,6 +212,23 @@ _NAMES_TOPIC = frozenset(
         RefusalReason.NO_CANARY,
     }
 )
+#: The reasons whose sentence depends on which act was refused.
+_ACT_AWARE = frozenset(
+    {RefusalReason.UNPRICED_MODEL, RefusalReason.UNSTORABLE_SET, RefusalReason.FAILED}
+)
+#: The reasons of the freeze that leave the vault and its two local files as they were; their
+#: refusals say so, as the sentence of a preview that cannot be frozen need not.
+_WRITES_NOTHING = frozenset(
+    {
+        RefusalReason.NO_STAGING_FILE,
+        RefusalReason.STAGING_UNPARSEABLE,
+        RefusalReason.DIGEST_DIFFERS,
+        RefusalReason.FEWER_ACCEPTED_THAN_SIZE,
+        RefusalReason.DISJOINTNESS,
+        RefusalReason.UNKNOWN_DROP_ID,
+        RefusalReason.MALFORMED_DROP_ID,
+    }
+)
 
 
 def check_names(refused: Refused) -> None:
@@ -144,6 +243,14 @@ def check_names(refused: Refused) -> None:
         raise ValueError("an unknown-document refusal names the commit and a document")
     if reason is RefusalReason.UNKNOWN_DROP_ID and not held.ids:
         raise ValueError("an unknown-drop-id refusal names the ids it was given")
+    if reason is RefusalReason.NO_STAGING_FILE and held.ids > 1:
+        raise ValueError(
+            "a no-staging-file refusal names at most the canary in force, by its digest"
+        )
+    if refused.act is not None and reason not in _ACT_AWARE:
+        raise ValueError(f"a {reason} refusal reads the same for every act")
+    if refused.candidates and reason is not RefusalReason.DISJOINTNESS:
+        raise ValueError("only a disjointness refusal names the candidates to drop")
     if reason is RefusalReason.IGNORE_RULE and len(refused.paths) != 2:
         raise ValueError("an ignore-rule refusal names the two lines to add")
     if (reason is RefusalReason.CANARY_UNLOADABLE) != (refused.unloadable is not None):
@@ -167,12 +274,36 @@ def _check_disjointness(refused: Refused) -> None:
             "a disjointness refusal names a count and the set the questions equal: "
             "golden, the trainset, itself, or the canary in force by its digest"
         )
+    if refused.candidates and len(refused.candidates) != refused.counts[0]:
+        raise ValueError("a disjointness refusal names the candidates it counts, or none")
 
 
 def refusal(refused: Refused) -> str:
-    """A refusal as standard error carries it: what was refused and why, then what to do."""
-    what, fix = SENTENCES[refused.reason](refused)
-    return f"knotica: {what}\nTo fix: {fix}"
+    """A refusal as standard error carries it: what was refused and why, then what to do, then the vault."""
+    what, fix = obstacle(refused)
+    wrote = " Nothing was written." if refused.reason in _WRITES_NOTHING else ""
+    return f"knotica: {what}{wrote}\nTo fix: {fix}{_vault_line(refused.vault)}"
+
+
+def obstacle(refused: Refused) -> tuple[str, str]:
+    """What a refusal says is wrong and what to do, as a preview that cannot be acted on says it too."""
+    return SENTENCES[refused.reason](refused)
+
+
+def freeze_obstacle(refused: Refused) -> str:
+    """What stands in the way of freezing a set, in the two lines a preview that cannot be frozen prints."""
+    what, fix = obstacle(refused)
+    return f"The freeze would refuse this set: {what}\nTo fix: {fix}"
+
+
+def _vault_line(vault: VaultRef | None) -> str:
+    """The vault the act ran on, said last: these commands have no flag for it and use the configuration's default."""
+    if vault is None:
+        return ""
+    return (
+        f"\nVault: {vault.name} ({vault.path}), the configuration's default; "
+        "these commands take no flag to name another."
+    )
 
 
 def unreadable_notice(reason: UnloadableReason | None) -> str:
@@ -232,14 +363,18 @@ _COMMIT_FAILURE_WORDS: dict[CommitFailure, str] = {
     CommitFailure.REFUSED: "the vault refused the record",
 }
 
-#: What to do, for the causes that call for more than running the command again.
+#: What to do, for the causes that call for more than running the command again. A look that was
+#: scored was billed, so every fix says that running it again bills it again.
 _COMMIT_FIXES: dict[CommitFailure, str] = {
     CommitFailure.BRANCH_SWITCHED: (
         "check out the vault's default branch, then run the command again; the requests of "
-        "this look were made and are billed, and are not recorded."
+        "this look were made and are billed, and are not recorded, so a new look bills again."
     ),
 }
-_RUN_AGAIN = "run the command again; the requests of this look were made and are not recorded."
+_RUN_AGAIN = (
+    "run the command again; the requests of this look were made and are billed, and are not "
+    "recorded, so a new look bills again."
+)
 
 
 def _commit_failed(refused: Refused) -> str:
@@ -266,6 +401,125 @@ def _disjointness(refused: Refused) -> str:
     return f"{words} (normalised text); the freeze is refused."
 
 
+_AGAIN = "so that the screening runs against the sets as they stand now"
+
+
+def _disjointness_fix(refused: Refused) -> str:
+    if not refused.candidates:
+        return f"generate candidates again, {_AGAIN}."
+    ids = " ".join(refused.candidates)
+    return (
+        f"preview again with --drop {ids} (the staged candidates that are equal; a spare takes "
+        f"each one's place), or generate candidates again, {_AGAIN}."
+    )
+
+
+def _unknown_document(refused: Refused) -> str:
+    commit, *keys = refused.ids
+    return (
+        f"--exclude-document names no document of {refused.topic} at "
+        f"{git_short(CommitSha(commit))}: {_named(keys, is_document_key)}."
+    )
+
+
+def _unknown_drop(refused: Refused) -> str:
+    return f"--drop names no candidate of the staged set: {_named(refused.ids, is_candidate_id)}."
+
+
+def _malformed_drop(refused: Refused) -> str:
+    (count,) = refused.counts
+    what = "the value" if count == 1 else f"{count} of the values"
+    verb = "is" if count == 1 else "are"
+    return (
+        f"{what} given with --drop {verb} not a candidate id (canary- and 16 hexadecimal digits); "
+        "nothing typed there is shown."
+    )
+
+
+_PRICE_TABLE = "the price table is in knotica's source, evals/harness/accounting.py"
+
+
+def _unpriced(refused: Refused) -> tuple[str, str]:
+    """A model without a price, for the act that needed it: a look is scored by two models, a generation by one."""
+    act = refused.act
+    needs = f"a {act} cannot be priced" if act else "the act cannot be priced"
+    what = f"model {refused.ids[0]} is not in the price table, so {needs}; nothing was called."
+    keys = (
+        "[models] judge"
+        if act is Act.GENERATION
+        else "[models] judge and worker (a look scores with both)"
+        if act in (Act.LOOK, Act.MEASUREMENT)
+        else "[models] judge (a generation) or judge and worker (a look)"
+    )
+    return what, (
+        f"set {keys} in knotica's config.toml to models the price table lists, or remove the "
+        f"key to use the default; {_PRICE_TABLE}."
+    )
+
+
+def _unstorable(refused: Refused) -> tuple[str, str]:
+    cause = "the vault writer's secret scrub would change it once more after the text is stored"
+    if refused.act is Act.GENERATION:
+        return (
+            f"the generation's set cannot be stored as signed: {cause}. The requests were made "
+            "and billed, and nothing was written.",
+            "run the generation again, with a different --seed to draw other records (a "
+            "generation has no summary to read and no --drop; the freeze is where candidates "
+            "are dropped).",
+        )
+    return (
+        f"the set cannot be stored as signed: {cause}, or two candidates would be stored as "
+        "one. Nothing was written.",
+        "read the review sheet for a candidate that holds a token or a key, --drop it by id "
+        "and preview again; if none shows, generate again.",
+    )
+
+
+def _failed(refused: Refused) -> tuple[str, str]:
+    if refused.act is Act.FREEZE:
+        return (
+            "the canary freeze failed; no detail is shown, because it could hold a record's "
+            "text. It may have committed before it failed.",
+            "look for a canary-freeze commit in the vault's git log; if there is one, run the "
+            "same freeze command again (a rerun commits nothing and removes the two local "
+            "files); if there is none, run it again.",
+        )
+    return (
+        "the canary act failed; no detail is shown, because it could hold a record's text. "
+        "Whether it made requests before it failed is not known here, so some may have been "
+        "billed; no record was committed.",
+        "check what was billed before running the command again; if it fails again, report it.",
+    )
+
+
+def _no_staging_file(refused: Refused) -> tuple[str, str]:
+    generate = f"knotica improve eval --canary --bootstrap --topic {refused.topic}, previewed first"
+    if refused.ids:
+        return (
+            f"no canary staging file for {refused.topic}; the canary in force is sha256 "
+            f"{refused.ids[0]}.",
+            "a freeze removes the staging file, so there is nothing left to freeze; generate "
+            f"candidates only to replace this canary ({generate}).",
+        )
+    return (
+        f"no canary staging file for {refused.topic}; generate candidates first.",
+        f"a person generates candidates ({generate}), then previews the freeze "
+        f"(knotica improve freeze --canary --topic {refused.topic}).",
+    )
+
+
+def _ignore_rule(refused: Refused) -> tuple[str, str]:
+    return (
+        "git would not ignore the canary's staging file and review sheet in this vault: the "
+        "rule that would ignore them could not be written, or a rule elsewhere un-ignores them; "
+        "nothing was called.",
+        "add these two lines to the vault's .gitignore, or to info/exclude in its git "
+        f"directory: {refused.paths[0]} and {refused.paths[1]}; if git still lists them, "
+        "git check-ignore -v shows the rule that wins (a ! line in a .gitignore beats "
+        "info/exclude).",
+    )
+
+
 #: Each reason's sentence and its fix. A refusal holds what its sentence names, in the order
 #: it names it (see :class:`Names`).
 SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
@@ -274,15 +528,10 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         f"${confirmable_usd(r.usd[1])}; nothing was called.",
         "run without --confirm-usd to see the preview, then confirm at least its estimate.",
     ),
-    RefusalReason.UNPRICED_MODEL: lambda r: (
-        f"model {r.ids[0]} is not in the price table; nothing was called.",
-        "set a judge model the price table lists; a generation cannot be estimated "
-        "without a price.",
-    ),
+    RefusalReason.UNPRICED_MODEL: _unpriced,
     RefusalReason.UNKNOWN_DOCUMENT: lambda r: (
-        f"--exclude-document names no document of {r.topic} at "
-        f"{git_short(CommitSha(r.ids[0]))}: {', '.join(r.ids[1:])}.",
-        "name only documents of the topic that exist at that commit, "
+        _unknown_document(r),
+        "nothing was called; name only documents of the topic that exist at that commit, "
         "or leave --exclude-document out.",
     ),
     RefusalReason.COMMIT_OFF_LINE: lambda r: (
@@ -301,12 +550,7 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         "restore the canary's files from the vault's history, "
         "or generate and freeze a replacement.",
     ),
-    RefusalReason.NO_STAGING_FILE: lambda r: (
-        f"no canary staging file for {r.topic}; generate candidates first.",
-        "a person generates candidates (knotica improve eval --canary --bootstrap "
-        f"--topic {r.topic}, previewed first), then previews the freeze "
-        f"(knotica improve freeze --canary --topic {r.topic}).",
-    ),
+    RefusalReason.NO_STAGING_FILE: _no_staging_file,
     RefusalReason.DIGEST_DIFFERS: lambda r: (
         f"the confirmed digest {r.ids[0]} is not the staged set's {r.ids[1]}; "
         "preview again with the same --drop ids.",
@@ -315,22 +559,24 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
     ),
     RefusalReason.FEWER_ACCEPTED_THAN_SIZE: lambda r: (
         _fewer_accepted(r),
-        "generate again, or generate with a smaller --size; "
-        "--drop can only lower the number accepted.",
+        "generate again, with a larger --confirm-usd if the generation stopped for its amount, "
+        "or with a smaller --size; --drop can only lower the number accepted.",
     ),
-    RefusalReason.DISJOINTNESS: lambda r: (
-        _disjointness(r),
-        "generate candidates again, so that the screening runs against the sets as they stand now.",
-    ),
+    RefusalReason.DISJOINTNESS: lambda r: (_disjointness(r), _disjointness_fix(r)),
     RefusalReason.UNKNOWN_DROP_ID: lambda r: (
-        f"--drop names no candidate of the staged set: {', '.join(r.ids)}.",
-        "give a full candidate id, as the freeze preview's command line has it; "
-        "a shortened id is never accepted.",
+        _unknown_drop(r),
+        "give each id in full, canary- and 16 hexadecimal digits, as the review sheet and "
+        "--json list them; a shortened id, as the tables print it, is never accepted.",
+    ),
+    RefusalReason.MALFORMED_DROP_ID: lambda r: (
+        _malformed_drop(r),
+        "copy each id in full from the review sheet or from --json.",
     ),
     RefusalReason.STAGING_UNPARSEABLE: lambda r: (
         f"line {r.counts[0]} of the canary staging file of {r.topic} does not parse; "
         "it is not shown.",
-        "generate candidates again; a generation replaces the staging file.",
+        "generate candidates again (billed once an amount is confirmed; the preview is free); "
+        "a generation replaces the staging file.",
     ),
     RefusalReason.UNKNOWN_REF: lambda _: (
         "--ref names no single commit of the vault; nothing was called.",
@@ -343,17 +589,8 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         f"{_API_KEY_VARIABLE} (metered credits) in the environment; neither is read from "
         "the configuration or the vault.",
     ),
-    RefusalReason.IGNORE_RULE: lambda r: (
-        "git would not ignore the canary's staging file and review sheet in this vault, "
-        "and the rule that would could not be written; nothing was called.",
-        "add these two lines to the vault's .gitignore, or to info/exclude in its git "
-        f"directory: {r.paths[0]} and {r.paths[1]}",
-    ),
-    RefusalReason.UNSTORABLE_SET: lambda _: (
-        "the set cannot be stored as signed: the vault writer's secret scrub would change it "
-        "once more after the text is stored.",
-        "drop the candidates the summary counts as scrubbed, or generate again.",
-    ),
+    RefusalReason.IGNORE_RULE: _ignore_rule,
+    RefusalReason.UNSTORABLE_SET: _unstorable,
     RefusalReason.NO_CANARY: lambda r: (
         f"topic {r.topic} has no frozen canary.",
         "a person generates candidates (knotica improve eval --canary --bootstrap "
@@ -371,17 +608,21 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         _commit_failed(r),
         _COMMIT_FIXES.get(cast(CommitFailure, r.commit_failure), _RUN_AGAIN),
     ),
-    RefusalReason.FAILED: lambda _: (
-        "the canary act failed; no detail is shown, because it could hold a record's text.",
-        "run the command again; if it fails again, report it.",
-    ),
+    RefusalReason.FAILED: _failed,
     RefusalReason.FAILED_NOTHING_BILLED: lambda _: (
         "the canary act failed before any request was reported as billed; nothing was written. "
         "No detail is shown, because it could hold a record's text.",
         "run the command again; if it fails again, report it.",
     ),
     RefusalReason.INTERRUPTED: lambda _: (
-        "the canary act was interrupted.",
+        "the canary act was interrupted before it recorded anything. A request already sent "
+        "may have been billed.",
         "run the command again; a preview shows first what it would cost.",
+    ),
+    RefusalReason.CANARY_CHANGED: lambda _: (
+        "the canary in force is no longer the set the preview priced: a freeze replaced it "
+        "after the preview. Nothing was called and nothing was recorded.",
+        "run the command again without --confirm-usd to preview against the canary now in "
+        "force, then confirm that estimate.",
     ),
 }

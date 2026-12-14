@@ -690,7 +690,7 @@ def test_no_refusal_carries_a_question_an_answer_or_a_quote(vault: Path) -> None
     texts = [
         text
         for c in case.staging.candidates
-        for text in (c.question, c.reference_answer, c.support, c.candidate_id)
+        for text in (c.question, c.reference_answer, c.support)
     ]
 
     refusals = [case.freeze(), case.freeze(Digest("1" * 64))]

@@ -45,7 +45,7 @@ from knotica.core.vcs_history import AddedRecord
 from knotica.evals.canary import prompts
 from knotica.evals.canary.checks import equal_text, flags_for
 from knotica.evals.canary.generate import Plan, Tokens, candidate_tokens, sources_at, usd_of
-from knotica.evals.canary.output import Refused, TopicName
+from knotica.evals.canary.output import Act, Refused, TopicName
 from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.seal import (
     CitationKey,
@@ -136,7 +136,7 @@ def run_generation(
     try:
         summary = summarise(staging, (), provenance, scrub)
     except UnstorableSetError:
-        return Refused(reason=RefusalReason.UNSTORABLE_SET)
+        return Refused(reason=RefusalReason.UNSTORABLE_SET, act=Act.GENERATION)
     staging = replace(staging, scrubbed=summary.scrubbed)
     sheet = render_sheet(
         staging, summary, topic=plan.topic, generated_on=generated_on, confirmed_usd=confirmed

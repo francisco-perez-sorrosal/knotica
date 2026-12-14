@@ -15,13 +15,21 @@ confined to the vault's root.
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypeVar, cast, get_args
 
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.canary.output import LocalFile
+from knotica.evals.canary.refusals import (
+    is_commit,
+    is_digest,
+    is_document_key,
+    is_model_name,
+    is_principal_id,
+    is_seed,
+)
 from knotica.evals.canary.seal import (
     STAGING_FILENAME,
     CandidateId,
@@ -290,15 +298,16 @@ def _parse_header(line: str) -> StagingFile:
     try:
         return StagingFile(
             principal=_principal(_nested(data, "principal")),
-            corpus_ref=CommitSha(_read(data, "corpus_ref", str)),
-            seed=Seed(_read(data, "seed", str)),
+            corpus_ref=CommitSha(_shaped(_read(data, "corpus_ref", str), is_commit)),
+            seed=Seed(_shaped(_read(data, "seed", str), is_seed)),
             seed_drawn=_read(data, "seed_drawn", bool),
             size=_read(data, "size", int),
             models=_models(_nested(data, "models")),
             stopped_by=StoppedBy(_read(data, "stopped_by", str)),
             spent_usd=_spend(data),
             excluded_documents=tuple(
-                DocumentKey(key) for key in _strings(data, "excluded_documents")
+                DocumentKey(_shaped(key, is_document_key))
+                for key in _strings(data, "excluded_documents")
             ),
             excluded_in_force=_in_force(data),
             scrubbed=_read(data, "scrubbed", int),
@@ -341,6 +350,17 @@ def _read(data: Mapping[str, object], name: str, kind: type[_Field]) -> _Field:
     return value
 
 
+def _shaped(value: str, has_shape: Callable[[str], bool]) -> str:
+    """``value`` when it has the shape of what it claims to be; a ValueError, which names nothing, when not.
+
+    The header is a file a person may have edited: nothing in it reaches a preview or a manifest
+    unless it is, in form, what the program would have written.
+    """
+    if not has_shape(value):
+        raise ValueError("a header field is not shaped as what it names")
+    return value
+
+
 def _nested(data: Mapping[str, object], name: str) -> Mapping[str, object]:
     value = data.get(name)
     if not isinstance(value, dict):
@@ -366,6 +386,8 @@ def _principal(data: Mapping[str, object]) -> PrincipalRef:
     kind, identifier = _read(data, "kind", str), data.get("id")
     if kind not in _PRINCIPAL_KINDS or not (identifier is None or type(identifier) is str):
         raise ValueError("a principal is a known kind and an id or none")
+    if identifier is not None:
+        _shaped(identifier, is_principal_id)
     return PrincipalRef(
         kind=cast(_PrincipalKind, kind),
         id=None if identifier is None else PrincipalId(identifier),
@@ -374,8 +396,8 @@ def _principal(data: Mapping[str, object]) -> PrincipalRef:
 
 def _models(data: Mapping[str, object]) -> ModelPair:
     return ModelPair(
-        generator=ModelName(_read(data, "generator", str)),
-        reviewer=ModelName(_read(data, "reviewer", str)),
+        generator=ModelName(_shaped(_read(data, "generator", str), is_model_name)),
+        reviewer=ModelName(_shaped(_read(data, "reviewer", str), is_model_name)),
     )
 
 
@@ -383,7 +405,8 @@ def _in_force(data: Mapping[str, object]) -> InForce | None:
     if data.get("excluded_in_force") is None:
         return None
     held = _nested(data, "excluded_in_force")
-    return InForce(sha256=Digest(_read(held, "sha256", str)), records=_read(held, "records", int))
+    digest = _shaped(_read(held, "sha256", str), is_digest)
+    return InForce(sha256=Digest(digest), records=_read(held, "records", int))
 
 
 def _unrowed(data: Mapping[str, object]) -> Unrowed:

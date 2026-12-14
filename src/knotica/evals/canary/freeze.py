@@ -22,11 +22,11 @@ here prints; a caller turns these typed values into output.
 
 import json
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
 from pathlib import PurePath
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, assert_never
 
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
@@ -39,7 +39,11 @@ from knotica.evals.canary.output import (
     FreezePreview,
     Frozen,
     FrozenManifest,
+    Act,
+    Refused,
+    RefusalReason,
     TopicName,
+    falls_short,
 )
 from knotica.evals.canary.seal import (
     CandidateId,
@@ -48,6 +52,7 @@ from knotica.evals.canary.seal import (
     CommitSha,
     Digest,
     NoCanary,
+    OtherSet,
     OtherSets,
     canary_in_force,
     canary_manifest_path,
@@ -82,6 +87,7 @@ __all__ = [
     "Unstorable",
     "freeze",
     "preview",
+    "refusal_value",
 ]
 
 #: The manifest's ``source``: the set was written by a generation and signed by a person.
@@ -167,10 +173,15 @@ class FewerAccepted:
 
 @dataclass(frozen=True)
 class NotDisjoint:
-    """``count`` of the staged questions are equal to a question of ``equal_to`` (never which)."""
+    """``count`` of the staged questions are equal to a question of ``equal_to``.
+
+    ``candidates`` are the ids of those questions' candidates, which a person can drop by id; a
+    question's text is never held. They are not part of what two refusals are compared by.
+    """
 
     equal_to: EqualTo
     count: int
+    candidates: tuple[CandidateId, ...] = field(default=(), compare=False)
     reason: ClassVar[FreezeRefusalReason] = FreezeRefusalReason.DISJOINTNESS
 
     def __post_init__(self) -> None:
@@ -204,6 +215,8 @@ def preview(
 
     ``provenance`` is who stored every eligible record, as :func:`signing.summarise` takes it.
     The ``drops`` come back as the command line repeats them: each once, in the order given.
+    ``blocked`` of the preview holds every reason the freeze would refuse this set for, from the
+    function the freeze itself runs, so a command is offered only for a set that can be frozen.
     """
     staging = _read(store, topic)
     if not isinstance(staging, StagingFile):
@@ -212,7 +225,15 @@ def preview(
         summary = summarise(staging, drops, provenance, scrub)
     except (UnknownDropIdError, UnstorableSetError) as error:
         return _refusal_of(error)
-    return FreezePreview(topic=TopicName(topic), summary=summary, drops=tuple(dict.fromkeys(drops)))
+    others = other_sets_held(store, topic)
+    in_force = canary_in_force(store, topic, others)
+    blocked = _refusals_of_members(_Signed(staging, tuple(drops), scrub), in_force, others)
+    return FreezePreview(
+        topic=TopicName(topic),
+        summary=summary,
+        drops=tuple(dict.fromkeys(drops)),
+        blocked=tuple(refusal_value(refusal, topic, in_force) for refusal in blocked),
+    )
 
 
 def freeze(
@@ -317,34 +338,60 @@ def _refusal_before_commit(
         return staged
     if staged != confirmed:
         return DigestDiffers(confirmed=confirmed, staged=staged)
+    refusals = _refusals_of_members(signed, in_force, others)
+    return refusals[0] if refusals else None
+
+
+def _refusals_of_members(
+    signed: _Signed, in_force: CanaryPresence, others: OtherSets
+) -> tuple[FreezeRefusal, ...]:
+    """Every reason, in the order the freeze states them, that the set these drops leave is refused.
+
+    The one place that says it: the freeze commits only when it is empty, and the preview, which
+    asks it too, offers a command to freeze the set only when it is. A set that cannot be read as
+    signed (an unknown drop, one the writer cannot store) has no members to judge and is that
+    refusal alone.
+    """
+    staged = signed.digest()
+    if not isinstance(staged, str):
+        return (staged,)
     members = signed.members()
-    if len(members) < signed.staging.size:
-        return FewerAccepted(accepted=len(members), size=signed.staging.size)
-    return _not_disjoint(members, in_force, others)
+    short = (
+        (FewerAccepted(accepted=len(members), size=signed.staging.size),)
+        if falls_short(len(members), signed.staging.size)
+        else ()
+    )
+    return (*short, *_not_disjoint(members, in_force, others))
 
 
 def _not_disjoint(
     members: Sequence[CanaryQuestion], in_force: CanaryPresence, others: OtherSets
-) -> NotDisjoint | None:
-    """Which set the staged questions equal first, and how many, judged by digests alone."""
+) -> tuple[NotDisjoint, ...]:
+    """Each set the staged questions equal, itself first, and which candidates do, judged by digests alone."""
     digests = [question_digest(member.question) for member in members]
-    repeated = len(digests) - len(set(digests))
-    if repeated:
-        return NotDisjoint(equal_to=EqualTo.ITSELF, count=repeated)
+    seen: set[Digest] = set()
+    repeats: list[CandidateId] = []
+    for member, digest in zip(members, digests, strict=True):
+        if digest in seen:
+            repeats.append(member.id)
+        seen.add(digest)
     held_by_canary = (
         frozenset(in_force.manifest.question_digests)
         if isinstance(in_force, FrozenCanary)
         else frozenset[Digest]()
     )
+    found = [NotDisjoint(EqualTo.ITSELF, len(repeats), tuple(repeats))] if repeats else []
     for equal_to, held in (
         (EqualTo.GOLDEN, others.golden),
         (EqualTo.TRAINSET, others.trainset),
         (EqualTo.CANARY_IN_FORCE, held_by_canary),
     ):
-        shared = len(set(digests) & held)
-        if shared:
-            return NotDisjoint(equal_to=equal_to, count=shared)
-    return None
+        equal = tuple(
+            member.id for member, digest in zip(members, digests, strict=True) if digest in held
+        )
+        if equal:
+            found.append(NotDisjoint(equal_to, len(equal), equal))
+    return tuple(found)
 
 
 def _commit(
@@ -435,3 +482,44 @@ def _refusal_of(error: UnknownDropIdError | UnstorableSetError) -> UnknownDropId
         repeated_questions=error.repeated_questions,
         repeated_ids=error.repeated_ids,
     )
+
+
+def refusal_value(refusal: FreezeRefusal, topic: str, in_force: CanaryPresence) -> Refused:
+    """The closed value the renderer words, for one reason the freeze or its preview found."""
+    named = TopicName(topic)
+    match refusal:
+        case NoStagingFile():
+            held = _sealed_by(in_force) if isinstance(in_force, FrozenCanary) else ()
+            return Refused(reason=RefusalReason.NO_STAGING_FILE, topic=named, ids=held)
+        case StagingUnparseable(line=line):
+            return Refused(reason=RefusalReason.STAGING_UNPARSEABLE, topic=named, counts=(line,))
+        case UnknownDropIds(ids=ids):
+            return Refused(reason=RefusalReason.UNKNOWN_DROP_ID, ids=ids)
+        case Unstorable():
+            return Refused(reason=RefusalReason.UNSTORABLE_SET, act=Act.FREEZE)
+        case DigestDiffers(confirmed=confirmed, staged=staged):
+            return Refused(reason=RefusalReason.DIGEST_DIFFERS, ids=(confirmed, staged))
+        case FewerAccepted(accepted=accepted, size=size):
+            return Refused(reason=RefusalReason.FEWER_ACCEPTED_THAN_SIZE, counts=(accepted, size))
+        case NotDisjoint(equal_to=EqualTo.CANARY_IN_FORCE, count=count, candidates=ids):
+            return Refused(
+                reason=RefusalReason.DISJOINTNESS,
+                ids=_sealed_by(in_force),
+                counts=(count,),
+                candidates=ids,
+            )
+        case NotDisjoint(equal_to=equal_to, count=count, candidates=ids):
+            return Refused(
+                reason=RefusalReason.DISJOINTNESS,
+                other_set=OtherSet(equal_to.value),
+                counts=(count,),
+                candidates=ids,
+            )
+        case _:
+            assert_never(refusal)
+
+
+def _sealed_by(in_force: CanaryPresence) -> tuple[Digest, ...]:
+    """The seal of the canary in force, when its manifest can be read; none when it cannot."""
+    manifest = None if isinstance(in_force, NoCanary) else in_force.manifest
+    return () if manifest is None else (Digest(manifest.sha256),)

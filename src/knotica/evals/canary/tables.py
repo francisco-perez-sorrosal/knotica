@@ -82,6 +82,23 @@ def plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
+def falls_short(accepted: int, size: int) -> bool:
+    """Whether fewer were accepted than the set asks for: the freeze refuses such a set, whatever else is true."""
+    return accepted < size
+
+
+def vault_row(vault: output.VaultRef | None) -> list[str]:
+    """The row that names the vault an act reads and writes: these commands have no flag for it."""
+    if vault is None:
+        return []
+    return [
+        row(
+            "vault",
+            f"{vault.name}  {vault.path}  (the configuration's default; no flag names another)",
+        )
+    ]
+
+
 def principal_text(ref: PrincipalRef) -> str:
     return ref.kind if ref.id is None else f"{ref.kind}:{ref.id}"
 
@@ -129,6 +146,7 @@ def generation_preview(preview: output.GenerationPreview) -> str:
     lines = [
         f"{_GENERATION_COMMAND}    topic: {preview.topic}    (preview)",
         "",
+        *vault_row(preview.vault),
         row("drawn from", f"{git_short(preview.corpus_ref)}  ({named})"),
         row(
             "size",
@@ -184,23 +202,46 @@ def generation_run(done: output.GenerationDone) -> str:
         "",
         *body_rows(summary),
         "",
-        digest_row(summary),
-        "",
-        f"{NEXT}spot-check  {done.sheet}",
-        f"{' ' * len(NEXT)}then preview what you would sign:  "
-        f"knotica improve freeze --canary --topic {done.topic}",
+        *_digest_rows(summary),
+        *_next_step(done),
     ]
     return "\n".join(lines)
 
 
+def _digest_rows(summary: GenerationSummary) -> list[str]:
+    """The digest of a set that can be frozen; a set the freeze refuses has none worth signing."""
+    if falls_short(summary.accepted, summary.size):
+        return []
+    return [digest_row(summary), ""]
+
+
+def _next_step(done: output.GenerationDone) -> list[str]:
+    summary, indent = done.summary, " " * len(NEXT)
+    if falls_short(summary.accepted, summary.size):
+        again = (
+            "generate again with a larger --confirm-usd, or with a smaller --size"
+            if summary.stopped_by is StoppedBy.CONFIRMED_AMOUNT
+            else "generate again, or with a smaller --size"
+        )
+        return [
+            f"{NEXT}too few accepted to freeze ({summary.accepted} of the size {summary.size}): "
+            f"{again}.",
+            f"{indent}the sheet is at {done.sheet}",
+        ]
+    return [
+        f"{NEXT}spot-check  {done.sheet}",
+        f"{indent}then preview what you would sign:  knotica improve freeze --canary --topic {done.topic}",
+    ]
+
+
 def head_rows(summary: GenerationSummary, confirmed_usd: float | None) -> list[str]:
+    """The run's own rows; with no amount confirmed (the freeze's preview) its count of accepted is left to the
+    ``accepted`` row, which counts them after the person's drops, while the run stopped at the count it reached."""
     models = summary.models
     seed_how = "drawn" if summary.seed_drawn else "passed"
     of_amount = "" if confirmed_usd is None else f" of ${money(confirmed_usd)}"
-    stopped = (
-        f"{summary.stopped_by}: {summary.accepted} accepted    "
-        f"spent ${summary.spent_usd:.4f}{of_amount}"
-    )
+    reached = "" if confirmed_usd is None else f": {summary.accepted} accepted"
+    stopped = f"{summary.stopped_by}{reached}    spent ${summary.spent_usd:.4f}{of_amount}"
     rows = [
         row("drawn from", git_short(summary.corpus_ref)),
         row("run by", principal_text(summary.principal)),
@@ -208,7 +249,11 @@ def head_rows(summary: GenerationSummary, confirmed_usd: float | None) -> list[s
         row("models", f"generator {models.generator} · reviewer {models.reviewer}"),
         row("stopped by", stopped),
     ]
-    if summary.stopped_by is not StoppedBy.TARGET and summary.accepted >= summary.size:
+    if (
+        confirmed_usd is not None
+        and summary.stopped_by is not StoppedBy.TARGET
+        and not falls_short(summary.accepted, summary.size)
+    ):
         rows.append(
             continued(
                 f"{summary.accepted} accepted, at least the size: "
@@ -238,12 +283,11 @@ def digest_row(summary: GenerationSummary) -> str:
 
 
 def _accepted_words(summary: GenerationSummary) -> str:
-    if summary.accepted < summary.size:
+    if falls_short(summary.accepted, summary.size):
         return f"fewer than the size {summary.size}"
-    return (
-        f"the first {summary.size} in the selection order are the set; "
-        f"{summary.accepted - summary.size} are spares"
-    )
+    spares = summary.accepted - summary.size
+    verb = "is a spare" if spares == 1 else "are spares"
+    return f"the first {summary.size} in the selection order are the set; {spares} {verb}"
 
 
 def _dropped_rows(summary: GenerationSummary) -> list[str]:
@@ -321,17 +365,28 @@ def _left_out(summary: GenerationSummary) -> str:
 # --- The freeze ----------------------------------------------------------------------------
 
 
-def freeze_preview(preview: output.FreezePreview) -> str:
-    """The summary a person signs, the digest of what would be stored, and the command that freezes it."""
+def freeze_preview(preview: output.FreezePreview, obstacles: Sequence[str] = ()) -> str:
+    """The summary a person signs and the command that freezes it, or what stands in the way of freezing it.
+
+    ``obstacles`` are what the freeze would refuse the set for, each as its two lines of words:
+    with any, no command is printed and no digest, since there is nothing to sign.
+    """
     summary = preview.summary
+    head = [
+        f"{_FREEZE_COMMAND}    topic: {preview.topic}    (preview)",
+        "",
+        *vault_row(preview.vault),
+        *head_rows(summary, None),
+        "",
+        *body_rows(summary),
+        "",
+    ]
+    if obstacles:
+        refused = [f"{INDENT}{line}" for text in obstacles for line in text.splitlines()]
+        return "\n".join([*head, f"{INDENT}Preview only: nothing was written.", *refused])
     return "\n".join(
         [
-            f"{_FREEZE_COMMAND}    topic: {preview.topic}    (preview)",
-            "",
-            *head_rows(summary, None),
-            "",
-            *body_rows(summary),
-            "",
+            *head,
             row(
                 "would-be set",
                 f"{min(summary.size, summary.accepted)} of {summary.accepted} accepted, "

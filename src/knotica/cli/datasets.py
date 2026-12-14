@@ -25,9 +25,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, assert_never
+from typing import Any
 
 from knotica.cli.common import (
     EXIT_ERROR,
@@ -39,41 +40,28 @@ from knotica.cli.common import (
     principal_from_args,
     unconfigured,
 )
-from knotica.core.config import diagnose
+from knotica.core.config import ResolvedVault, diagnose
 from knotica.core.datasets_inventory import freeze_reviewed_dataset
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.evals.canary import freeze as canary_freeze
-from knotica.evals.canary.freeze import (
-    DigestDiffers,
-    EqualTo,
-    FewerAccepted,
-    FreezeRefusal,
-    NoStagingFile,
-    NotDisjoint,
-    StagingUnparseable,
-    UnknownDropIds,
-    Unstorable,
-)
+from knotica.evals.canary.freeze import FreezeRefusal, refusal_value
 from knotica.evals.canary.output import (
+    Act,
     ActOutput,
     BranchName,
+    FreezePreview,
+    LocalPath,
     Refused,
-    TopicName,
+    VaultName,
+    VaultRef,
     refusal_for_failure,
     render,
 )
 from knotica.evals.canary.quiet import sealed_channels
-from knotica.evals.canary.refusals import RefusalReason
-from knotica.evals.canary.seal import (
-    CandidateId,
-    Digest,
-    OtherSet,
-    canary_in_force,
-    other_sets_held,
-)
-from knotica.evals.canary.seal import Frozen as FrozenCanary
+from knotica.evals.canary.refusals import RefusalReason, is_candidate_id
+from knotica.evals.canary.seal import CandidateId, Digest, canary_in_force, other_sets_held
 from knotica.evals.canary.signing import Provenance
 from knotica.evals.canary.staging import StagingError, read_staging
 from knotica.evals.canary.walk import staged_provenance
@@ -115,7 +103,12 @@ def configure(
         help="freeze reviewed golden candidates into held-out golden.jsonl",
         description=(
             "Promote golden.staging.reviewed.jsonl into golden.jsonl + MANIFEST.json "
-            "(one commit). Refuses questions that overlap the trainset."
+            "(one commit). Refuses questions that overlap the trainset. With --canary it acts "
+            "on the topic's canary instead: with no --confirm-digest it previews the set a "
+            "generation staged and prints the command that freezes it, or says what stands in "
+            "the way; with one it freezes that set in one canary-freeze commit and removes the "
+            "two local files. It acts on the configuration's default vault: there is no flag to "
+            "name another."
         ),
     )
     freeze_cmd.add_argument("--topic", required=True, metavar="NAME", help="topic to freeze")
@@ -268,7 +261,7 @@ def _run_canary_freeze(console: Any, args: argparse.Namespace) -> int:
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return unconfigured(console)
-    outcome = _canary_outcome(diagnosis.vault.path, args, principal)
+    outcome = _canary_outcome(diagnosis.vault, args, principal)
     printed = render(outcome, args.json)
     if printed.stdout:
         console.data(printed.stdout)
@@ -277,23 +270,36 @@ def _run_canary_freeze(console: Any, args: argparse.Namespace) -> int:
     return _exit_status(outcome)
 
 
+_MISUSE_REASONS = frozenset({RefusalReason.UNKNOWN_DROP_ID, RefusalReason.MALFORMED_DROP_ID})
+
+
 def _exit_status(outcome: ActOutput) -> int:
-    """``0`` for a preview, a freeze and a rerun; ``2`` for a ``--drop`` naming no candidate; ``1`` for any other refusal."""
+    """``0`` for a preview, a freeze and a rerun; ``2`` for a ``--drop`` that is no id or names no candidate; ``1`` for any other refusal."""
     if not isinstance(outcome, Refused):
         return EXIT_SUCCESS
-    return EXIT_MISUSE if outcome.reason is RefusalReason.UNKNOWN_DROP_ID else EXIT_ERROR
+    return EXIT_MISUSE if outcome.reason in _MISUSE_REASONS else EXIT_ERROR
 
 
-def _canary_outcome(root: Path, args: argparse.Namespace, principal: Principal) -> ActOutput:
-    """Do the act inside the one sealed span; a failure in it becomes a closed refusal."""
+def _canary_outcome(
+    vault: ResolvedVault, args: argparse.Namespace, principal: Principal
+) -> ActOutput:
+    """Do the act inside the one sealed span; a failure in it becomes a closed refusal, and each names the vault."""
     try:
         with sealed_channels():
-            return _canary_freeze(root, args, principal)
+            outcome = _canary_freeze(vault.path, args, principal)
     except (Exception, KeyboardInterrupt) as failure:
-        return refusal_for_failure(failure)
+        outcome = refusal_for_failure(failure, Act.FREEZE)
+    if isinstance(outcome, Refused | FreezePreview):
+        return replace(
+            outcome, vault=VaultRef(name=VaultName(vault.name), path=LocalPath(str(vault.path)))
+        )
+    return outcome
 
 
 def _canary_freeze(root: Path, args: argparse.Namespace, principal: Principal) -> ActOutput:
+    drops = _drops_given(args.drop)
+    if isinstance(drops, Refused):
+        return drops
     vcs, store = VaultVcs(root), LocalFSStore(root)
     default, checked_out = vcs.default_branch(), vcs.current_branch() or _DETACHED
     if checked_out != default:
@@ -301,7 +307,6 @@ def _canary_freeze(root: Path, args: argparse.Namespace, principal: Principal) -
             reason=RefusalReason.BRANCH_NOT_DEFAULT,
             ids=(BranchName(checked_out), BranchName(default)),
         )
-    drops = tuple(CandidateId(given) for given in args.drop or ())
     provenance = _staged_provenance(vcs, store, args.topic)
     if args.confirm_digest is None:
         previewed = canary_freeze.preview(store, args.topic, drops, provenance)
@@ -323,6 +328,15 @@ def _canary_freeze(root: Path, args: argparse.Namespace, principal: Principal) -
     return _refused(done, store, args.topic) if isinstance(done, FreezeRefusal) else done
 
 
+def _drops_given(given: list[str] | None) -> tuple[CandidateId, ...] | Refused:
+    """The ids given with ``--drop``, once each has the shape of one; a value that has not is counted, never echoed."""
+    values = given or ()
+    malformed = sum(not is_candidate_id(value) for value in values)
+    if malformed:
+        return Refused(reason=RefusalReason.MALFORMED_DROP_ID, counts=(malformed,))
+    return tuple(CandidateId(value) for value in values)
+
+
 def _staged_provenance(vcs: VaultVcs, store: LocalFSStore, topic: str) -> Provenance:
     """Who stored each record the staged generation drew; none when no staging file can be read.
 
@@ -337,35 +351,5 @@ def _staged_provenance(vcs: VaultVcs, store: LocalFSStore, topic: str) -> Proven
 
 def _refused(refusal: FreezeRefusal, store: LocalFSStore, topic: str) -> Refused:
     """The closed refusal the renderer words, for one the freeze library returned."""
-    named = TopicName(topic)
-    match refusal:
-        case NoStagingFile():
-            return Refused(reason=RefusalReason.NO_STAGING_FILE, topic=named)
-        case StagingUnparseable(line=line):
-            return Refused(reason=RefusalReason.STAGING_UNPARSEABLE, topic=named, counts=(line,))
-        case UnknownDropIds(ids=ids):
-            return Refused(reason=RefusalReason.UNKNOWN_DROP_ID, ids=ids)
-        case Unstorable():
-            return Refused(reason=RefusalReason.UNSTORABLE_SET)
-        case DigestDiffers(confirmed=confirmed, staged=staged):
-            return Refused(reason=RefusalReason.DIGEST_DIFFERS, ids=(confirmed, staged))
-        case FewerAccepted(accepted=accepted, size=size):
-            return Refused(reason=RefusalReason.FEWER_ACCEPTED_THAN_SIZE, counts=(accepted, size))
-        case NotDisjoint(equal_to=EqualTo.CANARY_IN_FORCE, count=count):
-            held = _in_force_digest(store, topic)
-            return Refused(reason=RefusalReason.DISJOINTNESS, ids=(held,), counts=(count,))
-        case NotDisjoint(equal_to=equal_to, count=count):
-            return Refused(
-                reason=RefusalReason.DISJOINTNESS,
-                other_set=OtherSet(equal_to.value),
-                counts=(count,),
-            )
-        case _:
-            assert_never(refusal)
-
-
-def _in_force_digest(store: LocalFSStore, topic: str) -> Digest:
     in_force = canary_in_force(store, topic, other_sets_held(store, topic))
-    if not isinstance(in_force, FrozenCanary):
-        raise ValueError("a set was found equal to a canary that is not in force")
-    return Digest(in_force.manifest.sha256)
+    return refusal_value(refusal, topic, in_force)
