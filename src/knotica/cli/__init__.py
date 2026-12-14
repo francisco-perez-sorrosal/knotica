@@ -33,7 +33,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from importlib import import_module
 from importlib.metadata import version
-from typing import cast
+from typing import NamedTuple, cast
 
 from knotica.cli.common import (
     EXIT_ACCESS_DENIED,
@@ -110,6 +110,24 @@ REPEATS_MODE_FLAG = "--repeats"
 SUPPLIED_READING_FLAG = "--fake-scalar"
 
 
+class ModeRow(NamedTuple):
+    """One way a moded command becomes a unit: the flags that must all be given, and the mode."""
+
+    command: str
+    flags: tuple[str, ...]
+    mode: str
+
+
+#: How a moded command's mode is chosen: the first row whose command is the invoked one and
+#: whose flags are all given wins, so a row that needs more flags, or names a more specific act,
+#: goes ahead of the row it would otherwise hide. The order is the contract.
+MODE_SELECTION: tuple[ModeRow, ...] = (
+    ModeRow(EVAL_COMMAND, (REPEATS_MODE_FLAG,), REPEATS_MODE_FLAG),
+    ModeRow(LOOP_COMMAND, (SUPPLIED_READING_FLAG,), SUPPLIED_READING_FLAG),
+    *(ModeRow(LOOP_COMMAND, (flag,), flag) for flag in LOOP_MODE_FLAGS),
+)
+
+
 def main(argv: list[str] | None = None, *, policy: Policy = SHIPPED_POLICY) -> int:
     """Parse arguments, decide access, and dispatch to the selected command's ``run``.
 
@@ -177,14 +195,10 @@ def walk_commands(
 def command_unit(args: argparse.Namespace) -> CommandUnit:
     """The unit a parsed invocation asks for: its command, plus its mode for a moded command."""
     command: str = getattr(args, COMMAND_PATH_DEST)
-    if command == EVAL_COMMAND and _mode_flag_given(args, REPEATS_MODE_FLAG):
-        return CommandUnit(command, REPEATS_MODE_FLAG)
-    if command != LOOP_COMMAND:
-        return CommandUnit(command)
-    given = [
-        flag for flag in (SUPPLIED_READING_FLAG, *LOOP_MODE_FLAGS) if _mode_flag_given(args, flag)
-    ]
-    return CommandUnit(command, given[0] if given else WATCH_MODE)
+    for row in MODE_SELECTION:
+        if row.command == command and all(_mode_flag_given(args, flag) for flag in row.flags):
+            return CommandUnit(command, row.mode)
+    return CommandUnit(command, WATCH_MODE) if command == LOOP_COMMAND else CommandUnit(command)
 
 
 def _access_request(args: argparse.Namespace) -> AccessRequest:
