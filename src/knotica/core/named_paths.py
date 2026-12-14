@@ -14,6 +14,10 @@ resolves (:meth:`VaultStore.location`: every link followed). At a commit git fol
 link in a tree read, so the lexical fold is the whole test; the blob is then read as
 written, and a name that is no path in the tree (``..`` in it included) reads as absent.
 
+A link that loops, or one that leaves the vault, leads nowhere in it, so a path through
+either answers as absent; a path that leaves the vault as written is refused, as the
+store refuses it.
+
 A path's history (the commits that touched it) is read through here too.
 
 Not applied to knotica's own records (the loop state, the golden set, a page's own path
@@ -39,8 +43,9 @@ _PARENT = ".."
 def named_exists(store: VaultStore, path: str | PurePath) -> bool:
     """Return whether ``path`` exists and is not in a dot location.
 
-    A path that escapes the vault raises ``PathOutsideVaultError``, as
-    :meth:`VaultStore.exists` does; a link that loops leads nowhere, so it does not exist.
+    A path that escapes the vault as written raises ``PathOutsideVaultError``, as
+    :meth:`VaultStore.exists` does; a link that loops or leaves the vault leads nowhere,
+    so it does not exist.
     """
     if _written_location(path) is not None:
         return False
@@ -109,9 +114,16 @@ def is_canary_location(store: VaultStore, path: str | PurePath) -> bool:
 
 
 def _location(store: VaultStore, path: str | PurePath) -> PurePosixPath | None:
-    """Where ``store`` resolves ``path``, or ``None`` for a link that loops."""
+    """Where ``store`` resolves ``path``, or ``None`` when a link on the way loops or leaves the vault.
+
+    A path that leaves the vault as written is no link's doing, and still raises.
+    """
     try:
         return store.location(path)
+    except PathOutsideVaultError:
+        if _fold(PurePosixPath(path)) is None:
+            raise
+        return None
     except OSError as error:
         if error.errno == errno.ELOOP:
             return None
