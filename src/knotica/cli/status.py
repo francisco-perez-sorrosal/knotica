@@ -32,6 +32,7 @@ from knotica.cli.common import (
     truncate,
     unconfigured,
 )
+from knotica.core.canary_words import nudge_clause
 from knotica.core.config import ConfigState, ResolvedVault, diagnose
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import (
@@ -146,6 +147,20 @@ def _cli_json(payload: dict[str, Any]) -> str:
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
 
+def _fired_canary_alarms(topics: list[dict[str, Any]]) -> tuple[int, int]:
+    """How many fired canary alarms say the main answers rose, and how many say they held.
+
+    Counted from each row's ``canary_alarm.word`` alone; a row with no alarm, and a word that
+    is neither, count in neither.
+    """
+    words = [
+        alarm["word"]
+        for t in topics
+        if isinstance(alarm := t.get("canary_alarm"), dict) and isinstance(alarm.get("word"), str)
+    ]
+    return words.count("rose"), words.count("held")
+
+
 def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault) -> None:
     """Print the SessionStart nudge: active KB, topic list, then attention items.
 
@@ -163,7 +178,9 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     rather than raising: ``last_lint.stale`` (a staleness line only -- never a
     re-walked count) and ``drift`` (one unconditional line stating drift is
     not checked from the CLI -- there is no expand affordance here, so an
-    anchor is never resolved). There is deliberately no drifted-notes item:
+    anchor is never resolved). A row's ``canary_alarm`` is read the same way: null
+    or absent adds nothing, and a fired one adds one clause counted from its
+    ``word``, never from its message. There is deliberately no drifted-notes item:
     the attention payload never computes ``totals.notes.drifted`` (resolving
     note anchors is exactly the cost dec-092's cheap view refuses to pay), so
     a clause reading it could never fire and would document a signal the
@@ -210,6 +227,9 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
         items.append(f"{refused} refused-awaiting-rework")
     if aborted:
         items.append(f"{aborted} arena race(s) aborted")
+    rose, held = _fired_canary_alarms(topics)
+    if rose or held:
+        items.append(nudge_clause(rose, held))
     if pending:
         items.append(f"{pending} pending suggestion(s)")
     if undiscovered_gaps:
