@@ -49,6 +49,7 @@ from knotica.evals.canary.seal import (
     CanaryPresence,
     CitationKey,
     CommitSha,
+    Digest,
     DocumentKey,
     Frozen,
     NoCanary,
@@ -56,6 +57,7 @@ from knotica.evals.canary.seal import (
     Unloadable,
     UnloadableReason,
     canary_in_force,
+    digests_held,
     other_sets_held,
 )
 from knotica.evals.canary.select import (
@@ -111,7 +113,9 @@ class Plan:
 
     ``texts`` holds the text of each record of ``selection.order``, read from the commit
     and not from the vault as it is now; ``held_questions`` the golden set's and the
-    trainset's questions, which the overlap review is shown. Neither is in a representation.
+    trainset's questions, which the overlap review is shown; ``held_digests`` the digests a
+    candidate's question may not have (those two sets' and the canary in force's). None of the
+    three is in a representation.
     ``confirmed_usd`` is None for a preview. ``unreadable_canary`` says why the canary in
     force could not be read, in which case nothing was left out of the draw for it.
     """
@@ -126,6 +130,7 @@ class Plan:
     confirmed_usd: float | None
     texts: Mapping[CitationKey, str] = field(repr=False)
     held_questions: tuple[str, ...] = field(repr=False)
+    held_digests: frozenset[Digest] = field(repr=False)
     unreadable_canary: UnloadableReason | None
 
     def __post_init__(self) -> None:
@@ -286,6 +291,7 @@ def _plan(
         confirmed_usd=confirmed_usd,
         texts={key: stored[key] for key in order},
         held_questions=held,
+        held_digests=_held_digests(store, topic),
         unreadable_canary=in_force.unreadable,
     )
 
@@ -358,6 +364,11 @@ def _held_questions(store: VaultStore, topic: str) -> tuple[str, ...]:
         if store.exists(path)
         for record in parse_qa_jsonl(store.read_text(path))
     )
+
+
+def _held_digests(store: VaultStore, topic: str) -> frozenset[Digest]:
+    others = other_sets_held(store, topic)
+    return others.golden | others.trainset | digests_held(store, topic)
 
 
 @dataclass(frozen=True, kw_only=True)
