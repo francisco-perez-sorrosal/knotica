@@ -72,7 +72,7 @@ commits, push `knotica-memory` by hand.
 | 4 | On a later day: `uv run --extra evals knotica improve eval --topic memory-core --canary --repeats 5 --ref <commit of act 3>` | As act 3. Keep the measurement id. |
 | 5 | `uv run --extra evals knotica improve loop --topic memory-core --adopt-band <id of act 3> <id of act 4> --canary --baseline-from mean` | Free. It says where the alarm stands afterwards. |
 | 6 | `uv run --extra evals knotica improve eval --topic memory-core --canary` | Read the estimate, then the same line with `--confirm-usd <estimate>`: the first reading with the band in use. |
-| 7 | `uv run --extra evals python scripts/canary_holdout_numbers.py <path of knotica-memory>/memory-core` | Read-only. The numbers of the report below. |
+| 7 | `uv run --extra evals python scripts/canary_holdout_numbers.py <path of knotica-memory>/memory-core` | Read-only. The numbers of the report below. Keep its output (redirect it to a file): the report is written from it and from the lines the acts printed, so that nobody opens a file of the canary to write it. |
 
 **What to expect to pay, at list prices.** The only authority is each preview. As a guide: one
 evaluation of the 42 golden questions of `memory-core` cost $1.04 in the noise-floor measurement
