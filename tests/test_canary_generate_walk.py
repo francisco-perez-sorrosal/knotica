@@ -26,13 +26,7 @@ from knotica.core.records import QARecord
 from knotica.core.vault_layout import CANARY_DIR
 from knotica.core.vcs import VaultVcs
 from knotica.evals.canary import prompts, walk
-from knotica.evals.canary.generate import (
-    Plan,
-    Tokens,
-    candidate_tokens,
-    plan_generation,
-    usd_of,
-)
+from knotica.evals.canary.generate import Plan, Tokens, plan_generation, usd_of
 from knotica.evals.canary.output import render
 from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.output import Refused
@@ -648,43 +642,6 @@ def test_the_walk_stops_when_the_records_are_exhausted(world: World) -> None:
     assert run.summary.stopped_by is StoppedBy.RECORDS_EXHAUSTED
     assert run.summary.candidates == len(KEYS)
     assert len(client.of_kind("generator")) == len(KEYS)
-
-
-def tiny_drafts(plan: Plan) -> dict[str, dict[str, str]]:
-    """One byte per field, so that a review's prompt is no longer than the one the estimate prices."""
-    return {
-        key: {"question": letter, "reference_answer": "x", "support": "x"}
-        for key, letter in zip(plan.selection.order, "abcdefgh", strict=True)
-    }
-
-
-def ceiling_usd(plan: Plan, keys: tuple[str, ...]) -> float:
-    """What the candidates written from ``keys`` cost with every one of their calls at its ceiling."""
-    total = Tokens(0, 0)
-    for key in keys:
-        total += candidate_tokens(plan.texts[key], plan.held_questions)
-    return usd_of(JUDGE_SNAPSHOT, total)
-
-
-def test_no_candidate_is_started_whose_calls_at_their_ceilings_would_pass_the_amount(
-    world: World,
-) -> None:
-    estimate = make_plan(world, confirmed_usd=None).estimate
-    assert estimate.candidates_priced == 4
-    plan = make_plan(world, confirmed_usd=estimate.usd)
-    order = plan.selection.order
-    assert ceiling_usd(plan, order[:4]) <= estimate.usd < ceiling_usd(plan, order[:5]), (
-        "the amount must cover four candidates of this order at their ceilings and not a fifth"
-    )
-    client = ScriptedClient(drafts=tiny_drafts(plan), overlap_default=drop_reply("overlap"))
-
-    run = generated(world, client, size=1, confirmed_usd=estimate.usd)
-
-    assert run.summary.stopped_by is StoppedBy.CONFIRMED_AMOUNT
-    assert [call.record for call in client.of_kind("generator")] == list(order[:4])
-    assert len(client.calls) == 12
-    assert run.summary.spent_usd == ceiling_usd(plan, order[:4])
-    assert run.confirmed_usd == estimate.usd
 
 
 def test_the_spend_so_far_is_priced_from_the_usage_each_call_reported(world: World) -> None:

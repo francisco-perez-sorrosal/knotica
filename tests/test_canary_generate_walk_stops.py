@@ -14,7 +14,7 @@ from datetime import date
 import pytest
 
 from knotica.core.scrub import scrub as writers_scrub
-from knotica.evals.canary.generate import Tokens, usd_of
+from knotica.evals.canary.generate import Plan, Tokens, candidate_tokens, usd_of
 from knotica.evals.canary.output import GenerationDone, Refused, render, sheet_location
 from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.seal import DropReason, StoppedBy, sheet_path, staging_path
@@ -32,6 +32,7 @@ from test_canary_generate_walk import (
     Call,
     ScriptedClient,
     World,
+    drop_reply,
     fields_for,
     generated,
     make_plan,
@@ -294,3 +295,45 @@ def test_a_set_the_scrub_would_change_again_is_the_refusal_of_its_own_and_nothin
     assert result.reason.value == "unstorable-set"
     assert not (world.root / staging_path(TOPIC)).exists()
     assert not (world.root / sheet_path(TOPIC)).exists()
+
+
+# --------------------------------------------------------------------------------------
+# The amount: no candidate starts whose calls at their ceilings would pass it
+# --------------------------------------------------------------------------------------
+
+
+def tiny_drafts(plan: Plan) -> dict[str, dict[str, str]]:
+    """One byte per field, so that a review's prompt is no longer than the one the estimate prices."""
+    return {
+        key: {"question": letter, "reference_answer": "x", "support": "x"}
+        for key, letter in zip(plan.selection.order, "abcdefgh", strict=True)
+    }
+
+
+def ceiling_usd(plan: Plan, keys: tuple[str, ...]) -> float:
+    """What the candidates written from ``keys`` cost with every one of their calls at its ceiling."""
+    total = Tokens(0, 0)
+    for key in keys:
+        total += candidate_tokens(plan.texts[key], plan.held_questions)
+    return usd_of(JUDGE_SNAPSHOT, total)
+
+
+def test_no_candidate_is_started_whose_calls_at_their_ceilings_would_pass_the_amount(
+    world: World,
+) -> None:
+    estimate = make_plan(world, confirmed_usd=None).estimate
+    assert estimate.candidates_priced == 4
+    plan = make_plan(world, confirmed_usd=estimate.usd)
+    order = plan.selection.order
+    assert ceiling_usd(plan, order[:4]) <= estimate.usd < ceiling_usd(plan, order[:5]), (
+        "the amount must cover four candidates of this order at their ceilings and not a fifth"
+    )
+    client = ScriptedClient(drafts=tiny_drafts(plan), overlap_default=drop_reply("overlap"))
+
+    run = generated(world, client, size=1, confirmed_usd=estimate.usd)
+
+    assert run.summary.stopped_by is StoppedBy.CONFIRMED_AMOUNT
+    assert [call.record for call in client.of_kind("generator")] == list(order[:4])
+    assert len(client.calls) == 12
+    assert run.summary.spent_usd == ceiling_usd(plan, order[:4])
+    assert run.confirmed_usd == estimate.usd
