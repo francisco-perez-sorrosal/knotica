@@ -80,7 +80,7 @@ from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, RecordParseError
 from knotica.core.status_noise import band_status_of
-from knotica.evals.config import HarnessConfig
+from knotica.evals.config import MAX_NUM_THREADS, NUM_THREADS, HarnessConfig
 from knotica.evals.golden import (
     GoldenCandidateError,
     GoldenSetError,
@@ -160,7 +160,12 @@ def configure(
     parser.add_argument(
         "--ref",
         metavar="COMMIT",
-        help="pin the frozen corpus to a commit-ish (default: the source vault's HEAD)",
+        help=(
+            "pin the frozen corpus to a commit-ish (default: the source vault's HEAD; with "
+            "--canary, the commit of the newest main reading, else HEAD, which must lie on the "
+            "default branch's line; with --canary --repeats, the commit the main baseline "
+            "records, else as with --canary)"
+        ),
     )
     parser.add_argument(
         "--bootstrap",
@@ -186,8 +191,9 @@ def _add_repeat_flags(parser: argparse.ArgumentParser) -> None:
         metavar="K",
         help=(
             "measure the scalar's run-to-run noise: evaluate K times cold at one commit and "
-            "record one measurement (default: none, one evaluation); without --confirm-usd "
-            "it previews the cost and bills nothing"
+            "record one measurement, K at least 2; with --canary, the canary's noise instead, "
+            "K looks at its questions; without --confirm-usd it previews the cost and bills "
+            "nothing (default: none, one evaluation)"
         ),
     )
     parser.add_argument(
@@ -195,8 +201,9 @@ def _add_repeat_flags(parser: argparse.ArgumentParser) -> None:
         type=float,
         metavar="USD",
         help=(
-            "the most a --repeats run or a --canary --bootstrap generation may spend; no repeat "
-            "or candidate is started that would pass it (default: none, preview only)"
+            "the most a --repeats run, a --canary look or a --canary --bootstrap generation may "
+            "spend; no repeat, look or candidate is started that would pass it, and a look "
+            "needs at least its estimate (default: none, preview only)"
         ),
     )
 
@@ -207,13 +214,19 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
         "--max-total-tokens",
         type=int,
         metavar="N",
-        help="per-run total-token hard-abort ceiling (default: the packaged ceiling)",
+        help=(
+            "per-run total-token hard-abort ceiling; also bounds each --canary look, never a "
+            "--canary --bootstrap generation (default: the packaged ceiling)"
+        ),
     )
     parser.add_argument(
         "--max-usd",
         type=float,
         metavar="USD",
-        help="per-run USD hard-abort ceiling (default: the packaged ceiling)",
+        help=(
+            "per-run USD hard-abort ceiling; also bounds each --canary look, never a "
+            "--canary --bootstrap generation (default: the packaged ceiling)"
+        ),
     )
     parser.add_argument(
         "--judge-snapshot",
@@ -235,7 +248,11 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
         "--num-threads",
         type=int,
         metavar="N",
-        help="dspy.Evaluate thread count",
+        help=(
+            "dspy.Evaluate thread count, 1 to "
+            f"{MAX_NUM_THREADS}; also used by --canary looks, never a --canary --bootstrap "
+            f"generation (default: {NUM_THREADS})"
+        ),
     )
 
 

@@ -6,23 +6,27 @@ resolves a vault or looks at any other flag, so a canary run can never fall thro
 the golden bootstrap or the repeat measurement. The flags are registered here by
 :func:`add_canary_flags`.
 
-Only generation (``--canary --bootstrap``) is an act of this command so far. It plans what
-it would do (:func:`knotica.evals.canary.generate.plan_generation`, which makes no request
-and writes nothing) inside the one sealed span, then prints, through the one renderer
-(:func:`knotica.evals.canary.output.render`) and nothing else, the free preview, the
-refusal or, with ``--confirm-usd`` at or above the estimate, the run's summary. The run is
-the walk of :func:`knotica.evals.canary.walk.run_generation` on the real client, built inside
-the same span; the metered-fallback warning it raises is kept and written to standard error
-once the span has closed. A ``--canary`` without ``--bootstrap`` is refused as misuse until
-the canary has a second act.
+Three acts are this command's: generation (``--canary --bootstrap``), one look at the canary
+(``--canary``) and a measurement of its noise (``--canary --repeats K``). Each plans what it
+would do (a plan makes no request and writes nothing) inside the one sealed span, then prints,
+through the one renderer (:func:`knotica.evals.canary.output.render`) and nothing else, the free
+preview, the refusal or, with ``--confirm-usd`` at or above the estimate, what the act did. A
+confirmed look or measurement is carried out by :func:`~knotica.evals.canary.look.run_evaluation`
+or :func:`~knotica.evals.canary.measure.run_measurement`; the real client is built here, as a
+generation builds its own. The metered-fallback warning an act raises is kept and written to
+standard error once the span has closed. Anything raised inside the span, of any kind, becomes
+a closed refusal and none of its text is printed.
 
-Exit statuses of generation: ``0`` a preview, or a run that reached its target; ``1`` a run
+Exit statuses: ``0`` a preview, a generation that reached its target, a look that scored and a
+measurement that kept every repeat asked; ``7`` the topic has no frozen canary; ``1`` a run
 that stopped short, for the amount, the records, a failed request or an interrupt (what it wrote
 is kept, and ``Stopped: <reason>`` is on standard error; an interrupt before any candidate was
 written is the refusal ``interrupted`` and writes nothing, and the house has no status of its own
-for an interrupt), a
-confirmed amount below the estimate, a ``--ref`` off the default branch's line, a checked-out
-branch that is not the default, a vault that would not ignore the two local files, a failure;
+for an interrupt), a look
+that did not score, a measurement that stopped short, a canary that cannot be loaded, a source
+record the measurement's commit lacks, a confirmed amount below the estimate, a ``--ref`` off
+the default branch's line, a checked-out branch that is not the default, a vault that would not
+ignore the two local files, a failure;
 ``2`` misuse, a ``--ref`` that names no commit, a document key that names no document, a model
 the price table lacks; ``3`` not configured, or no credential for the model. A preview and
 every refusal make no request and write nothing. Nothing of a candidate, a source, a model's
@@ -39,11 +43,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import assert_never
+from typing import Any, TypedDict, assert_never, cast
 
 from knotica.cli.common import (
     EXIT_ERROR,
     EXIT_MISUSE,
+    EXIT_NO_CANARY,
     EXIT_NOT_CONFIGURED,
     EXIT_SUCCESS,
     Console,
@@ -52,29 +57,71 @@ from knotica.cli.common import (
 )
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.loop_state import eval_records, read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
+from knotica.core.records.canary import LookOutcome
+from knotica.core.status_canary import canary_report
 from knotica.core.vcs import VaultVcs
 from knotica.evals.canary.generate import Plan, UnknownRefError, plan_generation
+from knotica.evals.canary.look import run_evaluation
+from knotica.evals.canary.look_output import (
+    CanaryBandView,
+    EstimateBasis,
+    InstrumentVersion,
+    JudgeWorker,
+    LookCommitWhy,
+    LookOutput,
+    LookPreview,
+    LookRecorded,
+    MeasurementCommitWhy,
+    MeasurementPreview,
+    MeasurementRecorded,
+    MultiplesView,
+    RecordId,
+)
+from knotica.evals.canary.look_plan import (
+    BelowEstimate,
+    BranchNotDefault,
+    CanaryUnloadable,
+    CommitOffLine,
+    Confirmed,
+    LookPlan,
+    MeasurementPlan,
+    NoFrozenCanary,
+    PlanRefusal,
+    Previewed,
+    RecordsMissing,
+    Unpriced,
+    decide_start,
+    plan_look,
+    plan_measurement,
+)
+from knotica.evals.canary.measure import run_measurement
 from knotica.evals.canary.output import (
+    BranchName,
     GenerationDone,
     GenerationPreview,
     LocalPath,
     Refused,
+    TopicName,
     refusal_for_failure,
     render,
     sheet_location,
 )
 from knotica.evals.canary.quiet import sealed_channels
 from knotica.evals.canary.refusals import RefusalReason
-from knotica.evals.canary.seal import Seed, StoppedBy
+from knotica.evals.canary.seal import CommitSha, Digest, Seed, StoppedBy
 from knotica.evals.canary.staging import IGNORE_PATTERNS, IgnoreRuleError
-from knotica.evals.canary.summary import PrincipalId, PrincipalRef
+from knotica.evals.canary.summary import ModelName, PrincipalId, PrincipalRef
 from knotica.evals.canary.walk import run_generation
+from knotica.evals.config import MAX_NUM_THREADS, HarnessConfig, harness_version
+from knotica.evals.harness.repeat import MIN_REPEATS
+from knotica.evals.judge import JUDGE_PROMPT_HASH
 from knotica.evals.llm import AnthropicClient, MeteredApiKeyFallbackWarning
-from knotica.store import LocalFSStore
+from knotica.store import LocalFSStore, VaultStore
 
-__all__ = ["DEFAULT_SIZE", "add_canary_flags", "canary_misuse", "interim_refusal", "run"]
+__all__ = ["DEFAULT_SIZE", "add_canary_flags", "canary_misuse", "run"]
 
 #: How many accepted questions a generation aims for when ``--size`` is not given.
 DEFAULT_SIZE = 42
@@ -94,17 +141,25 @@ _NOT_WITH_CANARY = (
     ("--judge-snapshot", "judge_snapshot"),
     ("--worker-snapshot", "worker_snapshot"),
 )
+#: Flags that bound what a look may spend and how it runs, and the namespace attribute of each:
+#: a look takes them into its configuration, a generation is bounded by ``--confirm-usd`` alone.
+_LOOK_CAPS = (
+    ("--max-usd", "max_usd"),
+    ("--max-total-tokens", "max_total_tokens"),
+    ("--num-threads", "num_threads"),
+)
 #: The exit status of the refusals that are not a plain failure (exit 1): a misuse is 2, a
-#: model the command cannot authenticate to is 3.
+#: model the command cannot authenticate to is 3, a topic with no canary is 7.
 _REFUSAL_EXIT = {
+    RefusalReason.NO_CANARY: EXIT_NO_CANARY,
     RefusalReason.UNKNOWN_DOCUMENT: EXIT_MISUSE,
     RefusalReason.UNPRICED_MODEL: EXIT_MISUSE,
     RefusalReason.UNKNOWN_REF: EXIT_MISUSE,
     RefusalReason.NO_CREDENTIAL: EXIT_NOT_CONFIGURED,
 }
 
-#: What a generation ends in, each printed by the renderer.
-_Outcome = GenerationPreview | GenerationDone | Refused
+#: What an act ends in, each printed by the renderer.
+_Outcome = GenerationPreview | GenerationDone | Refused | LookOutput
 
 
 def add_canary_flags(parser: argparse.ArgumentParser) -> None:
@@ -113,8 +168,13 @@ def add_canary_flags(parser: argparse.ArgumentParser) -> None:
         "--canary",
         action="store_true",
         help=(
-            "act on the topic's canary instead of its golden set (default: off); "
-            "see the reference for what each combination does"
+            "act on the topic's canary instead of its golden set (default: off, the plain "
+            "evaluation of the golden set, which bills one evaluation of its questions). "
+            "On the canary: with --bootstrap it generates the canary's candidate questions "
+            "(billed per candidate, up to the amount confirmed); alone it evaluates the frozen "
+            "canary once, one look at one commit (billed as one evaluation of its questions); "
+            "with --repeats K it measures the canary's run-to-run noise, up to K looks (billed "
+            "per look). Each previews its cost and bills nothing until --confirm-usd is given"
         ),
     )
     parser.add_argument(
@@ -160,8 +220,9 @@ def canary_misuse(args: argparse.Namespace) -> str | None:
 
     Checked before any configuration or vault work, in this order, and each bills and
     writes nothing: both acts' flags with ``--canary``; a plain evaluation's model flag with
-    it; a generation's flag without ``--canary --bootstrap``; a size below 1; an amount
-    that is not a positive number. A ``--confirm-usd`` with neither ``--repeats`` nor
+    it; a look's cap with a generation; a generation's flag without ``--canary --bootstrap``;
+    a size below 1; a look's repeats or cap that is out of range; an amount that is not a
+    positive number. A ``--confirm-usd`` with neither ``--repeats`` nor
     ``--canary`` is the repeat flow's refusal, unchanged.
     """
     if args.canary and args.repeats is not None and args.bootstrap:
@@ -171,10 +232,17 @@ def canary_misuse(args: argparse.Namespace) -> str | None:
         )
     if args.canary and (flag := _first_given(args, _NOT_WITH_CANARY)) is not None:
         return f"{flag} cannot be used with --canary: a canary act runs on the models the configuration names."
+    if args.canary and args.bootstrap and (flag := _first_given(args, _LOOK_CAPS)) is not None:
+        return (
+            f"{flag} cannot be used with --canary --bootstrap: it bounds a look, "
+            "and --confirm-usd is the amount that bounds a generation."
+        )
     if not (args.canary and args.bootstrap) and (flag := _first_given(args, _GENERATION_ONLY)):
         return f"{flag} needs --canary with --bootstrap: it shapes a canary's generation."
     if args.size is not None and args.size < 1:
         return f"--size must be at least 1 (got {args.size})."
+    if args.canary and not args.bootstrap and (problem := _look_flags_misuse(args)) is not None:
+        return problem
     if args.canary and args.confirm_usd is not None and not _is_positive(args.confirm_usd):
         return f"--confirm-usd must be a positive amount in USD (got {args.confirm_usd})."
     return None
@@ -188,21 +256,21 @@ def _is_positive(amount: float) -> bool:
     return math.isfinite(amount) and amount > 0
 
 
-def interim_refusal(args: argparse.Namespace) -> str | None:
-    """Why a ``--canary`` run is refused as misuse, or ``None`` when it asks for a known act."""
-    if not args.bootstrap:
-        return (
-            "--canary needs --bootstrap: generating a canary is the only act on it "
-            "this command offers so far."
-        )
+def _look_flags_misuse(args: argparse.Namespace) -> str | None:
+    """What is out of range in a look's or a measurement's own flags, before any configuration is read."""
+    if args.repeats is not None and args.repeats < MIN_REPEATS:
+        return f"--repeats must be at least {MIN_REPEATS}: one repeat has no spread (got {args.repeats})."
+    if args.max_usd is not None and not _is_positive(args.max_usd):
+        return f"--max-usd must be a positive amount in USD (got {args.max_usd})."
+    if args.max_total_tokens is not None and args.max_total_tokens < 1:
+        return f"--max-total-tokens must be at least 1 (got {args.max_total_tokens})."
+    if args.num_threads is not None and not 1 <= args.num_threads <= MAX_NUM_THREADS:
+        return f"--num-threads must be from 1 to {MAX_NUM_THREADS} (got {args.num_threads})."
     return None
 
 
 def run(console: Console, args: argparse.Namespace) -> int:
-    """Refuse an act the canary has not got, else plan the generation, run it if confirmed, and report."""
-    if (problem := interim_refusal(args)) is not None:
-        console.error(problem)
-        return EXIT_MISUSE
+    """Plan the act the flags name, carry it out if confirmed, and report what it let out."""
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
@@ -225,19 +293,28 @@ def _outcome(
 
     ``notices`` collects the lines the span's own libraries raised that a person must still
     see (the metered fallback); they are filled even when the act then fails, and written
-    only once the span has closed.
+    only once the span has closed. The handler catches every ``BaseException``, a ``SystemExit``
+    included: a failure's text may hold a question, and only its kind is read.
     """
     try:
         with sealed_channels():
-            planned = _plan(vault, args)
-            if not isinstance(planned, Plan):
-                return planned
-            if planned.confirmed_usd is None:
-                return replace(planned.preview, unreadable_canary=planned.unreadable_canary)
-            with _metered_fallback_noted(notices):
-                return _generate(planned, vault, principal)
-    except (Exception, KeyboardInterrupt) as failure:
+            if args.bootstrap:
+                return _generation_outcome(vault, args, principal, notices)
+            return _look_outcome(vault, args, principal, notices)
+    except BaseException as failure:
         return refusal_for_failure(failure)
+
+
+def _generation_outcome(
+    vault: ResolvedVault, args: argparse.Namespace, principal: Principal, notices: list[str]
+) -> GenerationPreview | GenerationDone | Refused:
+    planned = _plan(vault, args)
+    if not isinstance(planned, Plan):
+        return planned
+    if planned.confirmed_usd is None:
+        return replace(planned.preview, unreadable_canary=planned.unreadable_canary)
+    with _metered_fallback_noted(notices):
+        return _generate(planned, vault, principal)
 
 
 def _plan(vault: ResolvedVault, args: argparse.Namespace) -> Plan | Refused:
@@ -255,6 +332,212 @@ def _plan(vault: ResolvedVault, args: argparse.Namespace) -> Plan | Refused:
         )
     except UnknownRefError:
         return Refused(reason=RefusalReason.UNKNOWN_REF)
+
+
+# --- A look and a measurement ----------------------------------------------------------------
+
+
+def _look_outcome(
+    vault: ResolvedVault, args: argparse.Namespace, principal: Principal, notices: list[str]
+) -> _Outcome:
+    """Plan a look or a measurement from the flags; preview it, refuse it, or carry out what is confirmed."""
+    config = _harness_config(args)
+    store = LocalFSStore(vault.path)
+    instrument = harness_version(JUDGE_PROMPT_HASH, config)
+    try:
+        planned = _plan_look(VaultVcs(vault.path), store, args, config, instrument)
+    except UnknownRefError:
+        return Refused(reason=RefusalReason.UNKNOWN_REF)
+    if isinstance(planned, PlanRefusal):
+        return _refused(planned, args.topic)
+    decision = decide_start(planned, args.confirm_usd)
+    match decision:
+        case Previewed():
+            return _preview(planned, store, args.topic, args.ref, instrument)
+        case BelowEstimate(confirmed=confirmed_usd, estimate=estimate):
+            return Refused(reason=RefusalReason.BELOW_ESTIMATE, usd=(confirmed_usd, estimate))
+        case Confirmed():
+            return _carry_out(decision, vault, config, principal, notices)
+
+
+def _harness_config(args: argparse.Namespace) -> HarnessConfig:
+    """The configuration's models and ceilings, with the caps the person typed (values checked already)."""
+    typed = {dest: getattr(args, dest) for _, dest in _LOOK_CAPS if getattr(args, dest) is not None}
+    base = resolve_models_config().to_harness_base()
+    return base.with_overrides(**typed) if typed else base
+
+
+def _plan_look(
+    vcs: VaultVcs,
+    store: VaultStore,
+    args: argparse.Namespace,
+    config: HarnessConfig,
+    instrument: str,
+) -> LookPlan | MeasurementPlan | PlanRefusal:
+    if args.repeats is None:
+        return plan_look(
+            vcs, store, topic=args.topic, ref=args.ref, config=config, instrument=instrument
+        )
+    return plan_measurement(
+        vcs,
+        store,
+        topic=args.topic,
+        ref=args.ref,
+        repeats=args.repeats,
+        config=config,
+        instrument=instrument,
+    )
+
+
+def _refused(refusal: PlanRefusal, topic: str) -> Refused:
+    """A plan's refusal as the closed value that names it: ids, counts and a reason, never a key."""
+    named = TopicName(topic)
+    match refusal:
+        case NoFrozenCanary():
+            return Refused(reason=RefusalReason.NO_CANARY, topic=named)
+        case CanaryUnloadable():
+            return Refused(
+                reason=RefusalReason.CANARY_UNLOADABLE,
+                topic=named,
+                unloadable=refusal.reason,
+                other_set=refusal.other_set,
+                counts=() if refusal.count is None else (refusal.count,),
+            )
+        case BranchNotDefault():
+            branches = (BranchName(refusal.branch), BranchName(refusal.default))
+            return Refused(reason=RefusalReason.BRANCH_NOT_DEFAULT, ids=branches)
+        case CommitOffLine():
+            ids = (refusal.commit, BranchName(refusal.default))
+            return Refused(reason=RefusalReason.COMMIT_OFF_LINE, ids=ids)
+        case Unpriced():
+            return Refused(reason=RefusalReason.UNPRICED_MODEL, ids=(ModelName(refusal.models[0]),))
+        case RecordsMissing():
+            counts = (refusal.missing, refusal.size)
+            return Refused(
+                reason=RefusalReason.RECORDS_MISSING, ids=(refusal.commit,), counts=counts
+            )
+        case _:
+            assert_never(refusal)
+
+
+class _Shown(TypedDict):
+    """What both previews show of a plan."""
+
+    topic: TopicName
+    commit: CommitSha
+    questions: int
+    looks: int
+    models: JudgeWorker
+    max_usd: float
+    max_total_tokens: int
+    estimated_usd: float
+    estimate_basis: EstimateBasis
+
+
+def _preview(
+    plan: LookPlan | MeasurementPlan,
+    store: VaultStore,
+    topic: str,
+    ref: str | None,
+    instrument: str,
+) -> LookPreview | MeasurementPreview:
+    shown = _Shown(
+        topic=TopicName(plan.topic),
+        commit=plan.commit,
+        questions=plan.questions,
+        looks=plan.looks,
+        models=JudgeWorker(
+            judge=ModelName(plan.models.judge), worker=ModelName(plan.models.worker)
+        ),
+        max_usd=plan.max_usd,
+        max_total_tokens=plan.max_total_tokens,
+        estimated_usd=plan.estimated_usd,
+        estimate_basis=plan.estimate.basis,
+    )
+    match plan:
+        case LookPlan():
+            return LookPreview(
+                **shown,
+                why=_commit_why(store, topic, ref, instrument, plan.commit),
+                canary_sha=Digest(plan.canary_manifest_sha),
+                paired=plan.paired,
+                band=_band_view(store, topic),
+            )
+        case MeasurementPlan():
+            return MeasurementPreview(
+                **shown,
+                why=_measurement_commit_why(store, topic, ref, instrument, plan.commit),
+                repeats_asked=plan.repeats_asked,
+            )
+
+
+def _commit_why(
+    store: VaultStore, topic: str, ref: str | None, instrument: str, commit: CommitSha
+) -> LookCommitWhy:
+    """Why a look is at ``commit``, read as the plan chose it: ``--ref``, the newest main reading, the head."""
+    if ref is not None:
+        return "ref"
+    newest = [r.corpus_ref for r in eval_records(store, topic) if r.harness_version == instrument]
+    return "main-reading" if newest and newest[-1] == f"git:{commit}" else "head"
+
+
+def _measurement_commit_why(
+    store: VaultStore, topic: str, ref: str | None, instrument: str, commit: CommitSha
+) -> MeasurementCommitWhy:
+    """As :func:`_commit_why`, with the main baseline's commit first of all."""
+    state = None if ref is not None else read_loop_state(store, topic)
+    if state is not None and state.baseline_scalar is not None:
+        if state.baseline_corpus_ref == f"git:{commit}":
+            return "main-baseline"
+    return _commit_why(store, topic, ref, instrument, commit)
+
+
+def _band_view(store: VaultStore, topic: str) -> CanaryBandView | None:
+    """The canary band as the topic's own report shows it, or None when none was put into use."""
+    report = canary_report(store, topic, read_loop_state(store, topic))
+    band = cast(dict[str, Any], report["band"])
+    if band["state"] == "none":
+        return None
+    return CanaryBandView(
+        stale=band.get("reason"),
+        spread=band["spread"],
+        repeats=band["repeats"],
+        questions=band["questions"],
+        measurements=tuple(RecordId(each) for each in band["measurements"]),
+        harness_version=InstrumentVersion(band["harness_version"]),
+        judge_samples=band["judge_samples"],
+        canary_manifest_sha=Digest(band["canary_manifest_sha"]),
+        adopted_at=datetime.fromisoformat(band["adopted_at"]),
+        multiples=MultiplesView(**band["multiples"]),
+    )
+
+
+def _carry_out(
+    confirmed: Confirmed,
+    vault: ResolvedVault,
+    config: HarnessConfig,
+    principal: Principal,
+    notices: list[str],
+) -> LookRecorded | MeasurementRecorded | Refused:
+    """Build the real client and hand the confirmed plan to the act that carries it out."""
+    with _metered_fallback_noted(notices):
+        try:
+            client = AnthropicClient()
+        except KnoticaError as unauthenticated:
+            if unauthenticated.code is not ErrorCode.NOT_CONFIGURED:
+                raise
+            return Refused(reason=RefusalReason.NO_CREDENTIAL)
+        if isinstance(confirmed.plan, LookPlan):
+            return run_evaluation(
+                confirmed,
+                source_root=vault.path,
+                client=client,
+                config=config,
+                principal=principal,
+            )
+        return run_measurement(
+            confirmed, source_root=vault.path, client=client, config=config, principal=principal
+        )
 
 
 def _generate(plan: Plan, vault: ResolvedVault, principal: Principal) -> GenerationDone | Refused:
@@ -311,12 +594,20 @@ def _metered_fallback_noted(notices: list[str]) -> Iterator[None]:
 
 
 def _exit_status(outcome: _Outcome) -> int:
-    """``0`` for a preview and for a run that reached its target, ``1`` for any other way it ended."""
+    """``0`` for a preview and for a run that reached its target, ``1`` for any other way it ended.
+
+    A refusal's status is its reason's. A look reached its target by scoring; a measurement by
+    keeping every repeat it was asked for.
+    """
     match outcome:
-        case GenerationPreview():
+        case GenerationPreview() | LookPreview() | MeasurementPreview():
             return EXIT_SUCCESS
         case GenerationDone():
             return EXIT_SUCCESS if outcome.summary.stopped_by is StoppedBy.TARGET else EXIT_ERROR
+        case LookRecorded():
+            return EXIT_SUCCESS if outcome.outcome is LookOutcome.SCORED else EXIT_ERROR
+        case MeasurementRecorded():
+            return EXIT_SUCCESS if outcome.repeats == outcome.repeats_asked else EXIT_ERROR
         case Refused():
             return _REFUSAL_EXIT.get(outcome.reason, EXIT_ERROR)
         case _:

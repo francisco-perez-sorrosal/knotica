@@ -17,7 +17,7 @@ import pytest
 
 import knotica.cli as cli_mod
 from knotica.cli import build_parser, command_unit
-from knotica.cli.common import EXIT_ACCESS_DENIED, EXIT_ERROR, EXIT_MISUSE, EXIT_SUCCESS
+from knotica.cli.common import EXIT_ACCESS_DENIED, EXIT_ERROR, EXIT_SUCCESS
 from knotica.core.capabilities import CLASSIFICATION, CommandUnit, census_name
 
 TOPIC = "agentic-systems"
@@ -191,17 +191,6 @@ def test_a_person_reaches_the_canary_freeze_and_is_told_what_is_missing_when_not
     assert captured.err.startswith("knotica: "), captured.err
 
 
-def test_a_canary_run_asking_no_bootstrap_exits_2_naming_it(
-    no_vault_resolved: None, capsys: pytest.CaptureFixture[str]
-):
-    status = cli_mod.main(["improve", "eval", "--topic", TOPIC, "--canary"])
-
-    captured = capsys.readouterr()
-    assert status == EXIT_MISUSE
-    assert "--bootstrap" in captured.err
-    assert captured.out == ""
-
-
 def test_a_canary_run_with_repeats_never_reaches_the_repeat_flow(
     monkeypatch: pytest.MonkeyPatch, no_vault_resolved: None, capsys: pytest.CaptureFixture[str]
 ):
@@ -210,11 +199,9 @@ def test_a_canary_run_with_repeats_never_reaches_the_repeat_flow(
         "knotica.cli.eval_repeats.run", lambda *_a, **_k: reached.append("run") or 0
     )
 
-    status = cli_mod.main(["improve", "eval", "--topic", TOPIC, "--canary", "--repeats", "5"])
+    cli_mod.main(["improve", "eval", "--topic", TOPIC, "--canary", "--repeats", "5"])
 
     assert reached == [], "the canary's flag was handed to the repeat measurement"
-    assert status == EXIT_MISUSE
-    assert "--bootstrap" in capsys.readouterr().err
 
 
 def test_a_canary_generation_never_reaches_the_golden_bootstrap(
