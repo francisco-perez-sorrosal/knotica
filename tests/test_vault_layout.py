@@ -37,9 +37,12 @@ expectation below is specified independently of it:
   lookup (that business logic lives in ``lint._check_reserved_names``).
 """
 
+from pathlib import PurePosixPath
+
 import pytest
 
 from knotica.core.vault_layout import (
+    CANARY_DIR,
     NOTES_DIR,
     RESERVED_TOP_LEVEL_NAMES,
     SCORED_FAMILIES,
@@ -47,6 +50,8 @@ from knotica.core.vault_layout import (
     TOP_LEVEL_FAMILY_DIRS,
     Landing,
     family_of,
+    is_canary_location,
+    is_dot_location,
     is_protected_machine_record,
     merge_refusal,
     topic_of,
@@ -459,3 +464,70 @@ def test_a_merge_may_not_add_change_or_delete_a_git_control_file(
 )
 def test_a_name_that_only_resembles_a_git_control_file_still_merges(rel_path: str) -> None:
     assert merge_refusal(rel_path, "file") is None
+
+
+# ---------------------------------------------------------------------------
+# Dot locations and the canary folder -- pure predicates over a location.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    (
+        pytest.param("a/b.md", False, id="an-ordinary-page"),
+        pytest.param(".knotica/x", True, id="a-root-machine-folder"),
+        pytest.param("a/.knotica/canary/x.md", True, id="a-topics-machine-folder"),
+        pytest.param("a/./b", False, id="a-dot-segment-is-folded-away"),
+        pytest.param("./figure.png", False, id="a-leading-dot-segment-is-folded-away"),
+        pytest.param("a/.hidden", True, id="a-hidden-file"),
+        pytest.param("a/b.d/c.md", False, id="a-dot-inside-a-name-is-not-a-dot-segment"),
+    ),
+)
+def test_a_location_is_a_dot_location_when_any_segment_begins_with_a_dot(
+    location: str, expected: bool
+) -> None:
+    assert is_dot_location(PurePosixPath(location)) is expected
+
+
+@pytest.mark.parametrize(
+    "location",
+    (
+        pytest.param("/a/b.md", id="absolute"),
+        pytest.param("..", id="parent-only"),
+        pytest.param("a/../b", id="embedded-parent"),
+    ),
+)
+def test_a_dot_location_test_refuses_a_path_that_is_not_a_vault_relative_location(
+    location: str,
+) -> None:
+    with pytest.raises(ValueError):
+        is_dot_location(PurePosixPath(location))
+
+
+def test_the_canary_folder_is_named_canary() -> None:
+    assert CANARY_DIR == "canary"
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    (
+        pytest.param("agentic-systems/.knotica/canary/questions.jsonl", True, id="a-file-in-it"),
+        pytest.param("agentic-systems/.knotica/canary/deep/x.md", True, id="a-file-below-it"),
+        pytest.param("agentic-systems/.knotica/canary", True, id="the-folder-itself"),
+        pytest.param("agentic-systems/.KNOTICA/CANARY/x.md", True, id="case-folded"),
+        pytest.param("agentic-systems/.knotica/noise/x.json", False, id="a-sibling-folder"),
+        pytest.param("agentic-systems/.knotica", False, id="the-machine-folder-itself"),
+        pytest.param("agentic-systems/canary/x.md", False, id="an-ordinary-folder-so-named"),
+        pytest.param(".knotica/canary/x.md", False, id="the-root-machine-folder"),
+        pytest.param("agentic-systems/.knotica/canaryx/x.md", False, id="a-longer-name"),
+    ),
+)
+def test_a_location_is_a_canary_location_at_or_under_a_topics_canary_folder(
+    location: str, expected: bool
+) -> None:
+    assert is_canary_location(PurePosixPath(location)) is expected
+
+
+def test_a_canary_location_test_refuses_a_path_that_is_not_a_vault_relative_location() -> None:
+    with pytest.raises(ValueError):
+        is_canary_location(PurePosixPath("a/../.knotica/canary/x.md"))

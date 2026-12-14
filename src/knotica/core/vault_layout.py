@@ -26,16 +26,19 @@ reserved, or replace the guarantee before removing it.
 :func:`family_of` and :func:`topic_of` preserve the positional rules that
 ``search.ripgrep._classify`` has always applied -- a family directory needs a
 third path segment before a topic can be derived from it, and a bare
-vault-root file has no topic at all. Dot-prefixed segments are *not*
-special-cased: every call site already filters dot-folders out of its own walk
+vault-root file has no topic at all. Dot-prefixed segments do not change that
+classification: every call site already filters dot-folders out of its own walk
 (see :func:`knotica.core.links.iter_page_paths`), so this module does not
-re-implement that filtering.
+re-implement that filtering. Whether a *location* sits in a dot folder is a
+separate question, answered by :func:`is_dot_location`, and whether it sits in a
+topic's canary folder by :func:`is_canary_location`.
 """
 
 from pathlib import PurePosixPath
 from typing import Literal
 
 __all__ = [
+    "CANARY_DIR",
     "NOISE_RECORDS_FOLDER",
     "NOTES_DIR",
     "RESERVED_TOP_LEVEL_NAMES",
@@ -46,6 +49,8 @@ __all__ = [
     "Landing",
     "MachineRecord",
     "family_of",
+    "is_canary_location",
+    "is_dot_location",
     "is_protected_machine_record",
     "machine_record_kind",
     "merge_refusal",
@@ -125,6 +130,9 @@ def topic_of(rel_path: str) -> str:
 _MACHINE_DIR = ".knotica"
 _LOOP_STATE_FILENAME = "loop-state.json"
 _NOISE_DIR = "noise"
+#: The name of a topic's canary folder, below its machine folder: the one name every
+#: reader of the canary imports.
+CANARY_DIR = "canary"
 #: The topic's frozen golden set: its questions and its manifest, in the datasets folder,
 #: written only by a person's freeze. If a name moves, ``evals.golden.contract`` moves
 #: with it (``tests/test_vault_layout.py`` pins the two against each other). Case-folded,
@@ -177,6 +185,35 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
             return "golden-set"
         case _:
             return None
+
+
+def is_dot_location(location: PurePosixPath) -> bool:
+    """Return whether any segment of vault-relative ``location`` begins with a dot.
+
+    A location is where a file sits once every link on the way is resolved. ``.`` segments
+    are already folded away by ``PurePosixPath``, so ``./figure.png`` is not a dot location.
+
+    Raises ``ValueError`` if ``location`` is empty, absolute, or holds a ``..`` segment
+    (a location has none).
+    """
+    return any(part.startswith(".") for part in _vault_relative_parts(location.as_posix()))
+
+
+def is_canary_location(location: PurePosixPath) -> bool:
+    """Return whether vault-relative ``location`` is at or under a topic's canary folder.
+
+    ``<topic>/.knotica/canary/...``, three segments or more. Names compare case-folded, as
+    in :func:`machine_record_kind`: on a case-insensitive filesystem ``.KNOTICA/CANARY`` is
+    the same folder.
+
+    Raises ``ValueError`` if ``location`` is empty, absolute, or holds a ``..`` segment.
+    """
+    parts = tuple(part.casefold() for part in _vault_relative_parts(location.as_posix()))
+    match parts:
+        case (_, folder, subfolder, *_):
+            return folder == _MACHINE_DIR and subfolder == CANARY_DIR
+        case _:
+            return False
 
 
 #: What a merge leaves at a path: nothing (the branch deletes the entry), a regular
