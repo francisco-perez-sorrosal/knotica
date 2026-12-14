@@ -668,6 +668,8 @@ selectors:
       - tests/test_canary_isolation.py
       - tests/test_canary_generate_plan.py
       - tests/test_canary_generate_walk.py
+      - tests/test_canary_generate_walk_stops.py
+      - tests/test_canary_freeze.py
       - tests/test_canary_signing_stored.py
       - tests/test_canary_look_plan.py
       - tests/test_canary_trainset_disjoint.py
