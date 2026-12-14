@@ -71,7 +71,8 @@ def build_eval_scorer(
         )
 
     def _score(scored_topic: str, vault_root: Path, body: str) -> float:
-        from knotica.evals.harness import run_eval
+        from knotica.evals.harness import EvalRunResult, run_eval
+        from knotica.evals.harness.run import discard_run_clone
 
         result = run_eval(
             scored_topic,
@@ -80,7 +81,13 @@ def build_eval_scorer(
             instructions_override=body,
             principal=principal,
         )
-        return float(result.record.scalar)
+        try:
+            return float(result.record.scalar)
+        finally:
+            # The scalar is all a race reads; the clone is a full copy of the vault (a frozen
+            # canary's set included) that nothing else will open. A stand-in result owns none.
+            if isinstance(result, EvalRunResult):
+                discard_run_clone(result)
 
     return _score, ScorerInfo(
         id=EVAL_SCORER_ID,
