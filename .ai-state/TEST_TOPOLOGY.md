@@ -347,6 +347,8 @@ selectors:
       - tests/test_named_paths.py
       - tests/test_noise_record_schema.py
       - tests/test_noise_stats.py
+      - tests/test_canary_band_stats.py
+      - tests/test_canary_words.py
       - tests/test_op_create_topic.py
       - tests/test_op_curate_example.py
       - tests/test_op_store_source.py
@@ -611,6 +613,7 @@ selectors:
       - tests/test_cli_status.py
       - tests/test_file_size_ratchet.py
       - tests/test_status_nudge.py
+      - tests/test_status_nudge_canary.py
 file_dependencies:
   - "src/knotica/cli/**"
 integration_boundaries: ["mcp-surface", "plugin-layer"]   # planner-owned; COMMAND_NAMES is gated against docs/reference.md and hooks/session_start.sh — process-swimlanes M0/P5,P8
@@ -791,6 +794,7 @@ selectors:
       - tests/test_baseline_write_guard.py
       - tests/test_band_adopt_writer.py
       - tests/test_adopt_band.py
+      - tests/test_adopt_band_rules.py
       - tests/test_gapfill_session_status.py
       - tests/test_loop_state.py
       - tests/test_loop_state_additive_fields.py
