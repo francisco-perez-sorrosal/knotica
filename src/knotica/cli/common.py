@@ -30,6 +30,7 @@ __all__ = [
     "EXIT_ERROR",
     "EXIT_MIGRATION_AVAILABLE",
     "EXIT_MISUSE",
+    "EXIT_NO_CANARY",
     "EXIT_NO_GOLDEN_SET",
     "EXIT_NOT_CONFIGURED",
     "EXIT_SUCCESS",
@@ -55,6 +56,7 @@ EXIT_NOT_CONFIGURED = 3  #: no config.toml / vault (mirrors the tool NOT_CONFIGU
 EXIT_MIGRATION_AVAILABLE = 4  #: `migrate --check` only; up-to-date is EXIT_SUCCESS.
 EXIT_NO_GOLDEN_SET = 5  #: `eval` only: the topic has no golden set; run `eval --bootstrap`.
 EXIT_ACCESS_DENIED = 6  #: the call's principal lacks the capability class it needs; nothing ran.
+EXIT_NO_CANARY = 7  #: `eval --canary` only: the topic has no frozen canary.
 
 #: The unconfigured message, byte-identical in intent across every surface
 #: (interface consistency rule): tools render it in the envelope, the CLI prints

@@ -46,7 +46,12 @@ _SUPPLIED_READING_FLAG = "--fake-scalar"
 #: A mode's spelling is its flags, as the classification spells it; read from the parser alone.
 _MODED_COMMANDS: Mapping[str, tuple[tuple[str, ...], ...]] = MappingProxyType(
     {
-        "improve eval": (("--repeats",), ("--canary", "--bootstrap")),
+        "improve eval": (
+            ("--repeats",),
+            ("--canary", "--bootstrap"),
+            ("--canary",),
+            ("--canary", "--repeats"),
+        ),
         "improve freeze": (("--canary",),),
     }
 )

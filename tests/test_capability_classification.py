@@ -55,6 +55,8 @@ INSTRUMENT_UNITS = {
     "loop.adopt_band",
     "cli: improve freeze",
     "cli: improve freeze --canary",
+    "cli: improve eval --canary",
+    "cli: improve eval --canary --repeats",
     "cli: improve eval --canary --bootstrap",
     "cli: improve loop --set-baseline",
     "cli: improve loop --rebaseline",
@@ -67,6 +69,8 @@ CLASS_BY_NAME = [
     ("datasets.bootstrap", "operate"),
     ("cli: improve eval", "operate"),
     ("cli: improve eval --repeats", "operate"),
+    ("cli: improve eval --canary", "instrument"),
+    ("cli: improve eval --canary --repeats", "instrument"),
     ("cli: improve eval --canary --bootstrap", "instrument"),
     ("cli: improve freeze --canary", "instrument"),
     ("curate_example", "write"),
@@ -180,12 +184,18 @@ def test_improve_loop_has_eight_modes_each_on_its_own():
     assert modes == IMPROVE_LOOP_MODES
 
 
-def test_improve_eval_has_two_modes_of_its_own_the_repeat_run_and_the_canarys_generation():
+def test_improve_eval_has_modes_of_its_own_the_repeat_run_and_the_canarys_three_acts():
     modes = {
         u.mode for u in CLASSIFICATION if isinstance(u, CommandUnit) and u.command == "improve eval"
     }
 
-    assert modes == {None, "--repeats", "--canary --bootstrap"}
+    assert modes == {
+        None,
+        "--repeats",
+        "--canary --bootstrap",
+        "--canary",
+        "--canary --repeats",
+    }
 
 
 def test_a_confirmed_amount_without_repeats_is_not_a_repeat_run_and_stays_the_plain_command():
@@ -232,7 +242,7 @@ def test_census_name_spells_each_variant_as_the_reference_reader_does(unit: Unit
 # --- the instrument operations --------------------------------------------------
 
 
-def test_the_instrument_operations_are_exactly_the_six_hand_set_commits():
+def test_the_instrument_operations_are_exactly_the_eight_hand_set_commits():
     assert INSTRUMENT_OPERATIONS == frozenset(
         {
             TransactionOperation.REBASELINE,
@@ -241,6 +251,8 @@ def test_the_instrument_operations_are_exactly_the_six_hand_set_commits():
             TransactionOperation.GOLDEN_FREEZE,
             TransactionOperation.GOLDEN_REVIEW,
             TransactionOperation.CANARY_FREEZE,
+            TransactionOperation.CANARY_RECORD,
+            TransactionOperation.CANARY_NOISE_RECORD,
         }
     )
 
@@ -562,6 +574,16 @@ INVOCATIONS = [
     (EVAL, CommandUnit("improve eval")),
     ([*EVAL, "--bootstrap"], CommandUnit("improve eval")),
     ([*EVAL, "--repeats", "5"], CommandUnit("improve eval", "--repeats")),
+    ([*EVAL, "--canary"], CommandUnit("improve eval", "--canary")),
+    (
+        [*EVAL, "--canary", "--confirm-usd", "2.5"],
+        CommandUnit("improve eval", "--canary"),
+    ),
+    ([*EVAL, "--canary", "--repeats", "5"], CommandUnit("improve eval", "--canary --repeats")),
+    (
+        [*EVAL, "--canary", "--bootstrap"],
+        CommandUnit("improve eval", "--canary --bootstrap"),
+    ),
     (
         [*EVAL, "--repeats", "5", "--confirm-usd", "2.5"],
         CommandUnit("improve eval", "--repeats"),

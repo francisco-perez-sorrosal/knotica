@@ -84,6 +84,8 @@ class TransactionOperation(Enum):
     COMPILE_STATE = ("compile-state", "compile", "record")
     EVAL_RECORD = ("eval-record", "eval", "record")
     NOISE_RECORD = ("noise-record", "noise_record", "record")
+    CANARY_RECORD = ("canary-record", "canary_record", "record")
+    CANARY_NOISE_RECORD = ("canary-noise-record", "canary_noise_record", "record")
     METRICS_RECORD = ("metrics-record", "compile", "record")
     BASELINE_PROBE_RECORD = ("baseline-probe", "baseline_probe", "record")
     GAP_RECORD = ("gap-record", "gap_record", "record")

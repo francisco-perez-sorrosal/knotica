@@ -55,6 +55,8 @@ RECORDS = frozenset(
         "compile-state",
         "eval-record",
         "noise-record",
+        "canary-record",
+        "canary-noise-record",
         "metrics-record",
         "baseline-probe",
         "gap-record",
@@ -94,9 +96,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_thirty_eight_values():
+def test_the_closed_set_equals_the_frozen_set_of_forty_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 38
+    assert len(OPERATION_BY_TRAILER) == 40
 
 
 def test_every_member_is_registered_under_its_own_trailer():
@@ -155,6 +157,8 @@ def test_every_overloaded_subject_name_splits_into_the_exact_members():
         (TransactionOperation.CREATE_TOPIC, "create_topic"),
         (TransactionOperation.GOLDEN_REVIEW, "golden_review"),
         (TransactionOperation.CANARY_FREEZE, "canary_freeze"),
+        (TransactionOperation.CANARY_RECORD, "canary_record"),
+        (TransactionOperation.CANARY_NOISE_RECORD, "canary_noise_record"),
         (TransactionOperation.GUILLOTINE_VERDICT, "guillotine"),
         (TransactionOperation.NOTE_CAPTURE, "note_capture"),
         (TransactionOperation.NOTE_REANCHOR, "note_reanchor"),

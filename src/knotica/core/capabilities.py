@@ -36,10 +36,13 @@ CLASSES: tuple[CapabilityClass, ...] = ("read", "write", "operate", "admin", "in
 
 #: The mode of ``improve loop`` that runs when no mode flag is given.
 WATCH_MODE = "watch"
-#: The modes that act on a topic's canary: generating it, and freezing it. The spelling is the
-#: flags the parser reads, so the classification and the parser cannot name them differently.
+#: The modes that act on a topic's canary: generating it, freezing it, evaluating it and measuring
+#: it. The spelling is the flags the parser reads, so the classification and the parser cannot
+#: name them differently. Freezing is a mode of ``improve freeze``, the other three of ``improve eval``.
 CANARY_GENERATION_MODE = "--canary --bootstrap"
 CANARY_FREEZE_MODE = "--canary"
+CANARY_EVALUATION_MODE = "--canary"
+CANARY_MEASUREMENT_MODE = "--canary --repeats"
 #: The forms of ``loop cadence``: reading the setting, changing it.
 CADENCE_READ = "read"
 CADENCE_CHANGE = "change"
@@ -81,6 +84,8 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
         TransactionOperation.GOLDEN_FREEZE,
         TransactionOperation.GOLDEN_REVIEW,
         TransactionOperation.CANARY_FREEZE,
+        TransactionOperation.CANARY_RECORD,
+        TransactionOperation.CANARY_NOISE_RECORD,
     }
 )
 
@@ -205,10 +210,13 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
 
 
 # A repeat run evaluates the topic several times: more spend than the command's one evaluation.
-# Generating a canary is a person's act: it writes what a topic is measured against.
+# Generating a canary, evaluating it and measuring it are a person's acts: they write what a topic
+# is measured against, or what its canary reads.
 _IMPROVE_EVAL_MODES: Mapping[str, CapabilityClass] = {
     "--repeats": "operate",
     CANARY_GENERATION_MODE: "instrument",
+    CANARY_EVALUATION_MODE: "instrument",
+    CANARY_MEASUREMENT_MODE: "instrument",
 }
 
 # Freezing the canary sets what the topic is measured against, as freezing the golden set does.
@@ -237,6 +245,8 @@ def census_name(unit: Unit) -> str:
 CANARY_UNITS: frozenset[str] = frozenset(
     {
         census_name(CommandUnit("improve eval", CANARY_GENERATION_MODE)),
+        census_name(CommandUnit("improve eval", CANARY_EVALUATION_MODE)),
+        census_name(CommandUnit("improve eval", CANARY_MEASUREMENT_MODE)),
         census_name(CommandUnit("improve freeze", CANARY_FREEZE_MODE)),
     }
 )

@@ -45,8 +45,10 @@ from knotica.cli.common import (
 from knotica.core import process_model
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.capabilities import (
+    CANARY_EVALUATION_MODE,
     CANARY_FREEZE_MODE,
     CANARY_GENERATION_MODE,
+    CANARY_MEASUREMENT_MODE,
     WATCH_MODE,
     CommandUnit,
 )
@@ -110,8 +112,8 @@ LOOP_MODE_FLAGS: tuple[str, ...] = (
 #: several evaluations, which is a unit of its own (``--confirm-usd`` alone is a misuse).
 EVAL_COMMAND = "improve eval"
 REPEATS_MODE_FLAG = "--repeats"
-#: The flags that make ``improve eval`` the canary's generation, and ``improve freeze`` the
-#: canary's freeze: each is a unit of its own whatever else the invocation carries.
+#: The flags that make ``improve eval`` the canary's generation, evaluation or measurement, and
+#: ``improve freeze`` the canary's freeze: each is a unit of its own whatever else the invocation carries.
 FREEZE_COMMAND = "improve freeze"
 CANARY_FLAG = "--canary"
 BOOTSTRAP_FLAG = "--bootstrap"
@@ -132,7 +134,9 @@ class ModeRow(NamedTuple):
 #: whose flags are all given wins, so a row that needs more flags, or names a more specific act,
 #: goes ahead of the row it would otherwise hide. The order is the contract.
 MODE_SELECTION: tuple[ModeRow, ...] = (
+    ModeRow(EVAL_COMMAND, (CANARY_FLAG, REPEATS_MODE_FLAG), CANARY_MEASUREMENT_MODE),
     ModeRow(EVAL_COMMAND, (CANARY_FLAG, BOOTSTRAP_FLAG), CANARY_GENERATION_MODE),
+    ModeRow(EVAL_COMMAND, (CANARY_FLAG,), CANARY_EVALUATION_MODE),
     ModeRow(EVAL_COMMAND, (REPEATS_MODE_FLAG,), REPEATS_MODE_FLAG),
     ModeRow(FREEZE_COMMAND, (CANARY_FLAG,), CANARY_FREEZE_MODE),
     ModeRow(LOOP_COMMAND, (SUPPLIED_READING_FLAG,), SUPPLIED_READING_FLAG),

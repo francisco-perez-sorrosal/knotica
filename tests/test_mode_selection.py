@@ -91,16 +91,21 @@ def test_repeats_with_the_bootstrap_is_still_the_repeat_unit():
     assert _eval(repeats=5, bootstrap=True) == CommandUnit("improve eval", "--repeats")
 
 
-def test_the_canary_with_the_bootstrap_is_read_before_the_repeat_flag_typed_beside_them():
+def test_the_canary_with_repeats_is_read_before_the_bootstrap_typed_beside_them():
     assert _eval(canary=True, bootstrap=True, repeats=5) == CommandUnit(
-        "improve eval", "--canary --bootstrap"
+        "improve eval", "--canary --repeats"
     )
 
 
-def test_the_canary_flag_alone_or_with_repeats_leaves_the_evaluation_as_it_was():
-    assert (_eval(canary=True), _eval(canary=True, repeats=5)) == (
-        CommandUnit("improve eval"),
-        CommandUnit("improve eval", "--repeats"),
+def test_the_canary_flag_alone_or_with_repeats_or_the_bootstrap_is_a_unit_of_its_own():
+    assert (
+        _eval(canary=True),
+        _eval(canary=True, repeats=5),
+        _eval(canary=True, bootstrap=True),
+    ) == (
+        CommandUnit("improve eval", "--canary"),
+        CommandUnit("improve eval", "--canary --repeats"),
+        CommandUnit("improve eval", "--canary --bootstrap"),
     )
 
 
@@ -139,7 +144,9 @@ def test_the_supplied_reading_typed_with_a_loop_mode_names_its_own_unit_on_the_p
 
 def test_the_table_holds_the_evaluations_rows_then_the_freezes_then_the_supplied_reading_then_each_loop_mode():
     assert MODE_SELECTION == (
+        ModeRow("improve eval", ("--canary", "--repeats"), "--canary --repeats"),
         ModeRow("improve eval", ("--canary", "--bootstrap"), "--canary --bootstrap"),
+        ModeRow("improve eval", ("--canary",), "--canary"),
         ModeRow("improve eval", ("--repeats",), "--repeats"),
         ModeRow("improve freeze", ("--canary",), "--canary"),
         ModeRow(LOOP_COMMAND, ("--fake-scalar",), "--fake-scalar"),

@@ -1,10 +1,11 @@
-"""The two canary units on the command line: how they are chosen, who is refused them, what they do now.
+"""The canary's four units on the command line: how they are chosen, who is refused them, what they do now.
 
-Generating a canary (``improve eval --canary --bootstrap``) and freezing it
-(``improve freeze --canary``) are each a unit of class ``instrument`` of their own. The freeze
-is a stub for now: a person reaches it and is told so (exit 1). Generation's flags and its
-preview are ``test_cli_eval_canary``'s. Nothing may carry a ``--canary`` run into golden's
-bootstrap, golden's freeze or the repeat measurement.
+Generating a canary (``improve eval --canary --bootstrap``), freezing it (``improve freeze
+--canary``), evaluating it (``improve eval --canary``) and measuring it (``improve eval --canary
+--repeats``) are each a unit of class ``instrument`` of their own. The freeze is a stub for now: a
+person reaches it and is told so (exit 1). Generation's flags and its preview are
+``test_cli_eval_canary``'s. Nothing may carry a ``--canary`` run into golden's bootstrap, golden's
+freeze or the repeat measurement.
 """
 
 from __future__ import annotations
@@ -23,9 +24,13 @@ TOPIC = "agentic-systems"
 
 GENERATION = CommandUnit("improve eval", "--canary --bootstrap")
 FREEZE = CommandUnit("improve freeze", "--canary")
+EVALUATION = CommandUnit("improve eval", "--canary")
+MEASUREMENT = CommandUnit("improve eval", "--canary --repeats")
 
 GENERATE_ARGV = ["improve", "eval", "--topic", TOPIC, "--canary", "--bootstrap"]
 FREEZE_ARGV = ["improve", "freeze", "--topic", TOPIC, "--canary"]
+EVALUATE_ARGV = ["improve", "eval", "--topic", TOPIC, "--canary"]
+MEASURE_ARGV = ["improve", "eval", "--topic", TOPIC, "--canary", "--repeats", "5"]
 
 NOT_A_PERSON = ["agent", "gate", "policy"]
 
@@ -62,7 +67,7 @@ def entered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 # --- the units and the flags that select them ------------------------------------------------
 
 
-@pytest.mark.parametrize("unit", [GENERATION, FREEZE], ids=census_name)
+@pytest.mark.parametrize("unit", [GENERATION, FREEZE, EVALUATION, MEASUREMENT], ids=census_name)
 def test_each_canary_unit_is_classified_instrument(unit: CommandUnit):
     assert CLASSIFICATION[unit] == "instrument"
 
@@ -72,8 +77,15 @@ def test_each_canary_unit_is_classified_instrument(unit: CommandUnit):
     [
         pytest.param(GENERATE_ARGV, GENERATION, id="generation"),
         pytest.param(FREEZE_ARGV, FREEZE, id="freeze"),
+        pytest.param(EVALUATE_ARGV, EVALUATION, id="evaluation"),
+        pytest.param(MEASURE_ARGV, MEASUREMENT, id="measurement"),
+        pytest.param([*EVALUATE_ARGV, "--confirm-usd", "3"], EVALUATION, id="confirmed-evaluation"),
         pytest.param(
-            [*GENERATE_ARGV, "--repeats", "5"], GENERATION, id="generation-with-repeats-typed"
+            [*MEASURE_ARGV, "--confirm-usd", "3"], MEASUREMENT, id="confirmed-measurement"
+        ),
+        pytest.param([*GENERATE_ARGV, "--confirm-usd", "3"], GENERATION, id="confirmed-generation"),
+        pytest.param(
+            [*GENERATE_ARGV, "--repeats", "5"], MEASUREMENT, id="both-modes-typed-read-as-repeats"
         ),
         pytest.param(
             ["improve", "--quiet", "freeze", "--topic", TOPIC, "--canary"],
@@ -109,6 +121,21 @@ def test_a_canary_invocation_names_its_unit_by_its_flags(argv: list[str], unit: 
             CommandUnit("improve freeze"),
             id="golden-freeze",
         ),
+        pytest.param(
+            ["improve", "eval", "--topic", TOPIC, "--repeats", "5", "--bootstrap"],
+            CommandUnit("improve eval", "--repeats"),
+            id="repeats-with-the-bootstrap-typed",
+        ),
+        pytest.param(
+            ["improve", "eval", "--topic", TOPIC, "--repeats", "5", "--confirm-usd", "2.5"],
+            CommandUnit("improve eval", "--repeats"),
+            id="confirmed-repeats",
+        ),
+        pytest.param(
+            ["improve", "eval", "--topic", TOPIC, "--confirm-usd", "2.5"],
+            CommandUnit("improve eval"),
+            id="confirmed-amount-alone",
+        ),
     ],
 )
 def test_an_invocation_without_the_canary_flag_keeps_its_unit(argv: list[str], unit: CommandUnit):
@@ -126,6 +153,12 @@ def test_an_invocation_without_the_canary_flag_keeps_its_unit(argv: list[str], u
     [
         pytest.param(GENERATE_ARGV, GENERATION, id="generation"),
         pytest.param(FREEZE_ARGV, FREEZE, id="freeze"),
+        pytest.param(EVALUATE_ARGV, EVALUATION, id="evaluation"),
+        pytest.param(MEASURE_ARGV, MEASUREMENT, id="measurement"),
+        pytest.param([*EVALUATE_ARGV, "--confirm-usd", "3"], EVALUATION, id="confirmed-evaluation"),
+        pytest.param(
+            [*MEASURE_ARGV, "--confirm-usd", "3"], MEASUREMENT, id="confirmed-measurement"
+        ),
     ],
 )
 def test_a_principal_that_is_not_a_person_is_refused_each_canary_act_naming_instrument(

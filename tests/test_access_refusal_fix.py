@@ -1,6 +1,6 @@
 """What a refusal tells the caller to do: one sentence per class and kind, and the canary's own.
 
-The sentences of every unit but the canary's two are pinned word for word over the whole census,
+The sentences of every unit but the canary's four are pinned word for word over the whole census,
 so that giving the canary a sentence of its own cannot move another unit's.
 """
 
@@ -24,7 +24,12 @@ from knotica.core.principal import PrincipalKind
 KINDS: tuple[PrincipalKind, ...] = get_args(PrincipalKind)
 
 # Spelled out here, not read from the code, so the pins do not move with the set under test.
-CANARY_NAMES = ("cli: improve eval --canary --bootstrap", "cli: improve freeze --canary")
+CANARY_NAMES = (
+    "cli: improve eval --canary --bootstrap",
+    "cli: improve eval --canary",
+    "cli: improve eval --canary --repeats",
+    "cli: improve freeze --canary",
+)
 CANARY_SENTENCE = (
     "Every act on the canary (generating, freezing, evaluating or measuring it) is a person's"
     " to do; ask the person to make this call."
@@ -88,11 +93,11 @@ def test_a_unit_with_no_class_has_its_own_sentence(kind: PrincipalKind) -> None:
     )
 
 
-def test_the_census_holds_the_two_canary_units() -> None:
+def test_the_census_holds_the_four_canary_units() -> None:
     assert len(CANARY) == len(CANARY_NAMES)
 
 
-def test_the_canary_units_are_declared_as_their_two_census_names() -> None:
+def test_the_canary_units_are_declared_as_their_four_census_names() -> None:
     assert CANARY_UNITS == frozenset(CANARY_NAMES)
 
 

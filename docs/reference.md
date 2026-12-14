@@ -54,6 +54,7 @@ pipe and the SessionStart hook's `2>&1` capture both stay clean. The old names a
 | 4 | `EXIT_MIGRATION_AVAILABLE` | `tend migrate --check` only; up-to-date is `EXIT_SUCCESS`. |
 | 5 | `EXIT_NO_GOLDEN_SET` | `improve eval` only: topic has no golden set — run `improve eval --bootstrap` first. |
 | 6 | `EXIT_ACCESS_DENIED` | The call's principal lacks the capability class it needs; nothing ran. |
+| 7 | `EXIT_NO_CANARY` | `improve eval --canary` (an evaluation or a measurement) only: the topic has no frozen canary — generate and freeze one first. |
 
 `tend guillotine` reuses the small integers as **command-local** labels: `EXIT_CLAIM_NOT_FOUND = 1`,
 `EXIT_PATCH_FAILED = 3`, `EXIT_APPLY_FAILED = 4` — same values, guillotine-specific meaning.
@@ -597,7 +598,7 @@ or of vault upkeep:
   `suggestion-review`, and the merges `compile-promote` and `loop-promote`.
 - **Records**: `loop-state`, `quarantine-record`, `gate-outcome`, `merge-attribute`,
   `arena-state`, `compile-state`, `eval-record`, `metrics-record`, `baseline-probe`,
-  `noise-record`, `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, the merges `gate-merge`
+  `noise-record`, `canary-record`, `canary-noise-record`, `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, the merges `gate-merge`
   and `observe-merge`, and the vault's first commit, `vault-init`.
 
 A commit without a complete, valid block (every pre-existing commit, or one made by hand) reads as
@@ -692,7 +693,7 @@ The five classes, from the weakest effect to the strongest:
 - `write` is any other change to a vault.
 - `operate` spends money or runs a loop pass.
 - `admin` decides which vaults knotica knows and how it is set up on the machine.
-- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, the golden set, or a topic's canary (generating it and freezing it are a person's to do).
+- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, the golden set, or a topic's canary, every act on which (generating, freezing, evaluating and measuring it, and putting its band into use) is a person's.
 
 **Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit the server or the parser offers with no class is refused to every principal at each entry point (the tool call, the command line), and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
 
@@ -702,7 +703,7 @@ The five classes, from the weakest effect to the strongest:
 
 Two rules sit behind the entry points, in the code every route to the vault passes through, and one limit remains:
 
-- The vault's one writer of history refuses the six hand-set instrument operations (`rebaseline`, `baseline-policy`, `golden-freeze`, `golden-review`, `band-adopt`, `canary-freeze`) to a principal that is not a person, whoever called it. A route that reaches the writer by another path is refused the same way.
+- The vault's one writer of history refuses the eight hand-set instrument operations (`rebaseline`, `baseline-policy`, `golden-freeze`, `golden-review`, `band-adopt`, `canary-freeze`, `canary-record`, `canary-noise-record`) to a principal that is not a person, whoever called it. A route that reaches the writer by another path is refused the same way.
 - The writer of the loop's own state changes a baseline only when its record carries the reading the baseline was taken from. A record with no reading keeps the stored baseline and writes the rest; a reading that does not match the baseline being written is refused. Its policy (`latest` or `best`) is a person's alone: a record of the loop's own state keeps the stored policy, with or without a reading, and a topic with none stored gets `latest`, so a pass that read its state before a person changed the policy cannot put the old one back. A pass's own measured first baseline, re-freeze or raise is the one record that carries a reading. A pass that finds, once it has evaluated, that the baseline moved since it read it takes no baseline of its own: a baseline set by hand while a pass was evaluating stays.
 - **Not stopped:** code running inside knotica's process that fabricates an evaluation, and so hands the writer a reading it made up, passes both rules; nothing inside the process can stop it.
 
@@ -819,7 +820,9 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `vault.add` | admin |
 | `vault.create` | admin |
 | `vault.use` | admin |
+| `cli: improve eval --canary` | instrument |
 | `cli: improve eval --canary --bootstrap` | instrument |
+| `cli: improve eval --canary --repeats` | instrument |
 | `cli: improve freeze` | instrument |
 | `cli: improve freeze --canary` | instrument |
 | `cli: improve loop --adopt-band` | instrument |
