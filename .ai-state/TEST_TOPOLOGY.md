@@ -831,6 +831,7 @@ selectors:
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
       - tests/test_status_canary.py
+      - tests/test_status_canary_wiring.py
       - tests/test_canary_report_contract.py
       - tests/test_metrics_read_band.py
       - tests/test_td011_eval_rearm.py
