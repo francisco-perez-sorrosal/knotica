@@ -1,7 +1,7 @@
 """The sibling ``MANIFEST.json`` that content-addresses a frozen evaluation set.
 
-The proof that a set is the one that was frozen: a sha256 over the file's exact
-bytes plus a ``split`` declaration that says which set it is -- ``held_out`` for
+The proof that a set is the one that was frozen: a sha256 over the file's text as the
+store reads it, in UTF-8, plus a ``split`` declaration that says which set it is -- ``held_out`` for
 the golden eval set, ``canary`` for the canary. One reader parses and one check
 seals both, so a set can never be loaded as the other: the caller says which split
 it expects and a manifest of another split is a defect, never a manifest.
@@ -71,7 +71,13 @@ class SetManifest:
 
 @dataclass(frozen=True)
 class NotJson:
-    """The manifest's text is not JSON."""
+    """The text is not JSON, or is JSON the parser cannot finish (a number too long to convert).
+
+    ``cause`` is the parser's own error, kept so a refusal built from this defect can
+    chain it; it takes no part in equality and is never shown.
+    """
+
+    cause: Exception = field(compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,23 @@ class WrongSplit:
 
 
 ManifestDefect = NotJson | NotObject | MissingField | WrongFieldType | WrongSplit
+
+
+def parse_json_object(text: str) -> dict[str, object] | NotJson | NotObject:
+    """The JSON object ``text`` holds, or why it holds none.
+
+    The one parser of a JSON object for a manifest and for a line of the canary's set.
+    Text the parser refuses and text it cannot finish (a number too long to convert,
+    nesting too deep) are alike :class:`NotJson`; JSON that is not an object is
+    :class:`NotObject`. A caller never sees a raw parser error.
+    """
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError) as error:
+        return NotJson(cause=error)
+    if not isinstance(data, dict):
+        return NotObject()
+    return data
 
 
 class _SealedManifest(Protocol):
@@ -159,6 +182,8 @@ def defect_reason(defect: ManifestDefect) -> str:
 def _parse_manifest(text: str, *, topic: str) -> GoldenManifest:
     """Parse a golden-set manifest, raising a typed integrity error on a defect."""
     read = read_set_manifest(text, split=GOLDEN_SPLIT)
+    if isinstance(read, NotJson):
+        raise GoldenSetIntegrityError(topic, defect_reason(read)) from read.cause
     if not isinstance(read, SetManifest):
         raise GoldenSetIntegrityError(topic, defect_reason(read))
     return GoldenManifest(
@@ -198,12 +223,9 @@ def _render_manifest(manifest: GoldenManifest) -> str:
 
 def _read_fields(text: str) -> SetManifest:
     """The five fields and the rest of the object, or the first defect found."""
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise _DefectFound(NotJson()) from error
-    if not isinstance(data, dict):
-        raise _DefectFound(NotObject())
+    data = parse_json_object(text)
+    if isinstance(data, NotJson | NotObject):
+        raise _DefectFound(data)
     strings = {name: _string_field(data, name) for name in _STRING_FIELDS}
     size = _integer_field(data, _INTEGER_FIELD)
     known = {*_STRING_FIELDS, _INTEGER_FIELD}

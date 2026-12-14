@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.records.qa import question_digest
+from knotica.core.records.qa import normalised_words, question_digest
 from knotica.evals.canary import checks
 from knotica.evals.canary.checks import (
     ANSWER_MIN_WORDS,
@@ -27,7 +27,6 @@ from knotica.evals.canary.checks import (
     equal_text,
     flags_for,
     near_duplicate,
-    normalised_words,
     quote_not_found,
     refers_to_document,
 )
@@ -79,6 +78,75 @@ def test_words_are_letters_and_digits_folded_to_lower_case(
     text: str, words: tuple[str, ...]
 ) -> None:
     assert normalised_words(text) == words
+
+
+#: Computed before the normalisation kept combining marks, and cross-checked with
+#: ``printf <normalised text> | shasum -a 256`` for three of them: a text with no such
+#: mark must give the digest it always gave.
+UNCHANGED_DIGESTS = [
+    (
+        "What does the Harbour Pilot do?",
+        "de78790b2fd3743a9b18b3e115858e429aa8004661a0ec9a9019107341301d1b",
+    ),
+    ("Is 2 > 1?", "cc642b14555c770edb2ddb8e54ced361846b6e9102b9762a3d741b0ccbc8e319"),
+    (
+        "Straße ＷＩＤＥ ﬁnal",
+        "cfbc50ea955633af1117151b37cbaa6d59d39360f107bfe6020d02b842eaa77c",
+    ),
+    (
+        "Café — déjà vu?",
+        "916a04a8802bad125f50a9f8fc9a2daebd11c7d66a023c62b4d8029f672de63f",
+    ),
+    (
+        "Что такое лоцман?",
+        "c5e4bfb574a713251a275a10d4fc9e9859d79f24410c5d0ad5d38951d8b78085",
+    ),
+    ("港口引航员做什么？", "beeb17b17678043acdc4bb78c091cd555b750b79735cf9f2b3729bc36a956591"),
+    (
+        "version 2.10 of the 3rd plan",
+        "e9aa41e619577adcbd9381a3e678099e37ffe30f0159a0766be17017f86d6867",
+    ),
+    ("x² and ﬁnal", "b5ec5e8096c952ccc3184a6a1c802d0a66ab86909f6fb1c62de7ad6db5eb0fb9"),
+]
+
+
+@pytest.mark.parametrize(("text", "digest"), UNCHANGED_DIGESTS)
+def test_a_text_without_a_combining_mark_keeps_the_digest_it_always_had(
+    text: str, digest: str
+) -> None:
+    assert question_digest(text) == digest
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("What does \u0915\u093f mean", "What does \u0915\u0947 mean"),
+        ("\u0915\u093f \u0915\u0940 \u0915\u0947", "\u0915 \u0915 \u0915"),
+        ("\u0e01\u0e34\u0e19", "\u0e01\u0e38\u0e19"),
+        ("\u0e01\u0e48\u0e32", "\u0e01\u0e49\u0e32"),
+    ],
+    ids=["devanagari-vowel-sign", "devanagari-three-signs", "thai-vowel", "thai-tone"],
+)
+def test_words_that_differ_only_in_a_combining_mark_do_not_share_a_digest(
+    first: str, second: str
+) -> None:
+    assert question_digest(first) != question_digest(second)
+
+
+def test_a_combining_mark_stays_in_its_word() -> None:
+    assert normalised_words("\u0915\u093f, \u0915\u0947!") == ("\u0915\u093f", "\u0915\u0947")
+
+
+def test_equal_text_tells_two_devanagari_questions_apart() -> None:
+    held = frozenset({question_digest("What does \u0915\u0947 mean")})
+
+    assert not equal_text("What does \u0915\u093f mean", held)
+
+
+def test_the_word_checks_do_not_carry_a_normalisation_of_their_own() -> None:
+    source = Path(checks.__file__).read_text(encoding="utf-8")
+
+    assert "isalnum" not in source
 
 
 # ---------------------------------------------------------------------------

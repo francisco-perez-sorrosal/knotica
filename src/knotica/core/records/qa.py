@@ -28,6 +28,7 @@ __all__ = [
     "QA_VERDICTS",
     "Digest",
     "QARecord",
+    "normalised_words",
     "parse_qa_jsonl",
     "question_digest",
 ]
@@ -127,16 +128,31 @@ def parse_qa_jsonl(text: str) -> list[QARecord]:
 #: :func:`question_digest`, or read back from a manifest that was.
 Digest = NewType("Digest", str)
 
+#: The first letter of the Unicode general categories of combining marks (Mn, Mc, Me).
+_MARK_CATEGORY = "M"
+
+
+def normalised_words(text: str) -> tuple[str, ...]:
+    """The words of ``text`` after normalisation: the one definition both the digest and the checks use.
+
+    Compatibility-composed (NFKC) and case-folded; a character that is neither a letter,
+    a digit nor a mark that combines with one (a vowel sign or an accent NFKC leaves on its
+    own) becomes a separator. Keeping the marks keeps two words of a script that writes its
+    vowels as marks from collapsing into one.
+    """
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return tuple("".join(char if _is_word_character(char) else " " for char in folded).split())
+
 
 def question_digest(text: str) -> Digest:
     """The digest of ``text`` after normalisation: the one definition of "the same question".
 
-    Compatibility-composed (NFKC) and case-folded, every character that is neither
-    a letter nor a digit becomes a space, runs of spaces collapse and the ends are
-    trimmed; the digest is the SHA-256 of that text's UTF-8 bytes. Two questions
-    that differ only in case, punctuation, spacing or a width or ligature variant
-    share a digest. Every disjointness check calls this function and no other.
+    The SHA-256 of the UTF-8 bytes of :func:`normalised_words` joined by single spaces.
+    Two questions that differ only in case, punctuation, spacing or a width or ligature
+    variant share a digest. Every disjointness check calls this function and no other.
     """
-    folded = unicodedata.normalize("NFKC", text).casefold()
-    words = "".join(char if char.isalnum() else " " for char in folded).split()
-    return Digest(hashlib.sha256(" ".join(words).encode("utf-8")).hexdigest())
+    return Digest(hashlib.sha256(" ".join(normalised_words(text)).encode("utf-8")).hexdigest())
+
+
+def _is_word_character(char: str) -> bool:
+    return char.isalnum() or unicodedata.category(char).startswith(_MARK_CATEGORY)

@@ -1,9 +1,9 @@
 """The canary's names, closed sets and question line (``knotica.evals.canary.seal``).
 
 A canary question is one line of ``canary.jsonl`` whose id is the hash of its own
-text, so a line edited by hand after the freeze no longer says what it did. The
-parser is the only way to build a question and refuses a line whose id disagrees
-without quoting any of it.
+text, so a line edited by hand after the freeze no longer says what it did. A question
+cannot be built with an id that disagrees or a field left empty, by the parser or by
+hand, and a refusal quotes none of the line.
 """
 
 import hashlib
@@ -125,6 +125,73 @@ def test_a_line_that_is_not_a_question_is_refused_as_a_broken_seal(line: str) ->
 
     assert refused.value.reason is UnloadableReason.SEAL
     assert refused.value.line_number == 3
+
+
+HOSTILE_LINES = [
+    '{"id": ' + "9" * 5000 + "}",
+    "[" * 200_000,
+]
+
+
+@pytest.mark.parametrize("line", HOSTILE_LINES, ids=["number-too-long", "nested-too-deep"])
+def test_a_line_the_json_parser_cannot_finish_is_refused_as_a_broken_seal_with_its_number(
+    line: str,
+) -> None:
+    with pytest.raises(CanaryLineError) as refused:
+        parse_canary_line(line, 4)
+
+    assert refused.value.reason is UnloadableReason.SEAL
+    assert refused.value.line_number == 4
+
+
+def _by_hand(**overrides: str) -> CanaryQuestion:
+    fields = {
+        "id": canary_id(QUESTION, ANSWER),
+        "question": QUESTION,
+        "reference_answer": ANSWER,
+        "citation_key": KEY,
+        "support": SUPPORT,
+    } | overrides
+    return CanaryQuestion(
+        id=seal.CandidateId(fields["id"]),
+        question=fields["question"],
+        reference_answer=fields["reference_answer"],
+        citation_key=CitationKey(fields["citation_key"]),
+        support=fields["support"],
+    )
+
+
+def test_a_question_built_by_hand_with_its_own_id_is_the_question_the_parser_gives() -> None:
+    assert _by_hand() == a_question()
+
+
+def test_a_question_cannot_be_built_with_an_id_that_is_not_its_texts_own() -> None:
+    with pytest.raises(ValueError, match="id"):
+        _by_hand(id="canary-0000000000000000")
+
+
+def test_a_question_cannot_be_built_with_an_id_made_from_other_text() -> None:
+    with pytest.raises(ValueError, match="id"):
+        _by_hand(id=canary_id(QUESTION, "another answer"))
+
+
+@pytest.mark.parametrize("name", ["question", "reference_answer", "citation_key", "support"])
+def test_a_question_cannot_be_built_with_an_empty_field(name: str) -> None:
+    with pytest.raises(ValueError, match=name):
+        _by_hand(**{name: ""})
+
+
+def test_a_question_with_an_empty_id_cannot_be_built() -> None:
+    with pytest.raises(ValueError, match="id"):
+        _by_hand(id="")
+
+
+def test_a_refusal_to_build_a_question_quotes_none_of_its_text() -> None:
+    with pytest.raises(ValueError) as refused:
+        _by_hand(id="canary-0000000000000000")
+
+    for text in (QUESTION, ANSWER, SUPPORT, str(KEY)):
+        assert text not in str(refused.value)
 
 
 def test_an_unknown_field_on_a_line_is_dropped() -> None:

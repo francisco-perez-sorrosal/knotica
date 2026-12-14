@@ -8,16 +8,14 @@ store, no clock, no model, and nothing of the candidate's text in what comes bac
 flag can be counted, shown and written down without carrying a question.
 
 The normalisation behind the word checks is the one :func:`knotica.core.records.qa.question_digest`
-hashes: compatibility-composed, case-folded, every character that is neither a letter nor
-a digit a separator.
+hashes: :func:`knotica.core.records.qa.normalised_words`, imported and not repeated.
 """
 
-import unicodedata
 from collections.abc import Iterable
 from fractions import Fraction
 from typing import Final
 
-from knotica.core.records.qa import question_digest
+from knotica.core.records.qa import normalised_words, question_digest
 from knotica.evals.canary.seal import Digest, Flag
 
 __all__ = [
@@ -30,7 +28,6 @@ __all__ = [
     "equal_text",
     "flags_for",
     "near_duplicate",
-    "normalised_words",
     "quote_not_found",
     "refers_to_document",
 ]
@@ -109,12 +106,6 @@ def near_duplicate(question: str, compared_with: Iterable[str]) -> bool:
         _similarity(words, frozenset(normalised_words(other))) >= NEAR_DUPLICATE_THRESHOLD
         for other in compared_with
     )
-
-
-def normalised_words(text: str) -> tuple[str, ...]:
-    """The text's words after normalisation, the same ones :func:`question_digest` hashes."""
-    folded = unicodedata.normalize("NFKC", text).casefold()
-    return tuple("".join(char if char.isalnum() else " " for char in folded).split())
 
 
 def _collapsed(text: str) -> str:

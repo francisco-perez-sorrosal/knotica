@@ -101,6 +101,52 @@ def test_a_line_whose_id_is_not_its_text_is_refused_as_seal_with_its_number_and_
     assert_no_text(error)
 
 
+@pytest.mark.parametrize(
+    "hostile",
+    ['{"id": ' + "9" * 5000 + "}", "[" * 200_000],
+    ids=["number-too-long", "nested-too-deep"],
+)
+def test_a_line_the_json_parser_cannot_finish_is_refused_as_seal_with_its_number(
+    tmp_path: Path, hostile: str
+) -> None:
+    body = render_canary_line(QUESTIONS[0]) + "\n" + hostile + "\n"
+    write_canary(tmp_path, QUESTIONS[:2], body=body)
+
+    error = refusal(tmp_path)
+
+    assert error.reason is UnloadableReason.SEAL
+    assert "line 2" in str(error)
+    assert_no_text(error)
+
+
+class ReadsAnotherFileTheSecondTime(LocalFSStore):
+    """A store that answers a second read of the set with a different file."""
+
+    def __init__(self, root: Path, *, second: str) -> None:
+        super().__init__(root)
+        self._second = second
+        self.set_reads = 0
+
+    def read_text(self, path: str) -> str:
+        if not path.endswith("canary.jsonl"):
+            return super().read_text(path)
+        self.set_reads += 1
+        return super().read_text(path) if self.set_reads == 1 else self._second
+
+
+def test_the_set_is_read_once_and_the_questions_are_those_of_the_text_that_was_hashed(
+    tmp_path: Path,
+) -> None:
+    body = write_canary(tmp_path, QUESTIONS)
+    edited = json.loads(render_canary_line(QUESTIONS[0])) | {"support": "an edit nobody sealed"}
+    second = json.dumps(edited) + "\n" + "".join(body.splitlines(keepends=True)[1:])
+    store = ReadsAnotherFileTheSecondTime(tmp_path, second=second)
+
+    canary = load(store, TOPIC, NO_OTHERS)
+
+    assert (store.set_reads, canary.questions) == (1, QUESTIONS)
+
+
 def test_a_blank_line_in_the_set_is_refused_as_seal(tmp_path: Path) -> None:
     body = canary_body(QUESTIONS[:2]) + "\n" + canary_body(QUESTIONS[2:])
     write_canary(tmp_path, QUESTIONS, body=body)

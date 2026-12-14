@@ -20,14 +20,13 @@ from knotica.evals.canary.seal import (
     CanaryQuestion,
     CitationKey,
     Frozen,
-    NoCanary,
     OtherSets,
     Unloadable,
     UnloadableReason,
-    canary_in_force,
-    canary_set_path,
+    judge_canary,
     other_sets_held,
     parse_canary_line,
+    read_canary_files,
 )
 from knotica.store import VaultStore
 
@@ -78,16 +77,17 @@ def load(store: VaultStore, topic: str, others: OtherSets) -> FrozenCanary:
     Raises :class:`CanaryAbsentError` for a topic with no canary and
     :class:`CanaryUnloadableError` for one that is present and cannot be used.
     """
-    presence = canary_in_force(store, topic, others)
-    if isinstance(presence, NoCanary):
+    files = read_canary_files(store, topic)
+    if files is None:
         raise CanaryAbsentError(topic)
+    presence = judge_canary(files, others)
     if isinstance(presence, Frozen):
         manifest, clash = presence.manifest, None
     elif presence.reason is UnloadableReason.EQUAL_TEXT and presence.manifest is not None:
         manifest, clash = presence.manifest, presence
     else:
         raise CanaryUnloadableError(presence)
-    questions = _parse_questions(store.read_text(canary_set_path(topic)), manifest)
+    questions = _parse_questions(files.body, manifest)
     if clash is not None:
         # Only a set whose questions are the manifest's can clash by digest.
         raise CanaryUnloadableError(clash)
@@ -107,8 +107,14 @@ def citation_keys(store: VaultStore, topic: str) -> frozenset[CitationKey]:
     return frozenset(question.citation_key for question in canary.questions)
 
 
-def _parse_questions(body: str, manifest: CanaryManifest) -> tuple[CanaryQuestion, ...]:
-    """The questions of ``body``, refused as ``seal`` unless they are what the manifest names."""
+def _parse_questions(body: str | None, manifest: CanaryManifest) -> tuple[CanaryQuestion, ...]:
+    """The questions of ``body``, refused as ``seal`` unless they are what the manifest names.
+
+    ``body`` is the text that was hashed; a set that could not be read is already refused
+    by the judgement and is a broken seal here too.
+    """
+    if body is None:
+        raise CanaryUnloadableError(_broken_seal(manifest))
     questions = _parse_lines(body, manifest)
     digests = tuple(sorted(question_digest(question.question) for question in questions))
     distinct_keys = {question.citation_key for question in questions}

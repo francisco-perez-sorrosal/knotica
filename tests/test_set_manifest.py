@@ -54,6 +54,8 @@ BODY = (
     + "\n"
 )
 PREFIX = "its MANIFEST.json"
+#: Text the JSON parser starts on and cannot finish: a number too long to convert, a nesting too deep.
+HOSTILE_MANIFESTS = ['{"size": ' + "9" * 5000 + "}", "[" * 200_000]
 
 
 def _sha256(text: str) -> str:
@@ -105,6 +107,30 @@ def _parse_reason(manifest_text: str) -> str:
 
 def test_golden_parse_reports_text_that_is_not_json() -> None:
     assert _parse_reason("{not json") == f"{PREFIX} is not valid JSON"
+
+
+def test_golden_parse_keeps_the_parsers_error_as_the_cause_of_text_that_is_not_json() -> None:
+    with pytest.raises(GoldenSetIntegrityError) as raised:
+        _parse_manifest("{not json", topic=TOPIC)
+
+    assert isinstance(raised.value.__cause__, json.JSONDecodeError)
+
+
+@pytest.mark.parametrize("text", HOSTILE_MANIFESTS, ids=["number-too-long", "nested-too-deep"])
+def test_golden_parse_reports_text_the_json_parser_cannot_finish_as_not_valid_json(
+    text: str,
+) -> None:
+    assert _parse_reason(text) == f"{PREFIX} is not valid JSON"
+
+
+@pytest.mark.parametrize("text", HOSTILE_MANIFESTS, ids=["number-too-long", "nested-too-deep"])
+def test_golden_parse_keeps_the_error_the_parser_could_not_finish_with_as_the_cause(
+    text: str,
+) -> None:
+    with pytest.raises(GoldenSetIntegrityError) as raised:
+        _parse_manifest(text, topic=TOPIC)
+
+    assert isinstance(raised.value.__cause__, (ValueError, RecursionError))
 
 
 @pytest.mark.parametrize("text", ["[1, 2]", '"a string"', "7", "null"])
@@ -294,7 +320,7 @@ def test_the_golden_loader_refuses_a_canary_manifest_as_the_existing_split_refus
 
 
 def test_each_defect_is_a_typed_value_the_reader_returns() -> None:
-    assert _defect("{nope", split=CANARY_SPLIT) == NotJson()
+    assert isinstance(_defect("{nope", split=CANARY_SPLIT), NotJson)
     assert _defect("[]", split=CANARY_SPLIT) == NotObject()
     assert _defect(json.dumps(_without("size")), split=CANARY_SPLIT) == MissingField(field="size")
     assert _defect(json.dumps(_manifest(size="1")), split=CANARY_SPLIT) == WrongFieldType(
@@ -303,6 +329,11 @@ def test_each_defect_is_a_typed_value_the_reader_returns() -> None:
     assert _defect(json.dumps(_manifest(version=1)), split=CANARY_SPLIT) == WrongFieldType(
         field="version", expected="string"
     )
+
+
+@pytest.mark.parametrize("text", HOSTILE_MANIFESTS, ids=["number-too-long", "nested-too-deep"])
+def test_text_the_json_parser_cannot_finish_is_a_defect_the_reader_returns(text: str) -> None:
+    assert isinstance(_defect(text, split=CANARY_SPLIT), NotJson)
 
 
 def test_a_field_defect_outranks_a_wrong_split_as_it_does_for_golden() -> None:

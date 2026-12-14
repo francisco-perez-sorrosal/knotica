@@ -1,19 +1,23 @@
-"""The canary's names, its closed sets and its question line.
+"""The canary's names, its closed sets, its question line and the check that it is in force.
 
 The canary is a second frozen set per topic, kept in ``<topic>/.knotica/canary/``
 apart from the golden set's ``datasets`` folder. This module is the one place its
-folder and file names are spelled and the one place its closed sets are declared;
-it holds no behaviour that reads a vault. Standard library, the records package and
-the vault layout only, so importing the package never loads the evaluation extra.
+folder and file names are spelled and the one place its closed sets are declared.
 
-A question is one line of ``canary.jsonl`` whose ``id`` is a hash of its own text,
-so a line edited by hand after the freeze stops saying what it said.
-:func:`parse_canary_line` is the only way to build a :class:`CanaryQuestion` and
-refuses a line whose id disagrees -- naming the line and none of its text.
+A question is one line of ``canary.jsonl`` whose ``id`` is a hash of its own text, so a
+line edited by hand after the freeze stops saying what it said. :class:`CanaryQuestion`
+enforces that where it is built, by any route, and :func:`parse_canary_line` refuses a
+line that cannot be one -- naming the line and none of its text.
 
-Whether a canary is in force is :func:`canary_in_force`'s answer: it reads the
-manifest, hashes the bytes of ``canary.jsonl`` and opens no line of it as a question,
-so a report may call it. Only the canary's own acts, through ``load``, parse one.
+Whether a canary is in force is :func:`judge_canary`'s answer over the files
+:func:`read_canary_files` read, and :func:`canary_in_force` asks both. It reads the
+manifest, hashes the decoded text of ``canary.jsonl`` (as the store reads it, in UTF-8,
+so a rewrite of line endings alone is not seen, as for the golden set) and opens no line
+of it as a question, so a report may call it. Only the canary's own acts, through
+``load``, parse one. Reading a vault is what ``canary_in_force``, ``digests_held`` and
+``other_sets_held`` do, through the store; the imports are the standard library, the
+records package, the vault layout, the store and the golden set's contract and manifest
+reader, and no third-party module.
 """
 
 import hashlib
@@ -29,12 +33,20 @@ from knotica.core.records import body_sha256, parse_qa_jsonl
 from knotica.core.records.qa import Digest, question_digest
 from knotica.core.vault_layout import CANARY_DIR
 from knotica.evals.golden.contract import golden_dataset_path
-from knotica.evals.golden.manifest import CANARY_SPLIT, SetManifest, read_set_manifest
+from knotica.evals.golden.manifest import (
+    CANARY_SPLIT,
+    NotJson,
+    NotObject,
+    SetManifest,
+    parse_json_object,
+    read_set_manifest,
+)
 from knotica.store import VaultStore
 
 __all__ = [
     "CANARY_ID_PREFIX",
     "CanaryLineError",
+    "CanaryFiles",
     "CanaryManifest",
     "CanaryPresence",
     "CanaryQuestion",
@@ -62,9 +74,11 @@ __all__ = [
     "canary_set_path",
     "canary_state_path",
     "digests_held",
+    "judge_canary",
     "other_sets_held",
     "parse_canary_manifest",
     "parse_canary_line",
+    "read_canary_files",
     "render_canary_line",
     "sheet_path",
     "staging_path",
@@ -211,7 +225,8 @@ class CanaryLineError(ValueError):
 class CanaryQuestion:
     """One frozen question. ``id`` is a hash of ``question`` and ``reference_answer``.
 
-    Built only by :func:`parse_canary_line`, which enforces that invariant.
+    Two invariants hold for every one, whoever builds it: no field is empty, and the id is
+    the one the question and the answer give. A refusal names the field and never its text.
     """
 
     id: CandidateId
@@ -219,6 +234,13 @@ class CanaryQuestion:
     reference_answer: str
     citation_key: CitationKey
     support: str
+
+    def __post_init__(self) -> None:
+        for name in _FIELDS:
+            if not getattr(self, name):
+                raise ValueError(f"a canary question's {name} is empty")
+        if self.id != canary_id(self.question, self.reference_answer):
+            raise ValueError("a canary question's id is not the one its question and answer give")
 
 
 def canary_id(question: str, reference_answer: str) -> CandidateId:
@@ -230,20 +252,21 @@ def canary_id(question: str, reference_answer: str) -> CandidateId:
 def parse_canary_line(line: str, number: int) -> CanaryQuestion:
     """The question on line ``number``, or :class:`CanaryLineError` if it is not one.
 
-    Any shape defect and an id that is not the text's own are the same refusal: the
-    line is not what was frozen.
+    A line that is not an object of strings and a line whose text the question refuses
+    (an empty field, an id that is not the text's own) are the same refusal: the line is
+    not what was frozen.
     """
     fields = _line_fields(line, number)
-    question = CanaryQuestion(
-        id=CandidateId(fields["id"]),
-        question=fields["question"],
-        reference_answer=fields["reference_answer"],
-        citation_key=CitationKey(fields["citation_key"]),
-        support=fields["support"],
-    )
-    if question.id != canary_id(question.question, question.reference_answer):
-        raise CanaryLineError(number)
-    return question
+    try:
+        return CanaryQuestion(
+            id=CandidateId(fields["id"]),
+            question=fields["question"],
+            reference_answer=fields["reference_answer"],
+            citation_key=CitationKey(fields["citation_key"]),
+            support=fields["support"],
+        )
+    except ValueError:
+        raise CanaryLineError(number) from None
 
 
 def render_canary_line(question: CanaryQuestion) -> str:
@@ -266,17 +289,14 @@ def canary_body(questions: Iterable[CanaryQuestion]) -> str:
 
 
 def _line_fields(line: str, number: int) -> dict[str, str]:
-    """The five fields of a line as non-empty strings; unknown fields are dropped."""
-    try:
-        data = json.loads(line)
-    except json.JSONDecodeError:
-        raise CanaryLineError(number) from None
-    if not isinstance(data, dict):
+    """The five fields of a line as strings; unknown fields are dropped."""
+    data = parse_json_object(line)
+    if isinstance(data, NotJson | NotObject):
         raise CanaryLineError(number)
     fields: dict[str, str] = {}
     for name in _FIELDS:
         value = data.get(name)
-        if not isinstance(value, str) or not value:
+        if not isinstance(value, str):
             raise CanaryLineError(number)
         fields[name] = value
     return fields
@@ -312,7 +332,7 @@ class NoCanary:
 class Frozen:
     """A readable canary manifest and a set whose hash is the manifest's.
 
-    ``body_sha256`` is the hash of the set's bytes as read, equal to ``manifest.sha256``.
+    ``body_sha256`` is the hash of the set's decoded text as read, equal to ``manifest.sha256``.
     """
 
     manifest: CanaryManifest
@@ -384,25 +404,42 @@ def parse_canary_manifest(text: str) -> CanaryManifest | None:
     )
 
 
-def canary_in_force(store: VaultStore, topic: str, others: OtherSets) -> CanaryPresence:
-    """Whether ``topic``'s canary is in force, decided without parsing one question.
+@dataclass(frozen=True, kw_only=True)
+class CanaryFiles:
+    """The canary folder's two files as read once; ``None`` is one missing or not UTF-8 text.
 
-    ``NoCanary`` when the folder holds neither ``MANIFEST.json`` nor ``canary.jsonl``,
-    whatever else is in it. Otherwise the first reason that holds, in this order:
-    ``manifest`` (the manifest is missing, unreadable or not a canary manifest), ``seal``
-    (the set is missing, unreadable or its hash is not the manifest's) and ``equal-text``
-    (two digests are equal, or one equals a digest ``others`` holds). Nothing a refusal
-    carries is text of the set.
+    What :func:`judge_canary` decides over and what ``load`` parses, so the text that is
+    hashed is the text that is parsed.
     """
+
+    manifest: str | None
+    body: str | None
+
+
+def read_canary_files(store: VaultStore, topic: str) -> CanaryFiles | None:
+    """Both files of ``topic``'s canary folder, once each; None when neither exists."""
     if not (store.exists(canary_manifest_path(topic)) or store.exists(canary_set_path(topic))):
-        return NoCanary()
-    manifest = _read_manifest(store, topic)
+        return None
+    return CanaryFiles(
+        manifest=_read_text(store, canary_manifest_path(topic)),
+        body=_read_text(store, canary_set_path(topic)),
+    )
+
+
+def judge_canary(files: CanaryFiles, others: OtherSets) -> Frozen | Unloadable:
+    """The first reason a canary that is present cannot be used, or that it is frozen.
+
+    In this order: ``manifest`` (the manifest is missing, unreadable or not a canary
+    manifest), ``seal`` (the set is missing, unreadable or its hash is not the manifest's)
+    and ``equal-text`` (two digests are equal, or one equals a digest ``others`` holds).
+    Nothing a refusal carries is text of the set, and no line of it is parsed.
+    """
+    manifest = None if files.manifest is None else parse_canary_manifest(files.manifest)
     if manifest is None:
         return Unloadable(
             reason=UnloadableReason.MANIFEST, manifest=None, other_set=None, count=None
         )
-    body = _read_text(store, canary_set_path(topic))
-    body_hash = None if body is None else body_sha256(body)
+    body_hash = None if files.body is None else body_sha256(files.body)
     if body_hash != manifest.sha256:
         return Unloadable(
             reason=UnloadableReason.SEAL, manifest=manifest, other_set=None, count=None
@@ -414,6 +451,16 @@ def canary_in_force(store: VaultStore, topic: str, others: OtherSets) -> CanaryP
             reason=UnloadableReason.EQUAL_TEXT, manifest=manifest, other_set=other_set, count=count
         )
     return Frozen(manifest=manifest, body_sha256=body_hash)
+
+
+def canary_in_force(store: VaultStore, topic: str, others: OtherSets) -> CanaryPresence:
+    """Whether ``topic``'s canary is in force, decided without parsing one question.
+
+    ``NoCanary`` when the folder holds neither ``MANIFEST.json`` nor ``canary.jsonl``,
+    whatever else is in it; otherwise :func:`judge_canary`'s answer over the files read once.
+    """
+    files = read_canary_files(store, topic)
+    return NoCanary() if files is None else judge_canary(files, others)
 
 
 def digests_held(store: VaultStore, topic: str) -> frozenset[Digest]:

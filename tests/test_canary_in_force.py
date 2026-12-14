@@ -243,6 +243,22 @@ def test_a_manifest_that_is_not_an_object_is_unloadable_as_manifest(
     assert found.reason is UnloadableReason.MANIFEST
 
 
+@pytest.mark.parametrize(
+    "text",
+    ['{"size": ' + "9" * 5000 + "}", "[" * 200_000],
+    ids=["number-too-long", "nested-too-deep"],
+)
+def test_a_manifest_the_json_parser_cannot_finish_is_unloadable_as_manifest(
+    tmp_path: Path, text: str
+) -> None:
+    write_canary(tmp_path, QUESTIONS, manifest=text)
+
+    found = presence(tmp_path)
+
+    assert isinstance(found, Unloadable)
+    assert found.reason is UnloadableReason.MANIFEST
+
+
 def test_a_manifest_that_cannot_be_decoded_is_unloadable_as_manifest(tmp_path: Path) -> None:
     write_canary(tmp_path, QUESTIONS)
     canary_file(tmp_path, "MANIFEST.json").write_bytes(b"\xff\xfe\x00 not utf-8")
