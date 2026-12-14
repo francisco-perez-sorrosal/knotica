@@ -466,6 +466,14 @@ Under the policy `best` the raise installs a selected one-run reading, so a fals
 - **What a band is not.** It says nothing about other questions than the golden set's, about a scalar far from the level measured (the variance shrinks near the ceiling of `1.0`), or about a day-to-day component when the band comes from one session.
 - **An older knotica drops the band.** The loop state's schema version stays `1`, so an older knotica on another machine that rewrites `loop-state.json` ignores and loses the band; the topic then behaves as with no band, and one act puts the band back into use.
 
+## The canary's place in the loop
+
+A topic's **canary** is a second frozen set of questions, written from its stored sources and kept apart from its golden set ([the reference](reference.md#the-canary-a-second-frozen-exam) has the acts). **Nothing that improves the wiki, the prompts or the other sets reads it.** No loop pass, gate, arena race, compile or promotion consults it, the other sets' writers refuse its questions by comparing digests, and no unit returns its text. The loop never takes a look: **every look is a person's**, billed to that person, recorded and counted.
+
+Its one purpose is to answer a question the main scalar cannot answer about itself: when the main scalar rises, is the wiki better, or is the loop fitting the golden questions it is scored on? The canary's questions were never in front of the loop, so if the main set's answers rise or hold while the canary falls beyond its own noise, something other than better answers may be going on. **The alarm only tells a person to look**: it reads the recorded looks, fires or stays quiet, and does nothing else. It fires only when the canary's band and baseline are in use and were taken at the same commit as the main baseline, so a stretch of unarmed alarm is the normal state of a topic whose canary has not been measured at its main baseline's commit; unarmed is not an all-clear.
+
+A canary level is not comparable with the main scalar's, and a gap between them is not evidence of anything: only each set's movement against its own baseline is compared. What the alarm may one day be allowed to do, a gate that a candidate must clear, a budget of looks, how often it may be read and where its false-alarm rate must sit before anything automatic reads it, is decided in a later step; until then it is a signal for a person.
+
 ## Cadence, throttling, and threads
 
 The `[loop]` table in `config.toml` carries three keys. See [configuration](configuration.md).
