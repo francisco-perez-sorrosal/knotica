@@ -36,7 +36,7 @@ from knotica.evals import golden
 from knotica.evals.cache import ResponseCache
 from knotica.evals.config import DEFAULT_CONFIG, HarnessConfig, HarnessOverrides
 from knotica.evals.error_capture import OnOutcome
-from knotica.evals.harness.accounting import _UsageAccountingClient, _enforce_spend_ceilings
+from knotica.evals.harness.accounting import UsageAccountingClient
 from knotica.evals.harness.artifacts import (
     _build_manifest,
     _build_record,
@@ -45,22 +45,10 @@ from knotica.evals.harness.artifacts import (
     _persist,
 )
 from knotica.evals.harness.errors import EvalRunError, LiveVaultTargetError
-from knotica.evals.harness.evaluate import (
-    _question_id_map,
-    _reject_on_failures,
-    _remap_scorer_outcome_by_question,
-    _run_evaluate,
-    _with_example_progress,
-)
-from knotica.evals.harness.scoring import (
-    _compose_scalar,
-    _ExampleBreakdown,
-    _per_example_breakdown,
-)
+from knotica.evals.harness.score import score_examples
+from knotica.evals.harness.scoring import _compose_scalar, _ExampleBreakdown
 from knotica.evals.llm import AnthropicClient, LLMClient
-from knotica.evals.program import BaselineProgram
 from knotica.evals.runner import MessagesApiRunner
-from knotica.evals.scorer import build_metric
 from knotica.store import LocalFSStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -191,7 +179,7 @@ def run_eval(
             golden set has no examples.
         SpendCeilingExceededError: If the run crossed a token or USD ceiling.
     """
-    import dspy  # lazy: keeps ``import knotica.evals`` free of the eval group
+    import dspy  # noqa: F401 -- lazy, and first: a missing eval group fails before any clone
 
     run_config = config.with_overrides(**overrides) if overrides else config
     source = _resolve_source(source_root)
@@ -212,56 +200,25 @@ def run_eval(
         dataset_sha256 = body_sha256(clone_store.read_text(golden.golden_dataset_path(topic)))
 
         run_cache = cache if cache is not None else _default_cache(corpus_sha)
-        client = _UsageAccountingClient(llm_client if llm_client is not None else AnthropicClient())
-        program = BaselineProgram(
-            clone_store,
+        client = UsageAccountingClient(llm_client if llm_client is not None else AnthropicClient())
+        scored = score_examples(
             topic,
-            MessagesApiRunner(
+            store=clone_store,
+            examples=[golden.to_example(record) for record in records],
+            runner=MessagesApiRunner(
                 client,
                 run_config.worker_snapshot,
                 cache=run_cache,
                 instructions_override=instructions_override,
             ),
-        )
-        question_id_map = _question_id_map(records)
-        metric = build_metric(
-            client,
-            run_config.judge_snapshot,
-            clone_store,
-            topic,
+            client=client,
             cache=run_cache,
-            w_qa=run_config.w_qa,
-            w_cite=run_config.w_cite,
-            threshold=run_config.threshold,
-            n_judge_samples=run_config.n_judge_samples,
+            config=run_config,
+            on_example=on_example,
             on_substage=on_substage,
-            on_outcome=(
-                None
-                if on_outcome is None
-                else _remap_scorer_outcome_by_question(on_outcome, records, question_id_map)
-            ),
+            on_outcome=on_outcome,
         )
-
-        scored_program = (
-            program
-            if on_example is None and on_substage is None and on_outcome is None
-            else _with_example_progress(
-                dspy,
-                program,
-                len(records),
-                on_example,
-                on_substage,
-                on_outcome,
-                question_id_map,
-            )
-        )
-        results = _run_evaluate(dspy, records, scored_program, metric, run_config)
-        _reject_on_failures(topic, results)
-        _enforce_spend_ceilings(topic, client, run_config)
-
-        breakdown = _per_example_breakdown(
-            client, clone_store, topic, run_cache, run_config, results
-        )
+        breakdown = scored.breakdown
         scalar_value, components, budget = _compose_scalar(
             clone_store, topic, breakdown, run_config
         )

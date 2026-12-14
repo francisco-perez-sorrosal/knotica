@@ -33,6 +33,9 @@ _MODEL_PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     WORKER_SNAPSHOT: (1.0, 5.0),
 }
 
+#: The price table under a public name, for a caller that prices a run it does not persist.
+PACKAGED_PRICES = _MODEL_PRICING_USD_PER_MTOK
+
 #: The default models the harness pins: the judge and the answerer.
 _PINNED_SNAPSHOTS: tuple[str, ...] = (JUDGE_SNAPSHOT, WORKER_SNAPSHOT)
 
@@ -147,6 +150,11 @@ class _UsageAccountingClient:
             snapshot: {"input_tokens": inp, "output_tokens": out}
             for snapshot, (inp, out) in self._by_snapshot.items()
         }
+
+
+#: The accounting proxy under a public name: a caller that scores without persisting builds
+#: one, passes it in, and reads its totals after any exit, a raised one included.
+UsageAccountingClient = _UsageAccountingClient
 
 
 def _enforce_spend_ceilings(

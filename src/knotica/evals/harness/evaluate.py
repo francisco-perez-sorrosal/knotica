@@ -18,8 +18,6 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import Any, cast
 
-from knotica.core.records import QARecord
-from knotica.evals import golden
 from knotica.evals.config import HarnessConfig
 from knotica.evals.error_capture import OnOutcome, classify_error
 from knotica.evals.harness.errors import EvalRunError
@@ -34,10 +32,10 @@ _LOGGER = logging.getLogger(__name__)
 _EvalTriple = tuple[Any, "Prediction", float]
 
 
-def _question_id_map(records: Sequence[QARecord]) -> dict[str, str]:
-    """Map each golden record's question to its stable id, one-time-built.
+def _question_id_map(examples: Sequence[Any]) -> dict[str, str]:
+    """Map each example's question to its stable id, one-time-built.
 
-    A question shared by two or more records makes the map ambiguous for the
+    A question shared by two or more examples makes the map ambiguous for the
     runner seam (which only has the question in scope when ``program(question=
     ...)`` raises -- no ``gold`` object is reachable there); such a question
     falls back to mapping onto itself, so the outcome key is still the question
@@ -46,28 +44,28 @@ def _question_id_map(records: Sequence[QARecord]) -> dict[str, str]:
     for the rare collision, not the common case.
     """
     counts: dict[str, int] = {}
-    for record in records:
-        counts[record.query] = counts.get(record.query, 0) + 1
+    for example in examples:
+        counts[example.question] = counts.get(example.question, 0) + 1
     return {
-        record.query: (record.id if counts[record.query] == 1 else record.query)
-        for record in records
+        example.question: (example.id if counts[example.question] == 1 else example.question)
+        for example in examples
     }
 
 
 def _remap_scorer_outcome_by_question(
-    on_outcome: OnOutcome, records: Sequence[QARecord], question_id_map: dict[str, str]
+    on_outcome: OnOutcome, examples: Sequence[Any], question_id_map: dict[str, str]
 ) -> OnOutcome:
     """Wrap ``on_outcome`` so the scorer's ``gold.id`` key resolves through the
     same question -> outcome-key fallback the runner seam uses.
 
-    The scorer only ever sees ``gold.id`` (unique per record, even when two
-    records share a question), but the runner seam can only key by question, so
+    The scorer only ever sees ``gold.id`` (unique per example, even when two
+    examples share a question), but the runner seam can only key by question, so
     a shared question falls back to the question string there. Without this
     remap the two seams would report the *same* colliding example under two
     different keys depending on which seam happened to fire -- this keeps both
     consistent by resolving the id back through the same collision map.
     """
-    id_key = {record.id: question_id_map.get(record.query, record.id) for record in records}
+    id_key = {example.id: question_id_map.get(example.question, example.id) for example in examples}
 
     def _remapped(id: str, status: str, error_class: str, detail: str) -> None:
         on_outcome(id_key.get(id, id), status, error_class, detail)
@@ -137,15 +135,15 @@ def _run_evaluate(
     # ``dspy``, ``program`` and ``metric`` are dspy objects -- genuinely untyped
     # (dspy ships no stubs), so ``Any`` is honest here rather than a silencer.
     dspy: Any,
-    records: Sequence[QARecord],
+    examples: Sequence[Any],
     program: Any,
     metric: Any,
     config: HarnessConfig,
 ) -> list[_EvalTriple]:
     """Score the golden devset with ``dspy.Evaluate`` and return its ``.results``.
 
-    Builds the devset (lazy ``dspy.Example`` conversion), runs the program over
-    it with the bound metric, and returns the per-example
+    Runs the program over the caller's ``dspy.Example`` devset with the bound
+    metric, and returns the per-example
     ``(gold, prediction, quality)`` triples. ``max_errors`` is set past the
     devset size so a per-example failure never aborts the pass early -- the
     harness collects every result and decides on failures itself. The topic
@@ -157,13 +155,12 @@ def _run_evaluate(
     clean pass (:func:`_reject_on_failures` aborts on any failure), but a caller
     that raised it must see it reach ``dspy.Evaluate``, not dspy's own default.
     """
-    devset = [golden.to_example(record) for record in records]
     evaluator = dspy.Evaluate(
-        devset=devset,
+        devset=list(examples),
         metric=metric,
         num_threads=config.num_threads,
         display_progress=False,
-        max_errors=len(devset) + 1,
+        max_errors=len(examples) + 1,
         failure_score=config.failure_score,
     )
     # The one narrowing point: dspy hands back untyped triples, and every
