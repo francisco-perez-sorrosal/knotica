@@ -264,6 +264,24 @@ def test_a_principal_that_is_not_a_person_is_refused_and_nothing_is_written(
     assert read_measurements(LocalFSStore(template_vault), TOPIC) == ()
 
 
+@pytest.mark.parametrize("act", ["reading", "measurement"])
+def test_a_record_that_names_another_person_than_the_one_committing_is_refused(template_vault, act):
+    someone_else = Principal("human", "someone-else", "cli")
+    head_before = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        if act == "reading":
+            take_reading(template_vault, principal=someone_else)
+        else:
+            take_measurement(template_vault, principal=someone_else)
+
+    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+    assert git_head_sha(template_vault) == head_before
+    assert git_status_porcelain(template_vault) == ""
+    assert read_readings(LocalFSStore(template_vault), TOPIC) == ()
+    assert read_measurements(LocalFSStore(template_vault), TOPIC) == ()
+
+
 def test_a_second_commit_at_an_existing_path_is_refused_and_the_first_blob_is_unchanged(
     template_vault,
 ):

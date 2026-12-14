@@ -43,7 +43,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any, TypedDict, assert_never, cast
+from typing import TypedDict, assert_never
 
 from knotica.cli.common import (
     EXIT_ERROR,
@@ -57,28 +57,21 @@ from knotica.cli.common import (
 )
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.loop_state import eval_records, read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
 from knotica.core.records.canary import LookOutcome
-from knotica.core.status_canary import canary_report
 from knotica.core.vcs import VaultVcs
 from knotica.evals.canary.generate import Plan, UnknownRefError, plan_generation
 from knotica.evals.canary.look import run_evaluation
 from knotica.evals.canary.look_output import (
     CanaryBandView,
     EstimateBasis,
-    InstrumentVersion,
     JudgeWorker,
-    LookCommitWhy,
     LookOutput,
     LookPreview,
     LookRecorded,
-    MeasurementCommitWhy,
     MeasurementPreview,
     MeasurementRecorded,
-    MultiplesView,
-    RecordId,
 )
 from knotica.evals.canary.look_plan import (
     BelowEstimate,
@@ -353,7 +346,7 @@ def _look_outcome(
     decision = decide_start(planned, args.confirm_usd)
     match decision:
         case Previewed():
-            return _preview(planned, store, args.topic, args.ref, instrument)
+            return _preview(planned)
         case BelowEstimate(confirmed=confirmed_usd, estimate=estimate):
             return Refused(reason=RefusalReason.BELOW_ESTIMATE, usd=(confirmed_usd, estimate))
         case Confirmed():
@@ -434,13 +427,8 @@ class _Shown(TypedDict):
     estimate_basis: EstimateBasis
 
 
-def _preview(
-    plan: LookPlan | MeasurementPlan,
-    store: VaultStore,
-    topic: str,
-    ref: str | None,
-    instrument: str,
-) -> LookPreview | MeasurementPreview:
+def _preview(plan: LookPlan | MeasurementPlan) -> LookPreview | MeasurementPreview:
+    """What a person confirms an amount against: the plan's own commit, reason and band."""
     shown = _Shown(
         topic=TopicName(plan.topic),
         commit=plan.commit,
@@ -458,58 +446,13 @@ def _preview(
         case LookPlan():
             return LookPreview(
                 **shown,
-                why=_commit_why(store, topic, ref, instrument, plan.commit),
+                why=plan.why,
                 canary_sha=Digest(plan.canary_manifest_sha),
                 paired=plan.paired,
-                band=_band_view(store, topic),
+                band=CanaryBandView.of(plan.band),
             )
         case MeasurementPlan():
-            return MeasurementPreview(
-                **shown,
-                why=_measurement_commit_why(store, topic, ref, instrument, plan.commit),
-                repeats_asked=plan.repeats_asked,
-            )
-
-
-def _commit_why(
-    store: VaultStore, topic: str, ref: str | None, instrument: str, commit: CommitSha
-) -> LookCommitWhy:
-    """Why a look is at ``commit``, read as the plan chose it: ``--ref``, the newest main reading, the head."""
-    if ref is not None:
-        return "ref"
-    newest = [r.corpus_ref for r in eval_records(store, topic) if r.harness_version == instrument]
-    return "main-reading" if newest and newest[-1] == f"git:{commit}" else "head"
-
-
-def _measurement_commit_why(
-    store: VaultStore, topic: str, ref: str | None, instrument: str, commit: CommitSha
-) -> MeasurementCommitWhy:
-    """As :func:`_commit_why`, with the main baseline's commit first of all."""
-    state = None if ref is not None else read_loop_state(store, topic)
-    if state is not None and state.baseline_scalar is not None:
-        if state.baseline_corpus_ref == f"git:{commit}":
-            return "main-baseline"
-    return _commit_why(store, topic, ref, instrument, commit)
-
-
-def _band_view(store: VaultStore, topic: str) -> CanaryBandView | None:
-    """The canary band as the topic's own report shows it, or None when none was put into use."""
-    report = canary_report(store, topic, read_loop_state(store, topic))
-    band = cast(dict[str, Any], report["band"])
-    if band["state"] == "none":
-        return None
-    return CanaryBandView(
-        stale=band.get("reason"),
-        spread=band["spread"],
-        repeats=band["repeats"],
-        questions=band["questions"],
-        measurements=tuple(RecordId(each) for each in band["measurements"]),
-        harness_version=InstrumentVersion(band["harness_version"]),
-        judge_samples=band["judge_samples"],
-        canary_manifest_sha=Digest(band["canary_manifest_sha"]),
-        adopted_at=datetime.fromisoformat(band["adopted_at"]),
-        multiples=MultiplesView(**band["multiples"]),
-    )
+            return MeasurementPreview(**shown, why=plan.why, repeats_asked=plan.repeats_asked)
 
 
 def _carry_out(

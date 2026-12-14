@@ -24,7 +24,7 @@ from knotica.core.canary_looks import next_look, read_measurements, read_reading
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
-from knotica.core.records.canary import CanaryReading
+from knotica.core.records.canary import CanaryReading, RecordPrincipal
 from knotica.core.records.canary_measurement import CanaryMeasurement
 from knotica.core.schema import validated_topic
 from knotica.core.transaction import VaultTransaction
@@ -61,8 +61,8 @@ def commit_reading(  # noqa: PLR0913 -- the writer's whole input: where, which, 
     Raises:
         KnoticaError: ``ACCESS_DENIED`` for a principal that is not a person,
             ``TOPIC_NOT_FOUND`` or ``INVALID_ARGUMENT`` for a topic the vault cannot take,
-            ``INVALID_ARGUMENT`` when the built record is not the one asked for or its path
-            is taken. Nothing is written in any of these cases.
+            ``INVALID_ARGUMENT`` when the built record is not the one asked for, names another
+            principal than ``principal``, or its path is taken. Nothing is written in any of these cases.
     """
     return _commit(
         store,
@@ -126,6 +126,7 @@ def _commit[R: (CanaryReading, CanaryMeasurement)](  # noqa: PLR0913 -- shared b
         )
         record = build(offered)
         _refuse_unless_asked_for(record, record_id, topic, canary_manifest_sha, offered)
+        _refuse_another_looker(record, principal)
         _refuse_an_existing_record(store, record.record_path)
         txn.write(record.record_path, record.to_json())
     return record
@@ -165,6 +166,17 @@ def _refuse_unless_asked_for(
             "record_canary failed because the record built is not the one asked for: its id,"
             " topic, canary set and first look must be those given to the writer.",
             fix="Build the record from the look number the writer offers, with the id given.",
+        )
+
+
+def _refuse_another_looker(record: CanaryReading | CanaryMeasurement, principal: Principal) -> None:
+    """A record says who took the look; it must be the one the commit's trailers name."""
+    if record.principal != RecordPrincipal.of(principal):
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT,
+            "record_canary failed because the record names another principal than the one"
+            " committing it.",
+            fix="Build the record with the principal that is handed to the writer.",
         )
 
 

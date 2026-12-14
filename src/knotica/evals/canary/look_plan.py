@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from typing import Any, Literal
 
+from knotica.core.band import CanaryBandStatus, canary_band_status
 from knotica.core.canary_looks import (
     looks_taken,
     newest_scored_look,
@@ -31,6 +32,7 @@ from knotica.core.vault_layout import SOURCES_DIR
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.canary.generate import Tokens, UnknownRefError, commit_named, usd_of
 from knotica.evals.canary.load import CanaryUnloadableError, citation_keys
+from knotica.evals.canary.look_inputs import read_canary_state
 from knotica.evals.canary.seal import (
     CitationKey,
     CommitSha,
@@ -46,6 +48,11 @@ from knotica.evals.harness.repeat import MIN_REPEATS, _parse_manifest_usage, _un
 from knotica.store import VaultStore
 
 EstimateBasis = Literal["last-canary", "last-evaluation-scaled", "ceiling"]
+#: Why a look is at its commit: the newest main reading's, ``--ref``, or the head. The preview
+#: prints these words (``look_output`` spells the same two sets; a test holds them equal).
+LookCommitWhy = Literal["main-reading", "ref", "head"]
+#: Why a measurement is at its commit: the stored main baseline's first of all.
+MeasurementCommitWhy = Literal["main-baseline", "main-reading", "ref", "head"]
 
 #: What a detached head is called where a branch's name is wanted.
 _DETACHED = "HEAD"
@@ -156,15 +163,19 @@ class _PlanBase:
 
 @dataclass(frozen=True, kw_only=True)
 class LookPlan(_PlanBase):
-    """One evaluation; ``paired`` is the main generation it would be read beside, if any."""
+    """One evaluation: why it is at its commit, the main generation it would be read beside if
+    any, and the canary band it would be decided under."""
 
+    why: LookCommitWhy
     paired: int | None
+    band: CanaryBandStatus
 
 
 @dataclass(frozen=True, kw_only=True)
 class MeasurementPlan(_PlanBase):
     """``repeats_asked`` looks at one commit; each is a look whether it is kept or not."""
 
+    why: MeasurementCommitWhy
     repeats_asked: int
 
     @property
@@ -224,11 +235,18 @@ def plan_look(
     ``instrument`` is the ``harness_version`` of ``config``: the caller computes it, so this
     module never reaches the judge.
     """
-    base = _base(vcs, store, topic, ref, config, instrument, measuring=False)
-    if not isinstance(base, _PlanBase):
-        return base
-    paired = paired_generation(eval_records(store, topic), base.commit, instrument)
-    return LookPlan(**_fields_of(base), paired=paired)
+    based = _base(vcs, store, topic, ref, config, instrument, measuring=False)
+    if not isinstance(based, _Based):
+        return based
+    base = based.plan
+    return LookPlan(
+        **_fields_of(base),
+        why=_why_of_a_look(based.why),
+        paired=paired_generation(eval_records(store, topic), base.commit, instrument),
+        band=canary_band_status(
+            read_canary_state(store, topic), canary_manifest_sha=base.canary_manifest_sha
+        ),
+    )
 
 
 def plan_measurement(
@@ -248,10 +266,10 @@ def plan_measurement(
     """
     if repeats < MIN_REPEATS:
         raise ValueError(f"a measurement needs at least {MIN_REPEATS} repeats, got {repeats}")
-    base = _base(vcs, store, topic, ref, config, instrument, measuring=True)
-    if not isinstance(base, _PlanBase):
-        return base
-    return MeasurementPlan(**_fields_of(base), repeats_asked=repeats)
+    based = _base(vcs, store, topic, ref, config, instrument, measuring=True)
+    if not isinstance(based, _Based):
+        return based
+    return MeasurementPlan(**_fields_of(based.plan), why=based.why, repeats_asked=repeats)
 
 
 def paired_generation(
@@ -274,10 +292,33 @@ def _fields_of(base: _PlanBase) -> dict[str, Any]:
     return {field.name: getattr(base, field.name) for field in fields(base)}
 
 
+def _why_of_a_look(why: MeasurementCommitWhy) -> LookCommitWhy:
+    """A look never reads the stored baseline's commit, so that reason cannot reach it."""
+    if why == "main-baseline":
+        raise ValueError("a look's commit is never chosen by the main baseline")
+    return why
+
+
 @dataclass(frozen=True, kw_only=True)
 class _Canary:
     manifest_sha: str
     keys: frozenset[CitationKey]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Based:
+    """What both plans share, and why the commit is the one chosen."""
+
+    plan: _PlanBase
+    why: MeasurementCommitWhy
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Chosen:
+    """The commit a look or a measurement is at, and what chose it."""
+
+    commit: CommitSha
+    why: MeasurementCommitWhy
 
 
 def _base(
@@ -289,7 +330,7 @@ def _base(
     instrument: str,
     *,
     measuring: bool,
-) -> _PlanBase | PlanRefusal:
+) -> _Based | PlanRefusal:
     """Walk the refusals in their order; what survives them is read once for the plan."""
     canary = _canary_in_force(store, topic)
     if not isinstance(canary, _Canary):
@@ -299,9 +340,10 @@ def _base(
     if checked_out != default:
         return BranchNotDefault(branch=checked_out, default=default)
     evaluations = eval_records(store, topic)
-    commit = _commit(vcs, store, topic, ref, evaluations, instrument, default, measuring=measuring)
-    if isinstance(commit, CommitOffLine):
-        return commit
+    chosen = _commit(vcs, store, topic, ref, evaluations, instrument, default, measuring=measuring)
+    if isinstance(chosen, CommitOffLine):
+        return chosen
+    commit = chosen.commit
     if unpriced := _unpriced_models((config.judge_snapshot, config.worker_snapshot)):
         return Unpriced(models=tuple(unpriced))
     if measuring and (missing := _records_missing(vcs, commit, topic, canary.keys)):
@@ -310,7 +352,7 @@ def _base(
     readings = read_readings(store, topic)
     measurements = read_measurements(store, topic)
     estimate = _estimate(store, evaluations, config, models, canary, readings, measurements)
-    return _PlanBase(
+    plan = _PlanBase(
         topic=topic,
         commit=commit,
         canary_manifest_sha=canary.manifest_sha,
@@ -321,6 +363,7 @@ def _base(
         max_usd=config.max_usd,
         max_total_tokens=config.max_total_tokens,
     )
+    return _Based(plan=plan, why=chosen.why)
 
 
 def _canary_in_force(store: VaultStore, topic: str) -> _Canary | NoFrozenCanary | CanaryUnloadable:
@@ -349,22 +392,22 @@ def _commit(
     default: str,
     *,
     measuring: bool,
-) -> CommitSha | CommitOffLine:
-    """The commit to look at, on the default branch's line, or why it is not.
+) -> _Chosen | CommitOffLine:
+    """The commit to look at, on the default branch's line, and what chose it; or why it is not.
 
     ``--ref`` goes through ``ref_sha`` alone. A default read from the vault's own history
     reaches git only as a full commit id, and one the vault no longer holds is off the line.
     """
     derived = None if ref else _default_commit(store, topic, evaluations, instrument, measuring)
     try:
-        commit = commit_named(vcs, derived or ref)
+        commit = commit_named(vcs, derived[0] if derived else ref)
     except UnknownRefError:
         if derived is None:
             raise
-        return CommitOffLine(commit=CommitSha(derived), default=default)
+        return CommitOffLine(commit=CommitSha(derived[0]), default=default)
     if commit not in vcs.first_parent_line(default):
         return CommitOffLine(commit=commit, default=default)
-    return commit
+    return _Chosen(commit=commit, why=derived[1] if derived else "ref" if ref else "head")
 
 
 def _default_commit(
@@ -373,14 +416,18 @@ def _default_commit(
     evaluations: Sequence[MetricsRecord],
     instrument: str,
     measuring: bool,
-) -> str | None:
-    """The commit the history names when no ``--ref`` was given; None means the head."""
+) -> tuple[str, MeasurementCommitWhy] | None:
+    """The commit the history names when no ``--ref`` was given, with the record that named it.
+
+    None means the history names none and the head is taken.
+    """
     state = read_loop_state(store, topic) if measuring else None
     if state is not None and state.baseline_scalar is not None:
         if baseline := _full_commit_id(state.baseline_corpus_ref):
-            return baseline
+            return baseline, "main-baseline"
     on_instrument = [record for record in evaluations if record.harness_version == instrument]
-    return _full_commit_id(on_instrument[-1].corpus_ref) if on_instrument else None
+    newest = _full_commit_id(on_instrument[-1].corpus_ref) if on_instrument else None
+    return None if newest is None else (newest, "main-reading")
 
 
 def _full_commit_id(corpus_ref: str | None) -> str | None:

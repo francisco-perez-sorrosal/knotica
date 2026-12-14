@@ -700,9 +700,7 @@ def test_without_a_credential_a_confirmed_look_exits_3_naming_both_variables_bef
     assert _state(vault) == before
 
 
-@pytest.mark.parametrize("mode", [EVALUATE, MEASURE], ids=["look", "measurement"])
 def test_a_confirmed_run_that_reaches_a_stub_exits_1_bills_nothing_and_writes_nothing(
-    mode: list[str],
     vault: Path,
     model: Counting,
     no_other_act: None,
@@ -710,7 +708,7 @@ def test_a_confirmed_run_that_reaches_a_stub_exits_1_bills_nothing_and_writes_no
 ):
     before = _state(vault)
 
-    status, out, err = _run([*mode, "--confirm-usd", "50"], capsys)
+    status, out, err = _run([*MEASURE, "--confirm-usd", "50"], capsys)
 
     assert (status, out) == (EXIT_ERROR, "")
     assert err.startswith("knotica: ")

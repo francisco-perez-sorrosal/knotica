@@ -115,6 +115,9 @@ ALLOWED: Mapping[str, Allowance] = {
         READINGS,
         MEASUREMENTS,
     ),  # fmt: skip
+    "evals/canary/look.py": _allow(
+        "loads the set it was planned for, to answer its questions", PARSE, DIGESTS
+    ),
     "core/canary_looks.py": _allow("the one reader of the looks taken", READINGS, MEASUREMENTS),
     "core/records/canary.py": _allow("says where a reading is kept", PATHS, READINGS),
     "core/records/canary_measurement.py": _allow("says where a measurement is kept", MEASUREMENTS),
