@@ -12,7 +12,8 @@ there is no commit to name.
 
 The estimate is a ceiling and the owner pays for the run, so it errs high and never low:
 each candidate is three calls, each priced as if its input were as long as its prompt in
-bytes (a token is never shorter than a byte) and its output as long as its maximum.
+bytes (a token is never shorter than a byte) and its output as long as its maximum, and the
+candidates priced are the costliest eligible ones, so the figure is the same for every seed.
 """
 
 from collections.abc import Collection, Mapping
@@ -306,11 +307,21 @@ def _plan(
 def _estimate(
     judge_snapshot: str, texts: list[str], held: tuple[str, ...], target: int
 ) -> Estimate:
-    """The ceiling of the first candidates the walk would ask about, as many as are eligible."""
-    priced = texts[: CANDIDATES_PRICED_PER_TARGET * target]
+    """The ceiling of the candidates the walk would ask about, whatever order it takes them in.
+
+    The costliest eligible records are the ones priced, as many as are eligible: a seed drawn
+    at random orders them differently at the preview and at the run, and an amount confirmed
+    from one must cover the other.
+    """
+    dearest_first = sorted(
+        (candidate_tokens(text, held) for text in texts),
+        key=lambda tokens: usd_of(judge_snapshot, tokens),
+        reverse=True,
+    )
+    priced = dearest_first[: CANDIDATES_PRICED_PER_TARGET * target]
     total = Tokens(0, 0)
-    for text in priced:
-        total += candidate_tokens(text, held)
+    for tokens in priced:
+        total += tokens
     return Estimate(
         candidates_priced=len(priced), usd=usd_of(judge_snapshot, total), basis="ceiling"
     )

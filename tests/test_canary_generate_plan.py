@@ -697,13 +697,22 @@ def hand_estimate(
     return tokens_in, tokens_out, (tokens_in * rate_in + tokens_out * rate_out) / 1_000_000
 
 
-def test_the_estimate_prices_twice_the_target_in_candidates_three_calls_each_at_their_ceilings(
+def costliest(texts: list[str], held: tuple[str, ...], count: int) -> list[str]:
+    """The ``count`` texts whose candidates cost most, by the hand estimate of each alone."""
+    rates = price_of(JUDGE_SNAPSHOT)
+    return sorted(texts, key=lambda text: hand_estimate([text], held, rates)[2], reverse=True)[
+        :count
+    ]
+
+
+def test_the_estimate_prices_the_costliest_candidates_twice_the_target_three_calls_each_at_their_ceilings(
     world: World,
 ) -> None:
     held = ("Which ferry crossed the strait first?", "How wide is the strait at its mouth?")
     put_golden(world, *held)
     result = planned(world, ref=world.first, size=1)
-    priced_texts = [prose(key, STORED_AT_FIRST[key]) for key in result.selection.order[:4]]
+    eligible = [prose(key, STORED_AT_FIRST[key]) for key in ELIGIBLE_AT_FIRST]
+    priced_texts = costliest(eligible, held, 4)
 
     tokens_in, tokens_out, usd = hand_estimate(priced_texts, held, price_of(JUDGE_SNAPSHOT))
 
@@ -713,6 +722,22 @@ def test_the_estimate_prices_twice_the_target_in_candidates_three_calls_each_at_
     assert result.estimate.basis == "ceiling"
     assert result.estimate.usd == pytest.approx(usd, rel=1e-12)
     assert tokens_in > 0
+
+
+def test_the_estimate_is_the_same_whatever_seed_is_drawn_so_a_previewed_amount_covers_any_run(
+    world: World,
+) -> None:
+    previewed = planned(world, ref=world.first, seed=SEED)
+    another = planned(world, ref=world.first, seed=OTHER_SEED)
+    assert set(previewed.selection.order[:4]) != set(another.selection.order[:4]), (
+        "the two seeds must put different records first, or the test proves nothing"
+    )
+
+    assert another.estimate.usd == previewed.estimate.usd
+    confirmed = planned(
+        world, ref=world.first, seed=OTHER_SEED, confirmed_usd=previewed.estimate.usd
+    )
+    assert confirmed.confirmed_usd == previewed.estimate.usd
 
 
 def test_the_questions_the_other_sets_hold_are_part_of_what_the_overlap_review_reads(
