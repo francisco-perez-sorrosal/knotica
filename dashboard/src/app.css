@@ -5100,3 +5100,50 @@ button.process-outcome-go:hover {
     transparent 2px 4px
   );
 }
+
+/* ── the canary on the SCALAR TREND card ─────────────────────────────────── */
+/* The alarm is a state, so its word and glyph take a state tone (`--warn` when
+   fired or unloadable, `--neutral` otherwise: quiet is not good news, so it
+   never takes `--good`). Both tones are held to the text floor on both themes
+   by `themeContrast.test.ts`. Colour is never the only carrier: the state is
+   the bold word, and the glyph differs per state. */
+.canary-status {
+  margin-top: var(--space-2);
+}
+.canary-alarm-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+}
+.canary-alarm-line[data-tone="warn"] {
+  --canary-tone: var(--warn);
+}
+.canary-alarm-line[data-tone="neutral"] {
+  --canary-tone: var(--neutral);
+}
+.canary-alarm-line svg,
+.canary-alarm-line strong {
+  color: var(--canary-tone);
+}
+.canary-alarm-line strong::after {
+  content: " —";
+  font-weight: 400;
+  color: var(--muted);
+}
+.canary-facts-line {
+  margin: var(--space-1) 0 0;
+}
+/* The label is what stops a level comparison, so it is never smaller than the
+   chart's own axis text. */
+.canary-panel {
+  margin-top: var(--space-3);
+}
+.canary-panel-label {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: 0.82rem;
+}
+.canary-panel-empty {
+  margin: 0;
+}

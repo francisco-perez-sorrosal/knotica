@@ -4,6 +4,8 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 import { ArenaScorerSwitch } from "./ArenaScorerSwitch";
+import { CanaryPanel, syncedCursor } from "./CanaryPanel";
+import { CANARY_STATUS_ID, CanaryStatus, canaryReportOf } from "./canaryStatus";
 import { readChartPalette, useThemeVersion } from "./chartTheme";
 import { LostMarksByCause } from "./LostMarksByCause";
 import { Icon } from "../../icons";
@@ -20,6 +22,9 @@ import { ProcessBrief } from "../ProcessBrief";
 import { ProcessOutcome } from "../ProcessOutcome";
 import type { ToolClient } from "../../toolClient";
 import type {
+  CanaryMetrics,
+  CanaryReading,
+  CanaryReport,
   LoopCadenceConfig,
   LoopRunEvalResult,
   LoopRunnerLiveness,
@@ -67,6 +72,9 @@ interface ObserveStatus {
       detail: string;
     } | null;
   };
+  /** Only the canary's report is read from a topic row, and only for the
+   * topic on screen; a server that predates it sends none. */
+  topics?: ReadonlyArray<{ topic: string; canary?: CanaryReport }>;
 }
 
 interface ObserveMetricsRecord {
@@ -78,7 +86,10 @@ interface ObserveMetricsRecord {
 interface ObserveMetrics {
   topic: string;
   records: ObserveMetricsRecord[];
+  canary?: CanaryMetrics;
 }
+
+const NO_READINGS: readonly CanaryReading[] = [];
 
 /**
  * `loopCadenceRead` is what the mount effect uses; `loopCadence` (the write)
@@ -107,10 +118,22 @@ export function ObserveStage({
   metrics: ObserveMetrics | null;
 }): JSX.Element {
   const chartHost = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
+  // What the person chose for this topic's trend card, if they chose. Until
+  // they do, it is open exactly while the canary's alarm is fired.
+  const [chosenExpanded, setChosenExpanded] = useState<boolean | null>(null);
   const [cadence, setCadence] = useState<LoopCadenceConfig | null>(null);
   const [runEvalThreads, setRunEvalThreads] = useState(DEFAULT_EVAL_THREADS);
   const [actionNote, setActionNote] = useState<string | null>(null);
+
+  const canary = canaryReportOf(status, topic);
+  const canaryShown = canary.state !== "none";
+  const alarmFired = canary.state !== "none" && canary.alarm.state === "fired";
+  const expanded = chosenExpanded ?? alarmFired;
+  const canaryReadings =
+    metrics?.canary && metrics.canary.state !== "none"
+      ? metrics.canary.readings
+      : NO_READINGS;
+  const canaryBaseline = canary.state === "none" ? null : canary.baseline;
 
   const records = metrics?.records ?? [];
   const latest = records.length > 0 ? records[records.length - 1] : null;
@@ -127,6 +150,9 @@ export function ObserveStage({
     metrics === null || metrics.topic !== topic
       ? null
       : Math.max(0, ...records.map((record) => record.generation));
+
+  // A person's choice belongs to the topic they made it on.
+  useEffect(() => setChosenExpanded(null), [topic]);
 
   useEffect(() => {
     if (!client) return;
@@ -181,6 +207,10 @@ export function ObserveStage({
       })),
     [records],
   );
+  const generations = useMemo(
+    () => chartRecords.map((record) => record.generation),
+    [chartRecords],
+  );
 
   // `themeVersion` is a dependency, not a value: a flip re-runs this effect,
   // which re-resolves the palette and rebuilds the chart. Canvas pixels do not
@@ -224,20 +254,29 @@ export function ObserveStage({
         legend: { show: true },
         series,
         axes: [axis(), axis()],
+        ...(canaryShown ? { cursor: syncedCursor() } : {}),
       },
       data,
       host,
     );
-    const resize = new ResizeObserver(() =>
-      chart.setSize({ width: host.clientWidth, height: 180 }),
-    );
-    resize.observe(host);
+    // Optional-called: jsdom has no `ResizeObserver`, and a card that now
+    // draws the moment it opens must still mount there.
+    const resize =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(() =>
+            chart.setSize({ width: host.clientWidth, height: 180 }),
+          );
+    resize?.observe(host);
     return () => {
-      resize.disconnect();
+      resize?.disconnect();
       // A test double may not implement `destroy` — real `uPlot` always does.
       chart.destroy?.();
     };
-  }, [baselineScalar, chartRecords, themeVersion]);
+    // `expanded` is a dependency because the host div exists only while it is
+    // true: without it a card opened after mount (by a click, or by an alarm
+    // that fires once the status arrives) stays blank until the next poll.
+  }, [baselineScalar, chartRecords, themeVersion, canaryShown, expanded]);
 
   return (
     <section class="pane-main observe-stage" aria-label="Observe">
@@ -320,7 +359,7 @@ export function ObserveStage({
             type="button"
             class="observe-disclosure"
             aria-expanded={expanded}
-            onClick={() => setExpanded((wasExpanded) => !wasExpanded)}
+            onClick={() => setChosenExpanded(!expanded)}
           >
             <span aria-hidden="true">▸</span>{" "}
             {expanded ? "Hide details" : "Show details"}
@@ -331,7 +370,33 @@ export function ObserveStage({
           <p class="muted">
             The scalar for each generation, with the baseline drawn across it.
           </p>
-          {expanded ? <div class="observe-details" ref={chartHost} /> : null}
+          <CanaryStatus canary={canary} />
+          {expanded ? (
+            <>
+              {canaryShown && chartRecords.length > 0 ? (
+                <p class="canary-panel-label muted">Main scalar</p>
+              ) : null}
+              <div
+                class="observe-details"
+                ref={chartHost}
+                {...(canaryShown && chartRecords.length > 0
+                  ? {
+                      role: "img",
+                      "aria-label": `Main scalar by generation, ${chartRecords.length} generations.`,
+                      "aria-describedby": CANARY_STATUS_ID,
+                    }
+                  : {})}
+              />
+              {canaryShown && chartRecords.length > 0 ? (
+                <CanaryPanel
+                  readings={canaryReadings}
+                  baseline={canaryBaseline}
+                  generations={generations}
+                  describedBy={CANARY_STATUS_ID}
+                />
+              ) : null}
+            </>
+          ) : null}
         </>
       </SectionCard>
 
