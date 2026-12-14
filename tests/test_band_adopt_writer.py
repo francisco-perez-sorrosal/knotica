@@ -236,9 +236,21 @@ def test_taking_the_band_out_of_use_writes_no_band_and_keeps_the_baseline_and_po
 # --- no other operation moves the band ----------------------------------------------
 
 
+#: Putting measurements into use is the one write of the band; the canary's three operations
+#: are refused as writes of loop state outright (``test_loop_state_band_fields`` holds that).
+_NOT_A_WRITE_OF_LOOP_STATE = frozenset(
+    {
+        TransactionOperation.BAND_ADOPT,
+        TransactionOperation.CANARY_FREEZE,
+        TransactionOperation.CANARY_RECORD,
+        TransactionOperation.CANARY_NOISE_RECORD,
+    }
+)
+
+
 @pytest.mark.parametrize(
     "operation",
-    [member for member in TransactionOperation if member is not TransactionOperation.BAND_ADOPT],
+    [member for member in TransactionOperation if member not in _NOT_A_WRITE_OF_LOOP_STATE],
     ids=lambda member: member.trailer,
 )
 def test_no_other_operation_changes_the_band_even_for_a_person(
