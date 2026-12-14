@@ -1,37 +1,21 @@
-"""Everything a canary act lets out of its process: sealed channels and closed output values.
+"""What a canary act lets out of its process: the act's closed output values.
 
-A canary act reads source records and asks a model about them, so its libraries log, warn
-and print text that must never reach a terminal, a log or a file. Two things hold that by
-construction, not by a list of loggers:
+A canary act's result is one of the closed values below, whose fields are numbers, bools,
+closed literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare
+``str`` (a census test fails on one). A failure inside the act's span reaches the output
+only as :func:`refusal_for_failure`'s closed reason, never as its text. The span itself,
+which closes logging, warnings and both standard streams for the whole act, is
+:func:`knotica.evals.canary.quiet.sealed_channels`; the summary a person signs, one of the
+values a result holds, is built from the types of :mod:`knotica.evals.canary.summary`.
 
-* :func:`sealed_channels` is one span for the whole act: logging disabled above every
-  level, warnings ignored, the standard output and error (the Python streams and the two
-  descriptors a child process inherits) sent to a sink, each restored exactly on every
-  exit, a return, an exception or an interrupt.
-* The act's result is one of the closed values below, whose fields are numbers, bools,
-  closed literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare
-  ``str`` (a census test fails on one). A failure inside the span reaches the output only as
-  :func:`refusal_for_failure`'s closed reason, never as its text.
-
-What the span cannot close, as the specification states it: the routes the caller's
-environment controls (the model endpoint's address, proxy settings, a key log file, the
-temporary folder), a log handler installed by the interpreter's start-up files, a debugger
-or tracer attached to the process, a later library version and the terminal's own record of
-what was printed. The span touches no environment variable. The newtypes are held by the
-type checker and the census; the closed sets and a refusal's reason, when a value is built.
+What the span cannot close is stated in ``quiet``. The newtypes are held by the type
+checker and the census; the closed sets and a refusal's reason, when a value is built.
 """
 
-import logging
-import os
-import sys
-import warnings
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
-from types import MappingProxyType
-from typing import Literal, NewType, TextIO
+from typing import Literal, NewType
 
 from knotica.evals.canary.seal import (
     SHEET_FILENAME,
@@ -41,87 +25,18 @@ from knotica.evals.canary.seal import (
     CommitSha,
     Digest,
     DocumentKey,
-    DropReason,
-    Flag,
     OtherSet,
     Seed,
-    StoppedBy,
 )
-
-# --- The seal ---------------------------------------------------------------------
-
-_STANDARD_STREAM_DESCRIPTORS = (1, 2)
-# `logging.disable` silences a level and every one below it; a level above any record's
-# is what silences a custom one too.
-_ABOVE_EVERY_LEVEL = sys.maxsize
-
-
-@contextmanager
-def sealed_channels() -> Iterator[None]:
-    """Close every channel a library could print or log through, for the whole act.
-
-    The streams are outermost, so they are released last. Nothing here catches: a failure
-    propagates and the act's adapter maps it with :func:`refusal_for_failure`.
-    """
-    with _streams_to_sink(), _logging_closed(), warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        yield
-
-
-@contextmanager
-def _logging_closed() -> Iterator[None]:
-    previous = logging.root.manager.disable
-    logging.disable(_ABOVE_EVERY_LEVEL)
-    try:
-        yield
-    finally:
-        logging.disable(previous)
-
-
-@contextmanager
-def _streams_to_sink() -> Iterator[None]:
-    # Flushed first, so text written before the span stays before it.
-    sys.stdout.flush()
-    sys.stderr.flush()
-    with open(os.devnull, "w", encoding="utf-8") as sink:
-        with _descriptors_on(sink.fileno()), _python_streams_on(sink):
-            yield
-
-
-@contextmanager
-def _descriptors_on(target: int) -> Iterator[None]:
-    """Point the two standard descriptors, which a child process inherits, at ``target``."""
-    saved = {descriptor: os.dup(descriptor) for descriptor in _STANDARD_STREAM_DESCRIPTORS}
-    try:
-        for descriptor in saved:
-            os.dup2(target, descriptor)
-        yield
-    finally:
-        for descriptor, copy in saved.items():
-            os.dup2(copy, descriptor)
-            os.close(copy)
-
-
-@contextmanager
-def _python_streams_on(sink: TextIO) -> Iterator[None]:
-    saved = sys.stdout, sys.stderr
-    sys.stdout = sys.stderr = sink
-    try:
-        yield
-    finally:
-        sys.stdout, sys.stderr = saved
+from knotica.evals.canary.summary import GenerationSummary, ModelName, ModelPair, PrincipalId
 
 
 # --- Identifiers ------------------------------------------------------------------
 
-#: A model snapshot's name, as the configuration and the price table spell it.
-ModelName = NewType("ModelName", str)
 #: A topic's name, as the person typed it on the command line.
 TopicName = NewType("TopicName", str)
 #: A git branch's name.
 BranchName = NewType("BranchName", str)
-#: A principal's id, as a commit's trailer or the configuration spells it.
-PrincipalId = NewType("PrincipalId", str)
 #: A path in the vault, or on the person's disk, that an act names.
 LocalPath = NewType("LocalPath", str)
 
@@ -153,95 +68,6 @@ class LocalFile(StrEnum):
 
     STAGING = STAGING_FILENAME
     SHEET = SHEET_FILENAME
-
-
-# --- The summary a person signs ---------------------------------------------------
-
-
-@dataclass(frozen=True, kw_only=True)
-class PrincipalRef:
-    """Who acted; ``unknown`` and no id when a commit carries no complete trailer block."""
-
-    kind: Literal["human", "agent", "gate", "policy", "unknown"]
-    id: PrincipalId | None
-
-    def __post_init__(self) -> None:
-        if self.kind == "unknown" and self.id is not None:
-            raise ValueError("an unknown principal has no id")
-        if self.kind != "unknown" and self.id is None:
-            raise ValueError(f"a principal of kind {self.kind} needs an id")
-
-
-@dataclass(frozen=True, kw_only=True)
-class StoredBy:
-    """Who stored a document's records, on which day, and how many of them."""
-
-    principal: PrincipalRef
-    date: date
-    records: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class Coverage:
-    """What one document gave the generation."""
-
-    eligible: int
-    candidates: int
-    accepted: int
-    in_set: int
-    stored_by: tuple[StoredBy, ...]
-
-
-@dataclass(frozen=True, kw_only=True)
-class InForce:
-    """The canary in force whose records a generation left out of its draw."""
-
-    sha256: Digest
-    records: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class ModelPair:
-    """The two models of a generation."""
-
-    generator: ModelName
-    reviewer: ModelName
-
-
-@dataclass(frozen=True, kw_only=True)
-class GenerationSummary:
-    """What a person signs: counts, coverage, flags by id and the digest, and no question's text.
-
-    Every drop reason and every flag name is present, with zero when none applies, so a
-    reader never infers zero from absence; the mappings are read-only once built.
-    """
-
-    principal: PrincipalRef
-    corpus_ref: CommitSha
-    seed: Seed
-    seed_drawn: bool
-    size: int
-    candidates: int
-    accepted: int
-    dropped: int
-    by_reason: Mapping[DropReason, int]
-    coverage: Mapping[DocumentKey, Coverage]
-    excluded_documents: tuple[DocumentKey, ...]
-    excluded_in_force: InForce | None
-    flags: Mapping[Flag, tuple[CandidateId, ...]]
-    models: ModelPair
-    stopped_by: StoppedBy
-    spent_usd: float
-    scrubbed: int
-    digest: Digest
-
-    def __post_init__(self) -> None:
-        if set(self.by_reason) != set(DropReason):
-            raise ValueError("a summary holds every drop reason, zero included")
-        if set(self.flags) != set(Flag):
-            raise ValueError("a summary holds every flag, zero included")
-        for name in ("by_reason", "coverage", "flags"):
-            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
 
 
 # --- Generation and the freeze ----------------------------------------------------

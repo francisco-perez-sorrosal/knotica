@@ -210,6 +210,11 @@ RAW_WRITE_FUNCTION_ALLOWLIST = frozenset(
         # committed (a human reviews it before the accept step freezes it via
         # VaultTransaction).
         "evals/golden/synthesize.py::_write_staging",
+        # Opens the operating system's null device as the sink a canary act's
+        # standard output and error are sent to while it runs, so that nothing a
+        # library prints of a question or a record reaches a terminal or a log.
+        # The device is no file of any vault, and nothing written to it is kept.
+        "evals/canary/quiet.py::_streams_to_sink",
         # Backs up and patches the Claude Desktop app's own config file --
         # external application state, never vault content. Public because
         # `cli/desktop.py` calls it: the Desktop-entry shape is defined once,
