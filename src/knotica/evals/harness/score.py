@@ -15,7 +15,6 @@ any exit -- a raised one included, which carries no usage of its own.
 """
 
 import shutil
-import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -35,6 +34,7 @@ from knotica.evals.harness.evaluate import (
     _with_example_progress,
 )
 from knotica.evals.harness.scoring import _ExampleBreakdown, _per_example_breakdown
+from knotica.evals.harness.scratch import new_scratch_directory
 from knotica.evals.program import BaselineProgram
 from knotica.evals.runner import BaselineRunner
 from knotica.evals.scorer import build_metric
@@ -130,7 +130,7 @@ def score_set(
     ``KeyboardInterrupt`` included. The caller's ``client`` keeps the tokens and cost
     of whatever was billed before an exit, so a look that raised can still report them.
     """
-    scratch = Path(tempfile.mkdtemp(prefix=_SCORE_DIRNAME_PREFIX))
+    scratch = new_scratch_directory(_SCORE_DIRNAME_PREFIX)
     try:
         clone = VaultVcs(Path(source_root)).clone_to(scratch / _CLONE_DIRNAME, ref)
         return score_examples(

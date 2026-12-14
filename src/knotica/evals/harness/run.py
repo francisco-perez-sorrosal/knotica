@@ -21,7 +21,6 @@ a fixture source vault for a fully offline, deterministic run.
 
 import logging
 import shutil
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -46,6 +45,7 @@ from knotica.evals.harness.artifacts import (
 )
 from knotica.evals.harness.errors import EvalRunError, LiveVaultTargetError
 from knotica.evals.harness.score import score_examples
+from knotica.evals.harness.scratch import new_scratch_directory, temp_storage_root
 from knotica.evals.harness.scoring import _compose_scalar, _ExampleBreakdown
 from knotica.evals.llm import AnthropicClient, LLMClient
 from knotica.evals.runner import MessagesApiRunner
@@ -309,7 +309,7 @@ def _clone_destination(work_root: str | Path | None) -> tuple[Path, Path | None]
     """
     if work_root is not None:
         return Path(work_root), None
-    scratch_root = Path(tempfile.mkdtemp(prefix="knotica-eval-"))
+    scratch_root = new_scratch_directory("knotica-eval-")
     return scratch_root / "clone", scratch_root
 
 
@@ -352,5 +352,5 @@ def _default_cache(corpus_sha: str) -> ResponseCache:
     reuse them (so the scalar reproduces bit-for-bit) without ever writing the
     source vault or the disposable clone.
     """
-    storage_root = Path(tempfile.gettempdir()) / _CACHE_DIRNAME / corpus_sha
+    storage_root = temp_storage_root(_CACHE_DIRNAME, corpus_sha)
     return ResponseCache(storage_root=storage_root)

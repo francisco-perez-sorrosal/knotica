@@ -15,7 +15,6 @@ each candidate is three calls, each priced as if its input were as long as its p
 bytes (a token is never shorter than a byte) and its output as long as its maximum.
 """
 
-import tempfile
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,6 +70,7 @@ from knotica.evals.canary.select import (
 from knotica.evals.canary.summary import ModelName, ModelPair
 from knotica.evals.golden.contract import golden_dataset_path
 from knotica.evals.harness.accounting import price_of
+from knotica.evals.harness.scratch import scratch_directory
 from knotica.store import LocalFSStore, VaultStore
 
 __all__ = [
@@ -345,7 +345,7 @@ def commit_named(vcs: VaultVcs, ref: str | None) -> CommitSha:
 
 def sources_at(vcs: VaultVcs, commit: CommitSha, topic: str) -> dict[CitationKey, str]:
     """Each stored source record's text as ``commit`` held it, read from a clone removed on every exit."""
-    with tempfile.TemporaryDirectory(prefix="knotica-canary-") as scratch:
+    with scratch_directory("knotica-canary-") as scratch:
         clone = vcs.clone_to(Path(scratch) / "vault", commit)
         store = LocalFSStore(clone.root)
         folder = f"{SOURCES_DIR}/{topic}"

@@ -140,7 +140,7 @@ FROZEN_SETS: Mapping[str, frozenset[str]] = {
         {
             "knotica.cli.loop",
             "knotica.core.compile_run",
-            "knotica.evals.harness.run",
+            "knotica.evals.harness.scratch",
         }
     ),
     RUNTIME_LOCK_DIRECTORY: frozenset(
