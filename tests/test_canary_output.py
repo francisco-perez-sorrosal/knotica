@@ -155,8 +155,6 @@ def test_a_refusal_built_from_a_closed_reason_holds_numbers_and_identifiers() ->
     refusal = Refused(
         reason=RefusalReason.DIGEST_DIFFERS,
         ids=(Digest("a" * 64), Digest("b" * 64)),
-        counts=(3,),
-        usd=(0.5,),
         paths=(LocalPath("/vault/x/.knotica/canary/canary.review.md"),),
     )
     assert refusal.reason is RefusalReason.DIGEST_DIFFERS
@@ -194,9 +192,10 @@ _HEAVY_LIBRARIES = {"anthropic", "dspy", "litellm", "httpx", "httpcore", "openai
 _SEAL = "knotica.evals.canary.seal"
 _SUMMARY = "knotica.evals.canary.summary"
 _TABLES = "knotica.evals.canary.tables"
+_REFUSALS = "knotica.evals.canary.refusals"
 #: What each module of the act's output may import of knotica, and nothing more.
 _KNOTICA_IMPORTS = [
-    (output, {_SEAL, _SUMMARY, _TABLES}),
+    (output, {_SEAL, _SUMMARY, _TABLES, _REFUSALS}),
     (summary, {_SEAL}),
     (quiet, set()),
 ]

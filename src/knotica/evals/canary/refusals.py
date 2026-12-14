@@ -1,0 +1,218 @@
+"""The words of a canary act's refusals: each closed reason, what its sentence names, the sentence and its fix.
+
+A refusal is a closed reason and the numbers, identifiers and paths its sentence names; the
+sentence is composed here from them and from nothing else, so a failure's message, a record
+or a question has no way into one. :data:`SENTENCES` has an entry for every reason (a test
+holds it), and :func:`check_names` refuses, when a value is built, one that lacks what its
+reason's sentence names, so a missing id is an error where it is made, never an index error
+where it is printed. ``output`` holds the value (:class:`~knotica.evals.canary.output.Refused`)
+and calls :func:`refusal`; this module imports the layouts' amount and commit spellings, which
+are the ones a preview uses, and the value only for the checker.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from enum import StrEnum
+from typing import TYPE_CHECKING, NamedTuple
+
+from knotica.evals.canary.seal import CommitSha, OtherSet, UnloadableReason
+from knotica.evals.canary.tables import confirmable_usd, git_short, plural, typed_usd
+
+if TYPE_CHECKING:
+    from knotica.evals.canary.output import Refused
+
+_SHORT_COMMIT = 7
+
+
+class RefusalReason(StrEnum):
+    """Why an act stopped before or instead of its work; each has its own fixed wording."""
+
+    BELOW_ESTIMATE = "below-estimate"
+    UNPRICED_MODEL = "unpriced-model"
+    UNKNOWN_DOCUMENT = "unknown-document"
+    COMMIT_OFF_LINE = "commit-off-line"
+    BRANCH_NOT_DEFAULT = "branch-not-default"
+    NO_STAGING_FILE = "no-staging-file"
+    DIGEST_DIFFERS = "digest-differs"
+    FEWER_ACCEPTED_THAN_SIZE = "fewer-accepted-than-size"
+    DISJOINTNESS = "disjointness"
+    CANARY_UNLOADABLE = "canary-unloadable"
+    UNKNOWN_DROP_ID = "unknown-drop-id"
+    STAGING_UNPARSEABLE = "staging-unparseable"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
+class Names(NamedTuple):
+    """How many ids, amounts and counts a sentence names, in the order it names them."""
+
+    ids: int = 0
+    usd: int = 0
+    counts: int = 0
+
+
+#: What each fixed-shape sentence names: a commit and the default branch, a branch and the
+#: default, the typed amount and the estimate, the digest given and the staged one, the number
+#: accepted and the size, a count of equal questions, the number of a line.
+_NAMES: dict[RefusalReason, Names] = {
+    RefusalReason.BELOW_ESTIMATE: Names(usd=2),
+    RefusalReason.UNPRICED_MODEL: Names(ids=1),
+    RefusalReason.COMMIT_OFF_LINE: Names(ids=2),
+    RefusalReason.BRANCH_NOT_DEFAULT: Names(ids=2),
+    RefusalReason.DIGEST_DIFFERS: Names(ids=2),
+    RefusalReason.FEWER_ACCEPTED_THAN_SIZE: Names(counts=2),
+    RefusalReason.DISJOINTNESS: Names(counts=1),
+    RefusalReason.STAGING_UNPARSEABLE: Names(counts=1),
+}
+#: The reasons whose sentence names the topic.
+_NAMES_TOPIC = frozenset(
+    {
+        RefusalReason.UNKNOWN_DOCUMENT,
+        RefusalReason.CANARY_UNLOADABLE,
+        RefusalReason.NO_STAGING_FILE,
+        RefusalReason.STAGING_UNPARSEABLE,
+    }
+)
+
+
+def check_names(refused: Refused) -> None:
+    """Refuse a value that does not hold what its reason's sentence names (called when it is built)."""
+    reason = refused.reason
+    if reason in _NAMES_TOPIC and refused.topic is None:
+        raise ValueError(f"a {reason} refusal names the topic")
+    held = Names(len(refused.ids), len(refused.usd), len(refused.counts))
+    if reason in _NAMES and held != _NAMES[reason]:
+        raise ValueError(f"a {reason} refusal names {_NAMES[reason]}, not {held}")
+    if reason is RefusalReason.UNKNOWN_DOCUMENT and held.ids < 2:
+        raise ValueError("an unknown-document refusal names the commit and a document")
+    if reason is RefusalReason.UNKNOWN_DROP_ID and not held.ids:
+        raise ValueError("an unknown-drop-id refusal names the ids it was given")
+    if (reason is RefusalReason.CANARY_UNLOADABLE) != (refused.unloadable is not None):
+        raise ValueError("only an unloadable-canary refusal says why it cannot be loaded")
+    equal_text = refused.unloadable is UnloadableReason.EQUAL_TEXT
+    if (equal_text or reason is RefusalReason.DISJOINTNESS) and (
+        refused.other_set is None or held.counts != 1
+    ):
+        raise ValueError("equal questions are named by the set they equal and a count")
+
+
+def refusal(refused: Refused) -> str:
+    """A refusal as standard error carries it: what was refused and why, then what to do."""
+    what, fix = SENTENCES[refused.reason](refused)
+    return f"knotica: {what}\nTo fix: {fix}"
+
+
+def _equal_words(subject: str, count: int, other_set: OtherSet | None) -> str:
+    """How many of a set's questions equal one of another set, in words that name no question."""
+    verb = "equals" if count == 1 else "equal"
+    match other_set:
+        case OtherSet.GOLDEN:
+            return f"{count} of {subject} {verb} a golden question"
+        case OtherSet.TRAINSET:
+            return f"{count} of {subject} {verb} a trainset question"
+        case _:
+            return f"{count} of {subject} repeat one another"
+
+
+_UNLOADABLE_WORDS: dict[UnloadableReason, str] = {
+    UnloadableReason.MANIFEST: "its manifest cannot be read as a canary's",
+    UnloadableReason.SEAL: "the set is not the one its manifest was sealed over",
+}
+
+
+def _unloadable_words(refused: Refused) -> str:
+    """Why the canary cannot be loaded, in words that name no question: the set and a count at most."""
+    if refused.unloadable in _UNLOADABLE_WORDS:
+        return _UNLOADABLE_WORDS[refused.unloadable]
+    (count,) = refused.counts
+    return _equal_words("its questions", count, refused.other_set)
+
+
+def _fewer_accepted(refused: Refused) -> str:
+    accepted, size = refused.counts
+    verb = "is" if accepted == 1 else "are"
+    return f"{plural(accepted, 'candidate')} {verb} accepted, fewer than the size {size}."
+
+
+def _disjointness(refused: Refused) -> str:
+    (count,) = refused.counts
+    words = _equal_words("the staged questions", count, refused.other_set)
+    return f"{words} (normalised text); the freeze is refused."
+
+
+#: Each reason's sentence and its fix. A refusal holds what its sentence names, in the order
+#: it names it (see :class:`Names`).
+SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
+    RefusalReason.BELOW_ESTIMATE: lambda r: (
+        f"--confirm-usd {typed_usd(r.usd[0])} is below the estimated cost "
+        f"${confirmable_usd(r.usd[1])}; nothing was called.",
+        "run without --confirm-usd to see the preview, then confirm at least its estimate.",
+    ),
+    RefusalReason.UNPRICED_MODEL: lambda r: (
+        f"model {r.ids[0]} is not in the price table; nothing was called.",
+        "set a judge model the price table lists; a generation cannot be estimated "
+        "without a price.",
+    ),
+    RefusalReason.UNKNOWN_DOCUMENT: lambda r: (
+        f"--exclude-document names no document of {r.topic} at "
+        f"{git_short(CommitSha(r.ids[0]))}: {', '.join(r.ids[1:])}.",
+        "name only documents of the topic that exist at that commit, "
+        "or leave --exclude-document out.",
+    ),
+    RefusalReason.COMMIT_OFF_LINE: lambda r: (
+        f"commit {r.ids[0][:_SHORT_COMMIT]} is not on the default branch's line "
+        "(reached only through a merge's second parent, or not at all); a canary act "
+        "evaluates only commits the default branch has stood at.",
+        f"name a commit on {r.ids[1]}'s first-parent line with --ref.",
+    ),
+    RefusalReason.BRANCH_NOT_DEFAULT: lambda r: (
+        f"the vault has branch {r.ids[0]} checked out, not its default branch {r.ids[1]}; "
+        "a canary act runs on the default branch only.",
+        f"check out {r.ids[1]} in the vault.",
+    ),
+    RefusalReason.CANARY_UNLOADABLE: lambda r: (
+        f"the canary of topic {r.topic} cannot be loaded ({r.unloadable}): {_unloadable_words(r)}.",
+        "restore the canary's files from the vault's history, "
+        "or generate and freeze a replacement.",
+    ),
+    RefusalReason.NO_STAGING_FILE: lambda r: (
+        f"no canary staging file for {r.topic}; generate candidates first.",
+        "a person generates candidates (knotica improve eval --canary --bootstrap "
+        f"--topic {r.topic}, previewed first), then previews the freeze "
+        f"(knotica improve freeze --canary --topic {r.topic}).",
+    ),
+    RefusalReason.DIGEST_DIFFERS: lambda r: (
+        f"the confirmed digest {r.ids[0]} is not the staged set's {r.ids[1]}; "
+        "preview again with the same --drop ids.",
+        "run the freeze without --confirm-digest to preview the staged set, "
+        "then repeat it with the digest and the --drop ids the preview prints.",
+    ),
+    RefusalReason.FEWER_ACCEPTED_THAN_SIZE: lambda r: (
+        _fewer_accepted(r),
+        "generate again, or generate with a smaller --size; "
+        "--drop can only lower the number accepted.",
+    ),
+    RefusalReason.DISJOINTNESS: lambda r: (
+        _disjointness(r),
+        "generate candidates again, so that the screening runs against the sets as they stand now.",
+    ),
+    RefusalReason.UNKNOWN_DROP_ID: lambda r: (
+        f"--drop names no candidate of the staged set: {', '.join(r.ids)}.",
+        "give a full candidate id, as the freeze preview's command line has it; "
+        "a shortened id is never accepted.",
+    ),
+    RefusalReason.STAGING_UNPARSEABLE: lambda r: (
+        f"line {r.counts[0]} of the canary staging file of {r.topic} does not parse; "
+        "it is not shown.",
+        "generate candidates again; a generation replaces the staging file.",
+    ),
+    RefusalReason.FAILED: lambda _: (
+        "the canary act failed; no detail is shown, because it could hold a record's text.",
+        "run the command again; if it fails again, report it.",
+    ),
+    RefusalReason.INTERRUPTED: lambda _: (
+        "the canary act was interrupted.",
+        "run the command again; a preview shows first what it would cost.",
+    ),
+}

@@ -1,8 +1,8 @@
 """What a canary act lets out of its process: the act's closed output values and their one renderer.
 
 A canary act's result is one of the closed values below, printed by :func:`render` and by
-nothing else (its layouts are :mod:`knotica.evals.canary.tables`'s, called from here only), whose fields are numbers, bools,
-closed literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare
+nothing else (its layouts are :mod:`knotica.evals.canary.tables`', its refusals'
+sentences :mod:`knotica.evals.canary.refusals`'), whose fields are numbers, bools, closed literals, closed sets and the newtypes of :data:`IDENTIFIERS`, never a bare
 ``str`` (a census test fails on one). A failure inside the act's span reaches the output
 only as :func:`refusal_for_failure`'s closed reason, never as its text. The span itself,
 which closes logging, warnings and both standard streams for the whole act, is
@@ -20,6 +20,7 @@ from enum import StrEnum
 from typing import Literal, NamedTuple, NewType, assert_never
 
 
+from knotica.evals.canary.refusals import RefusalReason, check_names, refusal
 from knotica.evals.canary.seal import (
     SHEET_FILENAME,
     STAGING_FILENAME,
@@ -32,14 +33,17 @@ from knotica.evals.canary.seal import (
     Flag,
     OtherSet,
     Seed,
+    StoppedBy,
     UnloadableReason,
 )
 from knotica.evals.canary.tables import (
+    freeze_command,
+    freeze_preview,
+    freeze_rerun,
+    freeze_run,
     generation_preview,
     generation_run,
     git_ref,
-    refusal,
-    stop_message,
 )
 from knotica.evals.canary.summary import (
     GenerationSummary,
@@ -175,50 +179,19 @@ class FreezeFinished:
     """A rerun that committed nothing and only removed the local files a stop had left."""
 
     topic: TopicName
-    in_force_sha256: Digest
+    manifest: FrozenManifest
     removed: tuple[LocalFile, ...]
 
 
 # --- Refusals and failures --------------------------------------------------------
 
 
-class RefusalReason(StrEnum):
-    """Why an act stopped before or instead of its work; each has its own fixed wording."""
-
-    BELOW_ESTIMATE = "below-estimate"
-    UNPRICED_MODEL = "unpriced-model"
-    UNKNOWN_DOCUMENT = "unknown-document"
-    COMMIT_OFF_LINE = "commit-off-line"
-    BRANCH_NOT_DEFAULT = "branch-not-default"
-    NO_STAGING_FILE = "no-staging-file"
-    DIGEST_DIFFERS = "digest-differs"
-    FEWER_ACCEPTED_THAN_SIZE = "fewer-accepted-than-size"
-    DISJOINTNESS = "disjointness"
-    CANARY_UNLOADABLE = "canary-unloadable"
-    UNKNOWN_DROP_ID = "unknown-drop-id"
-    STAGING_UNPARSEABLE = "staging-unparseable"
-    FAILED = "failed"
-    INTERRUPTED = "interrupted"
-
-
-#: How many ``ids`` and amounts each reason's sentence names, in the order it names them: a
-#: commit and the default branch, a branch and the default, the typed amount and the estimate.
-_SENTENCE_SHAPES: dict[RefusalReason, tuple[int, int]] = {
-    RefusalReason.BELOW_ESTIMATE: (0, 2),
-    RefusalReason.UNPRICED_MODEL: (1, 0),
-    RefusalReason.COMMIT_OFF_LINE: (2, 0),
-    RefusalReason.BRANCH_NOT_DEFAULT: (2, 0),
-}
-#: The reasons whose sentence names the topic.
-_NAMES_TOPIC = frozenset({RefusalReason.UNKNOWN_DOCUMENT, RefusalReason.CANARY_UNLOADABLE})
-
-
 @dataclass(frozen=True, kw_only=True)
 class Refused:
     """A refusal: a closed reason and only numbers, identifiers and paths to name it with.
 
-    The wording is the renderer's, composed from the reason; no field takes a message, so
-    an exception's text has nowhere to go. ``usd`` holds amounts (the one typed and the
+    The wording is ``refusals``', composed from the reason; no field takes a message, so an
+    exception's text has nowhere to go. ``usd`` holds amounts (the one typed and the
     one estimated), ``counts`` positions and sizes, ``other_set`` the set a disjointness
     refusal names, ``unloadable`` why the canary in force cannot be read. ``ids`` are named
     in the order the reason's sentence names them, and a value that does not hold what its
@@ -237,22 +210,7 @@ class Refused:
     def __post_init__(self) -> None:
         if not isinstance(self.reason, RefusalReason):
             raise TypeError("a refusal's reason is a closed reason, never text")
-        if self.reason in _NAMES_TOPIC and self.topic is None:
-            raise ValueError(f"a {self.reason} refusal names the topic")
-        if self.reason in _SENTENCE_SHAPES and (
-            (len(self.ids), len(self.usd)) != _SENTENCE_SHAPES[self.reason]
-        ):
-            raise ValueError(
-                f"a {self.reason} refusal names {_SENTENCE_SHAPES[self.reason]} ids and amounts"
-            )
-        if self.reason is RefusalReason.UNKNOWN_DOCUMENT and len(self.ids) < 2:
-            raise ValueError("an unknown-document refusal names the commit and a document")
-        if (self.reason is RefusalReason.CANARY_UNLOADABLE) != (self.unloadable is not None):
-            raise ValueError("only an unloadable-canary refusal says why it cannot be loaded")
-        if self.unloadable is UnloadableReason.EQUAL_TEXT and (
-            self.other_set is None or len(self.counts) != 1
-        ):
-            raise ValueError("an equal-text canary is named by the set it equals and a count")
+        check_names(self)
 
 
 def refusal_for_failure(failure: BaseException) -> Refused:
@@ -269,7 +227,7 @@ def refusal_for_failure(failure: BaseException) -> Refused:
 # --- The one renderer ---------------------------------------------------------------------
 
 #: What an act's result may be, and so what :func:`render` accepts.
-ActOutput = GenerationPreview | GenerationDone | Refused
+ActOutput = GenerationPreview | GenerationDone | FreezePreview | Frozen | FreezeFinished | Refused
 #: The schema version every ``--json`` object of a canary act carries.
 JSON_SCHEMA_VERSION = 1
 
@@ -300,11 +258,26 @@ def render(value: ActOutput, as_json: bool) -> Printed:
                 "sheet_path": value.sheet,
             }
             table = generation_run(value)
-            return Printed(_data(document, table, as_json), stop_message(value.summary))
+            return Printed(_data(document, table, as_json), _stop_message(value.summary))
+        case FreezePreview():
+            document = {
+                **_summary_object(value.summary, preview=True),
+                "confirm": freeze_command(value),
+            }
+            return Printed(_data(document, freeze_preview(value), as_json), "")
+        case Frozen():
+            return Printed(_data(_freeze_object(value), freeze_run(value), as_json), "")
+        case FreezeFinished():
+            return Printed(_data(_freeze_object(value), freeze_rerun(value), as_json), "")
         case Refused():
             return Printed("", refusal(value))
         case _:
             assert_never(value)
+
+
+def _stop_message(summary: GenerationSummary) -> str:
+    """What goes on standard error when a run stopped short of its target; empty when it did not."""
+    return "" if summary.stopped_by is StoppedBy.TARGET else f"Stopped: {summary.stopped_by}"
 
 
 def _data(document: dict[str, object], table: str, as_json: bool) -> str:
@@ -333,6 +306,40 @@ def _preview_object(preview: GenerationPreview) -> dict[str, object]:
         "candidates_priced": preview.estimate.candidates_priced,
         "estimated_usd": preview.estimate.usd,
         "estimate_basis": preview.estimate.basis,
+    }
+
+
+def _freeze_object(done: Frozen | FreezeFinished) -> dict[str, object]:
+    """C-4's one object: a freeze that committed, or the rerun that only removed what a stop left."""
+    commit: CommitSha | None
+    replaced: Digest | None
+    match done:
+        case Frozen():
+            committed, n_frozen, commit, replaced = (
+                True,
+                done.n_frozen,
+                done.commit,
+                done.replaced_sha256,
+            )
+        case FreezeFinished():
+            committed, n_frozen, commit, replaced = False, done.manifest.size, None, None
+    manifest = done.manifest
+    return {
+        "schema_version": JSON_SCHEMA_VERSION,
+        "preview": False,
+        "topic": done.topic,
+        "committed": committed,
+        "n_frozen": n_frozen,
+        "commit_sha": commit,
+        "manifest": {
+            "sha256": manifest.sha256,
+            "version": manifest.version.isoformat(),
+            "source": manifest.source,
+            "split": manifest.split,
+            "size": manifest.size,
+        },
+        "replaced_sha256": replaced,
+        "removed": list(done.removed),
     }
 
 

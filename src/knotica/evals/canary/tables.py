@@ -1,4 +1,4 @@
-"""The text of a canary act: its tables and its refusal sentences, as the interface design sketches them.
+"""The text of a canary act: its tables, as the interface design sketches them.
 
 Layouts only, called by :mod:`knotica.evals.canary.output` and nothing else: a header, label
 rows whose values start at column 21, blank lines, the next step. A person compares two runs
@@ -11,7 +11,7 @@ types are imported for the checker alone: ``output`` imports this module.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -19,16 +19,15 @@ from knotica.evals.canary.seal import (
     CandidateId,
     CommitSha,
     DocumentKey,
+    Digest,
     DropReason,
     Flag,
-    OtherSet,
     StoppedBy,
-    UnloadableReason,
 )
 from knotica.evals.canary.summary import Coverage, GenerationSummary, PrincipalRef, StoredBy
 
 if TYPE_CHECKING:
-    from knotica.evals.canary.output import GenerationDone, GenerationPreview, Refused
+    from knotica.evals.canary import output
 
 # --- Layout ------------------------------------------------------------------------
 
@@ -41,7 +40,6 @@ _CONTINUATION = " " * (len(_INDENT) + _LABEL_WIDTH)
 _COUNT_WIDTH = 6
 _WRAP_WIDTH = 88
 _SHORT_COMMIT = 8
-_SHORT_COMMIT_IN_REFUSAL = 7
 _SHORT_ID_HEAD = len("canary-") + 4
 _SHORT_ID_TAIL = 2
 _MAX_IDS_SHOWN = 3
@@ -53,6 +51,10 @@ _CONFIRMABLE_DECIMALS = 6
 #: A candidate costs a generator call, a criteria review and an overlap review at most.
 _CALLS_PER_CANDIDATE = 3
 _GENERATION_COMMAND = "knotica eval --canary --bootstrap"
+_FREEZE_COMMAND = "knotica freeze --canary"
+#: The command a person types; the header drops ``improve``, as the generation's does.
+_FREEZE_COMMAND_LINE = "knotica improve freeze --canary"
+_NOISE_REPEATS = 5
 _ELLIPSIS = "…"
 _NEXT = f"{_INDENT}Next: "
 
@@ -72,7 +74,7 @@ def git_ref(commit: CommitSha) -> str:
     return f"git:{commit}"
 
 
-def _git_short(commit: CommitSha) -> str:
+def git_short(commit: CommitSha) -> str:
     return f"git:{commit[:_SHORT_COMMIT]}"
 
 
@@ -87,9 +89,6 @@ def principal_text(ref: PrincipalRef) -> str:
 def short_id(candidate: CandidateId) -> str:
     """``canary-`` and the first four and last two hex digits: the table's shortening, never accepted by ``--drop``."""
     return f"{candidate[:_SHORT_ID_HEAD]}{_ELLIPSIS}{candidate[-_SHORT_ID_TAIL:]}"
-
-
-# --- Amounts -------------------------------------------------------------------------
 
 
 def confirmable_usd(estimated_usd: float) -> str:
@@ -116,7 +115,7 @@ def _money(amount: float) -> str:
 # --- Generation's preview --------------------------------------------------------------
 
 
-def generation_preview(preview: GenerationPreview) -> str:
+def generation_preview(preview: output.GenerationPreview) -> str:
     amount = confirmable_usd(preview.estimate.usd)
     ceilings = preview.ceilings
     review = max(ceilings.criteria_review, ceilings.overlap_review)
@@ -130,7 +129,7 @@ def generation_preview(preview: GenerationPreview) -> str:
     lines = [
         f"{_GENERATION_COMMAND}    topic: {preview.topic}    (preview)",
         "",
-        row("drawn from", f"{_git_short(preview.corpus_ref)}  ({named})"),
+        row("drawn from", f"{git_short(preview.corpus_ref)}  ({named})"),
         row(
             "size",
             f"{preview.size}    stops once {preview.target} are accepted "
@@ -176,7 +175,7 @@ def _left_out_documents(documents: Sequence[DocumentKey]) -> str:
 # --- Generation's run --------------------------------------------------------------------
 
 
-def generation_run(done: GenerationDone) -> str:
+def generation_run(done: output.GenerationDone) -> str:
     summary = done.summary
     lines = [
         f"{_GENERATION_COMMAND}    topic: {done.topic}",
@@ -194,20 +193,16 @@ def generation_run(done: GenerationDone) -> str:
     return "\n".join(lines)
 
 
-def stop_message(summary: GenerationSummary) -> str:
-    """What goes on standard error when a run stopped short of its target; empty when it did not."""
-    return "" if summary.stopped_by is StoppedBy.TARGET else f"Stopped: {summary.stopped_by}"
-
-
-def head_rows(summary: GenerationSummary, confirmed_usd: float) -> list[str]:
+def head_rows(summary: GenerationSummary, confirmed_usd: float | None) -> list[str]:
     models = summary.models
     seed_how = "drawn" if summary.seed_drawn else "passed"
+    of_amount = "" if confirmed_usd is None else f" of ${_money(confirmed_usd)}"
     stopped = (
         f"{summary.stopped_by}: {summary.accepted} accepted    "
-        f"spent ${summary.spent_usd:.4f} of ${_money(confirmed_usd)}"
+        f"spent ${summary.spent_usd:.4f}{of_amount}"
     )
     rows = [
-        row("drawn from", _git_short(summary.corpus_ref)),
+        row("drawn from", git_short(summary.corpus_ref)),
         row("run by", principal_text(summary.principal)),
         row("seed", f"{summary.seed}  ({seed_how})"),
         row("models", f"generator {models.generator} · reviewer {models.reviewer}"),
@@ -323,78 +318,81 @@ def _left_out(summary: GenerationSummary) -> str:
     return f"{_left_out_documents(summary.excluded_documents)} · {in_force}"
 
 
-# --- Refusals -----------------------------------------------------------------------------
+# --- The freeze ----------------------------------------------------------------------------
 
 
-def refusal(refused: Refused) -> str:
-    """A refusal as standard error carries it: what was refused and why, then what to do."""
-    what, fix = _SENTENCES[refused.reason](refused)
-    return f"knotica: {what}\nTo fix: {fix}"
+def freeze_preview(preview: output.FreezePreview) -> str:
+    """The summary a person signs, the digest of what would be stored, and the command that freezes it."""
+    summary = preview.summary
+    return "\n".join(
+        [
+            f"{_FREEZE_COMMAND}    topic: {preview.topic}    (preview)",
+            "",
+            *head_rows(summary, None),
+            "",
+            *body_rows(summary),
+            "",
+            row(
+                "would-be set",
+                f"{min(summary.size, summary.accepted)} of {summary.accepted} accepted, "
+                f"in the selection order; {summary.by_reason[DropReason.PERSON]} dropped by you (person)",
+            ),
+            row("digest", f"sha256:{summary.digest}  (all 64 digits, unbroken)"),
+            continued("the sha256 the frozen set's manifest will carry"),
+            "",
+            f"{_INDENT}Preview only: nothing was written.",
+            f"{_INDENT}To freeze exactly this set:",
+            f"{_INDENT * 2}{freeze_command(preview)}",
+        ]
+    )
 
 
-_UNLOADABLE_WORDS: dict[UnloadableReason, str] = {
-    UnloadableReason.MANIFEST: "its manifest cannot be read as a canary's",
-    UnloadableReason.SEAL: "the set is not the one its manifest was sealed over",
-}
+def freeze_command(preview: output.FreezePreview) -> str:
+    """The one line that freezes exactly what the preview shows: the whole digest, every ``--drop`` id as given."""
+    drops = "".join(f" --drop {drop}" for drop in preview.drops)
+    confirm = f"--confirm-digest {preview.summary.digest}"
+    return f"{_FREEZE_COMMAND_LINE} --topic {preview.topic} {confirm}{drops}"
 
 
-def _unloadable_words(refused: Refused) -> str:
-    """Why the canary cannot be loaded, in words that name no question: the set and a count at most."""
-    if refused.unloadable in _UNLOADABLE_WORDS:
-        return _UNLOADABLE_WORDS[refused.unloadable]
-    (count,) = refused.counts
-    verb = "equals" if count == 1 else "equal"
-    match refused.other_set:
-        case OtherSet.GOLDEN:
-            return f"{count} of its questions {verb} a golden question"
-        case OtherSet.TRAINSET:
-            return f"{count} of its questions {verb} a trainset question"
-        case _:
-            return f"{count} of its questions repeat one another"
+def freeze_run(done: output.Frozen) -> str:
+    frozen = f"{plural(done.n_frozen, 'question')}    commit {done.commit[:_SHORT_COMMIT]} (canary-freeze)"
+    repeat = f"knotica improve eval --canary --repeats {_NOISE_REPEATS} --topic {done.topic}"
+    return "\n".join(
+        [
+            f"{_FREEZE_COMMAND}    topic: {done.topic}",
+            "",
+            row("frozen", frozen),
+            row("sha256", done.manifest.sha256),
+            *_replaced_rows(done.replaced_sha256),
+            _local_files_row(done.removed),
+            "",
+            f"{_NEXT}measure the canary's noise where the main baseline was taken:",
+            f"{' ' * len(_NEXT)}{repeat}   (previews first)",
+        ]
+    )
 
 
-#: Each reason's sentence and its fix, keyed by the reason's value (a ``StrEnum``, so a member
-#: finds its entry) because ``output`` imports this module and the enum lives there. A refusal
-#: holds what its sentence names, in the order it names it (see ``Refused``).
-_SENTENCES: dict[str, Callable[[Refused], tuple[str, str]]] = {
-    "below-estimate": lambda r: (
-        f"--confirm-usd {typed_usd(r.usd[0])} is below the estimated cost "
-        f"${confirmable_usd(r.usd[1])}; nothing was called.",
-        "run without --confirm-usd to see the preview, then confirm at least its estimate.",
-    ),
-    "unpriced-model": lambda r: (
-        f"model {r.ids[0]} is not in the price table; nothing was called.",
-        "set a judge model the price table lists; a generation cannot be estimated "
-        "without a price.",
-    ),
-    "unknown-document": lambda r: (
-        f"--exclude-document names no document of {r.topic} at "
-        f"{_git_short(CommitSha(r.ids[0]))}: {', '.join(r.ids[1:])}.",
-        "name only documents of the topic that exist at that commit, "
-        "or leave --exclude-document out.",
-    ),
-    "commit-off-line": lambda r: (
-        f"commit {r.ids[0][:_SHORT_COMMIT_IN_REFUSAL]} is not on the default branch's line "
-        "(reached only through a merge's second parent, or not at all); a canary act "
-        "evaluates only commits the default branch has stood at.",
-        f"name a commit on {r.ids[1]}'s first-parent line with --ref.",
-    ),
-    "branch-not-default": lambda r: (
-        f"the vault has branch {r.ids[0]} checked out, not its default branch {r.ids[1]}; "
-        "a canary act runs on the default branch only.",
-        f"check out {r.ids[1]} in the vault.",
-    ),
-    "canary-unloadable": lambda r: (
-        f"the canary of topic {r.topic} cannot be loaded ({r.unloadable}): {_unloadable_words(r)}.",
-        "restore the canary's files from the vault's history, "
-        "or generate and freeze a replacement.",
-    ),
-    "failed": lambda _: (
-        "the canary act failed; no detail is shown, because it could hold a record's text.",
-        "run the command again; if it fails again, report it.",
-    ),
-    "interrupted": lambda _: (
-        "the canary act was interrupted.",
-        "run the command again; a preview shows first what it would cost.",
-    ),
-}
+def freeze_rerun(done: output.FreezeFinished) -> str:
+    """A rerun after a stop between the commit and the removal: nothing committed, the local files gone."""
+    already = f"already: the canary in force is sha256 {done.manifest.sha256}; nothing committed"
+    return "\n".join(
+        [
+            f"{_FREEZE_COMMAND}    topic: {done.topic}",
+            "",
+            row("frozen", already),
+            _local_files_row(done.removed),
+        ]
+    )
+
+
+def _replaced_rows(old: Digest | None) -> list[str]:
+    if old is None:
+        return [row("replaced", "nothing")]
+    return [
+        row("replaced", f"the canary sha256 {old}: its band now reads stale (canary-set),"),
+        continued("its alarm starts afresh, and its readings stay in the vault"),
+    ]
+
+
+def _local_files_row(removed: Sequence[str]) -> str:
+    return row("local files", f"removed: {', '.join(removed) or 'nothing'}")

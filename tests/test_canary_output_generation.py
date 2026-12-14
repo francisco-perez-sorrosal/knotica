@@ -702,7 +702,7 @@ def test_a_refusal_prints_nothing_but_what_its_values_name(refusal: Refused) -> 
 # --- The modules -----------------------------------------------------------------------
 
 
-def test_tables_is_imported_by_output_alone() -> None:
+def test_tables_is_imported_by_the_renderer_and_the_refusals_alone() -> None:
     importers = []
     for path in SRC.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -717,7 +717,7 @@ def test_tables_is_imported_by_output_alone() -> None:
             if any(name.endswith("canary.tables") for name in names):
                 importers.append(path.name)
 
-    assert sorted(set(importers)) == ["output.py"]
+    assert sorted(set(importers)) == ["output.py", "refusals.py"]
 
 
 @pytest.mark.parametrize("name", ["output.py", "tables.py"])
