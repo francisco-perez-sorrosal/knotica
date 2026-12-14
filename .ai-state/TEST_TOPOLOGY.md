@@ -685,6 +685,7 @@ selectors:
       - tests/test_canary_generate_walk_stops.py
       - tests/test_canary_spend_record.py
       - tests/test_canary_freeze.py
+      - tests/test_canary_cannot_freeze.py
       - tests/test_canary_replacement_coverage.py
       - tests/test_canary_signing_stored.py
       - tests/test_canary_look_plan.py
@@ -783,6 +784,7 @@ selectors:
       - tests/test_arena.py
       - tests/test_arena_eval_scorer.py
       - tests/test_arena_race_characterization.py
+      - tests/test_arena_leaves_no_clone.py
       - tests/test_arena_scorer_provenance.py
       - tests/test_best_effort_characterization.py
       - tests/test_branch_namespaces_characterization.py
@@ -842,6 +844,7 @@ selectors:
       - tests/test_status_band_report.py
       - tests/test_status_canary.py
       - tests/test_status_canary_wiring.py
+      - tests/test_canary_main_history.py
       - tests/test_canary_report_contract.py
       - tests/test_metrics_read_band.py
       - tests/test_td011_eval_rearm.py
