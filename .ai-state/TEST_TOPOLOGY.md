@@ -690,6 +690,7 @@ selectors:
       - tests/test_canary_sheet.py
       - tests/test_evals_harness.py
       - tests/test_harness_score_set.py
+      - tests/test_harness_scratch.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py
       - tests/test_repeat_run.py
