@@ -290,6 +290,18 @@ def _document(state: LoopState) -> str:
     return state.model_dump_json(indent=2, exclude=without) + "\n"
 
 
+#: The canary's acts are instrument operations too, held to a person like the others, but
+#: none of them sets a baseline: without this, one passed here would read as a baseline set
+#: by hand and store a one-run baseline over the stored one.
+_NEVER_LOOP_STATE: frozenset[TransactionOperation] = frozenset(
+    {
+        TransactionOperation.CANARY_FREEZE,
+        TransactionOperation.CANARY_RECORD,
+        TransactionOperation.CANARY_NOISE_RECORD,
+    }
+)
+
+
 def _with_the_protected_fields_this_write_may_set(
     stored: LoopState | None,
     state: LoopState,
@@ -308,6 +320,13 @@ def _with_the_protected_fields_this_write_may_set(
     person's policy change keeps the stored baseline whole, and any other hand-set
     baseline is one run with no measurements: only ``band-adopt`` writes a mean.
     """
+    if operation in _NEVER_LOOP_STATE:
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"refusing to write loop state for {state.topic!r} as {operation.trailer!r}: "
+            "an act on the canary records under the canary's own folder and never writes loop state.",
+            fix="Record the canary's look, measurement or freeze through its own writer.",
+        )
     before = stored or empty_loop_state(state.topic)
     if operation is TransactionOperation.BAND_ADOPT:
         return before.model_copy(update={"band": state.band, **baseline_identity(state)._asdict()})

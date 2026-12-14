@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from support.vault import git_head_sha
 
 from knotica.core.band import Band
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.comparison import Member, Verdict
 from knotica.core.loop_state import (
     BaselineIdentity,
@@ -307,6 +308,36 @@ def test_a_baseline_set_by_hand_is_one_run_with_no_measurements(template_vault: 
 
     after = _stored(template_vault)
     assert (after.baseline_scalar, after.baseline_runs, after.baseline_measurements) == (0.6, 1, ())
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        TransactionOperation.CANARY_FREEZE,
+        TransactionOperation.CANARY_RECORD,
+        TransactionOperation.CANARY_NOISE_RECORD,
+    ],
+    ids=lambda operation: operation.trailer,
+)
+def test_a_canary_operation_is_refused_as_a_write_of_loop_state_and_leaves_it_as_stored(
+    template_vault: Path, operation: TransactionOperation
+) -> None:
+    _store_document(template_vault, _mean_document())
+    stale = _stored(template_vault)
+    stored_file = template_vault / loop_state_path(TOPIC)
+    before = (git_head_sha(template_vault), stored_file.read_bytes())
+
+    with pytest.raises(KnoticaError) as refused:
+        _write(
+            template_vault,
+            stale.model_copy(update={"baseline_scalar": 0.6}),
+            operation=operation,
+            principal=PERSON,
+        )
+
+    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+    assert operation.trailer in refused.value.message
+    assert (git_head_sha(template_vault), stored_file.read_bytes()) == before
 
 
 def test_a_policy_set_by_hand_keeps_the_mean_and_its_runs(template_vault: Path) -> None:
