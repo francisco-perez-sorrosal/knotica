@@ -211,7 +211,7 @@ def test_each_end_of_the_multiples_range_is_accepted(multiple: float) -> None:
     assert compared.worse_multiple == compared.better_multiple == multiple
 
 
-# --- the closed set of twelve members ---------------------------------------------
+# --- the closed set of fourteen members -------------------------------------------
 
 _NOT_WORSE = frozenset({BETTER, WITHIN_NOISE})
 _ONLY_BETTER = frozenset({BETTER})
@@ -257,13 +257,59 @@ TWELVE_ROWS = {
 }
 
 
-def test_the_member_rules_are_exactly_the_twelve_rows() -> None:
-    assert dict(MEMBER_RULES) == TWELVE_ROWS
+# The canary's side of the alarm fires on `worse` at the alarm multiple, takes no better
+# multiple and reads the canary's own band; the main side holds on `better` or
+# `within_noise` (the alarm multiple for worse, the better one for better) and reads the
+# main band in answer-quality units.
+CANARY_ROWS = {
+    Member.CANARY_ALARM_CANARY: MemberRule(
+        _ONLY_WORSE, worse_multiple="alarm", better_multiple=None, band="applies", reads="canary"
+    ),
+    Member.CANARY_ALARM_MAIN: MemberRule(
+        _NOT_WORSE,
+        worse_multiple="alarm",
+        better_multiple="better",
+        band="applies",
+        reads="main-answers",
+    ),
+}
+FOURTEEN_ROWS = {**TWELVE_ROWS, **CANARY_ROWS}
+
+
+def test_the_member_rules_are_exactly_the_fourteen_rows() -> None:
+    assert dict(MEMBER_RULES) == FOURTEEN_ROWS
+
+
+def test_the_twelve_existing_rows_are_as_they_were_and_read_the_main_scalar() -> None:
+    assert {member: MEMBER_RULES[member] for member in TWELVE_ROWS} == TWELVE_ROWS
+    assert {MEMBER_RULES[member].reads for member in TWELVE_ROWS} == {"main-scalar"}
+
+
+def test_a_row_reads_the_main_scalar_unless_it_says_otherwise() -> None:
+    row = MemberRule(_NOT_WORSE, worse_multiple="alarm", better_multiple=None, band="applies")
+
+    assert row.reads == "main-scalar"
+
+
+def test_only_the_two_alarm_members_read_something_other_than_the_main_scalar() -> None:
+    assert {
+        member: rule.reads for member, rule in MEMBER_RULES.items() if rule.reads != "main-scalar"
+    } == {Member.CANARY_ALARM_CANARY: "canary", Member.CANARY_ALARM_MAIN: "main-answers"}
 
 
 def test_every_member_has_exactly_one_rule() -> None:
-    assert len(Member) == 12
+    assert len(Member) == 14
     assert set(MEMBER_RULES) == set(Member)
+
+
+def test_the_canarys_side_fires_on_worse_alone_and_the_mains_holds_on_the_rest() -> None:
+    assert {verdict for verdict in Verdict if passes(Member.CANARY_ALARM_CANARY, verdict)} == {
+        WORSE
+    }
+    assert {verdict for verdict in Verdict if passes(Member.CANARY_ALARM_MAIN, verdict)} == {
+        BETTER,
+        WITHIN_NOISE,
+    }
 
 
 def test_the_member_rules_cannot_be_changed() -> None:

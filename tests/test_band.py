@@ -16,6 +16,10 @@ from pydantic import ValidationError
 import knotica.core.band as band_module
 from knotica.core.band import (
     Band,
+    CanaryBand,
+    CanaryInUse,
+    CanaryNoBand,
+    CanaryStale,
     InUse,
     Multiples,
     NoBand,
@@ -26,7 +30,7 @@ from knotica.core.band import (
     parse_stored_band,
     render_band,
 )
-from knotica.core.comparison import Member
+from knotica.core.comparison import Comparison, Member
 
 HARNESS = "harness-1"
 GOLDEN = "golden-sha-1"
@@ -245,6 +249,38 @@ COMPILE_MEMBERS = {
 }
 
 
+# The twelve members that read the main scalar, restated by value for one sample band
+# (spread SPREAD, multiples DISTINCT: better 1.5, worse 2.5, alarm 3.5), a reading of 0.9
+# against a reference of 0.95 averaging ten runs. Written before the set grew and kept
+# as it was: a member added later never moves one of these.
+def _sample(*, sigma: float | None, worse: float, better: float) -> Comparison:
+    return Comparison(
+        reading=0.9,
+        reference=0.95,
+        reading_runs=1,
+        reference_runs=10,
+        sigma=sigma,
+        worse_multiple=worse,
+        better_multiple=better,
+    )
+
+
+SAMPLE_BAND_COMPARISONS = {
+    Member.LOOP_VERDICT: _sample(sigma=0.0041, worse=3.5, better=0.0),
+    Member.HIGH_WATER_RAISE: _sample(sigma=0.0041, worse=0.0, better=3.5),
+    Member.STATUS_GATE: _sample(sigma=0.0041, worse=3.5, better=1.5),
+    Member.UNREACHABLE_BASELINE_FINDING: _sample(sigma=0.0041, worse=2.5, better=0.0),
+    Member.UNREACHABLE_BASELINE_REFUSAL: _sample(sigma=0.0041, worse=2.5, better=0.0),
+    Member.SOURCE_CANDIDATE_GATE: _sample(sigma=0.0041, worse=2.5, better=0.0),
+    Member.PROMPT_CANDIDATE_GATE: _sample(sigma=0.0041, worse=2.5, better=0.0),
+    Member.COMPILE_ACCEPTANCE: _sample(sigma=None, worse=0.0, better=1.5),
+    Member.ARENA_CLEARANCE: _sample(sigma=0.0041, worse=0.0, better=1.5),
+    Member.SCOREBOARD_BEATS_BASELINE: _sample(sigma=0.0041, worse=0.0, better=1.5),
+    Member.SCOREBOARD_COMPILE_AGAINST_BASELINE: _sample(sigma=None, worse=0.0, better=1.5),
+    Member.SCOREBOARD_COMPILE_AGAINST_BEFORE: _sample(sigma=None, worse=0.0, better=1.5),
+}
+
+
 def _assembled(member: Member, status: Any, *, compile_row: bool = False) -> Any:
     return comparison_for(
         member,
@@ -256,14 +292,58 @@ def _assembled(member: Member, status: Any, *, compile_row: bool = False) -> Any
     )
 
 
-@pytest.mark.parametrize("member", list(Member))
+@pytest.mark.parametrize("member", list(EXPECTED_MULTIPLES))
 def test_each_member_takes_the_multiples_its_row_names(member: Member) -> None:
     assembled = _assembled(member, InUse(_band(multiples=DISTINCT)))
 
     assert (assembled.worse_multiple, assembled.better_multiple) == EXPECTED_MULTIPLES[member]
 
 
-@pytest.mark.parametrize("member", sorted(set(Member) - COMPILE_MEMBERS))
+@pytest.mark.parametrize("member", list(SAMPLE_BAND_COMPARISONS))
+def test_each_existing_members_comparison_is_what_it_was_for_the_sample_band(
+    member: Member,
+) -> None:
+    assembled = _assembled(member, InUse(_band(multiples=DISTINCT)))
+
+    assert assembled == SAMPLE_BAND_COMPARISONS[member]
+
+
+# With no band in use the multiples are the defaults (better 2, worse 2, alarm 3).
+UNBANDED_MULTIPLES = {
+    Member.LOOP_VERDICT: (3.0, 0.0),
+    Member.HIGH_WATER_RAISE: (0.0, 3.0),
+    Member.STATUS_GATE: (3.0, 2.0),
+    Member.UNREACHABLE_BASELINE_FINDING: (2.0, 0.0),
+    Member.UNREACHABLE_BASELINE_REFUSAL: (2.0, 0.0),
+    Member.SOURCE_CANDIDATE_GATE: (2.0, 0.0),
+    Member.PROMPT_CANDIDATE_GATE: (2.0, 0.0),
+    Member.COMPILE_ACCEPTANCE: (0.0, 2.0),
+    Member.ARENA_CLEARANCE: (0.0, 2.0),
+    Member.SCOREBOARD_BEATS_BASELINE: (0.0, 2.0),
+    Member.SCOREBOARD_COMPILE_AGAINST_BASELINE: (0.0, 2.0),
+    Member.SCOREBOARD_COMPILE_AGAINST_BEFORE: (0.0, 2.0),
+}
+
+
+@pytest.mark.parametrize("status", [NoBand(), Stale(_band(), "instrument")], ids=["none", "stale"])
+@pytest.mark.parametrize("member", list(UNBANDED_MULTIPLES))
+def test_each_existing_members_comparison_without_a_band_in_use_is_what_it_was(
+    member: Member, status: Any
+) -> None:
+    worse, better = UNBANDED_MULTIPLES[member]
+
+    assert _assembled(member, status) == _sample(sigma=None, worse=worse, better=better)
+
+
+def test_the_scoreboards_compile_row_takes_no_band_and_keeps_the_rest() -> None:
+    compile_row = _assembled(
+        Member.SCOREBOARD_BEATS_BASELINE, InUse(_band(multiples=DISTINCT)), compile_row=True
+    )
+
+    assert compile_row == _sample(sigma=None, worse=0.0, better=1.5)
+
+
+@pytest.mark.parametrize("member", sorted(set(EXPECTED_MULTIPLES) - COMPILE_MEMBERS))
 def test_a_band_in_use_applies_to_every_member_but_a_compiles(member: Member) -> None:
     assert _assembled(member, InUse(_band())).sigma == SPREAD
 
@@ -282,7 +362,9 @@ def test_the_scoreboards_beats_baseline_takes_no_band_on_a_compiles_row(
     assert beats.sigma == sigma
 
 
-@pytest.mark.parametrize("member", sorted(set(Member) - {Member.SCOREBOARD_BEATS_BASELINE}))
+@pytest.mark.parametrize(
+    "member", sorted(set(EXPECTED_MULTIPLES) - {Member.SCOREBOARD_BEATS_BASELINE})
+)
 def test_a_member_whose_row_has_no_compile_case_refuses_the_compile_row_flag(
     member: Member,
 ) -> None:
@@ -293,7 +375,7 @@ def test_a_member_whose_row_has_no_compile_case_refuses_the_compile_row_flag(
 @pytest.mark.parametrize(
     "status", [Stale(_band(), "instrument"), NoBand()], ids=["stale", "no-band"]
 )
-@pytest.mark.parametrize("member", list(Member))
+@pytest.mark.parametrize("member", list(EXPECTED_MULTIPLES))
 def test_a_band_not_in_use_applies_to_no_member(member: Member, status: Any) -> None:
     assert _assembled(member, status).sigma is None
 
@@ -303,6 +385,119 @@ def test_the_reading_is_one_run_and_the_reference_carries_its_own() -> None:
 
     assert (assembled.reading, assembled.reference) == (0.9, 0.95)
     assert (assembled.reading_runs, assembled.reference_runs) == (1, 10)
+
+
+# --- the alarm's two members: the canary's and the main side's on answer quality ---
+
+CANARY_HARNESS = "canary-harness-1"
+CANARY_SET = "canary-set-sha-1"
+CANARY_SPREAD = 0.02
+CANARY_ALARM_MULTIPLES = Multiples(better=1.0, worse=2.0, alarm=3.0)
+
+
+def _canary_band(**overrides: Any) -> CanaryBand:
+    fields: dict[str, Any] = {
+        "spread": CANARY_SPREAD,
+        "spread_upper": 0.03,
+        "repeats": 5,
+        "questions": 20,
+        "measurement_ids": ("20261208T100000Z-bbbbbbbb",),
+        "harness_version": CANARY_HARNESS,
+        "judge_samples": 3,
+        "canary_manifest_sha": CANARY_SET,
+        "adopted_at": ADOPTED_AT,
+        "multiples": CANARY_ALARM_MULTIPLES,
+        **overrides,
+    }
+    return CanaryBand(**fields)
+
+
+def _alarm(member: Member, status: Any) -> Comparison:
+    return comparison_for(member, reading=0.7, reference=0.8, reference_runs=4, status=status)
+
+
+def test_the_canarys_side_takes_the_canary_band_at_its_own_spread_and_the_alarm_multiple() -> None:
+    assembled = _alarm(Member.CANARY_ALARM_CANARY, CanaryInUse(_canary_band()))
+
+    assert assembled == Comparison(
+        reading=0.7,
+        reference=0.8,
+        reading_runs=1,
+        reference_runs=4,
+        sigma=0.02,
+        worse_multiple=3.0,
+        better_multiple=0.0,
+    )
+
+
+def test_the_mains_side_takes_the_main_spread_in_answer_quality_units() -> None:
+    assembled = _alarm(Member.CANARY_ALARM_MAIN, InUse(_band(spread=0.0085, multiples=DISTINCT)))
+
+    assert (assembled.reading_runs, assembled.reference_runs) == (1, 4)
+    assert assembled.sigma == pytest.approx(0.0085 / 0.85)
+    assert assembled.sigma == pytest.approx(0.01)
+    assert (assembled.worse_multiple, assembled.better_multiple) == (3.5, 1.5)
+
+
+@pytest.mark.parametrize(
+    "status",
+    [CanaryStale(_canary_band(), "canary-set"), CanaryStale(_canary_band(), "baseline")],
+    ids=["set", "baseline"],
+)
+def test_a_canary_band_not_in_use_applies_to_the_canarys_side_no_more_than_a_main_one(
+    status: Any,
+) -> None:
+    assembled = _alarm(Member.CANARY_ALARM_CANARY, status)
+
+    assert (assembled.sigma, assembled.worse_multiple) == (None, 3.0)
+
+
+def test_no_canary_band_leaves_the_canarys_side_with_the_default_multiples_and_no_spread() -> None:
+    assembled = _alarm(Member.CANARY_ALARM_CANARY, CanaryNoBand())
+
+    assert (assembled.sigma, assembled.worse_multiple, assembled.better_multiple) == (
+        None,
+        3.0,
+        0.0,
+    )
+
+
+@pytest.mark.parametrize("status", [Stale(_band(), "golden set"), NoBand()], ids=["stale", "none"])
+def test_a_main_band_not_in_use_applies_to_the_mains_side_no_more_than_to_any_member(
+    status: Any,
+) -> None:
+    assembled = _alarm(Member.CANARY_ALARM_MAIN, status)
+
+    assert (assembled.sigma, assembled.worse_multiple, assembled.better_multiple) == (
+        None,
+        3.0,
+        2.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [InUse(_band()), Stale(_band(), "instrument"), NoBand()],
+    ids=["in-use", "stale", "none"],
+)
+def test_the_canarys_side_refuses_a_main_status_naming_the_member(status: Any) -> None:
+    with pytest.raises(ValueError, match=Member.CANARY_ALARM_CANARY.value):
+        _alarm(Member.CANARY_ALARM_CANARY, status)
+
+
+@pytest.mark.parametrize(
+    "member", [*EXPECTED_MULTIPLES, Member.CANARY_ALARM_MAIN], ids=lambda m: m.value
+)
+@pytest.mark.parametrize(
+    "status",
+    [CanaryInUse(_canary_band()), CanaryStale(_canary_band(), "baseline"), CanaryNoBand()],
+    ids=["in-use", "stale", "none"],
+)
+def test_every_member_that_reads_the_main_band_refuses_a_canary_status_naming_it(
+    member: Member, status: Any
+) -> None:
+    with pytest.raises(ValueError, match=member.value):
+        _alarm(member, status)
 
 
 # --- the one rendering ------------------------------------------------------------
@@ -339,7 +534,9 @@ def test_a_stale_band_renders_its_fields_and_the_reason() -> None:
 # --- the module's reach -----------------------------------------------------------
 
 
-def test_the_module_imports_the_standard_library_pydantic_and_the_decision_only() -> None:
+def test_the_module_imports_the_standard_library_pydantic_the_decision_and_the_weight_only() -> (
+    None
+):
     tree = ast.parse(Path(band_module.__file__).read_text())
     imported = {
         alias.name
@@ -353,4 +550,4 @@ def test_the_module_imports_the_standard_library_pydantic_and_the_decision_only(
         if name.split(".")[0] not in sys.stdlib_module_names | {"__future__", "pydantic"}
     }
 
-    assert outside == {"knotica.core.comparison"}
+    assert outside == {"knotica.core.comparison", "knotica.core.noise_stats"}

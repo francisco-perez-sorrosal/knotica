@@ -14,8 +14,10 @@ A comparison may still hold one, so a stored NaN is decided rather than crashing
 
 The places that compare are a closed set of members, held here as data: which
 verdicts each passes (or fires, or flags) on, which named multiple sets each threshold
-its outcome turns on, and whether a band may apply to it at all. Choosing a member's
-actual band, multiples and run counts is the caller's assembly, not this module's.
+its outcome turns on, whether a band may apply to it at all, and what its reading is
+(the main scalar, the main set's answer quality, or a canary reading). Choosing a
+member's actual band, multiples and run counts is the caller's assembly, not this
+module's.
 """
 
 from __future__ import annotations
@@ -115,6 +117,8 @@ class Member(StrEnum):
     SCOREBOARD_BEATS_BASELINE = "scoreboard_beats_baseline"
     SCOREBOARD_COMPILE_AGAINST_BASELINE = "scoreboard_compile_against_baseline"
     SCOREBOARD_COMPILE_AGAINST_BEFORE = "scoreboard_compile_against_before"
+    CANARY_ALARM_CANARY = "canary_alarm_canary"
+    CANARY_ALARM_MAIN = "canary_alarm_main"
 
 
 #: The topic's stored multiple a threshold takes: the one-time gates' ``worse``, the
@@ -127,17 +131,23 @@ BetterMultiple = Literal["better", "alarm"]
 #: whose row may hold either.
 BandUse = Literal["applies", "never", "except_compile_row"]
 
+#: What a member's reading is, and so which band it is decided under: the main scalar
+#: under the main band; the main set's answer quality under the main band's spread in
+#: answer-quality units; a canary reading under the canary's band.
+Reads = Literal["main-scalar", "main-answers", "canary"]
+
 
 @dataclass(frozen=True)
 class MemberRule:
     """One member's row: the verdicts it passes, fires or flags on, the multiple of
-    each threshold that outcome turns on (None for a threshold it does not), and
-    whether a band may apply."""
+    each threshold that outcome turns on (None for a threshold it does not), whether a
+    band may apply, and what it reads."""
 
     passes: frozenset[Verdict]
     worse_multiple: WorseMultiple | None
     better_multiple: BetterMultiple | None
     band: BandUse
+    reads: Reads = "main-scalar"
 
     def __post_init__(self) -> None:
         if not self.passes:
@@ -162,6 +172,9 @@ _ONLY_WORSE = frozenset({Verdict.WORSE})
 #: the raise, the status gate) use the alarm multiple; the unreachable finding and
 #: its refusal use the worse multiple, because they say what the candidate gates
 #: would refuse. The status gate names a better multiple only for the verdict it reports.
+#: The alarm's two sides, decided once when a canary reading is scored: the canary's
+#: fires on a fall at the alarm multiple (it names no better one); the main set's holds
+#: unless its answers fell at the alarm multiple, and says ``better`` at the better one.
 MEMBER_RULES: Mapping[Member, MemberRule] = MappingProxyType(
     {
         Member.LOOP_VERDICT: MemberRule(_NOT_WORSE, "alarm", None, "applies"),
@@ -180,6 +193,10 @@ MEMBER_RULES: Mapping[Member, MemberRule] = MappingProxyType(
             _ONLY_BETTER, None, "better", "never"
         ),
         Member.SCOREBOARD_COMPILE_AGAINST_BEFORE: MemberRule(_ONLY_BETTER, None, "better", "never"),
+        Member.CANARY_ALARM_CANARY: MemberRule(_ONLY_WORSE, "alarm", None, "applies", "canary"),
+        Member.CANARY_ALARM_MAIN: MemberRule(
+            _NOT_WORSE, "alarm", "better", "applies", "main-answers"
+        ),
     }
 )
 

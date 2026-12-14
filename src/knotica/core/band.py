@@ -33,7 +33,9 @@ from knotica.core.comparison import (
     BandUse,
     Comparison,
     Member,
+    MemberRule,
 )
+from knotica.core.noise_stats import QUALITY_WEIGHT
 
 __all__ = [
     "Band",
@@ -197,31 +199,52 @@ def comparison_for(
     reading: float,
     reference: float,
     reference_runs: int,
-    status: BandStatus,
+    status: BandStatus | CanaryBandStatus,
     compile_row: bool = False,
 ) -> Comparison:
     """The comparison a member decides: the spread of the band in use only when its row
     lets a band apply, the multiples its row names (the band's, else the defaults), a
-    one-run reading against a reference averaging ``reference_runs``. ``compile_row``
-    is read only by a row whose band applies except on a compile's row; any other member
-    refuses it, since a flag no row reads would be ignored without a word."""
+    one-run reading against a reference averaging ``reference_runs``.
+
+    ``status`` is the main band's or the canary's according to what the row reads; a
+    status of the other kind is refused, naming the member, since a canary reading
+    decided under the main band's spread (or the reverse) would pass in silence. A row
+    that reads the main set's answer quality takes the main band's spread divided by the
+    weight answer quality carries in the scalar, so the spread is in its own units.
+    ``compile_row`` is read only by a row whose band applies except on a compile's row;
+    any other member refuses it, since a flag no row reads would be ignored without a word.
+    """
     rule = MEMBER_RULES[member]
     if compile_row and rule.band != "except_compile_row":
         raise ValueError(
             f"{member.value} has no compile row to tell apart (its band use is {rule.band!r})"
         )
-    in_use = status.band if isinstance(status, InUse) else None
-    multiples = in_use.multiples if in_use is not None else Multiples()
-    applied = in_use if in_use is not None and _applies(rule.band, compile_row) else None
+    band = _band_in_use(member, rule, status)
+    multiples = band.multiples if band is not None else Multiples()
+    applied = band if band is not None and _applies(rule.band, compile_row) else None
     return Comparison(
         reading=reading,
         reference=reference,
         reading_runs=READING_RUNS,
         reference_runs=reference_runs,
-        sigma=applied.spread if applied is not None else None,
+        sigma=_spread_in_units_read(rule, applied) if applied is not None else None,
         worse_multiple=_threshold(multiples, rule.worse_multiple),
         better_multiple=_threshold(multiples, rule.better_multiple),
     )
+
+
+def _band_in_use(
+    member: Member, rule: MemberRule, status: BandStatus | CanaryBandStatus
+) -> Band | CanaryBand | None:
+    reads_canary = rule.reads == "canary"
+    if reads_canary != isinstance(status, CanaryInUse | CanaryStale | CanaryNoBand):
+        kind = "canary" if reads_canary else "main"
+        raise ValueError(f"{member.value} reads the {kind} band, and was given the other's status")
+    return status.band if isinstance(status, InUse | CanaryInUse) else None
+
+
+def _spread_in_units_read(rule: MemberRule, band: Band | CanaryBand) -> float:
+    return band.spread / QUALITY_WEIGHT if rule.reads == "main-answers" else band.spread
 
 
 def _applies(use: BandUse, compile_row: bool) -> bool:

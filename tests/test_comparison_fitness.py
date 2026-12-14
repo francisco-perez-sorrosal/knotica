@@ -7,7 +7,8 @@ syntax tree, so it fails the build, naming the file and line, when:
 
 * a module outside :data:`MEMBER_MODULES` reaches ``decide``, ``comparison_for`` or
   ``verdict_against`` (the three ways to get a verdict), however it imported them; or
-* anywhere, an operand that carries a scalar meets one that carries a baseline: ordered
+* anywhere, an operand that carries a scalar (or an answer quality, the alarm's main
+  side compares) meets one that carries a baseline: ordered
   with ``<``, ``<=``, ``>`` or ``>=``, or compared with ``==`` or ``!=``; passed to one of
   the ``operator`` module's comparisons or ``sub``; selected between by ``max``, ``min`` or
   ``sorted``; or subtracted one from the other, with the difference (bare or inside a call
@@ -61,6 +62,7 @@ MEMBER_MODULES = frozenset(
         "core/compile_run.py",
         "core/arena.py",
         "core/branch_scoreboard.py",
+        "core/canary_comparisons.py",
     }
 )
 
@@ -109,7 +111,8 @@ _VALUE_COMPARISONS = (*_ORDERINGS, ast.Eq, ast.NotEq)
 _OPERATOR_FUNCTIONS = frozenset({"lt", "le", "gt", "ge", "eq", "ne", "sub"})
 _SELECTIONS = frozenset({"max", "min", "sorted"})
 _STORED_BASELINE = "baseline_scalar"
-_SCALAR_WORD = "scalar"
+#: What a reading is called: the scalar, or the answer quality the alarm's main side compares.
+_SCALAR_WORDS = ("scalar", "quality")
 _BASELINE_WORD = "baseline"
 _ROOT_SCOPE = "<module>"
 
@@ -173,15 +176,15 @@ def _words(node: ast.expr) -> Iterator[str]:
                 yield part.slice.value.lower()
 
 
-def _carries(node: ast.expr, word: str) -> bool:
-    return any(word in spelled for spelled in _words(node))
+def _carries(node: ast.expr, *words: str) -> bool:
+    return any(word in spelled for spelled in _words(node) for word in words)
 
 
 def _scalar_against_baseline(left: ast.expr, right: ast.expr) -> bool:
     """One side a scalar, the other a baseline (a baseline's own scalar is a baseline)."""
 
     def scalar_only(side: ast.expr) -> bool:
-        return _carries(side, _SCALAR_WORD) and not _carries(side, _BASELINE_WORD)
+        return _carries(side, *_SCALAR_WORDS) and not _carries(side, _BASELINE_WORD)
 
     return (scalar_only(left) and _carries(right, _BASELINE_WORD)) or (
         scalar_only(right) and _carries(left, _BASELINE_WORD)
@@ -482,13 +485,14 @@ def test_ordering_a_scalar_against_a_baseline_is_reported_with_its_line_in_any_m
         "baseline_runs < 5",
         "scalar.value > 0.5",
         "count < len(rows)",
+        "quality < limit",
     ],
 )
 def test_comparisons_that_are_not_a_scalar_against_a_baseline_are_left_alone(
     comparison: str,
 ) -> None:
     source = (
-        "def judge(scalar, baseline, baseline_runs, limit, count, rows):\n"
+        "def judge(scalar, baseline, baseline_runs, limit, count, rows, quality):\n"
         f"    return {comparison}\n"
     )
 
@@ -556,6 +560,26 @@ _EVASIONS = {
     "a difference compared with a number": (
         "def judge(previous_scalar, baseline):\n"
         "    return abs(float(previous_scalar) - float(baseline)) > 1e-12\n",
+        2,
+    ),
+    "a canary scalar against the canary's baseline": (
+        "def judge(canary, canary_baseline):\n    return canary.scalar < canary_baseline.scalar\n",
+        2,
+    ),
+    "an answer quality ordered against a baseline": (
+        "def judge(answer_quality, baseline):\n    return answer_quality < baseline\n",
+        2,
+    ),
+    "an answer quality against a baseline's answer quality": (
+        "def judge(main, baseline_quality):\n    return main.answer_quality >= baseline_quality\n",
+        2,
+    ),
+    "an answer quality's difference from a baseline compared with a number": (
+        "def judge(answer_quality, baseline):\n    return abs(answer_quality - baseline) > 1e-9\n",
+        2,
+    ),
+    "the larger of an answer quality and a baseline": (
+        "def judge(answer_quality, baseline):\n    return max(answer_quality, baseline)\n",
         2,
     ),
 }
