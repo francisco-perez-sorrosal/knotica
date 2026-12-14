@@ -3,10 +3,13 @@
 The command line plans, previews and refuses (:mod:`knotica.cli.eval_canary`); this function is
 what a confirmed plan is handed to. The order is the contract:
 
-1. the canary in force is loaded, and refused before any request when it is not the one planned;
+1. a principal that is not a person is refused, and the canary in force is loaded and refused
+   when it is not the one planned, both before any request;
 2. the questions are answered and graded outside the vault's lock (:func:`score_canary`: the
    model calls take minutes), through an accounting client so every outcome, one that did not
-   score included, carries what it was billed;
+   score included, carries what it was billed. The client starts no call once the act is
+   stopped or the spend has reached the amount confirmed (or the per-run ceiling, whichever is
+   less), and an interrupted look waits for the calls in flight before it is recorded;
 3. the decision is read and made from what the vault stores (:mod:`.look_inputs`), and the
    record is assembled, still outside the lock;
 4. the one writer commits the record, numbering the look inside the lock with a builder that
@@ -26,6 +29,7 @@ from pathlib import Path
 from knotica.core.canary_alarm import LookInputs, ReadingFacts, decide_at_look, loss_figures
 from knotica.core.errors import KnoticaError
 from knotica.core.loop_state import eval_records
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.record_canary import commit_reading
 from knotica.core.principal import Principal
 from knotica.core.records.canary import (
@@ -47,7 +51,15 @@ from knotica.evals.canary.look_plan import (
 )
 from knotica.evals.canary.output import Refused
 from knotica.evals.canary.refusals import RefusalReason, commit_failure_of
-from knotica.evals.canary.scored import LookResult, Scored, accounted, score_canary
+from knotica.evals.canary.scored import (
+    ActStop,
+    CallGuard,
+    LookResult,
+    Scored,
+    accounted,
+    refuse_a_non_person,
+    score_canary,
+)
 from knotica.evals.config import HarnessConfig
 from knotica.evals.llm import LLMClient
 from knotica.store import LocalFSStore, VaultStore
@@ -62,19 +74,29 @@ def run_evaluation(
     client: LLMClient,
     config: HarnessConfig,
     principal: Principal,
+    stop: ActStop | None = None,
 ) -> LookRecorded | Refused:
-    """Score the canary at the planned commit, commit one reading, and return what it recorded."""
+    """Score the canary at the planned commit, commit one reading, and return what it recorded.
+
+    ``stop`` is the act's stop, which whoever handles the interrupt and the signals sets (default:
+    one nobody sets).
+    """
     plan = confirmed.plan
     if not isinstance(plan, LookPlan):
         raise TypeError("a look is carried out from the plan of a look")
+    if (refusal := refuse_a_non_person(TransactionOperation.CANARY_RECORD, principal)) is not None:
+        return refusal
     store = LocalFSStore(source_root)
+    questions = canary_planned_for(store, plan).questions
+    guard = CallGuard(stop, ceiling_usd=min(confirmed.confirmed_usd, config.max_usd))
     scored = score_canary(
-        canary_planned_for(store, plan).questions,
+        questions,
         topic=plan.topic,
         source_root=source_root,
         commit=plan.commit,
-        client=accounted(client),
+        client=accounted(client, guard),
         config=config,
+        guard=guard,
     )
     result, band = _result_of(store, plan, scored)
     reading_id = new_measurement_id(lambda: datetime.now(UTC), os.urandom)

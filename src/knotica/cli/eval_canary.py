@@ -31,6 +31,14 @@ ignore the two local files, a failure;
 the price table lacks; ``3`` not configured, or no credential for the model. A preview and
 every refusal make no request and write nothing. Nothing of a candidate, a source, a model's
 reply, an exception or the credential reaches either stream.
+
+SIGINT, SIGTERM and SIGHUP during a confirmed look or measurement are the same interrupt: no new
+request is made, the calls in flight are waited for (:data:`~knotica.evals.canary.scored.IN_FLIGHT_WAIT_SECONDS`
+at most, and a second interrupt ends the wait), the look is recorded ``interrupted`` and its clone
+removed. The libraries scoring a look leave worker threads running that the act cannot stop, so an
+act that ends with a thread of its own still running (an interrupted one does) never opens its
+channels again: its result is written straight to the process's own descriptors and the process
+ends there.
 """
 
 from __future__ import annotations
@@ -40,14 +48,14 @@ import logging
 import math
 import os
 import re
-import sys
+import signal
 import threading
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TypedDict, assert_never
+from typing import NoReturn, TypedDict, assert_never
 
 from knotica.cli.common import (
     EXIT_ERROR,
@@ -111,6 +119,7 @@ from knotica.evals.canary.output import (
 )
 from knotica.evals.canary.quiet import sealed_channels
 from knotica.evals.canary.refusals import RefusalReason
+from knotica.evals.canary.scored import ActStop
 from knotica.evals.canary.seal import CommitSha, Digest, Seed, StoppedBy
 from knotica.evals.canary.staging import IGNORE_PATTERNS, IgnoreRuleError
 from knotica.evals.canary.summary import ModelName, PrincipalId, PrincipalRef
@@ -157,6 +166,14 @@ _REFUSAL_EXIT = {
     RefusalReason.UNKNOWN_REF: EXIT_MISUSE,
     RefusalReason.NO_CREDENTIAL: EXIT_NOT_CONFIGURED,
 }
+
+#: The signals that end a process by default and a person sends to stop one: each is an interrupt.
+_STOPPING_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+#: Said once on standard error when the wait for the calls in flight ran out: a count, never a text.
+_UNAWAITED_LINE = (
+    "{count} request(s) were still in flight when the wait for them ended; "
+    "their cost, if any, is not in the record."
+)
 
 #: What an act ends in, each printed by the renderer.
 _Outcome = GenerationPreview | GenerationDone | Refused | LookOutput
@@ -275,40 +292,64 @@ def run(console: Console, args: argparse.Namespace) -> int:
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
     notices: list[str] = []
+    stop = ActStop()
     threads_before = frozenset(threading.enumerate())
-    outcome = _outcome(diagnosis.vault, args, principal_from_args(args), notices)
+    with sealed_channels() as seal:
+        outcome = _outcome(diagnosis.vault, args, principal_from_args(args), notices, stop)
+        if _must_end_here(threads_before):
+            there = replace(console, out=seal.stdout, err=seal.stderr)
+            _show(there, outcome, notices, args.json, stop)
+            seal.flush()
+            _end_process(_exit_status(outcome))
+    _show(console, outcome, notices, args.json, stop)
+    return _exit_status(outcome)
+
+
+def _show(
+    console: Console, outcome: _Outcome, notices: list[str], as_json: bool, stop: ActStop
+) -> None:
+    """Write what an act ended in, through the one renderer, with the lines the span kept."""
     for notice in notices:
         console.warn(notice)
-    printed = render(outcome, args.json)
+    printed = render(outcome, as_json)
     if printed.stdout:
         console.data(printed.stdout)
     if printed.stderr:
         console.error(printed.stderr)
-    return _ended_with(_exit_status(outcome), threads_before)
+    if stop.unawaited:
+        console.error(_UNAWAITED_LINE.format(count=stop.unawaited))
 
 
-def _ended_with(status: int, threads_before: frozenset[threading.Thread]) -> int:
-    """``status``, once the act has nothing left running; the process ends here if it has.
+def _must_end_here(threads_before: frozenset[threading.Thread]) -> bool:
+    """Whether the act left a thread of its own running, so the process must end inside the sealed span.
 
-    An interrupt reaches the main thread and leaves the model's requests that were in flight
-    running in the pool's worker threads, which the pool does not wait for and the interpreter
-    joins at exit, so a request that never answers would keep the process alive after the
-    interrupt was recorded and shown. Everything the act owed has been committed and printed by
-    now, so the process ends without that join. An act that ended in order leaves no thread of
-    its own behind and returns normally, a run inside another process included.
+    Such a thread outlives the span and writes where the streams then point (the scoring library
+    leaves its workers running when it is interrupted, and does not wait for them), and a request
+    that never answers would keep the process alive after its result was shown. With no thread
+    left nothing can write after the span, and the act returns as any other does.
     """
-    if not [t for t in threading.enumerate() if t not in threads_before and not t.daemon]:
-        return status
-    sys.stdout.flush()
-    sys.stderr.flush()
+    return any(
+        thread not in threads_before and not thread.daemon for thread in threading.enumerate()
+    )
+
+
+def _end_process(status: int) -> NoReturn:
+    """End the process with ``status``, without the interpreter's wait for the threads left running.
+
+    Everything the act owed has been committed and written by now, and the span is still closed.
+    """
     logging.shutdown()
     os._exit(status)
 
 
 def _outcome(
-    vault: ResolvedVault, args: argparse.Namespace, principal: Principal, notices: list[str]
+    vault: ResolvedVault,
+    args: argparse.Namespace,
+    principal: Principal,
+    notices: list[str],
+    stop: ActStop,
 ) -> _Outcome:
-    """Plan, and run when confirmed, inside the one sealed span; a failure in it becomes a closed refusal.
+    """Plan, and run when confirmed; a failure becomes a closed refusal. The caller holds the sealed span.
 
     ``notices`` collects the lines the span's own libraries raised that a person must still
     see (the metered fallback); they are filled even when the act then fails, and written
@@ -316,10 +357,9 @@ def _outcome(
     included: a failure's text may hold a question, and only its kind is read.
     """
     try:
-        with sealed_channels():
-            if args.bootstrap:
-                return _generation_outcome(vault, args, principal, notices)
-            return _look_outcome(vault, args, principal, notices)
+        if args.bootstrap:
+            return _generation_outcome(vault, args, principal, notices)
+        return _look_outcome(vault, args, principal, notices, stop)
     except BaseException as failure:
         return refusal_for_failure(failure)
 
@@ -357,7 +397,11 @@ def _plan(vault: ResolvedVault, args: argparse.Namespace) -> Plan | Refused:
 
 
 def _look_outcome(
-    vault: ResolvedVault, args: argparse.Namespace, principal: Principal, notices: list[str]
+    vault: ResolvedVault,
+    args: argparse.Namespace,
+    principal: Principal,
+    notices: list[str],
+    stop: ActStop,
 ) -> _Outcome:
     """Plan a look or a measurement from the flags; preview it, refuse it, or carry out what is confirmed."""
     config = _harness_config(args)
@@ -376,7 +420,7 @@ def _look_outcome(
         case BelowEstimate(confirmed=confirmed_usd, estimate=estimate):
             return Refused(reason=RefusalReason.BELOW_ESTIMATE, usd=(confirmed_usd, estimate))
         case Confirmed():
-            return _carry_out(decision, vault, config, principal, notices)
+            return _carry_out(decision, vault, config, principal, notices, stop)
 
 
 def _harness_config(args: argparse.Namespace) -> HarnessConfig:
@@ -481,12 +525,13 @@ def _preview(plan: LookPlan | MeasurementPlan) -> LookPreview | MeasurementPrevi
             return MeasurementPreview(**shown, why=plan.why, repeats_asked=plan.repeats_asked)
 
 
-def _carry_out(
+def _carry_out(  # noqa: PLR0913 -- what one confirmed act is handed
     confirmed: Confirmed,
     vault: ResolvedVault,
     config: HarnessConfig,
     principal: Principal,
     notices: list[str],
+    stop: ActStop,
 ) -> LookRecorded | MeasurementRecorded | Refused:
     """Build the real client and hand the confirmed plan to the act that carries it out."""
     with _metered_fallback_noted(notices):
@@ -496,18 +541,55 @@ def _carry_out(
             if unauthenticated.code is not ErrorCode.NOT_CONFIGURED:
                 raise
             return Refused(reason=RefusalReason.NO_CREDENTIAL)
-        if isinstance(confirmed.plan, LookPlan):
-            look = run_evaluation(
+        with _stopped_by_signals(stop):
+            if isinstance(confirmed.plan, LookPlan):
+                look = run_evaluation(
+                    confirmed,
+                    source_root=vault.path,
+                    client=client,
+                    config=config,
+                    principal=principal,
+                    stop=stop,
+                )
+                return (
+                    look if isinstance(look, Refused) else look.stood(_standing(vault, look.topic))
+                )
+            return run_measurement(
                 confirmed,
                 source_root=vault.path,
                 client=client,
                 config=config,
                 principal=principal,
+                stop=stop,
             )
-            return look if isinstance(look, Refused) else look.stood(_standing(vault, look.topic))
-        return run_measurement(
-            confirmed, source_root=vault.path, client=client, config=config, principal=principal
-        )
+
+
+@contextmanager
+def _stopped_by_signals(stop: ActStop) -> Iterator[None]:
+    """For the act's span, make each signal that would end the process an interrupt: set ``stop``, then raise.
+
+    The stop is set in the handler itself, before anything else runs, so that no thread starts a
+    request in the time it takes the interrupt to reach the act. A signal the process was told to
+    ignore (``nohup``, a background job) stays ignored, and the handlers are put back on the way
+    out. Signals reach the main thread only, so anywhere else this does nothing.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stopping(signum: int, frame: object) -> NoReturn:
+        stop.set()
+        raise KeyboardInterrupt
+
+    before = {number: signal.getsignal(number) for number in _STOPPING_SIGNALS}
+    handled = [n for n, was in before.items() if was is not None and was is not signal.SIG_IGN]
+    for number in handled:
+        signal.signal(number, stopping)
+    try:
+        yield
+    finally:
+        for number in handled:
+            signal.signal(number, before[number])
 
 
 def _standing(vault: ResolvedVault, topic: TopicName) -> LookStanding:

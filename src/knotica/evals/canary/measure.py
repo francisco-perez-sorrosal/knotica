@@ -7,8 +7,10 @@ so nothing is shared between repeats and each one's cost is its own), and commit
 what it did, through the vault's one writer, before it returns anything to be shown.
 
 Money comes first: no repeat starts when what the run has spent plus one repeat's estimate
-would pass the amount confirmed. A repeat that breaches a ceiling, fails or is interrupted ends
-the run, since the next would meet the same instrument; the repeats before it are kept. Every
+would pass the amount confirmed, and a repeat starts no call once its own spend has reached the
+amount left (or the per-run ceiling, whichever is less). A repeat that breaches a ceiling, fails
+or is interrupted ends the run, since the next would meet the same instrument; the repeats
+before it are kept. A principal that is not a person is refused before any request. Every
 repeat that made a request is a look and is listed in the record whatever its outcome; only the
 scored ones are kept and pooled, and the summary and the rates exist from two kept repeats on.
 
@@ -28,6 +30,7 @@ from knotica.core import noise_stats
 from knotica.core.errors import KnoticaError
 from knotica.core.noise_stats import RepeatScores
 from knotica.core.operations.record_canary import commit_measurement
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.records import new_measurement_id
 from knotica.core.records.canary import LookOutcome, ModelTokens, QuestionScore, RecordPrincipal
@@ -44,7 +47,16 @@ from knotica.evals.canary.look_output import MeasurementRecorded
 from knotica.evals.canary.look_plan import Confirmed, MeasurementPlan, canary_planned_for
 from knotica.evals.canary.output import Refused
 from knotica.evals.canary.refusals import RefusalReason, commit_failure_of
-from knotica.evals.canary.scored import LookResult, Scored, Unscored, accounted, score_canary
+from knotica.evals.canary.scored import (
+    ActStop,
+    CallGuard,
+    LookResult,
+    Scored,
+    Unscored,
+    accounted,
+    refuse_a_non_person,
+    score_canary,
+)
 from knotica.evals.canary.seal import CanaryQuestion
 from knotica.evals.config import HarnessConfig
 from knotica.evals.llm import LLMClient
@@ -69,15 +81,23 @@ def run_measurement(
     client: LLMClient,
     config: HarnessConfig,
     principal: Principal,
+    stop: ActStop | None = None,
 ) -> MeasurementRecorded | Refused:
-    """Look up to the confirmed number of times at the planned commit, commit one record, and return it."""
+    """Look up to the confirmed number of times at the planned commit, commit one record, and return it.
+
+    ``stop`` is the act's stop, which whoever handles the interrupt and the signals sets (default:
+    one nobody sets); the repeat it stops is the last.
+    """
     plan = confirmed.plan
     if not isinstance(plan, MeasurementPlan):
         raise TypeError("a measurement is run from a measurement's plan")
+    not_a_person = refuse_a_non_person(TransactionOperation.CANARY_NOISE_RECORD, principal)
+    if not_a_person is not None:
+        return not_a_person
     store = LocalFSStore(source_root)
     canary = canary_planned_for(store, plan)
     results, stopped = _look_repeatedly(
-        confirmed, plan, canary.questions, source_root, client, config
+        confirmed, plan, canary.questions, source_root, client, config, stop or ActStop()
     )
     if not results:
         return Refused(
@@ -121,19 +141,23 @@ def _look_repeatedly(  # noqa: PLR0913 -- what one look needs, and what the run 
     source_root: Path,
     client: LLMClient,
     config: HarnessConfig,
+    stop: ActStop,
 ) -> tuple[list[LookResult], StopReason | None]:
     """The looks that were made, and why the run ended before its last one (None: it did not)."""
     results: list[LookResult] = []
     for _ in range(plan.repeats_asked):
-        if not confirmed.allows_another_repeat(math.fsum(each.cost_usd for each in results)):
+        spent = math.fsum(each.cost_usd for each in results)
+        if not confirmed.allows_another_repeat(spent):
             return results, StopReason.CONFIRMED_AMOUNT
+        guard = CallGuard(stop, ceiling_usd=min(confirmed.confirmed_usd - spent, config.max_usd))
         result = score_canary(
             questions,
             topic=plan.topic,
             source_root=source_root,
             commit=plan.commit,
-            client=accounted(client),
+            client=accounted(client, guard),
             config=config,
+            guard=guard,
         )
         results.append(result)
         if isinstance(result, Unscored):

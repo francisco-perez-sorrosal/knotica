@@ -207,7 +207,10 @@ def _add_repeat_flags(parser: argparse.ArgumentParser) -> None:
         help=(
             "the most a --repeats run, a --canary look or a --canary --bootstrap generation may "
             "spend; no repeat, look or candidate is started that would pass it, and a look "
-            "needs at least its estimate (default: none, preview only)"
+            "needs at least its estimate. A --canary look or measurement also starts no request "
+            "once what it has been billed reaches the amount it has left: requests already in "
+            "flight finish, so the bill can pass it by up to what they cost (default: none, "
+            "preview only)"
         ),
     )
 
@@ -228,8 +231,11 @@ def _add_override_flags(parser: argparse.ArgumentParser) -> None:
         type=float,
         metavar="USD",
         help=(
-            "per-run USD hard-abort ceiling; also bounds each --canary look, never a "
-            "--canary --bootstrap generation (default: the packaged ceiling)"
+            "per-run USD hard-abort ceiling, checked once the run ends; a --canary look or "
+            "measurement also starts no request once what it has been billed reaches it, so it "
+            "bounds each --canary look (requests already in flight finish, so the bill can pass "
+            "it by up to what they cost), never a --canary --bootstrap generation (default: the "
+            "packaged ceiling)"
         ),
     )
     parser.add_argument(

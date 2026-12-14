@@ -49,7 +49,7 @@ from typing import Any, NoReturn
 
 import pytest
 
-from knotica.cli.eval_canary import _ended_with
+from knotica.cli.eval_canary import _end_process, _must_end_here
 from knotica.core.loop_progress import read_progress
 from knotica.core.records.canary import READINGS_FOLDER
 from knotica.core.records.canary_measurement import MEASUREMENTS_FOLDER
@@ -103,6 +103,8 @@ RUN_LIMIT_SECONDS = 240
 #: How long the server keeps a held request waiting: longer than the limit above, so a child that
 #: only ends when the server lets go is seen to hang.
 HOLD_SECONDS = 120
+#: How long a child told to end slowly (``World.start(slow_exit=True)``) takes between asking to end and ending.
+EXIT_DELAY_SECONDS = 2
 
 
 class Mode(StrEnum):
@@ -187,7 +189,7 @@ def test_an_interrupt_while_requests_are_held_ends_the_act_records_it_and_lets_o
     assert run.shown()["record_path"] in _records_committed(run.world.vault, run.world.base)
 
 
-# --- What ends the process once an interrupted act has shown its record ----------------------------------
+# --- When the process must end inside the span, and how ---------------------------------------------------
 
 
 class _Ended(Exception):
@@ -207,26 +209,27 @@ def process_end(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return ended
 
 
-def test_an_act_that_left_no_thread_running_returns_its_status_and_ends_nothing(
-    process_end: list[int],
-) -> None:
-    assert _ended_with(1, frozenset(threading.enumerate())) == 1
-    assert process_end == []
+def test_an_act_that_left_no_thread_running_ends_nothing() -> None:
+    assert _must_end_here(frozenset(threading.enumerate())) is False
 
 
-def test_an_act_that_left_a_worker_blocked_in_a_request_ends_the_process_with_its_status(
-    process_end: list[int],
-) -> None:
+def test_an_act_that_left_a_worker_blocked_in_a_request_must_end_the_process() -> None:
     before = frozenset(threading.enumerate())
     release = threading.Event()
     worker = threading.Thread(target=release.wait)
     worker.start()
     try:
-        with pytest.raises(_Ended):
-            _ended_with(1, before)
+        must_end = _must_end_here(before)
     finally:
         release.set()
         worker.join()
+
+    assert must_end is True
+
+
+def test_the_process_ends_with_the_status_it_is_given(process_end: list[int]) -> None:
+    with pytest.raises(_Ended):
+        _end_process(1)
 
     assert process_end == [1]
 
@@ -275,9 +278,17 @@ class World:
     before: Mapping[str, str]
 
     def start(
-        self, server: "ModelServer", *flags: str, deep_failure: bool = False
+        self,
+        server: "ModelServer",
+        *flags: str,
+        deep_failure: bool = False,
+        slow_exit: bool = False,
     ) -> subprocess.Popen[bytes]:
-        """``improve eval --canary`` confirmed and verbose, in a child with this world's places only."""
+        """``improve eval --canary`` confirmed and verbose, in a child with this world's places only.
+
+        ``slow_exit`` makes the process take ``EXIT_DELAY_SECONDS`` to end once it asks to, as a
+        busy machine or a slow terminal does: whatever a thread lets out in that time is seen.
+        """
         (self.probe / "sitecustomize.py").write_text(SITECUSTOMIZE, encoding="utf-8")
         args = ["improve", "eval", "--topic", TOPIC, "--canary", "--confirm-usd", "50", "--json"]
         with (
@@ -288,10 +299,12 @@ class World:
                 [*_knotica_command(), *args, "--verbose", *flags],
                 stdout=out,
                 stderr=err,
-                env=self._environment(server, deep_failure),
+                env=self._environment(server, deep_failure, slow_exit),
             )
 
-    def _environment(self, server: "ModelServer", deep_failure: bool) -> dict[str, str]:
+    def _environment(
+        self, server: "ModelServer", deep_failure: bool, slow_exit: bool
+    ) -> dict[str, str]:
         env = {
             "PATH": os.environ["PATH"],
             "HOME": str(self.home),
@@ -310,6 +323,8 @@ class World:
         }
         if deep_failure:
             env.update(PROBE_FAIL_MODULE="knotica.evals.judge", PROBE_FAIL_NAME="grade")
+        if slow_exit:
+            env["PROBE_EXIT_DELAY"] = str(EXIT_DELAY_SECONDS)
         return env
 
     def finish(self, child: subprocess.Popen[bytes], *, limit: int = RUN_LIMIT_SECONDS) -> "Run":
@@ -524,7 +539,7 @@ def _message(text: str, *, stop_reason: str = "end_turn") -> dict[str, Any]:
 
 #: Read by the child's interpreter before anything of knotica: root logging at its most verbose to
 #: standard error and to a file, the arguments and added environment of every process the child
-#: starts (never the environment it inherited), and, when asked, a failure raised deep inside the scoring.
+#: starts (never the environment it inherited), when asked a failure raised deep inside the scoring, and when asked a slow end.
 SITECUSTOMIZE = r"""
 import faulthandler, importlib.abc, importlib.util, json, logging, os, signal, subprocess, sys
 _DIR = os.environ["PROBE_DIR"]
@@ -567,6 +582,12 @@ for _name in ("posix_spawn", "posix_spawnp"):
     if hasattr(os, _name):
         _spawn = getattr(os, _name)
         setattr(os, _name, lambda path, argv, env, *a, _s=_spawn, **k: (_note(argv, env), _s(path, argv, env, *a, **k))[1])
+
+_EXIT_DELAY = float(os.environ.get("PROBE_EXIT_DELAY", "0"))
+if _EXIT_DELAY:
+    import time
+    _really_exit = os._exit
+    os._exit = lambda status: (time.sleep(_EXIT_DELAY), _really_exit(status))[1]
 
 _FAIL_MODULE = os.environ.get("PROBE_FAIL_MODULE")
 
