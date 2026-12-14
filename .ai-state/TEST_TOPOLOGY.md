@@ -328,6 +328,7 @@ selectors:
       - tests/test_canary_records.py
       - tests/test_canary_measurement_record.py
       - tests/test_canary_looks.py
+      - tests/test_canary_look_order.py
       - tests/test_baseline_probe.py
       - tests/test_bound_helpers.py
       - tests/test_capability_classification.py
@@ -834,6 +835,7 @@ selectors:
       - tests/test_adopt_band.py
       - tests/test_adopt_band_rules.py
       - tests/test_adopt_canary_band.py
+      - tests/test_adopt_canary_refusals.py
       - tests/test_canary_holdout_numbers.py
       - tests/test_canary_holdout_rates.py
       - tests/test_gapfill_session_status.py
