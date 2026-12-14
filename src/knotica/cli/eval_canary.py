@@ -336,16 +336,21 @@ def _act_of(args: argparse.Namespace) -> Act:
 
 def _naming(vault: ResolvedVault, outcome: _Outcome, *, named: bool) -> _Outcome:
     """What an act ends in, with the vault it acted on, and how it was chosen, where its value has a place for it."""
+    if isinstance(outcome, MeasurementRecorded):
+        return outcome.on(_vault_ref(vault, named))
     if isinstance(
         outcome, GenerationPreview | GenerationDone | Refused | LookPreview | MeasurementPreview
     ):
-        ref = VaultRef(
-            name=VaultName(vault.name),
-            path=LocalPath(str(vault.path)),
-            chosen_by="flag" if named else "default",
-        )
-        return replace(outcome, vault=ref)
+        return replace(outcome, vault=_vault_ref(vault, named))
     return outcome
+
+
+def _vault_ref(vault: ResolvedVault, named: bool) -> VaultRef:
+    return VaultRef(
+        name=VaultName(vault.name),
+        path=LocalPath(str(vault.path)),
+        chosen_by="flag" if named else "default",
+    )
 
 
 def _generation_outcome(
@@ -357,7 +362,7 @@ def _generation_outcome(
     if planned.confirmed_usd is None:
         return replace(planned.preview, unreadable_canary=planned.unreadable_canary)
     with metered_fallback_noted(notices):
-        return _generate(planned, vault, principal)
+        return _generate(planned, vault, principal, _vault_ref(vault, args.vault is not None))
 
 
 def _plan(vault: ResolvedVault, args: argparse.Namespace) -> Plan | Refused:
@@ -377,7 +382,9 @@ def _plan(vault: ResolvedVault, args: argparse.Namespace) -> Plan | Refused:
         return Refused(reason=RefusalReason.UNKNOWN_REF)
 
 
-def _generate(plan: Plan, vault: ResolvedVault, principal: Principal) -> GenerationDone | Refused:
+def _generate(
+    plan: Plan, vault: ResolvedVault, principal: Principal, ref: VaultRef
+) -> GenerationDone | Refused:
     """Run a confirmed plan on the real client; what the walk cannot carry out becomes a closed refusal."""
     try:
         client = AnthropicClient()
@@ -388,6 +395,7 @@ def _generate(plan: Plan, vault: ResolvedVault, principal: Principal) -> Generat
             store=LocalFSStore(vault.path),
             principal=PrincipalRef(kind=principal.kind, id=PrincipalId(principal.id)),
             generated_on=datetime.now(UTC).date(),
+            vault=ref,
         )
     except KnoticaError as unauthenticated:
         if unauthenticated.code is not ErrorCode.NOT_CONFIGURED:

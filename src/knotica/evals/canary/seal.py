@@ -22,11 +22,12 @@ reader, and no third-party module.
 
 import hashlib
 import json
+import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import NewType
+from typing import NewType, Protocol
 
 from knotica.core.operations.create_topic import qa_dataset_path
 from knotica.core.records import body_sha256, parse_qa_jsonl
@@ -536,3 +537,25 @@ def _first_clash(digests: tuple[Digest, ...], others: OtherSets) -> tuple[OtherS
         if shared:
             return other_set, shared
     return None
+
+
+class _VaultChosen(Protocol):
+    """What a printed command needs of the vault an act ran on: ``VaultRef`` has all three."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def path(self) -> str: ...
+    @property
+    def chosen_by(self) -> str: ...
+
+
+def with_vault(command: str, vault: _VaultChosen | None, *, as_path: bool = False) -> str:
+    """``command`` naming the vault when ``--vault`` chose it, so that pasting it acts on that vault.
+
+    ``improve loop``'s own ``--vault`` takes a vault's folder, not a configured name (``as_path``).
+    With the configuration's default in force, or no vault known, the command stands as it is.
+    """
+    if vault is None or vault.chosen_by != "flag":
+        return command
+    return f"{command} --vault {shlex.quote(vault.path if as_path else vault.name)}"

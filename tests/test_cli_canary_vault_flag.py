@@ -11,6 +11,7 @@ model; the two vaults' heads and ``git status`` are read before and after.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import Any, NoReturn
 
 import pytest
 from test_canary_in_force import a_question, write_canary
-from test_cli_freeze_canary import model  # noqa: F401 -- the scripted model's fixture
+from test_cli_freeze_canary import Scripted, model  # noqa: F401 -- the scripted model's fixture
 
 import knotica.cli as cli_mod
 from knotica.cli.common import EXIT_NO_GOLDEN_SET, EXIT_NOT_CONFIGURED, EXIT_SUCCESS
@@ -308,3 +309,72 @@ def test_the_flag_states_its_default_in_the_help_of_every_command_that_takes_it(
     assert "a configured vault's name (default: the configured default vault)" in " ".join(
         capsys.readouterr().out.split()
     )
+
+
+# --- what the output prints, pasted back, acts on the same vault ----------------------------------
+
+
+def _pasted(table: str, marker: str) -> list[str]:
+    """The arguments of the one ``knotica`` command the table prints on the line holding ``marker``."""
+    (line,) = [line for line in table.splitlines() if marker in line]
+    words = shlex.split(line[line.index("knotica ") :])
+    return words[1:]
+
+
+GENERATED = [
+    *BASE,
+    "--canary",
+    "--bootstrap",
+    "--seed",
+    SEED,
+    "--confirm-usd",
+    "1000",
+    "--size",
+    "1",
+]
+
+
+def test_a_generation_stores_the_same_digest_and_files_with_or_without_the_flag_and_the_sheet_differs_by_it(
+    vaults: tuple[Path, Path], request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scripted: Scripted = request.getfixturevalue("model")
+    main, _other = vaults
+    _store_records(main)
+    sheet, staging = main / TOPIC / ".knotica" / "canary", None
+
+    def generate(*flags: str) -> tuple[str, str, str]:
+        scripted.drafted = 0
+        status, out, err = _run([*GENERATED, "--json", *flags], capsys)
+        assert status == EXIT_SUCCESS, err
+        files = sorted((sheet).glob("*"))
+        texts = {file.name: file.read_text(encoding="utf-8") for file in files}
+        review = next(text for name, text in texts.items() if name != "canary.staging.jsonl")
+        kept = next(text for name, text in texts.items() if name == "canary.staging.jsonl")
+        return str(json.loads(out)["digest"]), review, kept
+
+    plain_digest, plain_sheet, plain_staging = generate()
+    named_digest, named_sheet, named_staging = generate("--vault", "main")
+
+    assert named_digest == plain_digest and named_staging == plain_staging
+    assert named_sheet.count(" --vault main") == 2
+    assert named_sheet.replace(" --vault main", "") == plain_sheet
+    assert staging is None
+
+
+@pytest.mark.usefixtures("model")
+def test_the_commands_a_flagged_generation_and_freeze_print_act_on_the_named_vault_when_pasted(
+    vaults: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    main, other = vaults
+    _store_records(other)
+    before_main = _state(main)
+    status, table, err = _run([*GENERATED, "--vault", "other"], capsys)
+    assert status == EXIT_SUCCESS, err
+
+    preview = _run(_pasted(table, "then preview what you would sign"), capsys)
+    freeze = _run(_pasted(preview[1], "--confirm-digest"), capsys)
+
+    assert preview[0] == EXIT_SUCCESS and f"other  {other}  (named by --vault)" in preview[1]
+    assert freeze[0] == EXIT_SUCCESS and "--topic " + TOPIC + " --vault other" in freeze[1]
+    assert (other / TOPIC / ".knotica" / "canary" / "MANIFEST.json").exists()
+    assert _state(main) == before_main

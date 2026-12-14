@@ -203,6 +203,7 @@ class Frozen:
     manifest: FrozenManifest
     replaced_sha256: Digest | None
     removed: tuple[LocalFile, ...]
+    vault: VaultRef | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

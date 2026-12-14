@@ -481,7 +481,7 @@ def test_a_candidate_the_reviewer_dropped_keeps_its_text_under_its_document() ->
 def test_the_source_record_is_named_by_its_path_and_never_inlined() -> None:
     parameters = list(inspect.signature(render_sheet).parameters)
 
-    assert parameters == ["staging", "summary", "topic", "generated_on", "confirmed_usd"]
+    assert parameters == ["staging", "summary", "topic", "generated_on", "confirmed_usd", "vault"]
     assert (
         "- Record: `lessons-s01-part` → `sources/memory-core/lessons-s01-part.md`" in world_sheet()
     )

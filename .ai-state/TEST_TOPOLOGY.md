@@ -672,6 +672,7 @@ selectors:
       - tests/test_canary_output_generation.py
       - tests/test_canary_output_looks.py
       - tests/test_canary_vault_choice.py
+      - tests/test_canary_vault_commands.py
       - tests/test_canary_output_adoption.py
       - tests/test_canary_output_alarm.py
       - tests/test_canary_alarm_now.py

@@ -23,6 +23,7 @@ from knotica.evals.canary.seal import (
     OtherSet,
     StoppedBy,
     UnloadableReason,
+    with_vault,
 )
 from knotica.evals.canary.tables import confirmable_usd, git_short, plural, typed_usd
 
@@ -489,8 +490,13 @@ def _failed(refused: Refused) -> tuple[str, str]:
     )
 
 
+def _command(verb: str, refused: Refused) -> str:
+    """The ``improve`` command for ``verb`` on the refused topic, naming the vault when ``--vault`` did."""
+    return with_vault(f"knotica improve {verb} --topic {refused.topic}", refused.vault)
+
+
 def _no_staging_file(refused: Refused) -> tuple[str, str]:
-    generate = f"knotica improve eval --canary --bootstrap --topic {refused.topic}, previewed first"
+    generate = f"{_command('eval --canary --bootstrap', refused)}, previewed first"
     if refused.ids:
         return (
             f"no canary staging file for {refused.topic}; the canary in force is sha256 "
@@ -501,7 +507,7 @@ def _no_staging_file(refused: Refused) -> tuple[str, str]:
     return (
         f"no canary staging file for {refused.topic}; generate candidates first.",
         f"a person generates candidates ({generate}), then previews the freeze "
-        f"(knotica improve freeze --canary --topic {refused.topic}).",
+        f"({_command('freeze --canary', refused)}).",
     )
 
 
@@ -590,9 +596,8 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
     RefusalReason.UNSTORABLE_SET: _unstorable,
     RefusalReason.NO_CANARY: lambda r: (
         f"topic {r.topic} has no frozen canary.",
-        "a person generates candidates (knotica improve eval --canary --bootstrap "
-        f"--topic {r.topic}, previewed first), then freezes them "
-        f"(knotica improve freeze --canary --topic {r.topic}).",
+        f"a person generates candidates ({_command('eval --canary --bootstrap', r)}, previewed "
+        f"first), then freezes them ({_command('freeze --canary', r)}).",
     ),
     RefusalReason.RECORDS_MISSING: lambda r: (
         f"the canary cannot be measured at {git_short(CommitSha(r.ids[0]))}: "

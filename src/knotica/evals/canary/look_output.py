@@ -303,6 +303,7 @@ class MeasurementRecorded:
     runs: tuple[LookRun, ...]
     cost_usd: float
     earlier: RecordId | None = None
+    vault: VaultRef | None = None
 
     @classmethod
     def from_record(cls, measurement: CanaryMeasurement) -> Self:
@@ -323,6 +324,10 @@ class MeasurementRecorded:
     def after(self, earlier: RecordId | None) -> Self:
         """This measurement, with the id of the newest measurement of this set and commit before it."""
         return _sealed(type(self), **{**vars(self), "earlier": earlier})
+
+    def on(self, vault: VaultRef | None) -> Self:
+        """This measurement, with the vault it ran on, so that the commands it suggests name it."""
+        return _sealed(type(self), **{**vars(self), "vault": vault})
 
     @property
     def corpus_ref(self) -> str:

@@ -43,6 +43,7 @@ from knotica.evals.canary.tables import (
     plural,
     row,
     vault_row,
+    with_vault,
 )
 
 _LOOK_COMMAND = "knotica eval --canary"
@@ -406,16 +407,19 @@ def _recorded_rows(done: MeasurementRecorded) -> list[str]:
 def _next_steps(done: MeasurementRecorded) -> list[str]:
     """What to do after a kept measurement, from what exists: adopt two, or measure again another day."""
     if done.earlier is not None:
-        adopt = (
+        adopt = with_vault(
             f"knotica improve loop --topic {done.topic} --adopt-band {done.earlier} "
-            f"{done.measurement_id} --canary --baseline-from mean"
+            f"{done.measurement_id} --canary --baseline-from mean",
+            done.vault,
+            as_path=True,
         )
         return [
             f"{NEXT}put these two measurements, taken at {git_short(done.commit)}, into use: {adopt}"
         ]
-    again = (
+    again = with_vault(
         f"knotica improve eval --canary --repeats {done.repeats_asked} "
-        f"--ref {done.commit[:_SHORT_REF]} --topic {done.topic}"
+        f"--ref {done.commit[:_SHORT_REF]} --topic {done.topic}",
+        done.vault,
     )
     return [
         f"{NEXT}measure again on another day, at this commit ({git_short(done.commit)}): {again}"

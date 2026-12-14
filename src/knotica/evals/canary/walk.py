@@ -45,7 +45,7 @@ from knotica.core.vcs_history import AddedRecord
 from knotica.evals.canary import prompts
 from knotica.evals.canary.checks import equal_text, flags_for
 from knotica.evals.canary.generate import Plan, Tokens, candidate_tokens, sources_at, usd_of
-from knotica.evals.canary.output import Act, Refused, TopicName
+from knotica.evals.canary.output import Act, Refused, TopicName, VaultRef
 from knotica.evals.canary.refusals import RefusalReason
 from knotica.evals.canary.seal import (
     CitationKey,
@@ -101,11 +101,13 @@ def run_generation(
     principal: PrincipalRef,
     generated_on: date,
     scrub: Scrub = writers_scrub,
+    vault: VaultRef | None = None,
 ) -> GenerationRun | Refused:
     """Run a confirmed ``plan`` to its end and leave the staging file and the review sheet.
 
     ``vcs`` is read for who stored each drawn record, ``store`` is where the two local files go,
-    ``principal`` is who ran the generation and ``scrub`` the vault writer's own. A call that
+    ``principal`` is who ran the generation and ``scrub`` the vault writer's own; ``vault`` only
+    changes how the review sheet spells its commands. A call that
     raises, or an interrupt, ends the walk where it stands: once any reply was paid for the files
     are left as for any other end (``failed`` or ``interrupted``) and the run returned; before
     that, a raise is the ``failed-nothing-billed`` refusal and an interrupt is left to the
@@ -139,7 +141,12 @@ def run_generation(
         return Refused(reason=RefusalReason.UNSTORABLE_SET, act=Act.GENERATION)
     staging = replace(staging, scrubbed=summary.scrubbed)
     sheet = render_sheet(
-        staging, summary, topic=plan.topic, generated_on=generated_on, confirmed_usd=confirmed
+        staging,
+        summary,
+        topic=plan.topic,
+        generated_on=generated_on,
+        confirmed_usd=confirmed,
+        vault=vault,
     )
     write_files(store, plan.topic, render_staging(staging), sheet)
     return GenerationRun(topic=plan.topic, summary=summary, confirmed_usd=confirmed)

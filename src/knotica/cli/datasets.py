@@ -52,6 +52,7 @@ from knotica.evals.canary.output import (
     ActOutput,
     BranchName,
     FreezePreview,
+    Frozen,
     LocalPath,
     Refused,
     VaultName,
@@ -299,7 +300,7 @@ def _canary_outcome(
             outcome = _canary_freeze(vault.path, args, principal)
     except (Exception, KeyboardInterrupt) as failure:
         outcome = refusal_for_failure(failure, Act.FREEZE)
-    if isinstance(outcome, Refused | FreezePreview):
+    if isinstance(outcome, Refused | FreezePreview | Frozen):
         ref = VaultRef(
             name=VaultName(vault.name),
             path=LocalPath(str(vault.path)),

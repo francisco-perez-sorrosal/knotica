@@ -23,6 +23,7 @@ from knotica.evals.canary.seal import (
     DropReason,
     Flag,
     StoppedBy,
+    with_vault as with_vault,
 )
 from knotica.evals.canary.summary import Coverage, GenerationSummary, PrincipalRef, StoredBy
 
@@ -213,6 +214,7 @@ def _digest_rows(summary: GenerationSummary) -> list[str]:
 
 def _next_step(done: output.GenerationDone) -> list[str]:
     summary, indent = done.summary, " " * len(NEXT)
+    freeze = with_vault(f"knotica improve freeze --canary --topic {done.topic}", done.vault)
     if falls_short(summary.accepted, summary.size):
         again = (
             "generate again with a larger --confirm-usd, or with a smaller --size"
@@ -226,7 +228,7 @@ def _next_step(done: output.GenerationDone) -> list[str]:
         ]
     return [
         f"{NEXT}spot-check  {done.sheet}",
-        f"{indent}then preview what you would sign:  knotica improve freeze --canary --topic {done.topic}",
+        f"{indent}then preview what you would sign:  {freeze}",
     ]
 
 
@@ -402,12 +404,15 @@ def freeze_command(preview: output.FreezePreview) -> str:
     """The one line that freezes exactly what the preview shows: the whole digest, every ``--drop`` id as given."""
     drops = "".join(f" --drop {drop}" for drop in preview.drops)
     confirm = f"--confirm-digest {preview.summary.digest}"
-    return f"{_FREEZE_COMMAND_LINE} --topic {preview.topic} {confirm}{drops}"
+    topic = with_vault(f"{_FREEZE_COMMAND_LINE} --topic {preview.topic}", preview.vault)
+    return f"{topic} {confirm}{drops}"
 
 
 def freeze_run(done: output.Frozen) -> str:
     frozen = f"{plural(done.n_frozen, 'question')}    commit {done.commit[:_SHORT_COMMIT]} (canary-freeze)"
-    repeat = f"knotica improve eval --canary --repeats {_NOISE_REPEATS} --topic {done.topic}"
+    repeat = with_vault(
+        f"knotica improve eval --canary --repeats {_NOISE_REPEATS} --topic {done.topic}", done.vault
+    )
     return "\n".join(
         [
             f"{_FREEZE_COMMAND}    topic: {done.topic}",
