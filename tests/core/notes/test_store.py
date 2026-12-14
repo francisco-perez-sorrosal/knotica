@@ -27,6 +27,7 @@ load-bearing and are what these tests are built to catch a regression in:
 """
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from knotica.core.notes.anchor import AnchorRecord, NoteDocument, serialize_note
@@ -600,17 +601,10 @@ class _CountingStore:
         self.read_text_paths.append(str(path))
         return self._delegate.read_text(path)
 
-    def write_text_atomic(self, path: str, content: str) -> None:
-        self._delegate.write_text_atomic(path, content)
-
-    def exists(self, path: str) -> bool:
-        return self._delegate.exists(path)
-
-    def list_dir(self, path: str = "") -> list[str]:
-        return self._delegate.list_dir(path)
-
-    def delete(self, path: str) -> None:
-        self._delegate.delete(path)
+    def __getattr__(self, name: str) -> Any:
+        # Every other store method, ``location`` and ``is_linked`` included, answers as the
+        # real store does: a spy that listed them by hand would miss the next one added.
+        return getattr(self._delegate, name)
 
 
 class _CountingVcs(VaultVcs):

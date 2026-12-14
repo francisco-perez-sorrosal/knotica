@@ -1,7 +1,7 @@
 """Storage boundary -- ``VaultStore`` protocol and the local filesystem backend.
 
 Pure storage primitives: atomic temp+rename writes, reads, existence checks,
-listing, a read-only symbolic-link query, deletion. Knows nothing about git, logs, schemas, or records; stdlib
+listing, a read-only symbolic-link query, a read-only location query, deletion. Knows nothing about git, logs, schemas, or records; stdlib
 only. Innermost layer: anything may depend on ``store``; ``store`` depends on
 nothing else in knotica. Writing the vault through this package from outside
 ``knotica.core.transaction`` is forbidden (enforced by the import-boundary
@@ -19,7 +19,7 @@ folder on the way to it below the root is a symbolic link; reads follow links. A
 interrupted write leaves any prior content intact.
 """
 
-from pathlib import PurePath
+from pathlib import PurePath, PurePosixPath
 from typing import Protocol, runtime_checkable
 
 __all__ = ["LocalFSStore", "PathOutsideVaultError", "VaultStore"]
@@ -102,6 +102,18 @@ class VaultStore(Protocol):
         go through a link: nothing is followed, so a link pointing out of the vault
         answers ``True`` and raises nothing. An absolute path or one with a ``..``
         segment raises :class:`PathOutsideVaultError`.
+        """
+        ...
+
+    def location(self, path: str | PurePath) -> PurePosixPath:
+        """Return where ``path`` resolves, relative to the vault root.
+
+        The place :meth:`read_text` would read, asked without reading or writing: each
+        ``.`` segment dropped, each ``..`` folded into the one before it, every link on
+        the way followed, the last one included. A path that does not exist answers by
+        that fold; the root answers ``PurePosixPath(".")``. An escaping path raises
+        :class:`PathOutsideVaultError`, as :meth:`exists` does; a link that loops
+        raises ``OSError`` (``ELOOP``) naming only ``path``, on every Python.
         """
         ...
 

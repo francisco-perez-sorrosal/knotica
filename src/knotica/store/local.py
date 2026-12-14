@@ -26,7 +26,7 @@ import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Literal
 
 from knotica.store import PathOutsideVaultError
@@ -123,6 +123,26 @@ class LocalFSStore:
         by what exists on the way to it.
         """
         return self._first_link(path) is not None
+
+    def location(self, path: str | PurePath) -> PurePosixPath:
+        """Return where ``path`` resolves, relative to the vault root; nothing is read or written.
+
+        The place :meth:`read_text` would read: each ``.`` segment dropped, each ``..``
+        folded into the one before it, every link on the way followed, the last one
+        included. A path that does not exist answers by that fold, and the root itself
+        answers ``PurePosixPath(".")``, a location with no segment. A path that escapes
+        raises ``PathOutsideVaultError`` exactly as :meth:`exists` does; a link that loops
+        raises ``OSError`` (``ELOOP``) naming only ``path``, on every Python.
+        """
+        target = self._resolve(path)
+        try:
+            target.stat()
+        except OSError as error:
+            # Python 3.13 resolves a loop without raising; only the stat meets it. Any
+            # other failure (a missing path, a file on the way) leaves the fold standing.
+            if error.errno == errno.ELOOP:
+                raise _loop_error(path) from None
+        return PurePosixPath(target.relative_to(self._root).as_posix())
 
     def delete(self, path: str | PurePath) -> None:
         """Delete the vault file at ``path`` (files only; directories are refused)."""

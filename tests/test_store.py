@@ -20,9 +20,10 @@ succeeds while the implementation is still in flight (expected-red until the
 store module lands).
 """
 
+import errno
 import os
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -740,3 +741,60 @@ def test_a_write_or_a_delete_through_a_link_that_loops_is_refused_as_a_link(
 
     assert f"{path} is a symbolic link" in str(refused.value)
     assert _names_no_path_of_the_machine(refused.value, vault_root), str(refused.value)
+
+
+# The location of a name: where it resolves inside the vault, asked without reading or writing.
+REAL_PAGE = "topic/real/page.md"
+
+
+def _a_page_with_links(vault_root: Path, outside: Path) -> None:
+    (vault_root / "topic" / "real").mkdir(parents=True)
+    (vault_root / REAL_PAGE).write_text("# a page\n", encoding="utf-8")
+    (vault_root / "topic" / "filelink").symlink_to("real/page.md")
+    (vault_root / "topic" / "folderlink").symlink_to("real")
+    (vault_root / "topic" / "out").symlink_to(outside)
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [
+        pytest.param(REAL_PAGE, REAL_PAGE, id="a-plain-file"),
+        pytest.param("topic/./real//page.md", REAL_PAGE, id="dot-and-doubled-separator"),
+        pytest.param("topic/filelink", REAL_PAGE, id="a-file-link-followed-to-its-end"),
+        pytest.param("topic/folderlink/page.md", REAL_PAGE, id="a-folder-link-on-the-way"),
+        pytest.param("topic/missing/../real/page.md", REAL_PAGE, id="a-missing-folder-folded"),
+        pytest.param("topic/nothing.md", "topic/nothing.md", id="a-missing-path-by-folding"),
+        pytest.param("", "", id="the-root"),
+    ],
+)
+def test_the_location_of_a_name_is_where_it_resolves_inside_the_vault(
+    store, vault_root: Path, tmp_path: Path, path: str, location: str
+):
+    _a_page_with_links(vault_root, tmp_path)
+
+    assert store.location(path) == PurePosixPath(location)
+
+
+@pytest.mark.parametrize("path", ["topic/out/page.md", "/etc/passwd", "topic/../../escape"])
+def test_the_location_of_a_name_that_leaves_the_vault_is_refused(
+    store, vault_root: Path, tmp_path: Path, path: str
+):
+    from knotica.store import PathOutsideVaultError
+
+    _a_page_with_links(vault_root, tmp_path)
+
+    with pytest.raises(PathOutsideVaultError):
+        store.location(path)
+
+
+@pytest.mark.parametrize(("path", "links"), LOOPS)
+def test_the_location_of_a_link_that_loops_raises_eloop_naming_only_the_vault_relative_path(
+    store, vault_root: Path, path: str, links: dict[str, str]
+):
+    _make_links(vault_root, links)
+
+    with pytest.raises(OSError) as raised:
+        store.location(path)
+
+    assert raised.value.errno == errno.ELOOP
+    assert _names_no_path_of_the_machine(raised.value, vault_root), str(raised.value)
