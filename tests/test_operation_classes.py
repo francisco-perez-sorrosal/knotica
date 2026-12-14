@@ -32,6 +32,7 @@ HUMAN_DECISIONS = frozenset(
         "rebaseline",
         "baseline-policy",
         "band-adopt",
+        "canary-freeze",
         "arena-promote",
         "compile-promote",
         "loop-promote",
@@ -93,9 +94,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_thirty_seven_values():
+def test_the_closed_set_equals_the_frozen_set_of_thirty_eight_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 37
+    assert len(OPERATION_BY_TRAILER) == 38
 
 
 def test_every_member_is_registered_under_its_own_trailer():
@@ -153,6 +154,7 @@ def test_every_overloaded_subject_name_splits_into_the_exact_members():
         (TransactionOperation.WRITE_PAGE, "write_page"),
         (TransactionOperation.CREATE_TOPIC, "create_topic"),
         (TransactionOperation.GOLDEN_REVIEW, "golden_review"),
+        (TransactionOperation.CANARY_FREEZE, "canary_freeze"),
         (TransactionOperation.GUILLOTINE_VERDICT, "guillotine"),
         (TransactionOperation.NOTE_CAPTURE, "note_capture"),
         (TransactionOperation.NOTE_REANCHOR, "note_reanchor"),

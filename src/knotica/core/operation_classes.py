@@ -65,6 +65,7 @@ class TransactionOperation(Enum):
     REBASELINE = ("rebaseline", "loop", "decision")
     BASELINE_POLICY = ("baseline-policy", "loop", "decision")
     BAND_ADOPT = ("band-adopt", "loop", "decision")
+    CANARY_FREEZE = ("canary-freeze", "canary_freeze", "decision")
     ARENA_PROMOTE = ("arena-promote", "arena", "decision")
     GUILLOTINE_VERDICT = ("guillotine-verdict", "guillotine", "decision")
     NOTE_CAPTURE = ("note-capture", "note_capture", "decision")

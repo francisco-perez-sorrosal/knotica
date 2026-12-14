@@ -592,7 +592,7 @@ renamed or removed. Each is either a person's **decision** or a **record** of wh
 or of vault upkeep:
 
 - **Decisions**: `store-source`, `write-page`, `create-topic`, `curate-example`, `golden-freeze`,
-  `golden-review`, `rebaseline`, `baseline-policy`, `band-adopt`, `arena-promote`, `guillotine-verdict`,
+  `golden-review`, `rebaseline`, `baseline-policy`, `band-adopt`, `canary-freeze`, `arena-promote`, `guillotine-verdict`,
   `note-capture`, `note-reanchor`, `note-detach`, `note-archive`, `gap-review`,
   `suggestion-review`, and the merges `compile-promote` and `loop-promote`.
 - **Records**: `loop-state`, `quarantine-record`, `gate-outcome`, `merge-attribute`,
@@ -692,7 +692,7 @@ The five classes, from the weakest effect to the strongest:
 - `write` is any other change to a vault.
 - `operate` spends money or runs a loop pass.
 - `admin` decides which vaults knotica knows and how it is set up on the machine.
-- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, or the golden set.
+- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, the golden set, or a topic's canary (generating it and freezing it are a person's to do).
 
 **Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit the server or the parser offers with no class is refused to every principal at each entry point (the tool call, the command line), and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
 
@@ -702,12 +702,12 @@ The five classes, from the weakest effect to the strongest:
 
 Two rules sit behind the entry points, in the code every route to the vault passes through, and one limit remains:
 
-- The vault's one writer of history refuses the five hand-set instrument operations (`rebaseline`, `baseline-policy`, `golden-freeze`, `golden-review`, `band-adopt`) to a principal that is not a person, whoever called it. A route that reaches the writer by another path is refused the same way.
+- The vault's one writer of history refuses the six hand-set instrument operations (`rebaseline`, `baseline-policy`, `golden-freeze`, `golden-review`, `band-adopt`, `canary-freeze`) to a principal that is not a person, whoever called it. A route that reaches the writer by another path is refused the same way.
 - The writer of the loop's own state changes a baseline only when its record carries the reading the baseline was taken from. A record with no reading keeps the stored baseline and writes the rest; a reading that does not match the baseline being written is refused. Its policy (`latest` or `best`) is a person's alone: a record of the loop's own state keeps the stored policy, with or without a reading, and a topic with none stored gets `latest`, so a pass that read its state before a person changed the policy cannot put the old one back. A pass's own measured first baseline, re-freeze or raise is the one record that carries a reading. A pass that finds, once it has evaluated, that the baseline moved since it read it takes no baseline of its own: a baseline set by hand while a pass was evaluating stays.
 - **Not stopped:** code running inside knotica's process that fabricates an evaluation, and so hands the writer a reading it made up, passes both rules; nothing inside the process can stop it.
 
 > [!WARNING]
-> **This is not a security boundary.** A local principal is self-declared: a caller that declares `human` is granted every class, `instrument` included. The check guards against an honest agent's mistakes: an agent that declares what it is cannot set a baseline by hand, supply the reading a pass takes, or freeze the golden set by accident. A pass an agent starts still freezes a first baseline from what it measures. It becomes a boundary only when principals are authenticated. A call that declares nothing is the owner's, a person, and is granted every class.
+> **This is not a security boundary.** A local principal is self-declared: a caller that declares `human` is granted every class, `instrument` included. The check guards against an honest agent's mistakes: an agent that declares what it is cannot set a baseline by hand, supply the reading a pass takes, or freeze the golden set or act on a canary by accident. A pass an agent starts still freezes a first baseline from what it measures. It becomes a boundary only when principals are authenticated. A call that declares nothing is the owner's, a person, and is granted every class.
 
 ### Census
 

@@ -80,6 +80,7 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
         TransactionOperation.BAND_ADOPT,
         TransactionOperation.GOLDEN_FREEZE,
         TransactionOperation.GOLDEN_REVIEW,
+        TransactionOperation.CANARY_FREEZE,
     }
 )
 
