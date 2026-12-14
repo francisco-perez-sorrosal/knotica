@@ -292,6 +292,7 @@ selectors:
       - tests/test_file_size_ratchet.py
       - tests/test_query_retrieval.py
       - tests/test_search.py
+      - tests/test_search_in_process.py
       - tests/test_store.py
       - tests/test_store_links.py
       - tests/test_vault_layout.py
@@ -336,6 +337,8 @@ selectors:
       - tests/test_core_metrics.py
       - tests/test_commit_argv_boundary.py
       - tests/test_comparison_decision.py
+      - tests/test_canary_comparisons.py
+      - tests/test_canary_alarm.py
       - tests/test_core_topics.py
       - tests/test_datasets_inventory.py
       - tests/test_errors.py
@@ -672,6 +675,7 @@ selectors:
       - tests/test_canary_freeze.py
       - tests/test_canary_signing_stored.py
       - tests/test_canary_look_plan.py
+      - tests/test_canary_scored.py
       - tests/test_canary_trainset_disjoint.py
       - tests/test_canary_golden_freeze.py
       - tests/test_canary_sheet.py
