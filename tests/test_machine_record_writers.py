@@ -2,27 +2,40 @@
 
 The loop state is written only by ``core/loop_state.py`` (``write_loop_state``), a
 measurement record only by ``core/operations/record_noise.py``, a canary reading and a
-canary measurement only by ``core/operations/record_canary.py`` and the golden set's two
+canary measurement only by ``core/operations/record_canary.py``, a canary's state file only
+by ``core/operations/adopt_canary_band.py`` and the golden set's two
 files (``golden.jsonl`` and its ``MANIFEST.json``) only by a person's freeze,
 ``evals/golden/freeze.py``. This scan of
 ``src/knotica`` fails the build when a module other than the record's owner both opens a
 ``VaultTransaction`` and names the record's path (the path helper, the folder constant,
-the record's ``record_path`` or a literal path outside a docstring).
+the record's ``record_path`` or a literal path outside a docstring). A report is no owner:
+it reads the canary and never writes it.
+
+The adoption also reads the measurements it pools, so it may spell their folder; two rules
+hold its writing instead: every write or delete of its transaction names the state file where
+the write is, and every transaction it opens names ``TransactionOperation.BAND_ADOPT``.
 
 Stated limits: a path built under some other name, or reached through another module's
-helper, is out of the scan's reach, so it is a structural tripwire, not a proof. And
-``VaultTransaction`` itself does not refuse a record written under another operation:
-``write_loop_state`` commits under whatever operation its caller names, and
-``tests/test_band_adopt_writer.py`` pins that it does so for every operation while keeping
-the band.
+helper, is out of the scan's reach, so it is a structural tripwire, not a proof; a write of
+the adoption whose path is built first is reported, but a write to the state file from a
+helper of another module is not seen. And ``VaultTransaction`` itself does not refuse a
+record written under another operation: ``write_loop_state`` commits under whatever
+operation its caller names, and ``tests/test_band_adopt_writer.py`` pins that it does so for
+every operation while keeping the band. Only the adoption's operation is held here; the
+look writer takes its operation as a value, which a syntax scan cannot read, so the
+operation of a reading and of a measurement is held by that writer's own tests.
 """
 
 from __future__ import annotations
 
 import ast
+import fnmatch
 from pathlib import Path
 
 import pytest
+
+from test_architecture_boundaries import _callee_name, _transaction_bound_names
+from test_canary_isolation import REPORTS
 
 
 SRC_ROOT = Path(__file__).resolve().parent.parent / "src" / "knotica"
@@ -46,6 +59,11 @@ OWNERS = {
         frozenset({"READINGS_FOLDER", "MEASUREMENTS_FOLDER", "record_path"}),
         (".knotica/canary/readings", ".knotica/canary/measurements"),
     ),
+    "canary state": (
+        "core/operations/adopt_canary_band.py",
+        frozenset({"canary_state_path", "STATE_FILENAME"}),
+        (".knotica/canary/state.json",),
+    ),
     "golden set": (
         "evals/golden/freeze.py",
         frozenset({"golden_dataset_path", "golden_manifest_path"}),
@@ -56,6 +74,14 @@ OWNERS = {
 #: spelling it is no sign of writing the other's: the folders and the literal paths tell them apart.
 RECORD_PATH = "record_path"
 RECORD_PATH_OWNERS = frozenset({OWNERS["measurement record"][0], OWNERS["canary record"][0]})
+#: The adoption owns the state file and reads the measurements it pools, so it may spell their
+#: folder: the scan then holds, instead, that every write of its transaction names the state file
+#: (:func:`writes_beyond_own_record`) and that the transaction is opened under its own operation
+#: (:func:`operations_off_the_record`), as a module that owns one record and reads another must.
+ADOPTION = OWNERS["canary state"][0]
+MAY_SPELL_TO_READ = {ADOPTION: {"canary record": frozenset({"MEASUREMENTS_FOLDER"})}}
+OWN_OPERATION = {ADOPTION: "BAND_ADOPT"}
+WRITE_METHODS = frozenset({"write", "delete"})
 
 
 # --- no module but the owner opens a transaction and names the record's path ------------
@@ -115,15 +141,88 @@ def records_written_outside_their_owner(module: str, source: str) -> list[str]:
     names, literals = _spelled_names(tree), _literals(tree)
     if module in RECORD_PATH_OWNERS:
         names.discard(RECORD_PATH)
+    reads = MAY_SPELL_TO_READ.get(module, {})
     return [
         record
         for record, (owner, spellings, fragments) in OWNERS.items()
         if module != owner
         and (
-            names & spellings
+            (names & spellings) - reads.get(record, frozenset())
             or any(fragment in literal for fragment in fragments for literal in literals)
         )
     ]
+
+
+def _own_record(module: str) -> tuple[frozenset[str], tuple[str, ...]]:
+    """The names and the literal paths that spell the record ``module`` owns."""
+    return next(
+        (spellings, fragments) for owner, spellings, fragments in OWNERS.values() if owner == module
+    )
+
+
+def _spells(node: ast.expr, spellings: frozenset[str], fragments: tuple[str, ...]) -> bool:
+    return any(
+        (isinstance(part, ast.Name) and part.id in spellings)
+        or (isinstance(part, ast.Attribute) and part.attr in spellings)
+        or (
+            isinstance(part, ast.Constant)
+            and isinstance(part.value, str)
+            and any(fragment in part.value for fragment in fragments)
+        )
+        for part in ast.walk(node)
+    )
+
+
+def writes_beyond_own_record(module: str, source: str) -> list[int]:
+    """The line of each write or delete of ``module``'s transaction that does not name its own record.
+
+    Only for a module that reads another record besides the one it owns (:data:`MAY_SPELL_TO_READ`):
+    the path of each write must be spelled where the write is, so a path built first and handed in
+    is reported too.
+    """
+    if module not in MAY_SPELL_TO_READ:
+        return []
+    tree = ast.parse(source)
+    bound = _transaction_bound_names(tree)
+    spellings, fragments = _own_record(module)
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in WRITE_METHODS
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in bound
+        and not (node.args and _spells(node.args[0], spellings, fragments))
+    ]
+
+
+def operations_off_the_record(module: str, source: str) -> list[int]:
+    """The line of each transaction ``module`` opens under an operation but its own.
+
+    The operation must be named in the call as ``TransactionOperation.<NAME>``: one passed in
+    through a variable cannot be read, so it is reported too.
+    """
+    expected = OWN_OPERATION.get(module)
+    if expected is None:
+        return []
+    return [
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and _callee_name(node.func) == TRANSACTION_CLASS
+        and not _is_operation(_operation_of(node), expected)
+    ]
+
+
+def _operation_of(call: ast.Call) -> ast.expr | None:
+    if len(call.args) > 2:
+        return call.args[2]
+    return next((kw.value for kw in call.keywords if kw.arg == "operation"), None)
+
+
+def _is_operation(node: ast.expr | None, name: str) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == name
 
 
 def scan_tree(root: Path) -> dict[str, list[str]]:
@@ -223,8 +322,87 @@ from knotica.core.transaction import VaultTransaction
 
 def write(store, root, principal):
     with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write("t/.knotica/canary/canary.jsonl", "{}")
+"""
+
+ROGUE_STATE_FILE = """
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.transaction import VaultTransaction
+from knotica.evals.canary.seal import canary_state_path
+
+
+def forge(store, root, principal):
+    operation = TransactionOperation.BAND_ADOPT
+    with VaultTransaction(store, root, operation, "t", "x", principal=principal) as txn:
+        txn.write(canary_state_path("t"), "{}")
+"""
+
+ROGUE_STATE_NAME = """
+from knotica.evals.canary.seal import STATE_FILENAME
+from knotica.core.transaction import VaultTransaction
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write(f"t/.knotica/canary/{STATE_FILENAME}", "{}")
+"""
+
+ROGUE_STATE_LITERAL = """
+from knotica.core.transaction import VaultTransaction
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
         txn.write("t/.knotica/canary/state.json", "{}")
 """
+
+#: The shape of the adoption: it reads the measurements and writes the state file, under its own
+#: operation, naming the state path in its one write.
+THE_ADOPTION = """
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.records.canary_measurement import MEASUREMENTS_FOLDER
+from knotica.core.transaction import VaultTransaction
+from knotica.evals.canary.seal import canary_state_path
+
+
+def adopt(store, root, principal, topic, ids):
+    kept = [store.read_text(f"{topic}/{MEASUREMENTS_FOLDER}/{i}.json") for i in ids]
+    with VaultTransaction(
+        store, root, TransactionOperation.BAND_ADOPT, topic, "x", principal=principal
+    ) as transaction:
+        transaction.write(canary_state_path(topic), "".join(kept))
+"""
+
+THE_ADOPTION_UNDER_ANOTHER_OPERATION = THE_ADOPTION.replace("BAND_ADOPT", "CANARY_RECORD")
+
+THE_ADOPTION_UNDER_A_VARIABLE_OPERATION = THE_ADOPTION.replace(
+    "TransactionOperation.BAND_ADOPT", "operation"
+)
+
+THE_ADOPTION_WRITING_A_MEASUREMENT = THE_ADOPTION.replace(
+    'transaction.write(canary_state_path(topic), "".join(kept))',
+    'transaction.write(canary_state_path(topic), "{}")\n'
+    '        transaction.write(f"{topic}/{MEASUREMENTS_FOLDER}/forged.json", "{}")',
+)
+
+THE_ADOPTION_WRITING_A_PATH_IT_BUILT_FIRST = THE_ADOPTION.replace(
+    'transaction.write(canary_state_path(topic), "".join(kept))',
+    'path = f"{topic}/{MEASUREMENTS_FOLDER}/forged.json"\n        transaction.write(path, "{}")',
+)
+
+THE_ADOPTION_DELETING_A_MEASUREMENT = THE_ADOPTION.replace(
+    'transaction.write(canary_state_path(topic), "".join(kept))',
+    'transaction.delete(f"{topic}/{MEASUREMENTS_FOLDER}/old.json")',
+)
+
+THE_ADOPTION_NAMING_THE_READINGS = THE_ADOPTION.replace(
+    "MEASUREMENTS_FOLDER", "READINGS_FOLDER"
+).replace("canary_measurement", "canary")
+
+THE_ADOPTION_NAMING_A_RECORDS_PATH = THE_ADOPTION.replace(
+    "{MEASUREMENTS_FOLDER}", "{reading.record_path}"
+)
+
 
 A_COMPILED_MANIFEST = """
 from knotica.core.transaction import VaultTransaction
@@ -259,6 +437,9 @@ def write(store, root, principal):
             ["measurement record", "canary record"],
             id="the-records-own-path",
         ),
+        pytest.param(ROGUE_STATE_FILE, ["canary state"], id="the-state-files-path-function"),
+        pytest.param(ROGUE_STATE_NAME, ["canary state"], id="the-state-files-name"),
+        pytest.param(ROGUE_STATE_LITERAL, ["canary state"], id="a-literal-state-file"),
         pytest.param(A_CANARY_SETS_OWN_FILE, [], id="a-canary-sets-own-file"),
         pytest.param(ROGUE_GOLDEN_SET, ["golden set"], id="the-golden-set-helper"),
         pytest.param(ROGUE_GOLDEN_LITERAL, ["golden set"], id="a-literal-golden-set"),
@@ -293,3 +474,83 @@ def test_the_noise_writer_is_not_the_owner_of_the_canary_records() -> None:
     assert records_written_outside_their_owner(
         "core/operations/record_noise.py", ROGUE_READING_FOLDER
     ) == ["canary record"]
+
+
+# --- the canary's state file: one owner, which only reads the measurements -----------------
+
+
+def test_the_adoption_is_the_one_owner_of_the_state_file_and_the_look_writer_is_not() -> None:
+    assert records_written_outside_their_owner(ADOPTION, THE_ADOPTION) == []
+    assert records_written_outside_their_owner(
+        "core/operations/record_canary.py", ROGUE_STATE_FILE
+    ) == ["canary state"]
+    assert records_written_outside_their_owner("core/rogue.py", THE_ADOPTION) == [
+        "canary record",
+        "canary state",
+    ]
+
+
+def test_the_adoption_may_spell_the_measurements_folder_and_nothing_else_of_the_look_writers() -> (
+    None
+):
+    assert records_written_outside_their_owner(ADOPTION, ROGUE_MEASUREMENT_FOLDER) == []
+    assert records_written_outside_their_owner(ADOPTION, THE_ADOPTION_NAMING_THE_READINGS) == [
+        "canary record"
+    ]
+    assert records_written_outside_their_owner(ADOPTION, THE_ADOPTION_NAMING_A_RECORDS_PATH) == [
+        "measurement record",
+        "canary record",
+    ]
+    assert records_written_outside_their_owner(ADOPTION, ROGUE_CANARY_LITERAL) == ["canary record"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        pytest.param(THE_ADOPTION_WRITING_A_MEASUREMENT, id="a-measurement-named-in-the-write"),
+        pytest.param(THE_ADOPTION_WRITING_A_PATH_IT_BUILT_FIRST, id="a-path-built-first"),
+        pytest.param(THE_ADOPTION_DELETING_A_MEASUREMENT, id="a-measurement-deleted"),
+    ),
+)
+def test_a_write_of_the_adoption_that_does_not_name_the_state_file_is_reported(source: str) -> None:
+    assert writes_beyond_own_record(ADOPTION, source) != []
+
+
+def test_the_adoptions_one_write_names_the_state_file() -> None:
+    assert writes_beyond_own_record(ADOPTION, THE_ADOPTION) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        pytest.param(THE_ADOPTION_UNDER_ANOTHER_OPERATION, id="another-operation"),
+        pytest.param(THE_ADOPTION_UNDER_A_VARIABLE_OPERATION, id="an-operation-not-named"),
+    ),
+)
+def test_a_transaction_of_the_adoption_not_under_band_adopt_is_reported(source: str) -> None:
+    assert operations_off_the_record(ADOPTION, source) != []
+
+
+def test_the_adoption_opens_its_transaction_under_band_adopt() -> None:
+    assert operations_off_the_record(ADOPTION, THE_ADOPTION) == []
+    assert operations_off_the_record("core/rogue.py", THE_ADOPTION_UNDER_ANOTHER_OPERATION) == []
+
+
+def test_the_adoption_as_built_writes_only_the_state_file_under_band_adopt() -> None:
+    source = (SRC_ROOT / ADOPTION).read_text(encoding="utf-8")
+
+    assert writes_beyond_own_record(ADOPTION, source) == []
+    assert operations_off_the_record(ADOPTION, source) == []
+
+
+@pytest.mark.parametrize("report", ["core/status_canary.py", "mcp_server/tools_status.py"])
+def test_a_report_that_opens_a_transaction_and_names_the_state_file_is_reported(
+    report: str,
+) -> None:
+    assert records_written_outside_their_owner(report, ROGUE_STATE_FILE) == ["canary state"]
+
+
+def test_no_owner_of_a_record_is_a_report() -> None:
+    owners = [owner for owner, _names, _fragments in OWNERS.values()]
+
+    assert [o for o in owners if any(fnmatch.fnmatch(o, pattern) for pattern in REPORTS)] == []

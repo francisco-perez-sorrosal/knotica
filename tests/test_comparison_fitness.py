@@ -600,3 +600,81 @@ def test_a_stored_baseline_checked_for_presence_or_used_in_a_member_is_left_alon
 
     assert scan_source(presence, _STRANGER) == []
     assert scan_source(arithmetic, "core/band.py") == []
+
+
+# --- the canary's two modules of this part: a report and the adoption --------------------
+#
+# Neither is a member: the report prints what the alarm decided and the adoption stores what it
+# pooled, so a comparison of a canary scalar with a canary baseline in either is a thirteenth
+# member in all but name. The probes are the spellings the canary's own words take.
+
+_CANARY_MODULES = ("core/status_canary.py", "core/operations/adopt_canary_band.py")
+
+_CANARY_COMPARISONS = {
+    "a canary scalar ordered against the canary's baseline": (
+        "def judge(canary, canary_baseline):\n    return canary.scalar < canary_baseline.scalar\n"
+    ),
+    "a pooled scalar against the stored canary baseline": (
+        "def judge(pooled_scalar, state):\n    return pooled_scalar >= state.baseline.scalar\n"
+    ),
+    "the larger of a canary scalar and its baseline": (
+        "def judge(reading, canary_baseline):\n"
+        "    return max(reading.scalar, canary_baseline.scalar)\n"
+    ),
+    "a canary scalar's difference from its baseline compared with a number": (
+        "def judge(canary_scalar, canary_baseline):\n"
+        "    return abs(canary_scalar - canary_baseline) > 1e-9\n"
+    ),
+    "a canary answer quality against a baseline's": (
+        "def judge(canary, baseline_quality):\n    return canary.answer_quality < baseline_quality\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("module", _CANARY_MODULES)
+@pytest.mark.parametrize(
+    "source", list(_CANARY_COMPARISONS.values()), ids=list(_CANARY_COMPARISONS)
+)
+def test_a_canary_scalar_met_with_a_canary_baseline_in_the_report_or_the_adoption_is_reported(
+    module: str, source: str
+) -> None:
+    findings = scan_source(source, module)
+
+    assert [(f.path, f.line) for f in findings] == [
+        (module, source.count("\n", 0, source.rindex("return")) + 1)
+    ]
+
+
+@pytest.mark.parametrize("module", _CANARY_MODULES)
+def test_the_decision_reached_in_the_report_or_the_adoption_is_reported(module: str) -> None:
+    source = "from knotica.core.comparison import decide\n\n\ndef judge(c):\n    return decide(c)\n"
+
+    assert [(f.path, f.line) for f in scan_source(source, module)] == [(module, 5)]
+
+
+@pytest.mark.parametrize("module", _CANARY_MODULES)
+def test_a_module_of_the_part_holds_no_finding_and_is_no_member_or_exemption(module: str) -> None:
+    source = (SRC_ROOT / module).read_text(encoding="utf-8")
+
+    assert module not in MEMBER_MODULES
+    assert [site for site in EXEMPT_SITES if site[0] == module] == []
+    assert scan_source(source, module) == []
+
+
+@pytest.mark.parametrize("module", _CANARY_MODULES)
+def test_a_probe_planted_in_a_scratch_copy_of_the_module_is_reported_where_it_was_written(
+    tmp_path: Path, module: str
+) -> None:
+    scratch = tmp_path / "knotica"
+    planted = scratch / module
+    planted.parent.mkdir(parents=True)
+    real = (SRC_ROOT / module).read_text(encoding="utf-8")
+    planted.write_text(
+        real
+        + "\n\ndef _probe(canary, canary_baseline):\n    return canary.scalar < canary_baseline.scalar\n",
+        encoding="utf-8",
+    )
+
+    findings = scan_tree(scratch)
+
+    assert [(f.path, f.line) for f in findings] == [(module, len(real.splitlines()) + 4)]

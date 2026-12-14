@@ -1,16 +1,19 @@
 """Only the canary's own acts reach the canary: a source scan of ``src/knotica`` by syntax tree.
 
-Each module is read for five ways to reach a topic's canary (:class:`Reach`): parse its
-questions, hash its bytes, read its two local files, read the manifest's digests, and name
-its paths. :data:`ALLOWED` says, once and as data, what each module may reach and why; a
-module that is not on it may reach nothing. Three rules hold over the tree:
+Each module is read for eight ways to reach a topic's canary (:class:`Reach`): parse its
+questions, hash its bytes, read its two local files, read the manifest's digests, name its
+paths, and read the three records it keeps (the readings, the measurements and the state
+file). :data:`ALLOWED` says, once and as data, what each module may reach and why; a module
+that is not on it may reach nothing. Four rules hold over the tree:
 
 * a module reaches nothing the entry for it does not list (a module allowed to name the paths
   for the merge guard still fails if it imports the loader);
 * a module outside the list that names the canary's folder or one of its files in a string
   literal, or uses the constants and path functions that name them, fails;
 * a report (:data:`REPORTS`) that imports the loader fails even when it is listed for something
-  else.
+  else;
+* a module outside the list that reads or spells the readings, the measurements or the state
+  file (by the constant, the path function or the reader, or by the path spelled out) fails.
 
 A new module, or a part's new reach, is one line in :data:`ALLOWED`.
 
@@ -18,6 +21,9 @@ What this scan cannot see, and what holds it instead:
 
 * it holds modules, not acts: a module allowed to read a canary file for one act could read it
   for another, which the acts' own tests hold;
+* it holds who may read the three records, never who may write them: that is the write scan's
+  (``tests/test_machine_record_writers.py``), and a record's text read by one module and parsed
+  by another is seen only where a name or a spelled path appears;
 * a dynamic import (``importlib``, ``__import__``);
 * a path built from parts (a name that is never spelled whole, and a folder joined segment by
   segment);
@@ -36,6 +42,7 @@ still found and a function of another module that carries the same name is found
 
 import ast
 import fnmatch
+import re
 import textwrap
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -56,9 +63,12 @@ class Reach(StrEnum):
     LOCAL_FILES = "read the local files"
     DIGESTS = "read the manifest's digests"
     PATHS = "name the paths"
+    READINGS = "read the readings"
+    MEASUREMENTS = "read the measurements"
+    STATE = "read the state file"
 
 
-PARSE, HASH, LOCAL_FILES, DIGESTS, PATHS = Reach
+PARSE, HASH, LOCAL_FILES, DIGESTS, PATHS, READINGS, MEASUREMENTS, STATE = Reach
 
 
 @dataclass(frozen=True)
@@ -76,7 +86,9 @@ def _allow(why: str, *reaches: Reach) -> Allowance:
 #: Module (relative to ``src/knotica``) -> what it may reach. A module not here reaches nothing.
 ALLOWED: Mapping[str, Allowance] = {
     # The canary's own package: each module reaches what its act needs and no more.
-    "evals/canary/seal.py": _allow("spells the paths, judges the seal", PATHS, HASH, DIGESTS),
+    "evals/canary/seal.py": _allow(
+        "spells the paths, judges the seal", PATHS, HASH, DIGESTS, STATE
+    ),
     "evals/canary/load.py": _allow("the one parser of the set", PARSE, HASH, DIGESTS),
     "evals/canary/staging.py": _allow("writes and reads the local files", PATHS, LOCAL_FILES),
     "evals/canary/generate.py": _allow("takes citation keys of the set", PARSE, HASH, DIGESTS),
@@ -96,16 +108,36 @@ ALLOWED: Mapping[str, Allowance] = {
     ),
     # A look at the canary: its plan and its records.
     "evals/canary/look_plan.py": _allow(
-        "plans a look against the set in force", PARSE, HASH, DIGESTS
+        "plans a look against the set in force, from the looks taken",
+        PARSE,
+        HASH,
+        DIGESTS,
+        READINGS,
+        MEASUREMENTS,
+    ),  # fmt: skip
+    "core/canary_looks.py": _allow("the one reader of the looks taken", READINGS, MEASUREMENTS),
+    "core/records/canary.py": _allow("says where a reading is kept", PATHS, READINGS),
+    "core/records/canary_measurement.py": _allow("says where a measurement is kept", MEASUREMENTS),
+    "core/operations/record_canary.py": _allow(
+        "the one writer of a look: numbers it from the looks taken", READINGS, MEASUREMENTS
     ),
-    "core/records/canary.py": _allow("says where a look's record is kept", PATHS),
     # The band, the alarm's reports: they read the state and the seal's check, never a question.
     "core/status_canary.py": _allow(
-        "builds the one report: the state, the seal's check, the sets held", PATHS, HASH, DIGESTS
-    ),
+        "builds the one report: the state, the looks, the seal's check, the sets held",
+        PATHS,
+        HASH,
+        DIGESTS,
+        READINGS,
+        MEASUREMENTS,
+        STATE,
+    ),  # fmt: skip
     "core/operations/adopt_canary_band.py": _allow(
-        "puts the band into use on the set in force", PATHS, HASH, DIGESTS
-    ),
+        "puts the band into use: reads the measurements and the set in force, writes the state",
+        HASH,
+        DIGESTS,
+        MEASUREMENTS,
+        STATE,
+    ),  # fmt: skip
     # The canary's command line, and the units that keep its questions out of the other sets.
     "cli/eval_canary.py": _allow("the evaluation and its repeat", PARSE, HASH, DIGESTS),
     "cli/datasets.py": _allow("generation and the freeze", LOCAL_FILES, HASH, DIGESTS),
@@ -133,6 +165,21 @@ READER_NAMES: Mapping[Reach, frozenset[str]] = {
     HASH: frozenset({"canary_in_force", "judge_canary", "read_canary_files"}),
     LOCAL_FILES: frozenset({"read_staging"}),
     DIGESTS: frozenset({"digests_held", "other_sets_held"}),
+    READINGS: frozenset({"READINGS_FOLDER", "read_readings"}),
+    MEASUREMENTS: frozenset({"MEASUREMENTS_FOLDER", "read_measurements"}),
+    STATE: frozenset({"STATE_FILENAME", "canary_state_path"}),
+}
+
+#: The state file's own names reach it and nothing else: they are not a way to name the folder.
+FOLDER_NAMES = CANARY_NAMES - READER_NAMES[STATE]
+
+#: A string literal that spells one of the three records. A bare ``state.json`` counts, but the
+#: other machine files that end in ``state.json`` (``loop-state.json``, ``compile-state.json``,
+#: ``arena-state.json``) are not it.
+RECORD_TEXT: Mapping[Reach, re.Pattern[str]] = {
+    READINGS: re.compile(r"canary/readings"),
+    MEASUREMENTS: re.compile(r"canary/measurements"),
+    STATE: re.compile(r"(?<![\w-])state\.json"),
 }
 
 
@@ -167,12 +214,13 @@ def _reaches_at(node: ast.AST, docstrings: list[ast.Constant]) -> set[Reach]:
     if isinstance(node, ast.Import | ast.ImportFrom):
         reaches |= _loader_imported_by(node)
     name = _identifier(node)
-    if name in CANARY_NAMES:
+    if name in FOLDER_NAMES:
         reaches.add(PATHS)
     reaches |= {reach for reach, names in READER_NAMES.items() if name in names}
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        if node not in docstrings and CANARY_PATH_TEXT.search(node.value):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in docstrings:
+        if CANARY_PATH_TEXT.search(node.value):
             reaches.add(PATHS)
+        reaches |= {reach for reach, text in RECORD_TEXT.items() if text.search(node.value)}
     return reaches
 
 
@@ -295,6 +343,87 @@ def test_a_module_outside_the_list_that_reads_the_canary_fails_naming_it(
     assert [line for line in found if line.startswith("core/probe.py:") and reach.value in line]
 
 
+READS_THE_RECORDS = {
+    "the readings' folder": ("from knotica.core.records.canary import READINGS_FOLDER", READINGS),
+    "the readings' reader": ("from knotica.core.canary_looks import read_readings", READINGS),
+    "the readings' folder spelled out": ('FOLDER = "t/.knotica/canary/readings"', READINGS),
+    "the measurements' folder": (
+        "from knotica.core.records.canary_measurement import MEASUREMENTS_FOLDER",
+        MEASUREMENTS,
+    ),
+    "the measurements' reader": (
+        "from knotica.core.canary_looks import read_measurements",
+        MEASUREMENTS,
+    ),
+    "the measurements' folder spelled out": (
+        'def at(t):\n    return f"{t}/.knotica/canary/measurements/x.json"',
+        MEASUREMENTS,
+    ),
+    "the state file's path": ("from knotica.evals.canary.seal import canary_state_path", STATE),
+    "the state file's name": ("from knotica.evals.canary.seal import STATE_FILENAME", STATE),
+    "the state file's name spelled out": ('NAME = "state.json"', STATE),
+    "the state file spelled out inside an f-string": (
+        'def at(t):\n    return f"{t}/.knotica/canary/state.json"',
+        STATE,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("source", "reach"), READS_THE_RECORDS.values(), ids=READS_THE_RECORDS.keys()
+)
+def test_a_module_outside_the_list_that_names_a_record_the_canary_keeps_fails_naming_it(
+    tmp_path: Path, source: str, reach: Reach
+) -> None:
+    found = _violations_of_probe(tmp_path, "core/probe.py", source)
+
+    assert [line for line in found if line.startswith("core/probe.py:") and reach.value in line]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'NAME = "loop-state.json"',
+        'NAME = "compile-state.json"',
+        'NAME = "arena_state.json"',
+        'FOLDER = "t/.knotica/readings-of-a-reader"',
+        "from knotica.core.vault_layout import NOISE_RECORDS_FOLDER",
+    ],
+)
+def test_a_name_that_is_not_one_of_the_canarys_records_is_left_alone(
+    tmp_path: Path, source: str
+) -> None:
+    assert _violations_of_probe(tmp_path, "core/probe.py", source) == []
+
+
+def test_a_module_allowed_the_state_file_may_not_read_the_readings(tmp_path: Path) -> None:
+    allowed = {"core/probe.py": _allow("reads the state", STATE)}
+
+    found = _violations_of_probe(
+        tmp_path,
+        "core/probe.py",
+        """
+        from knotica.evals.canary.seal import canary_state_path
+        from knotica.core.canary_looks import read_readings
+        """,
+        allowed,
+    )
+
+    assert len(found) == 1, found
+    assert found[0].startswith("core/probe.py:3 ") and READINGS.value in found[0]
+
+
+@pytest.mark.parametrize(
+    "module", ["core/status_canary.py", "core/operations/adopt_canary_band.py"]
+)
+def test_the_entry_of_each_module_of_this_part_is_what_the_module_reaches_and_no_more(
+    module: str,
+) -> None:
+    reached = set(reaches_of(_parse(SRC_ROOT / module)))
+
+    assert reached == set(ALLOWED[module].reaches)
+
+
 def test_a_module_allowed_one_reach_still_fails_on_another(tmp_path: Path) -> None:
     allowed = {"cli/probe.py": _allow("names the paths for the merge guard", PATHS)}
 
@@ -314,8 +443,8 @@ def test_a_module_allowed_one_reach_still_fails_on_another(tmp_path: Path) -> No
 
 @pytest.mark.parametrize(
     "label",
-    ["core/status.py", "core/status_noise.py", "mcp_server/tools_probe.py", "cli/status.py"]
-    + ["dashboard/__init__.py"],
+    ["core/status.py", "core/status_noise.py", "core/status_canary.py", "mcp_server/tools_probe.py"]
+    + ["cli/status.py", "dashboard/__init__.py"],
 )
 def test_a_report_that_imports_the_loader_fails_even_when_listed_for_it(
     tmp_path: Path, label: str
