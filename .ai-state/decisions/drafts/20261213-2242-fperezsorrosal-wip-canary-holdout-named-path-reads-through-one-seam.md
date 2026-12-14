@@ -4,7 +4,7 @@ title: Every reader of a path a caller, a link, an anchor or a staging row names
 status: proposed
 category: architectural
 date: 2026-12-13
-summary: A new module core/named_paths.py, over a new read-only store query VaultStore.location and the pure predicate vault_layout.is_dot_location, is the one way eight existing units read a named path, live or at a commit; a probe list and a parameter census hold a ninth reader to it.
+summary: A new module core/named_paths.py, over a new read-only store query VaultStore.location and the pure predicate vault_layout.is_dot_location, is the one way eight existing units ask about a named path (its existence, its text, its text at a commit, its history), live or at a commit; a file at a commit is read as a blob, never through a revision expression; a probe list and a parameter census hold a ninth reader to it.
 tags: [named-paths, dot-folders, store, notes, okf, canary]
 made_by: agent
 agent_type: systems-architect
@@ -22,6 +22,8 @@ affected_files:
   - src/knotica/core/golden_review.py
   - src/knotica/core/vault_metadata_tree.py
   - src/knotica/okf/export.py
+  - src/knotica/core/vcs_history.py
+  - src/knotica/mcp_server/tools_dispatch_notes_common.py
 affected_reqs: [REQ-25, REQ-26, REQ-29]
 ---
 
@@ -31,7 +33,14 @@ The notes overlay, `golden.load`, the OKF export and the metadata tree read a pa
 
 ## Decision
 
-`VaultStore.location(path)` returns the vault-relative location the store's own resolution computes (links followed, `.` dropped, `..` folded). `vault_layout.is_dot_location` is true when a segment below the root begins with a dot. `core/named_paths.py` offers `read_named`, `named_exists`, `read_named_at` (a lexical fold at a commit: git follows no link in a tree read) and `is_canary_location`, and the eight units read through it, answering as for a page that does not exist. A test holds the list of named-path readers and probes each; a census over the MCP parameter aliases that name a path fails on a unit in neither that list nor the list of units that refuse a dot segment by name.
+`VaultStore.location(path)` returns the vault-relative location the store's own resolution computes (links followed, `.` dropped, `..` folded). `vault_layout.is_dot_location` is true when a segment below the root begins with a dot. `core/named_paths.py` offers `named_exists`, `read_named`, `read_named_at` (a lexical fold at a commit: git follows no link in a tree read), `named_commits` (the history of a named path), `is_dot_location` and `is_canary_location`, and the eight units ask through it, answering as for a page that does not exist. A test holds the list of named-path readers and probes each with every form of a hidden name; a census over the published tool surface fails on a unit that takes a path-naming parameter and is in neither that list, nor the list of units shown to refuse a dot segment by name, nor a declared list of parameters that mean something else.
+
+As built, four rules were added to the first design, each from a review of a step:
+
+- A path is tested as written before any link is resolved, and then where it resolves. So a link inside a dot folder is never followed to learn anything about it.
+- A link that loops, or that leaves the vault, leads nowhere in it: a named path through one is absent. A path that leaves the vault as written is refused as before.
+- The history of a named path goes through the seam too: a path in a dot location has no commits, as it has no text.
+- `VaultHistoryQueries.read_file_at`, the shared reader of a file at a commit, reads a blob (`git cat-file blob`). It ran `git show <ref>:<path>`, and git read two dots in the path as a range, so a name such as `page.md..HEAD` returned whole commit patches, files in dot folders included. That was in the product before this decision and is closed where it was, for every caller.
 
 **Activation:** fired (changes what eight existing units return, on every topic).
 
@@ -51,7 +60,7 @@ Pros: no new module. Cons: eight copies of a rule with a link-following subtlety
 
 ## Consequences
 
-Positive: today's read of `golden.jsonl` through a note closes with the canary's. Negative: eight units change what a caller sees on purpose; a reader of a link inside a page body is held by the probe list and review, not by the census.
+Positive: today's read of `golden.jsonl` through a note closes with the canary's, and a read at a commit can no longer be turned into a range. Negative: eight units change what a caller sees on purpose; a reader of a link inside a page body, a path named under a parameter name and type the census does not catch, and a page name that arrives as stored data are held by the probe list and review, not by the census. Not changed, and stated as limits in the reference: the page readers and walkers refuse a dot segment by name and follow a link made by hand; a hard link made by hand cannot be told apart by a location; a link committed by hand as a last segment reads at a commit as the link's own text.
 
 ## Disconfirmation
 
