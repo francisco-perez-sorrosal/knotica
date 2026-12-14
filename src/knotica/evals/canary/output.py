@@ -17,10 +17,10 @@ import json
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from pathlib import Path
 from typing import Literal, NamedTuple, NewType, assert_never
 
-
-from knotica.evals.canary.refusals import RefusalReason, check_names, refusal
+from knotica.evals.canary.refusals import RefusalReason, check_names, refusal, unreadable_notice
 from knotica.evals.canary.seal import (
     SHEET_FILENAME,
     STAGING_FILENAME,
@@ -35,6 +35,7 @@ from knotica.evals.canary.seal import (
     Seed,
     StoppedBy,
     UnloadableReason,
+    sheet_path,
 )
 from knotica.evals.canary.tables import (
     freeze_command,
@@ -130,6 +131,7 @@ class GenerationPreview:
     models: ModelPair
     ceilings: Ceilings
     estimate: Estimate
+    unreadable_canary: UnloadableReason | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -140,6 +142,12 @@ class GenerationDone:
     summary: GenerationSummary
     sheet: LocalPath
     confirmed_usd: float
+    unreadable_canary: UnloadableReason | None = None
+
+
+def sheet_location(vault_root: Path, topic: TopicName) -> LocalPath:
+    """Where a topic's review sheet lies on this disk, as the person is told."""
+    return LocalPath(str(vault_root / sheet_path(topic)))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -251,14 +259,15 @@ def render(value: ActOutput, as_json: bool) -> Printed:
     match value:
         case GenerationPreview():
             document = _preview_object(value)
-            return Printed(_data(document, generation_preview(value), as_json), "")
+            notice = unreadable_notice(value.unreadable_canary)
+            return Printed(_data(document, generation_preview(value), as_json), notice)
         case GenerationDone():
             document = {
                 **_summary_object(value.summary, preview=False),
                 "sheet_path": value.sheet,
             }
             table = generation_run(value)
-            return Printed(_data(document, table, as_json), _stop_message(value.summary))
+            return Printed(_data(document, table, as_json), _run_notes(value))
         case FreezePreview():
             document = {
                 **_summary_object(value.summary, preview=True),
@@ -275,9 +284,11 @@ def render(value: ActOutput, as_json: bool) -> Printed:
             assert_never(value)
 
 
-def _stop_message(summary: GenerationSummary) -> str:
-    """What goes on standard error when a run stopped short of its target; empty when it did not."""
-    return "" if summary.stopped_by is StoppedBy.TARGET else f"Stopped: {summary.stopped_by}"
+def _run_notes(done: GenerationDone) -> str:
+    """What a run says on standard error: a canary left unread, then why it stopped short, if it did."""
+    stopped = done.summary.stopped_by
+    stop = "" if stopped is StoppedBy.TARGET else f"Stopped: {stopped}"
+    return "\n".join(line for line in (unreadable_notice(done.unreadable_canary), stop) if line)
 
 
 def _data(document: dict[str, object], table: str, as_json: bool) -> str:

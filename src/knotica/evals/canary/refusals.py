@@ -23,6 +23,10 @@ if TYPE_CHECKING:
     from knotica.evals.canary.output import Refused
 
 _SHORT_COMMIT = 7
+#: The two environment variables the model's client reads its credential from, spelled out
+#: here because this module imports no client; a test holds them equal to the client's.
+_OAUTH_TOKEN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN"
+_API_KEY_VARIABLE = "ANTHROPIC_API_KEY"
 
 
 class RefusalReason(StrEnum):
@@ -40,6 +44,9 @@ class RefusalReason(StrEnum):
     CANARY_UNLOADABLE = "canary-unloadable"
     UNKNOWN_DROP_ID = "unknown-drop-id"
     STAGING_UNPARSEABLE = "staging-unparseable"
+    UNKNOWN_REF = "unknown-ref"
+    NO_CREDENTIAL = "no-credential"
+    IGNORE_RULE = "ignore-rule"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
 
@@ -88,6 +95,8 @@ def check_names(refused: Refused) -> None:
         raise ValueError("an unknown-document refusal names the commit and a document")
     if reason is RefusalReason.UNKNOWN_DROP_ID and not held.ids:
         raise ValueError("an unknown-drop-id refusal names the ids it was given")
+    if reason is RefusalReason.IGNORE_RULE and len(refused.paths) != 2:
+        raise ValueError("an ignore-rule refusal names the two lines to add")
     if (reason is RefusalReason.CANARY_UNLOADABLE) != (refused.unloadable is not None):
         raise ValueError("only an unloadable-canary refusal says why it cannot be loaded")
     equal_text = refused.unloadable is UnloadableReason.EQUAL_TEXT
@@ -101,6 +110,19 @@ def refusal(refused: Refused) -> str:
     """A refusal as standard error carries it: what was refused and why, then what to do."""
     what, fix = SENTENCES[refused.reason](refused)
     return f"knotica: {what}\nTo fix: {fix}"
+
+
+def unreadable_notice(reason: UnloadableReason | None) -> str:
+    """The one line a generation says when the canary in force could not be read; empty when it could.
+
+    Generation leaves a canary's records out of its draw, and an unreadable one leaves none out.
+    """
+    if reason is None:
+        return ""
+    return (
+        f"knotica: the canary in force cannot be read ({reason}); "
+        "no record was left out of the draw for it."
+    )
 
 
 def _equal_words(subject: str, count: int, other_set: OtherSet | None) -> str:
@@ -206,6 +228,23 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
         f"line {r.counts[0]} of the canary staging file of {r.topic} does not parse; "
         "it is not shown.",
         "generate candidates again; a generation replaces the staging file.",
+    ),
+    RefusalReason.UNKNOWN_REF: lambda _: (
+        "--ref names no single commit of the vault; nothing was called.",
+        "name a commit of the vault with --ref, or leave it out.",
+    ),
+    RefusalReason.NO_CREDENTIAL: lambda _: (
+        f"no credential for the model: neither {_OAUTH_TOKEN_VARIABLE} nor "
+        f"{_API_KEY_VARIABLE} is set; nothing was called.",
+        f"set {_OAUTH_TOKEN_VARIABLE} (your Claude subscription, no metered spend) or "
+        f"{_API_KEY_VARIABLE} (metered credits) in the environment; neither is read from "
+        "the configuration or the vault.",
+    ),
+    RefusalReason.IGNORE_RULE: lambda r: (
+        "git would not ignore the canary's staging file and review sheet in this vault, "
+        "and the rule that would could not be written; nothing was called.",
+        "add these two lines to the vault's .gitignore, or to info/exclude in its git "
+        f"directory: {r.paths[0]} and {r.paths[1]}",
     ),
     RefusalReason.FAILED: lambda _: (
         "the canary act failed; no detail is shown, because it could hold a record's text.",

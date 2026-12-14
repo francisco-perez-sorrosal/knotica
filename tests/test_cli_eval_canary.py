@@ -266,7 +266,7 @@ def test_size_sets_the_target_and_a_document_named_is_left_out_of_the_eligible(
     assert left_out["eligible_records"] == everything["eligible_records"] - 3
 
 
-def test_a_canary_that_cannot_be_read_still_previews_and_prints_nothing_beyond_the_preview(
+def test_a_canary_that_cannot_be_read_still_previews_and_says_in_one_line_that_nothing_was_left_out(
     vault: Path, no_model: None, capsys: pytest.CaptureFixture[str]
 ):
     folder = vault / TOPIC / ".knotica" / "canary"
@@ -276,8 +276,12 @@ def test_a_canary_that_cannot_be_read_still_previews_and_prints_nothing_beyond_t
 
     status, out, err = _run([*GENERATE, "--json"], capsys)
 
-    assert (status, err) == (EXIT_SUCCESS, "")
+    assert status == EXIT_SUCCESS
     assert json.loads(out)["preview"] is True
+    assert err.splitlines() == [
+        "knotica: the canary in force cannot be read (manifest); "
+        "no record was left out of the draw for it."
+    ]
 
 
 # --- the refusals: each with its status, before any request, writing nothing --------------------
@@ -404,22 +408,6 @@ def test_without_a_configured_vault_the_command_exits_3(
 
     assert status == EXIT_NOT_CONFIGURED
     assert out == ""
-
-
-# --- a confirmed amount that covers the estimate waits for the walk -----------------------------
-
-
-def test_a_confirmed_amount_that_covers_the_estimate_reaches_the_stub_without_a_request(
-    vault: Path, no_model: None, capsys: pytest.CaptureFixture[str]
-):
-    before = _state(vault)
-
-    status, out, err = _run([*GENERATE, "--confirm-usd", "1000"], capsys)
-
-    assert status == EXIT_ERROR
-    assert out == ""
-    assert err.startswith("knotica: ")
-    assert _state(vault) == before
 
 
 # --- the whole act is inside the sealed span ----------------------------------------------------

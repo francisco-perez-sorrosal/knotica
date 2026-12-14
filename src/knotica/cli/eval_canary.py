@@ -9,16 +9,21 @@ the golden bootstrap or the repeat measurement. The flags are registered here by
 Only generation (``--canary --bootstrap``) is an act of this command so far. It plans what
 it would do (:func:`knotica.evals.canary.generate.plan_generation`, which makes no request
 and writes nothing) inside the one sealed span, then prints, through the one renderer
-(:func:`knotica.evals.canary.output.render`) and nothing else, the free preview or the
-refusal. A confirmed amount that covers the estimate waits for the walk: it stops at the
-stub path of ``main`` (exit 1). A ``--canary`` without ``--bootstrap`` is refused as misuse
-until the canary has a second act.
+(:func:`knotica.evals.canary.output.render`) and nothing else, the free preview, the
+refusal or, with ``--confirm-usd`` at or above the estimate, the run's summary. The run is
+the walk of :func:`knotica.evals.canary.walk.run_generation` on the real client, built inside
+the same span; the metered-fallback warning it raises is kept and written to standard error
+once the span has closed. A ``--canary`` without ``--bootstrap`` is refused as misuse until
+the canary has a second act.
 
-Exit statuses of generation: ``0`` a preview; ``1`` a confirmed amount below the estimate,
-a ``--ref`` off the default branch's line, a checked-out branch that is not the default, a
-failure; ``2`` misuse, a ``--ref`` that names no commit, a document key that names no
-document, a model the price table lacks; ``3`` not configured. A preview and every refusal
-make no request and write nothing.
+Exit statuses of generation: ``0`` a preview, or a run that reached its target; ``1`` a run
+that stopped short (what it wrote is kept, and ``Stopped: <reason>`` is on standard error), a
+confirmed amount below the estimate, a ``--ref`` off the default branch's line, a checked-out
+branch that is not the default, a vault that would not ignore the two local files, a failure;
+``2`` misuse, a ``--ref`` that names no commit, a document key that names no document, a model
+the price table lacks; ``3`` not configured, or no credential for the model. A preview and
+every refusal make no request and write nothing. Nothing of a candidate, a source, a model's
+reply, an exception or the credential reaches either stream.
 """
 
 from __future__ import annotations
@@ -26,6 +31,11 @@ from __future__ import annotations
 import argparse
 import math
 import re
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import assert_never
 
 from knotica.cli.common import (
@@ -34,16 +44,31 @@ from knotica.cli.common import (
     EXIT_NOT_CONFIGURED,
     EXIT_SUCCESS,
     Console,
+    principal_from_args,
     unconfigured,
 )
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.models_config import resolve_models_config
+from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.evals.canary.generate import Plan, UnknownRefError, plan_generation
-from knotica.evals.canary.output import Printed, Refused, refusal_for_failure, render
+from knotica.evals.canary.output import (
+    GenerationDone,
+    GenerationPreview,
+    LocalPath,
+    Refused,
+    refusal_for_failure,
+    render,
+    sheet_location,
+)
 from knotica.evals.canary.quiet import sealed_channels
 from knotica.evals.canary.refusals import RefusalReason
-from knotica.evals.canary.seal import Seed
+from knotica.evals.canary.seal import Seed, StoppedBy
+from knotica.evals.canary.staging import IGNORE_PATTERNS, IgnoreRuleError
+from knotica.evals.canary.summary import PrincipalId, PrincipalRef
+from knotica.evals.canary.walk import run_generation
+from knotica.evals.llm import AnthropicClient, MeteredApiKeyFallbackWarning
 from knotica.store import LocalFSStore
 
 __all__ = ["DEFAULT_SIZE", "add_canary_flags", "canary_misuse", "interim_refusal", "run"]
@@ -66,11 +91,17 @@ _NOT_WITH_CANARY = (
     ("--judge-snapshot", "judge_snapshot"),
     ("--worker-snapshot", "worker_snapshot"),
 )
-#: The refusals that are a misuse of the command (exit 2); every other one exits 1.
-_MISUSE_REASONS = frozenset({RefusalReason.UNKNOWN_DOCUMENT, RefusalReason.UNPRICED_MODEL})
+#: The exit status of the refusals that are not a plain failure (exit 1): a misuse is 2, a
+#: model the command cannot authenticate to is 3.
+_REFUSAL_EXIT = {
+    RefusalReason.UNKNOWN_DOCUMENT: EXIT_MISUSE,
+    RefusalReason.UNPRICED_MODEL: EXIT_MISUSE,
+    RefusalReason.UNKNOWN_REF: EXIT_MISUSE,
+    RefusalReason.NO_CREDENTIAL: EXIT_NOT_CONFIGURED,
+}
 
-#: What a generation's planning ends in: a plan, a refusal, or a ``--ref`` that names no commit.
-_Outcome = Plan | Refused | UnknownRefError
+#: What a generation ends in, each printed by the renderer.
+_Outcome = GenerationPreview | GenerationDone | Refused
 
 
 def add_canary_flags(parser: argparse.ArgumentParser) -> None:
@@ -165,26 +196,48 @@ def interim_refusal(args: argparse.Namespace) -> str | None:
 
 
 def run(console: Console, args: argparse.Namespace) -> int:
-    """Refuse an act the canary has not got, else plan the generation and report; the exit status."""
+    """Refuse an act the canary has not got, else plan the generation, run it if confirmed, and report."""
     if (problem := interim_refusal(args)) is not None:
         console.error(problem)
         return EXIT_MISUSE
     diagnosis = diagnose()
     if diagnosis.vault is None:
         return _report_unconfigured(console, diagnosis)
-    return _report(console, args.json, _outcome(diagnosis.vault, args))
+    notices: list[str] = []
+    outcome = _outcome(diagnosis.vault, args, principal_from_args(args), notices)
+    for notice in notices:
+        console.warn(notice)
+    printed = render(outcome, args.json)
+    if printed.stdout:
+        console.data(printed.stdout)
+    if printed.stderr:
+        console.error(printed.stderr)
+    return _exit_status(outcome)
 
 
-def _outcome(vault: ResolvedVault, args: argparse.Namespace) -> _Outcome:
-    """Plan the generation inside the one sealed span; a failure in it becomes a closed refusal."""
+def _outcome(
+    vault: ResolvedVault, args: argparse.Namespace, principal: Principal, notices: list[str]
+) -> _Outcome:
+    """Plan, and run when confirmed, inside the one sealed span; a failure in it becomes a closed refusal.
+
+    ``notices`` collects the lines the span's own libraries raised that a person must still
+    see (the metered fallback); they are filled even when the act then fails, and written
+    only once the span has closed.
+    """
     try:
         with sealed_channels():
-            return _plan(vault, args)
+            planned = _plan(vault, args)
+            if not isinstance(planned, Plan):
+                return planned
+            if planned.confirmed_usd is None:
+                return replace(planned.preview, unreadable_canary=planned.unreadable_canary)
+            with _metered_fallback_noted(notices):
+                return _generate(planned, vault, principal)
     except (Exception, KeyboardInterrupt) as failure:
         return refusal_for_failure(failure)
 
 
-def _plan(vault: ResolvedVault, args: argparse.Namespace) -> _Outcome:
+def _plan(vault: ResolvedVault, args: argparse.Namespace) -> Plan | Refused:
     try:
         return plan_generation(
             VaultVcs(vault.path),
@@ -197,37 +250,74 @@ def _plan(vault: ResolvedVault, args: argparse.Namespace) -> _Outcome:
             confirmed_usd=args.confirm_usd,
             judge_snapshot=resolve_models_config().judge,
         )
-    except UnknownRefError as unknown:
-        return unknown
+    except UnknownRefError:
+        return Refused(reason=RefusalReason.UNKNOWN_REF)
 
 
-def _report(console: Console, as_json: bool, outcome: _Outcome) -> int:
-    """Print what the plan came to, through the renderer, and map it to an exit status."""
-    match outcome:
-        case UnknownRefError():
-            console.error(f"knotica: {outcome}")
-            console.error("To fix: name a commit of the vault with --ref, or leave it out.")
-            return EXIT_MISUSE
-        case Refused():
-            _print(console, render(outcome, as_json))
-            return EXIT_MISUSE if outcome.reason in _MISUSE_REASONS else EXIT_ERROR
-        case Plan(confirmed_usd=None):
-            _print(console, render(outcome.preview, as_json))
-            return EXIT_SUCCESS
-        case Plan():
-            raise NotImplementedError(
-                "generating a canary (improve eval --canary --bootstrap --confirm-usd) "
-                "is not built yet"
+def _generate(plan: Plan, vault: ResolvedVault, principal: Principal) -> GenerationDone | Refused:
+    """Run a confirmed plan on the real client; what the walk cannot carry out becomes a closed refusal."""
+    try:
+        client = AnthropicClient()
+        ran = run_generation(
+            plan,
+            client,
+            vcs=VaultVcs(vault.path),
+            store=LocalFSStore(vault.path),
+            principal=PrincipalRef(kind=principal.kind, id=PrincipalId(principal.id)),
+            generated_on=datetime.now(UTC).date(),
+        )
+    except KnoticaError as unauthenticated:
+        if unauthenticated.code is not ErrorCode.NOT_CONFIGURED:
+            raise
+        return Refused(reason=RefusalReason.NO_CREDENTIAL)
+    except IgnoreRuleError:
+        return Refused(
+            reason=RefusalReason.IGNORE_RULE,
+            paths=tuple(LocalPath(pattern) for pattern in IGNORE_PATTERNS),
+        )
+    if isinstance(ran, Refused):
+        return ran
+    return GenerationDone(
+        topic=ran.topic,
+        summary=ran.summary,
+        sheet=sheet_location(vault.path, ran.topic),
+        confirmed_usd=ran.confirmed_usd,
+        unreadable_canary=plan.unreadable_canary,
+    )
+
+
+@contextmanager
+def _metered_fallback_noted(notices: list[str]) -> Iterator[None]:
+    """Keep the library's metered-API-key fallback warning as the ``WARNING:`` line the command prints.
+
+    The span ignores warnings and closes standard error, so the line is recorded here, inside
+    it, and written by the caller after it. Kept even when the wrapped call fails: the metered
+    credential was already chosen, so the person must still see it. The warning's text names
+    the two variables and never a credential's value.
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", MeteredApiKeyFallbackWarning)
+        try:
+            yield
+        finally:
+            notices.extend(
+                f"WARNING: {entry.message}"
+                for entry in caught
+                if issubclass(entry.category, MeteredApiKeyFallbackWarning)
             )
+
+
+def _exit_status(outcome: _Outcome) -> int:
+    """``0`` for a preview and for a run that reached its target, ``1`` for any other way it ended."""
+    match outcome:
+        case GenerationPreview():
+            return EXIT_SUCCESS
+        case GenerationDone():
+            return EXIT_SUCCESS if outcome.summary.stopped_by is StoppedBy.TARGET else EXIT_ERROR
+        case Refused():
+            return _REFUSAL_EXIT.get(outcome.reason, EXIT_ERROR)
         case _:
             assert_never(outcome)
-
-
-def _print(console: Console, printed: Printed) -> None:
-    if printed.stdout:
-        console.data(printed.stdout)
-    if printed.stderr:
-        console.error(printed.stderr)
 
 
 def _report_unconfigured(console: Console, diagnosis: ConfigDiagnosis) -> int:

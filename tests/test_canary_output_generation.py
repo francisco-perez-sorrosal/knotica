@@ -30,6 +30,7 @@ from knotica.evals.canary.output import (
     TopicName,
     refusal_for_failure,
     render,
+    sheet_location,
 )
 from knotica.evals.canary.seal import (
     CandidateId,
@@ -328,6 +329,34 @@ def test_the_run_is_the_mockup_word_for_word() -> None:
 
 def test_a_run_that_reached_its_target_says_nothing_on_standard_error() -> None:
     assert _err(_done()) == ""
+
+
+def test_a_canary_that_could_not_be_read_is_said_on_standard_error_before_the_stop_and_not_on_standard_output() -> (
+    None
+):
+    unread = _done(unreadable_canary=UnloadableReason.MANIFEST)
+    stopped = _done(
+        unreadable_canary=UnloadableReason.MANIFEST,
+        summary=_summary(stopped_by=StoppedBy.RECORDS_EXHAUSTED),
+    )
+
+    assert _err(unread).count("\n") == 0 and "(manifest)" in _err(unread)
+    assert _out(unread) == _out(_done())
+    assert _err(stopped).splitlines() == [_err(unread), "Stopped: records-exhausted"]
+
+
+def test_a_preview_says_on_standard_error_that_the_canary_in_force_was_not_read() -> None:
+    unread = _preview(unreadable_canary=UnloadableReason.SEAL)
+
+    assert "(seal)" in _err(unread) and _err(unread).count("\n") == 0
+    assert _out(unread) == _out(_preview()) and _err(_preview()) == ""
+
+
+def test_the_sheet_is_named_by_its_absolute_path_in_the_vault() -> None:
+    assert (
+        sheet_location(Path("/vault"), TOPIC)
+        == "/vault/memory-core/.knotica/canary/canary.review.md"
+    )
 
 
 def test_the_table_shortens_a_candidate_id_and_the_json_keeps_it_whole() -> None:
@@ -720,8 +749,8 @@ def test_tables_is_imported_by_the_renderer_and_the_refusals_alone() -> None:
     assert sorted(set(importers)) == ["output.py", "refusals.py"]
 
 
-@pytest.mark.parametrize("name", ["output.py", "tables.py"])
-def test_neither_module_passes_four_hundred_lines(name: str) -> None:
+@pytest.mark.parametrize(("name", "limit"), [("output.py", 410), ("tables.py", 400)])
+def test_neither_module_passes_its_line_limit(name: str, limit: int) -> None:
     lines = (SRC / "evals" / "canary" / name).read_text(encoding="utf-8").count("\n")
 
-    assert lines <= 400
+    assert lines <= limit

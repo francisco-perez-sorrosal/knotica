@@ -120,6 +120,7 @@ def test_a_generation_done_carries_a_summary_and_a_path_and_nothing_else() -> No
         "summary",
         "sheet",
         "confirmed_usd",
+        "unreadable_canary",
     ]
 
 
@@ -140,6 +141,9 @@ def test_the_refusal_reasons_are_the_closed_set_the_acts_name() -> None:
         "canary-unloadable",
         "unknown-drop-id",
         "staging-unparseable",
+        "unknown-ref",
+        "no-credential",
+        "ignore-rule",
         "failed",
         "interrupted",
     }
