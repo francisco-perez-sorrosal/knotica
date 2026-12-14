@@ -18,6 +18,7 @@ from test_canary_output import SECRET, _imported_modules, _problems
 from knotica.core.band import CanaryBand, CanaryBaseline, CanaryState, Multiples
 from knotica.core.canary_words import unarmed_message
 from knotica.core.errors import WARNING_CODES, ErrorCode, KnoticaError
+from knotica.core.operations.adopt_canary_band import AdoptionRefused
 from knotica.evals.canary import alarm_tables
 from knotica.evals.canary.alarm_tables import (
     AdoptedBand,
@@ -42,7 +43,7 @@ MAIN_COMMIT = "9dc7c25e" + "0" * 32
 NO_READING = Sentence(unarmed_message("no-reading"))
 FIRST_LINE = "knotica loop: canary band for topic=memory-core put into use"
 #: What the adoption's own refusals say first, and the closing fix of the main adoption.
-CLOSING_FIX = "Nothing was written; correct the request and put the measurements into use again."
+CLOSING_FIX = "To fix: name the canary measurements. Nothing was written."
 
 
 def an_alarm(reason: str = "no-reading", message: Sentence = NO_READING) -> AlarmNow:
@@ -183,11 +184,7 @@ def test_a_refusal_prints_its_sentence_and_its_fix_on_one_line() -> None:
 
 
 def test_a_refusal_of_the_adoption_is_kept_and_any_other_failure_is_the_closed_one() -> None:
-    own = KnoticaError(
-        ErrorCode.INVALID_ARGUMENT,
-        "adopt_band failed because no measurement was named.",
-        CLOSING_FIX,
-    )
+    own = AdoptionRefused(ErrorCode.INVALID_ARGUMENT, "no measurement was named.", CLOSING_FIX)
     foreign = KnoticaError(ErrorCode.INVALID_ARGUMENT, SECRET)
 
     assert adoption_refusal(own) == AdoptionRefusal(
@@ -210,9 +207,7 @@ def test_the_writers_refusal_of_a_principal_that_is_not_a_person_is_kept_as_deni
 
 
 def test_a_topic_the_vault_lacks_is_kept_as_the_adoptions_own_refusal() -> None:
-    missing = KnoticaError(
-        ErrorCode.TOPIC_NOT_FOUND, "adopt_band failed because no topic named 'x' exists."
-    )
+    missing = AdoptionRefused(ErrorCode.TOPIC_NOT_FOUND, "the vault has no topic named x.")
 
     assert isinstance(adoption_refusal(missing), AdoptionRefusal)
 
@@ -389,6 +384,7 @@ def test_the_layouts_import_neither_the_tables_nor_the_values_of_a_look() -> Non
         "knotica.core.canary_words",
         "knotica.core.errors",
         "knotica.core.operations.adopt_band",
+        "knotica.core.operations.adopt_canary_band",
         "knotica.evals.canary.refusals",
         "knotica.evals.canary.seal",
     }

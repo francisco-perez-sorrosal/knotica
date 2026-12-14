@@ -192,7 +192,7 @@ def plan_repeats(
         ValueError: ``repeats`` is below :data:`MIN_REPEATS`.
     """
     models = (config.judge_snapshot, config.worker_snapshot)
-    if unpriced := _unpriced_models(models):
+    if unpriced := unpriced_models(models):
         return _refuse_unpriced(unpriced)
 
     root = Path(source_root)
@@ -494,7 +494,7 @@ def _repriced_usd(last: _LastEvaluation) -> float:
     return total
 
 
-def _unpriced_models(models: tuple[str, ...]) -> list[str]:
+def unpriced_models(models: tuple[str, ...]) -> list[str]:
     unpriced: list[str] = []
     for model in dict.fromkeys(models):
         try:
@@ -537,11 +537,11 @@ def _last_evaluation_usage(
         ref = record.artifact_ref
         if ref is None or ref.startswith(BASELINE_PROBE_ARTIFACT_PREFIX):
             continue
-        return _parse_manifest_usage(store, ref)
+        return parse_manifest_usage(store, ref)
     return None
 
 
-def _parse_manifest_usage(store: VaultStore, manifest_ref: str) -> _LastEvaluation | None:
+def parse_manifest_usage(store: VaultStore, manifest_ref: str) -> _LastEvaluation | None:
     if not store.exists(manifest_ref):
         return None
     try:

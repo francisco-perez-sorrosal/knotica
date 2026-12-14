@@ -29,7 +29,7 @@ from knotica.core.records.canary import LookOutcome
 from knotica.core.status_canary import metrics_canary
 from knotica.core.canary_looks import read_measurements
 from knotica.core.vcs import VaultVcs
-from knotica.evals.canary.alarm_tables import ActVault, LookStanding
+from knotica.evals.canary.alarm_tables import VaultRef, LookStanding
 from knotica.evals.canary.generate import UnknownRefError
 from knotica.evals.canary.look import run_evaluation
 from knotica.evals.canary.look_output import (
@@ -191,7 +191,7 @@ class _Shown(TypedDict):
     max_total_tokens: int
     estimated_usd: float
     estimate_basis: EstimateBasis
-    vault: ActVault
+    vault: VaultRef
 
 
 def _preview(
@@ -210,7 +210,7 @@ def _preview(
         max_total_tokens=plan.max_total_tokens,
         estimated_usd=plan.estimated_usd,
         estimate_basis=plan.estimate.basis,
-        vault=ActVault(name=VaultName(vault.name), path=LocalPath(str(vault.path))),
+        vault=VaultRef(name=VaultName(vault.name), path=LocalPath(str(vault.path))),
     )
     match plan:
         case LookPlan():

@@ -527,14 +527,14 @@ def test_a_canary_whose_seal_is_broken_adopts_on_the_set_its_manifest_names(
 
 # --- every refusal, in the existing grammar, writing nothing -----------------------------
 
-FIX = "Nothing was written; correct the request and put the measurements into use again."
+FIX = "To fix: name the canary measurements to put into use. Nothing was written."
 
 
 def test_a_refusal_is_the_adoptions_sentence_and_its_closing_fix(world: Path) -> None:
     refused = refusal(world, ids=())
 
     assert refused.code is ErrorCode.INVALID_ARGUMENT
-    assert refused.message == "adopt_band failed because no measurement was named."
+    assert refused.message == "no measurement was named."
     assert refused.fix == FIX
 
 
@@ -558,14 +558,14 @@ def test_an_invalid_topic_is_refused_without_the_validators_words(world: Path) -
 @pytest.mark.parametrize(
     ("ids", "words"),
     [
-        ((FIRST_ID, FIRST_ID), "name one measurement twice"),
-        ((FIRST_ID, THIRD_ID), f"'{THIRD_ID}' names no canary measurement of topic '{TOPIC}'"),
-        (("../loop-state",), f"'../loop-state' names no canary measurement of topic '{TOPIC}'"),
+        ((FIRST_ID, FIRST_ID), "is named more than once"),
+        ((FIRST_ID, THIRD_ID), f"no canary measurement of topic {TOPIC} has the id {THIRD_ID}"),
+        (("../loop-state",), f"no canary measurement of topic {TOPIC} has the id ../loop-state"),
         (
             ("none", FIRST_ID),
             "'none' takes the band out of use and names no measurement besides it",
         ),
-        (("none",), f"topic '{TOPIC}' has no band to take out of use"),
+        (("none",), f"the canary of topic {TOPIC} has no band in use to take out of use"),
     ],
     ids=["twice", "absent", "not-a-file-name", "none-with-an-id", "none-with-no-band"],
 )
@@ -577,7 +577,7 @@ def test_the_ids_that_cannot_be_put_into_use(world: Path, ids: tuple[str, ...], 
 
 
 def test_none_takes_no_mean_and_no_multiple(world: Path) -> None:
-    assert "cannot take baseline_from 'mean'" in refusal(world, ids=("none",)).message
+    assert "sets no baseline" in refusal(world, ids=("none",)).message
     assert (
         "so it takes none"
         in refusal(world, ids=("none",), baseline_from="keep", multiples={"alarm": 4.0}).message
@@ -590,10 +590,7 @@ def test_a_main_measurements_id_names_no_canary_measurement(world: Path) -> None
     (noise / f"{THIRD_ID}.json").write_text("{}", encoding="utf-8")
     settle(world)
 
-    assert (
-        f"'{THIRD_ID}' names no canary measurement"
-        in refusal(world, ids=(FIRST_ID, THIRD_ID)).message
-    )
+    assert f"has the id {THIRD_ID}" in refusal(world, ids=(FIRST_ID, THIRD_ID)).message
 
 
 def test_a_record_that_names_another_id_is_not_the_measurement_asked_for(world: Path) -> None:
@@ -601,10 +598,7 @@ def test_a_record_that_names_another_id_is_not_the_measurement_asked_for(world: 
     (path / f"{THIRD_ID}.json").write_text((path / f"{FIRST_ID}.json").read_text("utf-8"), "utf-8")
     settle(world)
 
-    assert (
-        f"'{THIRD_ID}' names no canary measurement"
-        in refusal(world, ids=(THIRD_ID, SECOND_ID)).message
-    )
+    assert f"has the id {THIRD_ID}" in refusal(world, ids=(THIRD_ID, SECOND_ID)).message
 
 
 def test_a_record_that_cannot_be_parsed_is_said_unreadable_and_never_why(world: Path) -> None:
@@ -614,9 +608,7 @@ def test_a_record_that_cannot_be_parsed_is_said_unreadable_and_never_why(world: 
 
     refused = refusal(world)
 
-    assert refused.message == (
-        f"adopt_band failed because the record of measurement '{SECOND_ID}' is unreadable."
-    )
+    assert refused.message == (f"the record of measurement {SECOND_ID} is unreadable.")
     assert MARKER not in str(refused) + refused.fix
 
 
@@ -667,26 +659,26 @@ def test_measurements_taken_at_different_commits_name_both_and_the_way_out(
     # Named newest first: the way out still names the older measurement's commit.
     refused = refusal(template_vault, ids=(SECOND_ID, FIRST_ID))
 
-    assert f"differ in corpus_ref ({COMMIT}, {OTHER_COMMIT})" in refused.message
-    assert "improve eval --canary --repeats K --ref " + "1" * 40 in refused.message
+    assert "different commits of the vault (git:11111111, git:22222222)" in refused.message
+    assert "the main baseline records no commit" in refused.fix
 
 
 @pytest.mark.parametrize(
-    ("change", "field"),
+    ("change", "words"),
     [
-        ({"harness_version": "canary-h-2"}, "harness_version"),
-        ({"judge_samples": 5}, "judge_samples"),
-        ({"canary_manifest_sha": "9" * 64}, "canary_manifest_sha"),
+        ({"harness_version": "canary-h-2"}, "different instruments"),
+        ({"judge_samples": 5}, "different numbers of judge samples"),
+        ({"canary_manifest_sha": "9" * 64}, "different canary sets"),
     ],
 )
 def test_measurements_that_differ_in_the_instrument_or_the_set_are_refused_by_field(
-    template_vault: Path, change: dict[str, Any], field: str
+    template_vault: Path, change: dict[str, Any], words: str
 ) -> None:
     build_world(template_vault, second=change)
 
     refused = refusal(template_vault)
 
-    assert refused.message == f"adopt_band failed because the measurements differ in {field}."
+    assert words in refused.message
 
 
 def test_measurements_on_a_set_that_is_not_in_force_are_refused(template_vault: Path) -> None:
@@ -696,8 +688,8 @@ def test_measurements_on_a_set_that_is_not_in_force_are_refused(template_vault: 
     refused = refusal(template_vault)
 
     assert refused.message == (
-        "adopt_band failed because the measurements were taken on a canary set that is not "
-        f"the one in force for topic '{TOPIC}'."
+        "the measurements were taken on a canary set that is not "
+        f"the one in force for topic {TOPIC}."
     )
 
 
@@ -715,8 +707,7 @@ def test_fewer_than_five_kept_repeats_are_refused(template_vault: Path) -> None:
     refused = refusal(template_vault, ids=(FIRST_ID,))
 
     assert refused.message == (
-        "adopt_band failed because the measurements hold 3 repeats in all, fewer than the 5 a "
-        "band rests on."
+        "the measurements hold 3 repeats in all, fewer than the 5 a band rests on."
     )
 
 
@@ -731,14 +722,14 @@ def test_a_pooled_spread_of_zero_is_refused(template_vault: Path) -> None:
 def test_a_multiple_outside_zero_to_ten_is_refused_naming_the_range(world: Path) -> None:
     refused = refusal(world, multiples={"alarm": 11.0})
 
-    assert "a multiple must be a number from 0 to 10, got {'alarm': 11.0}" in refused.message
+    assert "a multiple is out of range: --alarm-multiple 11" in refused.message
 
 
 def test_keep_with_no_baseline_is_refused(world: Path) -> None:
     refused = refusal(world, baseline_from="keep")
 
     assert "has no baseline to keep" in refused.message
-    assert f"topic '{TOPIC}'" in refused.message
+    assert f"topic {TOPIC}" in refused.message
 
 
 @pytest.mark.parametrize(
@@ -767,7 +758,7 @@ def test_different_instruments_are_refused_before_a_multiple_is_looked_at(
 
     refused = refusal(template_vault, multiples={"alarm": 11.0})
 
-    assert "differ in harness_version" in refused.message
+    assert "different instruments" in refused.message
 
 
 def test_a_set_not_in_force_is_refused_before_too_few_repeats(template_vault: Path) -> None:
@@ -788,7 +779,7 @@ def test_too_few_repeats_are_refused_before_a_multiple_is_looked_at(world: Path)
 def test_a_bad_multiple_is_refused_before_keep_looks_for_a_baseline(world: Path) -> None:
     refused = refusal(world, baseline_from="keep", multiples={"alarm": 11.0})
 
-    assert "a multiple must be" in refused.message
+    assert "a multiple is out of range" in refused.message
 
 
 # The 95th percentile of 2,000 draws over ``VARIED``, seeded from the SHA-256 of the two ids

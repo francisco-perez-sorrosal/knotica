@@ -577,7 +577,7 @@ def _common_wire(record: Any, id_key: str) -> dict[str, object]:
     }
 
 
-def _alarm_wire(alarm: AlarmDecision) -> object:
+def alarm_wire(alarm: AlarmDecision) -> object:
     if isinstance(alarm, Unarmed):
         return {"state": _UNARMED, **_wire(alarm)}  # type: ignore[dict-item]
     return _wire(alarm)
@@ -591,7 +591,7 @@ def _result_wire(result: ScoredReading | UnscoredReading) -> dict[str, object]:
         "scalar": result.scalar,
         "per_question": _wire(result.per_question),
         "paired_generation": result.paired_generation,
-        "alarm": _alarm_wire(result.alarm),
+        "alarm": alarm_wire(result.alarm),
         **loss,  # type: ignore[dict-item]
     }
 

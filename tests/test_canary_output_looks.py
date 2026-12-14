@@ -29,7 +29,7 @@ from knotica.core.records.canary import (
 )
 from knotica.core.records.canary_measurement import CanaryMeasurement, StopReason
 from knotica.evals.canary import look_output
-from knotica.evals.canary.alarm_tables import ActVault
+from knotica.evals.canary.alarm_tables import VaultRef
 from knotica.evals.canary.look_output import (
     CanaryBandView,
     JudgeWorker,
@@ -708,7 +708,7 @@ def test_a_second_measurement_at_the_commit_names_the_two_ids_to_put_into_use() 
 
 @pytest.mark.parametrize("preview", [look_preview, measurement_preview])
 def test_a_preview_names_the_vault_it_acts_on(preview: object) -> None:
-    named = ActVault(name=VaultName("main"), path=LocalPath("/v/main"))
+    named = VaultRef(name=VaultName("main"), path=LocalPath("/v/main"))
 
     text = _out(preview(vault=named))  # type: ignore[operator]
 
@@ -752,3 +752,12 @@ def test_an_unarmed_look_prints_no_figure_of_what_it_could_have_caught() -> None
 
     assert "detectable loss" not in _out(look)
     assert _json(look)["detectable_loss_upper"] is not None
+
+
+def test_the_line_for_requests_still_in_flight_is_built_by_the_looks_renderer() -> None:
+    from knotica.evals.canary.output import unawaited_note
+
+    assert unawaited_note(2) == (
+        "2 request(s) were still in flight when the wait for them ended; "
+        "their cost, if any, is not in the record."
+    )

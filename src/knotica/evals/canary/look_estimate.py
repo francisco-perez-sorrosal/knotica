@@ -18,7 +18,7 @@ from knotica.core.records.canary import CanaryReading, LookModels
 from knotica.core.records.canary_measurement import CanaryMeasurement
 from knotica.evals.canary.generate import Tokens, usd_of
 from knotica.evals.config import HarnessConfig
-from knotica.evals.harness.repeat import _parse_manifest_usage
+from knotica.evals.harness.repeat import parse_manifest_usage
 from knotica.store import VaultStore
 
 __all__ = ["EstimateBasis", "LookEstimate", "estimate_look"]
@@ -69,7 +69,7 @@ def _scaled_evaluation(
         if record.artifact_ref
         and not record.artifact_ref.startswith(BASELINE_PROBE_ARTIFACT_PREFIX)
     ]
-    usage = _parse_manifest_usage(store, written[-1].artifact_ref or "") if written else None
+    usage = parse_manifest_usage(store, written[-1].artifact_ref or "") if written else None
     if usage is None or (usage.judge_snapshot, usage.worker_snapshot) != (
         models.judge,
         models.worker,

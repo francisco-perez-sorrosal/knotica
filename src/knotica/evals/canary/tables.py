@@ -198,6 +198,7 @@ def generation_run(done: output.GenerationDone) -> str:
     lines = [
         f"{_GENERATION_COMMAND}    topic: {done.topic}",
         "",
+        *vault_row(done.vault),
         *head_rows(summary, done.confirmed_usd),
         "",
         *body_rows(summary),

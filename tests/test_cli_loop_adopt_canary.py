@@ -35,7 +35,7 @@ from knotica.cli.common import EXIT_ACCESS_DENIED, EXIT_ERROR, EXIT_MISUSE, EXIT
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_state import loop_state_path
 
-CLOSING_FIX = "Nothing was written; correct the request and put the measurements into use again."
+NOTHING_WRITTEN = "Nothing was written."
 IDS = (FIRST_ID, SECOND_ID)
 
 
@@ -248,13 +248,13 @@ def test_the_off_form_misuse_is_exit_2_for_the_canary_too(
 @pytest.mark.parametrize(
     ("ids", "flags", "begins"),
     [
-        (("20250101T000000Z-00000000",), (), "adopt_band failed because '20250101"),
+        (("20250101T000000Z-00000000",), (), "no canary measurement of topic"),
         (
             (FIRST_ID,),
             ("--baseline-from", "mean"),
-            "adopt_band failed because the measurements hold 3",
+            "the measurements hold 3",
         ),
-        (("none",), (), "adopt_band failed because"),
+        (("none",), (), "the canary of topic"),
     ],
     ids=["an-id-that-is-no-measurement", "too-few-repeats", "none-with-no-band-in-use"],
 )
@@ -271,7 +271,7 @@ def test_a_refusal_is_one_line_of_the_adoptions_grammar_with_exit_1_and_writes_n
 
     out, err = _heard(capsys)
     assert (exit_code, out) == (EXIT_ERROR, "")
-    assert err.startswith(f"knotica loop: {begins}") and err.rstrip("\n").endswith(CLOSING_FIX)
+    assert err.startswith(f"knotica loop: {begins}") and err.rstrip("\n").endswith(NOTHING_WRITTEN)
     assert _before(world) == before
 
 

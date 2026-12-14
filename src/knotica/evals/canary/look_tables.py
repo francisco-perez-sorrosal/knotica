@@ -19,7 +19,7 @@ from knotica.core.records.canary import (
     LookReason,
     Unarmed,
 )
-from knotica.evals.canary.alarm_tables import ActVault, alarm_words
+from knotica.evals.canary.alarm_tables import VaultRef, alarm_words
 from knotica.evals.canary.look_output import (
     CanaryBandView,
     CeilingKind,
@@ -102,6 +102,14 @@ _UNARMED_WORDS: dict[LookReason, str] = {
     "from the stored records.",
     LookReason.MAIN_NO_BAND: "the main band is not in use.",
 }
+
+
+def unawaited_note(count: int) -> str:
+    """Said once on standard error when the wait for the calls in flight ran out: a count, never a text."""
+    return (
+        f"{count} request(s) were still in flight when the wait for them ended; "
+        "their cost, if any, is not in the record."
+    )
 
 
 def look_printed(value: LookOutput, as_json: bool) -> tuple[str, str]:
@@ -188,7 +196,7 @@ def _looks_so_far(looks: int, then: str) -> str:
     return f"{looks} {_AT_THIS_SET}; {then}"
 
 
-def _vault_rows(vault: ActVault | None) -> list[str]:
+def _vault_rows(vault: VaultRef | None) -> list[str]:
     """The vault the act reads and writes: these commands take no flag to change it."""
     if vault is None:
         return []

@@ -44,7 +44,7 @@ from knotica.evals.canary.seal import (
     other_sets_held,
 )
 from knotica.evals.config import HarnessConfig
-from knotica.evals.harness.repeat import MIN_REPEATS, _unpriced_models
+from knotica.evals.harness.repeat import MIN_REPEATS, unpriced_models
 from knotica.store import VaultStore
 
 #: Why a look is at its commit: the newest main reading's, ``--ref``, or the head. The preview
@@ -347,7 +347,7 @@ def _base(
     if isinstance(chosen, CommitOffLine):
         return chosen
     commit = chosen.commit
-    if unpriced := _unpriced_models((config.judge_snapshot, config.worker_snapshot)):
+    if unpriced := unpriced_models((config.judge_snapshot, config.worker_snapshot)):
         return Unpriced(models=tuple(unpriced))
     if measuring and (missing := _records_missing(vcs, commit, topic, canary.keys)):
         return RecordsMissing(commit=commit, missing=missing, size=len(canary.keys))

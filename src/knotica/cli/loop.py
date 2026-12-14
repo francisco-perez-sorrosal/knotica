@@ -62,7 +62,11 @@ from knotica.core.loop_heartbeat import clear_heartbeat, write_heartbeat
 from knotica.core.loop_progress import read_progress
 from knotica.core.loop_state import LoopDecision, read_loop_state
 from knotica.core.operations.adopt_band import OUT_OF_USE, BaselineFrom, adopt_band
-from knotica.core.operations.adopt_canary_band import adopt_canary_band
+from knotica.core.operations.adopt_canary_band import (
+    BASELINE_FROM_FLAG,
+    MULTIPLE_FLAGS,
+    adopt_canary_band,
+)
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.status_canary import alarm_now
 from knotica.evals.canary.alarm_tables import (
@@ -93,12 +97,6 @@ _DEFAULT_OBSERVE_QUIET_SECONDS = 20.0
 _ADOPTION_MODE = "--adopt-band"
 _CANARY_FLAG = "--canary"
 _BASELINE_FROM_DEFAULT: BaselineFrom = "keep"
-_BASELINE_FROM_FLAG = "--baseline-from"
-_MULTIPLE_FLAGS: dict[MultipleName, str] = {
-    "better": "--better-multiple",
-    "worse": "--worse-multiple",
-    "alarm": "--alarm-multiple",
-}
 
 
 def configure(
@@ -232,7 +230,7 @@ def _add_adoption_flags(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
-        _BASELINE_FROM_FLAG,
+        BASELINE_FROM_FLAG,
         choices=("keep", "mean"),
         metavar="{keep,mean}",
         help=(
@@ -241,7 +239,7 @@ def _add_adoption_flags(parser: argparse.ArgumentParser) -> None:
         ),
     )
     defaults = Multiples()
-    for name, flag in _MULTIPLE_FLAGS.items():
+    for name, flag in MULTIPLE_FLAGS.items():
         parser.add_argument(
             flag,
             type=float,
@@ -318,7 +316,7 @@ def run(args: argparse.Namespace) -> int:
 
 def _multiples_given(args: argparse.Namespace) -> dict[MultipleName, float]:
     """The multiples the caller gave, each under its name; one left out is not here."""
-    given = {name: getattr(args, _dest(flag)) for name, flag in _MULTIPLE_FLAGS.items()}
+    given = {name: getattr(args, _dest(flag)) for name, flag in MULTIPLE_FLAGS.items()}
     return {name: value for name, value in given.items() if value is not None}
 
 
@@ -335,7 +333,7 @@ def _adoption_misuse(args: argparse.Namespace) -> str | None:
     """
     ids = args.adopt_band
     if ids is None:
-        flags = (_BASELINE_FROM_FLAG, *_MULTIPLE_FLAGS.values())
+        flags = (BASELINE_FROM_FLAG, *MULTIPLE_FLAGS.values())
         given = [flag for flag in flags if getattr(args, _dest(flag)) is not None]
         given = [_CANARY_FLAG, *given] if args.canary else given
         verb = "goes" if len(given) == 1 else "go"
@@ -423,6 +421,7 @@ def _canary_adoption(
                 multiples=_multiples_given(args),
                 principal=principal,
                 now=datetime.now(UTC),
+                main_baseline_commit=lambda: _main_baseline_commit(store, args.topic),
             )
             alarm = AlarmNow.of(alarm_now(store, args.topic, read_loop_state(store, args.topic)))
     except KnoticaError as error:
@@ -430,6 +429,12 @@ def _canary_adoption(
     except (Exception, KeyboardInterrupt) as failure:
         return refusal_for_failure(failure)
     return adoption_result(state, baseline_from, alarm, LocalPath(str(vault)))
+
+
+def _main_baseline_commit(store: LocalFSStore, topic: str) -> str | None:
+    """The ref the main baseline stands at, read when a refusal needs to steer to it."""
+    state = read_loop_state(store, topic)
+    return None if state is None else state.baseline_corpus_ref
 
 
 def _canary_exit(outcome: AdoptionDone | AdoptionOff | AdoptionRefusal | Refused) -> int:

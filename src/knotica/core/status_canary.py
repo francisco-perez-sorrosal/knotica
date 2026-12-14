@@ -31,7 +31,12 @@ from knotica.core.band import (
 )
 from knotica.core import canary_alarm, canary_words
 from knotica.core.canary_comparisons import EvaluationLine, QualityMatrix
-from knotica.core.canary_looks import looks_taken, read_measurements, read_readings
+from knotica.core.canary_looks import (
+    in_look_order,
+    looks_taken,
+    read_measurements,
+    read_readings,
+)
 from knotica.core.comparison import Verdict
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import LoopState
@@ -162,7 +167,7 @@ def _read(
     sha = None if presence.manifest is None else presence.manifest.sha256
     state = read_state(store, topic)
     status = canary_band_status(state, canary_manifest_sha=sha)
-    readings = tuple(r for r in read_readings(store, topic) if r.canary_manifest_sha == sha)
+    readings = in_look_order(r for r in read_readings(store, topic) if r.canary_manifest_sha == sha)
     inputs: canary_alarm.TopicInputs = canary_alarm.UnloadableCanary()
     if isinstance(presence, Frozen):
         lines, repeats = main_records(store, topic, loop_state, status)
@@ -293,7 +298,7 @@ def _facts(read: _Read) -> dict[str, object]:
     """The frozen or unloadable object, with its alarm and no measurements."""
     manifest, baseline, presence = read.presence.manifest, read.state.baseline, read.presence
     scored = [r for r in read.readings if isinstance(r.result, ScoredReading)]
-    newest = max(scored, key=lambda r: r.reading_id, default=None)
+    newest = max(scored, key=lambda r: r.look, default=None)
     return {
         "state": "frozen" if isinstance(presence, Frozen) else "unloadable",
         **({} if isinstance(presence, Frozen) else {"reason": presence.reason.value}),
@@ -367,9 +372,7 @@ def _unarmed_sentence(reason: canary_words.UnarmedReason, read: _Read) -> str:
 def _main_fell(read: _Read, alarm: canary_alarm.AlarmQuiet) -> bool:
     """Whether the newest look the quiet alarm rests on found the canary fallen with the main
     set's answers, from what that look recorded."""
-    newest = max(
-        (r for r in read.readings if r.reading_id in alarm.rests_on), key=lambda r: r.reading_id
-    )
+    newest = max((r for r in read.readings if r.reading_id in alarm.rests_on), key=lambda r: r.look)
     decision = newest.result.alarm if isinstance(newest.result, ScoredReading) else None
     return (
         isinstance(decision, Decided)

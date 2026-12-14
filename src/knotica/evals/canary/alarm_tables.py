@@ -26,6 +26,7 @@ from knotica.core.canary_words import (
 )
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.adopt_band import BaselineFrom
+from knotica.core.operations.adopt_canary_band import AdoptionRefused
 from knotica.evals.canary.refusals import LocalPath, TopicName, VaultName
 from knotica.evals.canary.seal import CommitSha
 
@@ -43,13 +44,9 @@ _STATES: tuple[AlarmState, ...] = get_args(AlarmState)
 #: builder made it: numbers, closed words and the words module's sentences.
 CanaryObject = NewType("CanaryObject", dict[str, object])
 
-#: How a refusal of the adoption's own begins, by code: what tells it from an error that
-#: carries text of something else (a store's, a record's).
-_OWN_REFUSALS: Mapping[ErrorCode, str] = {
-    ErrorCode.INVALID_ARGUMENT: "adopt_band failed because ",
-    ErrorCode.TOPIC_NOT_FOUND: "adopt_band failed because ",
-    ErrorCode.ACCESS_DENIED: "band-adopt is an instrument commit",
-}
+#: How the writer's refusal of a principal that is not a person begins: what tells it from an
+#: error that carries text of something else (a store's, a record's).
+_WRITERS_REFUSAL = "band-adopt is an instrument commit"
 
 _LABEL_WIDTH = 11
 _NO_CANARY = "none: the topic has no frozen canary"
@@ -153,8 +150,8 @@ class LookStanding:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ActVault:
-    """The vault a look, a measurement or an adoption reads and writes, which its command can be told to change."""
+class VaultRef:
+    """The vault an act reads and writes: generation, the freeze, a look and a measurement take no flag for it, so a person is told which."""
 
     name: VaultName
     path: LocalPath
@@ -291,17 +288,14 @@ def _loss(state: CanaryState) -> AdoptedLoss | None:
 def adoption_refusal(error: KnoticaError) -> AdoptionRefusal | None:
     """The adoption's own refusal as a value, or ``None`` for an error that is anything else.
 
-    Only a message that begins as the adoption's sentences do, under the code they carry, is
-    kept; any other error may hold text of a store or a record, which no output may.
+    Only the adoption's own refusal and the writer's refusal of a principal that is not a person
+    are kept; any other error may hold text of a store or a record, which no output may.
     """
-    begins = _OWN_REFUSALS.get(error.code)
-    if begins is None or not error.message.startswith(begins):
+    own = isinstance(error, AdoptionRefused)
+    denied = error.code is ErrorCode.ACCESS_DENIED and error.message.startswith(_WRITERS_REFUSAL)
+    if not (own or denied):
         return None
-    return AdoptionRefusal(
-        message=Sentence(error.message),
-        fix=Sentence(error.fix),
-        denied=error.code is ErrorCode.ACCESS_DENIED,
-    )
+    return AdoptionRefusal(message=Sentence(error.message), fix=Sentence(error.fix), denied=denied)
 
 
 # --- Their lines ---------------------------------------------------------------------------

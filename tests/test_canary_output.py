@@ -122,13 +122,14 @@ def test_the_census_reaches_a_nested_value_and_a_string_inside_a_mapping_of_one(
     assert bare_fields((outer,)) == ["Outer.rows"]
 
 
-def test_a_generation_done_carries_a_summary_and_a_path_and_nothing_else() -> None:
+def test_a_generation_done_carries_a_summary_a_path_and_the_vault_and_nothing_else() -> None:
     assert [f.name for f in dataclasses.fields(GenerationDone)] == [
         "topic",
         "summary",
         "sheet",
         "confirmed_usd",
         "unreadable_canary",
+        "vault",
     ]
 
 

@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from knotica.core.records import body_sha256
-from knotica.evals.canary.output import _summary_object
+from knotica.evals.canary.output import summary_object
 from knotica.evals.canary.seal import (
     CandidateId,
     CanaryQuestion,
@@ -178,7 +178,7 @@ def stored_body(staging: StagingFile, drops: Collection[CandidateId], scrub: Scr
 
 def generated(summary: GenerationSummary) -> dict[str, object]:
     """The manifest's ``generated``: the printed summary with each flag as its count of ids."""
-    shape = _summary_object(summary, preview=False)
+    shape = summary_object(summary, preview=False)
     del shape["schema_version"], shape["preview"]
     shape["flags"] = {flag.value: len(summary.flags[flag]) for flag in Flag}
     return shape

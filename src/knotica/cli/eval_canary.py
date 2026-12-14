@@ -88,6 +88,7 @@ from knotica.evals.canary.output import (
     refusal_for_failure,
     render,
     sheet_location,
+    unawaited_note,
 )
 from knotica.evals.canary.quiet import sealed_channels
 from knotica.evals.canary.refusals import Act, RefusalReason
@@ -130,12 +131,6 @@ _REFUSAL_EXIT = {
     RefusalReason.UNKNOWN_REF: EXIT_MISUSE,
     RefusalReason.NO_CREDENTIAL: EXIT_NOT_CONFIGURED,
 }
-
-#: Said once on standard error when the wait for the calls in flight ran out: a count, never a text.
-_UNAWAITED_LINE = (
-    "{count} request(s) were still in flight when the wait for them ended; "
-    "their cost, if any, is not in the record."
-)
 
 #: What an act ends in, each printed by the renderer.
 _Outcome = GenerationPreview | GenerationDone | Refused | LookOutput
@@ -283,7 +278,7 @@ def _show(
     if printed.stderr:
         console.error(printed.stderr)
     if stop.unawaited:
-        console.error(_UNAWAITED_LINE.format(count=stop.unawaited))
+        console.error(unawaited_note(stop.unawaited))
 
 
 def _must_end_here(threads_before: frozenset[threading.Thread]) -> bool:
@@ -341,7 +336,7 @@ def _act_of(args: argparse.Namespace) -> Act:
 
 def _naming(vault: ResolvedVault, outcome: _Outcome) -> _Outcome:
     """What an act ends in, with the vault it acted on named where its value has a place for it."""
-    if isinstance(outcome, GenerationPreview | Refused):
+    if isinstance(outcome, GenerationPreview | GenerationDone | Refused):
         ref = VaultRef(name=VaultName(vault.name), path=LocalPath(str(vault.path)))
         return replace(outcome, vault=ref)
     return outcome

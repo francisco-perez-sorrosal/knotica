@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Literal, NamedTuple
 
 import knotica.evals.canary.alarm_tables as alarm_tables
+from knotica.evals.canary.alarm_tables import VaultRef as VaultRef
 from knotica.evals.canary.look_output import JSON_SCHEMA_VERSION, LOOK_IDENTIFIERS, LookOutput
-from knotica.evals.canary.look_tables import look_printed
+from knotica.evals.canary.look_tables import look_printed, unawaited_note as unawaited_note
 
 # Names spelled ``as`` themselves are re-exported: other modules import them from here.
 from knotica.evals.canary.refusals import (
@@ -112,14 +113,6 @@ class LocalFile(StrEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VaultRef:
-    """The vault an act reads and writes: these commands take no flag for it, so a person is told."""
-
-    name: VaultName
-    path: LocalPath
-
-
-@dataclass(frozen=True, kw_only=True)
 class Ceilings:
     """The most output tokens each kind of call may ask for."""
 
@@ -166,6 +159,7 @@ class GenerationDone:
     sheet: LocalPath
     confirmed_usd: float
     unreadable_canary: UnloadableReason | None = None
+    vault: VaultRef | None = None
 
 
 def sheet_location(vault_root: Path, topic: TopicName) -> LocalPath:
@@ -302,13 +296,14 @@ def render(value: ActOutput, as_json: bool) -> Printed:
             return Printed(_data(document, generation_preview(value), as_json), notice)
         case GenerationDone():
             document = {
-                **_summary_object(value.summary, preview=False),
+                **summary_object(value.summary, preview=False),
                 "sheet_path": value.sheet,
+                **_vault_object(value.vault),
             }
             return Printed(_data(document, generation_run(value), as_json), run_notes(value))
         case FreezePreview():
             document = {
-                **_summary_object(value.summary, preview=True),
+                **summary_object(value.summary, preview=True),
                 "confirm": None if value.blocked else freeze_command(value),
                 "would_refuse": [blocked.reason.value for blocked in value.blocked],
                 **_vault_object(value.vault),
@@ -401,7 +396,7 @@ def _principal(ref: PrincipalRef) -> dict[str, str | None]:
     return {"kind": ref.kind, "id": ref.id}
 
 
-def _summary_object(summary: GenerationSummary, *, preview: bool) -> dict[str, object]:
+def summary_object(summary: GenerationSummary, *, preview: bool) -> dict[str, object]:
     """The summary a person signs, in the order and the names the contract fixes."""
     held = summary.excluded_in_force
     return {

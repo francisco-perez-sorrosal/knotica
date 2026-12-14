@@ -44,6 +44,7 @@ from knotica.core.canary_comparisons import (
     main_side,
     standard_errors,
 )
+from knotica.core.canary_looks import in_look_order
 from knotica.core.comparison import Comparison, Verdict
 from knotica.core.loop_state import LoopState
 from knotica.core.records.canary import (
@@ -534,20 +535,20 @@ class _Look:
 
 
 def _looks_under_the_band(frozen: FrozenCanary) -> tuple[_Look, ...]:
-    """The scored readings of the set in force decided under the band now in use, oldest
-    first; none when the band is not in use (a stale one is not applied)."""
+    """The scored readings of the set in force decided under the band now in use, in the order
+    of their look numbers, oldest first; none when the band is not in use (a stale one is not applied)."""
     status = frozen.stored.canary_status
     if not isinstance(status, CanaryInUse):
         return ()
     band = status.band
     looks = [
         _Look(reading.reading_id, result.alarm)
-        for reading in frozen.readings
+        for reading in in_look_order(frozen.readings)
         if reading.canary_manifest_sha == band.canary_manifest_sha
         and isinstance(result := reading.result, ScoredReading)
         and result.alarm.adopted_at == band.adopted_at
     ]
-    return tuple(sorted(looks, key=lambda look: look.reading_id))
+    return tuple(looks)
 
 
 def _at_the_highest_generation(looks: tuple[_Look, ...]) -> list[tuple[str, Decided]]:

@@ -23,10 +23,10 @@ from knotica.core.records.canary import (
     CanaryReading,
     LookOutcome,
     ScoredReading,
-    _alarm_wire,
+    alarm_wire,
 )
 from knotica.core.records.canary_measurement import CanaryMeasurement, StopReason
-from knotica.evals.canary.alarm_tables import ActVault, CanaryObject, LookStanding, ReadingId
+from knotica.evals.canary.alarm_tables import VaultRef, CanaryObject, LookStanding, ReadingId
 from knotica.evals.canary.refusals import LocalPath, TopicName
 from knotica.evals.canary.seal import CommitSha, Digest
 from knotica.evals.canary.summary import ModelName
@@ -40,7 +40,7 @@ RecordId = NewType("RecordId", str)
 InstrumentVersion = NewType("InstrumentVersion", str)
 #: What a look's values may hold beyond ``output``'s identifiers: the standing after the look.
 LOOK_IDENTIFIERS: frozenset[object] = frozenset(
-    {RecordId, InstrumentVersion, CanaryObject, LookStanding, ReadingId, ActVault}
+    {RecordId, InstrumentVersion, CanaryObject, LookStanding, ReadingId, VaultRef}
 )
 
 EstimateBasis = Literal["last-canary", "last-evaluation-scaled", "ceiling"]
@@ -125,7 +125,7 @@ class _Preview:
     max_total_tokens: int
     estimated_usd: float
     estimate_basis: EstimateBasis
-    vault: ActVault | None = None
+    vault: VaultRef | None = None
 
     @property
     def corpus_ref(self) -> str:
@@ -355,7 +355,7 @@ def _preview_fields(preview: _Preview) -> dict[str, object]:
     }
 
 
-def _vault_key(vault: ActVault | None) -> dict[str, object]:
+def _vault_key(vault: VaultRef | None) -> dict[str, object]:
     """The vault a preview was made on, as one additive key; none when the caller did not say."""
     return {} if vault is None else {"vault": {"name": vault.name, "path": vault.path}}
 
@@ -404,7 +404,7 @@ def _look_run(look: LookRecorded) -> dict[str, object]:
         "detectable_loss_upper": look.detectable_loss_upper,
         "detectable_loss_upper_questions": look.detectable_loss_upper_questions,
         "cost_usd": look.cost_usd,
-        "alarm": None if look.alarm is None else _alarm_wire(look.alarm),
+        "alarm": None if look.alarm is None else alarm_wire(look.alarm),
         **({} if look.standing is None else {"canary": look.standing.canary}),
     }
 
