@@ -37,6 +37,11 @@ INSTRUMENT_UNITS = {
     "cli: improve loop --baseline-policy",
     "cli: improve loop --fake-scalar",
     "cli: improve loop --adopt-band",
+    # Every act on a canary is a person's: generating, freezing, evaluating and measuring it.
+    "cli: improve eval --canary --bootstrap",
+    "cli: improve freeze --canary",
+    "cli: improve eval --canary",
+    "cli: improve eval --canary --repeats",
 }
 
 CLASSES_FIXED_BY_NAME = [
@@ -162,7 +167,7 @@ def test_every_class_in_the_census_is_one_of_the_five() -> None:
     assert outside == {}
 
 
-def test_the_instrument_units_are_exactly_the_hand_set_baselines_and_the_golden_freeze_and_save() -> (
+def test_the_instrument_units_are_exactly_the_hand_set_baselines_the_golden_freeze_and_save_and_the_canarys_acts() -> (
     None
 ):
     instrument = {unit for unit, cls in census_entries() if cls == "instrument"}
