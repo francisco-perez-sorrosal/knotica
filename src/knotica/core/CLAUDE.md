@@ -16,7 +16,7 @@ Consequences worth internalizing before you write code here:
 
 ## `operations/`
 
-One module per mutating operation. Ten open exactly one `VaultTransaction` each — `write_page`, `store_source`, `create_topic`, `curate_example`, `migrate`, `guillotine`, `capture_note`, `reanchor_note`, `reflow_sources`, `record_noise`. Three carry none of their own: `doctor_repair`; `promote_note`, which delegates to `curate_example` or `gapfill.report_gap`; and `adopt_band`, which reads and decides inside `vault_mutation_span` and writes through `loop_state.write_loop_state`, the one place the loop's state reaches a transaction. `candidate_scope.py` routes a write onto a candidate worktree instead of the live vault.
+One module per mutating operation. Twelve open one `VaultTransaction` each per call — `write_page`, `store_source`, `create_topic`, `curate_example`, `migrate`, `guillotine`, `capture_note`, `reanchor_note`, `reflow_sources`, `record_noise`, `record_canary` (one reading or one canary measurement, committed to the default branch only, with a minute's wait for the lock) and `adopt_canary_band` (the canary's band, the one writer of its `state.json`). Three carry none of their own: `doctor_repair`; `promote_note`, which delegates to `curate_example` or `gapfill.report_gap`; and `adopt_band`, which reads and decides inside `vault_mutation_span` and writes through `loop_state.write_loop_state`, the one place the loop's state reaches a transaction. `candidate_scope.py` routes a write onto a candidate worktree instead of the live vault.
 
 Adding an operation: put it here, give it exactly one transaction, and let the MCP and CLI adapters delegate to it. Adapters must not grow their own write logic.
 

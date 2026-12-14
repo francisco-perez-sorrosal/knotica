@@ -443,6 +443,8 @@ The decision has fourteen members, a closed set declared as data in `core/compar
 | `scoreboard_beats_baseline` | a scoreboard row's `beats_baseline` and the `promotable` that needs it | true on `better` | better; never a band on a compile row |
 | `scoreboard_compile_against_baseline` | a compile row against the baseline | `ready-to-promote` only on `better` | better; never a band |
 | `scoreboard_compile_against_before` | a compile row against its score before | `ready-to-promote` only on `better` | better; never a band |
+| `canary_alarm_canary` | the canary side of the canary's alarm: a look's scalar against the canary's baseline, under the canary's band | fires on `worse` | alarm |
+| `canary_alarm_main` | the main side of the same alarm: the paired main reading's answer quality against the main baseline's, under the main band | holds on `better` or `within_noise` | alarm for `worse`, better for `better` |
 
 A compile's scores are a word-overlap score on at most 20 golden questions, not the topic's evaluation scalar, so no band applies to them. The one outcome that differs with no band is the arena: `arena_clearance` now passes only `better`, so a best variant exactly equal to its baseline no longer clears.
 
@@ -469,6 +471,8 @@ Under the policy `best` the raise installs a selected one-run reading, so a fals
 ## The canary's place in the loop
 
 A topic's **canary** is a second frozen set of questions, written from its stored sources and kept apart from its golden set ([the reference](reference.md#the-canary-a-second-frozen-exam) has the acts). **Nothing that improves the wiki, the prompts or the other sets reads it.** No loop pass, gate, arena race, compile or promotion consults it, the other sets' writers refuse its questions by comparing digests, and no unit returns its text. The loop never takes a look: **every look is a person's**, billed to that person, recorded and counted.
+
+A look is recorded on the vault's default branch or nowhere: a look scored while another branch was checked out is billed and not recorded. Looks are counted from what is committed and read in the order of their number. A look stops asking the model once what it has spent reaches the amount confirmed or `--max-usd`, by what the requests then in flight cost (and the vendor client's own retries of them); an interrupt, or a SIGTERM or SIGHUP, ends it the same way and records it `interrupted`. The main side of the alarm is read over the topic's whole history of main evaluations, so a baseline that stays in force while the loop appends lines is still found. The acts' amounts, waits and refusals are in [the reference](reference.md#the-canary-a-second-frozen-exam).
 
 Its one purpose is to answer a question the main scalar cannot answer about itself: when the main scalar rises, is the wiki better, or is the loop fitting the golden questions it is scored on? The canary's questions were never in front of the loop, so if the main set's answers rise or hold while the canary falls beyond its own noise, something other than better answers may be going on. **The alarm only tells a person to look**: it reads the recorded looks, fires or stays quiet, and does nothing else. It fires only when the canary's band and baseline are in use and were taken at the same commit as the main baseline, so a stretch of unarmed alarm is the normal state of a topic whose canary has not been measured at its main baseline's commit; unarmed is not an all-clear.
 
