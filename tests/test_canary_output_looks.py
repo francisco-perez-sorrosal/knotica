@@ -659,8 +659,15 @@ def _importers(module: str) -> list[str]:
     return sorted(set(found))
 
 
-def test_the_values_of_a_look_are_imported_by_the_renderer_and_the_layouts_alone() -> None:
-    assert _importers("look_output") == ["look_tables.py", "output.py"]
+def test_the_values_of_a_look_are_imported_by_its_acts_its_command_and_its_renderer_alone() -> None:
+    # The acts and the command build the values; the renderer and the layouts print them.
+    assert _importers("look_output") == [
+        "eval_canary.py",
+        "look.py",
+        "look_tables.py",
+        "measure.py",
+        "output.py",
+    ]
     assert _importers("look_tables") == ["output.py"]
 
 

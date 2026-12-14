@@ -108,7 +108,7 @@ knotica freeze --canary    topic: memory-core    (preview)
   accepted           53    the first 42 in the selection order are the set; 11 are spares
   dropped            32    not-grounded 12 · not-standalone 7 · trivial 5 · overlap 3
                            equal-text 2 · answer-in-question 1 · living-count 1
-                           person 1 · unparseable 0
+                           person 1 · unparseable 0 · unreviewed 0
   scrubbed           0
 
   flags              quote-not-found     2   canary-1f0e…a3 canary-77c2…09
