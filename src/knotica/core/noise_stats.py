@@ -73,9 +73,12 @@ class SpreadSummary:
     spread: float
 
 
-def summarize(scores: RepeatScores) -> SpreadSummary:
-    """Report the spread of ``scores``: both estimators, the check, and the one it picks."""
-    pooled = pooled_spread(scores.qualities)
+def summarize(scores: RepeatScores, *, weight: float = QUALITY_WEIGHT) -> SpreadSummary:
+    """Report the spread of ``scores``: both estimators, the check, and the one it picks.
+
+    ``weight`` is the share of the scalar that answer quality carries, for the pooled
+    estimator only; the direct one reads the scalars as they are."""
+    pooled = pooled_spread(scores.qualities, weight=weight)
     direct = spread_of_runs(scores.scalars)
     check = independence_check(pooled, direct, len(scores.scalars))
     return SpreadSummary(
@@ -117,14 +120,16 @@ def mean_scalar(scalars: Sequence[float]) -> float:
     return fmean(scalars)
 
 
-def pooled_spread(qualities: Sequence[Sequence[float]]) -> float:
+def pooled_spread(qualities: Sequence[Sequence[float]], *, weight: float = QUALITY_WEIGHT) -> float:
     """Spread of one run's scalar, estimated from the questions' own variances.
 
-    ``QUALITY_WEIGHT × √(Σ per-question sample variance) ÷ n``: exact when lint and
-    the cost factor are fixed and questions vary independently within a run.
+    ``weight × √(Σ per-question sample variance) ÷ n``: exact when lint and the cost
+    factor are fixed and questions vary independently within a run. The main
+    evaluation's scalar carries quality at ``QUALITY_WEIGHT``; a scalar that is the mean
+    quality alone (the canary's) is at weight 1.
     """
     variances = question_variances(qualities)
-    return QUALITY_WEIGHT * math.sqrt(math.fsum(variances)) / len(variances)
+    return weight * math.sqrt(math.fsum(variances)) / len(variances)
 
 
 def spread_of_runs(scalars: Sequence[float]) -> float:
@@ -237,6 +242,7 @@ def bootstrap_pooled_spreads(
     *,
     resamples: int = DEFAULT_RESAMPLES,
     sample_size: int | None = None,
+    weight: float = QUALITY_WEIGHT,
 ) -> list[float]:
     """Pooled spread of ``resamples`` draws of questions, with replacement, each
     carrying all its repeats; ``sample_size`` questions per draw (all, by default).
@@ -249,7 +255,7 @@ def bootstrap_pooled_spreads(
     if size < 1 or resamples < 1:
         raise ValueError("a bootstrap needs at least one question and one resample")
     return [
-        QUALITY_WEIGHT * math.sqrt(math.fsum(rng.choices(variances, k=size))) / size
+        weight * math.sqrt(math.fsum(rng.choices(variances, k=size))) / size
         for _ in range(resamples)
     ]
 

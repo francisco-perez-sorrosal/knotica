@@ -6,6 +6,7 @@ against its published values.
 """
 
 import ast
+import math
 import random
 import sys
 from pathlib import Path
@@ -220,3 +221,77 @@ def test_the_module_imports_nothing_outside_the_standard_library() -> None:
         if isinstance(node, ast.ImportFrom)
     }
     assert imported <= set(sys.stdlib_module_names) | {"__future__"}
+
+
+# --- the weight of quality in the spread --------------------------------------------
+
+# Three questions over five repeats. Each question's sum of squared deviations from its
+# own mean, worked by hand: 0.052, 0.028 and 0.032; divided by 4 they are the sample
+# variances 0.013, 0.007 and 0.008, which add up to 0.028.
+THREE_BY_FIVE = (
+    (0.9, 0.8, 1.0, 0.7, 0.9),
+    (0.5, 0.6, 0.4, 0.6, 0.5),
+    (1.0, 1.0, 0.8, 1.0, 0.9),
+)
+FIVE_SCALARS = (0.84, 0.80, 0.85, 0.78, 0.83)
+SUMMED_VARIANCES = 0.052 / 4 + 0.028 / 4 + 0.032 / 4
+
+# What the functions returned before they took a weight, to the last digit.
+PINNED_POOLED_SPREAD = 0.047410734836930944
+PINNED_SPREAD_OF_RUNS = 0.029154759474226473
+PINNED_SEEDED_BOOTSTRAP = [
+    0.051470056019657366,
+    0.046556417387939114,
+    0.051470056019657366,
+    0.051470056019657366,
+]
+
+
+def test_the_default_weight_leaves_every_statistic_as_it_was() -> None:
+    summary = summarize(RepeatScores(FIVE_SCALARS, THREE_BY_FIVE))
+
+    assert summary.pooled_spread == PINNED_POOLED_SPREAD
+    assert summary.spread_of_runs == PINNED_SPREAD_OF_RUNS
+    assert summary.spread == PINNED_POOLED_SPREAD
+    assert summary.mean_scalar == pytest.approx(0.82)
+    assert pooled_spread(THREE_BY_FIVE) == PINNED_POOLED_SPREAD
+    assert bootstrap_pooled_spreads(THREE_BY_FIVE, random.Random(7), resamples=4) == (
+        PINNED_SEEDED_BOOTSTRAP
+    )
+
+
+def test_an_explicit_weight_of_the_scalars_quality_share_equals_the_default() -> None:
+    weight = noise_stats.QUALITY_WEIGHT
+
+    assert pooled_spread(THREE_BY_FIVE, weight=weight) == pooled_spread(THREE_BY_FIVE)
+    assert summarize(RepeatScores(FIVE_SCALARS, THREE_BY_FIVE), weight=weight) == summarize(
+        RepeatScores(FIVE_SCALARS, THREE_BY_FIVE)
+    )
+    assert bootstrap_pooled_spreads(
+        THREE_BY_FIVE, random.Random(7), resamples=4, weight=weight
+    ) == bootstrap_pooled_spreads(THREE_BY_FIVE, random.Random(7), resamples=4)
+
+
+def test_a_spread_at_weight_one_is_the_root_of_the_summed_variances_over_the_questions() -> None:
+    expected = math.sqrt(SUMMED_VARIANCES) / 3
+
+    assert pooled_spread(THREE_BY_FIVE, weight=1.0) == pytest.approx(expected, rel=1e-12)
+    assert summarize(RepeatScores(FIVE_SCALARS, THREE_BY_FIVE), weight=1.0).pooled_spread == (
+        pytest.approx(expected, rel=1e-12)
+    )
+
+
+def test_a_weight_moves_the_pooled_spread_only_and_not_the_spread_of_runs() -> None:
+    scores = RepeatScores(FIVE_SCALARS, THREE_BY_FIVE)
+
+    assert summarize(scores, weight=1.0).spread_of_runs == summarize(scores).spread_of_runs
+    assert summarize(scores, weight=1.0).spread == pytest.approx(
+        summarize(scores).spread / noise_stats.QUALITY_WEIGHT, rel=1e-12
+    )
+
+
+def test_the_seeded_bootstrap_at_weight_one_is_the_default_draws_scaled_by_the_weight() -> None:
+    default = bootstrap_pooled_spreads(THREE_BY_FIVE, random.Random(7), resamples=50)
+    at_one = bootstrap_pooled_spreads(THREE_BY_FIVE, random.Random(7), resamples=50, weight=1.0)
+
+    assert at_one == pytest.approx([d / noise_stats.QUALITY_WEIGHT for d in default], rel=1e-12)
