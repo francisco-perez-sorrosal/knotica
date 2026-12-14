@@ -4,10 +4,12 @@ Each module is read for eight ways to reach a topic's canary (:class:`Reach`): p
 questions, hash its bytes, read its two local files, read the manifest's digests, name its
 paths, and read the three records it keeps (the readings, the measurements and the state
 file). :data:`ALLOWED` says, once and as data, what each module may reach and why; a module
-that is not on it may reach nothing. Four rules hold over the tree:
+that is not on it may reach nothing. Five rules hold over the tree:
 
 * a module reaches nothing the entry for it does not list (a module allowed to name the paths
   for the merge guard still fails if it imports the loader);
+* an entry lists nothing its module does not reach: an entry wider than its module is a hole,
+  so each is exactly what the scan finds in the module (:func:`unused_entries`);
 * a module outside the list that names the canary's folder or one of its files in a string
   literal, or uses the constants and path functions that name them, fails;
 * a report (:data:`REPORTS`) that imports the loader fails even when it is listed for something
@@ -24,8 +26,29 @@ commands that print a canary's refusals through it. Every canary text that leave
 leaves through those closed values, so a module that could reach one without being listed is a
 way around them.
 
-What this scan cannot see, and what holds it instead:
+A name that a module *defines* with ``def`` is no use of it: a reader's body reaches the canary
+through the paths and names it spells, which the scan reads, so the module that defines
+``read_staging`` is held by the paths it names, and counting the definition would list a module
+for what it is rather than for what it does. The call of a name, its import and its binding are
+uses.
 
+What this scan cannot see, and what holds it instead (each of the first four was shown to pass
+the scan by a reviewer, and ``test_the_routes_the_docstring_says_the_scan_cannot_see_are_not_seen``
+keeps each true: a scan changed to see one fails there, and the sentence is taken out):
+
+* a path whose letters differ in case from the names the scan knows (``.Knotica/Canary/``):
+  a case-insensitive disk opens it. What it could change in the default branch is held by the
+  merge guard, which case-folds the path and refuses a branch that changes the canary's folder
+  (``tests/test_merge_guard_canary.py``), and what it could let out of a process by the
+  child-process tests of the acts, which search every channel of a real process for the
+  invented words of a set;
+* a path given as bytes, which the scan does not read as a string: the same two hold it;
+* a path taken from a docstring, which the scan reads as prose and so never as a path: the
+  acts' own child-process tests hold it, as they hold anything that reads the canary and lets
+  its text out;
+* a reader reached through ``getattr`` or another name built at run time: the acts' own tests
+  (``tests/test_canary_look.py``, ``tests/test_canary_measure.py``, ``tests/test_canary_seal.py``),
+  which hold what each act reads and what it lets out;
 * it holds modules, not acts: a module allowed to read a canary file for one act could read it
   for another, which the acts' own tests hold;
 * it holds who may read the three records, never who may write them: that is the write scan's
@@ -39,9 +62,10 @@ What this scan cannot see, and what holds it instead:
 * a read through a helper that takes a path or a role (the named-path readers of
   ``core/named_paths.py`` and the dataset roles; two exist today), which the tests of those
   helpers close;
-* a second process, and a tool outside knotica (``git``, a shell, an editor);
-* an import of a module that itself reaches the canary: each module is read for what it names
-  and imports, not for what its imports reach.
+* a read by another module's helper: ``evals/canary/look.py`` and ``measure.py`` get the set's
+  questions from ``look_plan.canary_planned_for``, which is listed for the parse, and the scan
+  reads each module for what it names and imports, not for what its imports reach;
+* a second process, and a tool outside knotica (``git``, a shell, an editor).
 
 A reach is found by name, as the raw-write scan beside it finds one, so an alias of a name is
 still found and a function of another module that carries the same name is found too.
@@ -96,10 +120,18 @@ def _allow(why: str, *reaches: Reach) -> Allowance:
 ALLOWED: Mapping[str, Allowance] = {
     # The canary's own package: each module reaches what its act needs and no more.
     "evals/canary/seal.py": _allow(
-        "spells the paths, judges the seal", PATHS, HASH, DIGESTS, STATE
-    ),
+        "spells the paths, judges the seal; its readers of the manifest's digests are found where"
+        " they are called",
+        PATHS,
+        HASH,
+        STATE,
+    ),  # fmt: skip
     "evals/canary/load.py": _allow("the one parser of the set", PARSE, HASH, DIGESTS),
-    "evals/canary/staging.py": _allow("writes and reads the local files", PATHS, LOCAL_FILES),
+    "evals/canary/staging.py": _allow(
+        "writes and reads the local files by spelling their paths; its reader of them is found"
+        " where it is called",
+        PATHS,
+    ),  # fmt: skip
     "evals/canary/generate.py": _allow("takes citation keys of the set", PARSE, HASH, DIGESTS),
     "evals/canary/output.py": _allow("names the two local files it prints", PATHS),
     "evals/canary/select.py": _allow("orders sources from values it is handed"),
@@ -110,7 +142,7 @@ ALLOWED: Mapping[str, Allowance] = {
     "evals/canary/tables.py": _allow("lays out values it is handed"),
     "evals/canary/refusals.py": _allow("the words of each refusal"),
     "evals/canary/sheet.py": _allow("renders the sheet from values it is handed"),
-    "evals/canary/signing.py": _allow("what a person signs: the would-be set", DIGESTS),
+    "evals/canary/signing.py": _allow("what a person signs: the would-be set, from values"),
     "evals/canary/walk.py": _allow("the generation walk over a plan"),
     "evals/canary/freeze.py": _allow(
         "reads the local files, checks the others", PATHS, LOCAL_FILES, HASH, DIGESTS
@@ -125,10 +157,10 @@ ALLOWED: Mapping[str, Allowance] = {
         MEASUREMENTS,
     ),  # fmt: skip
     "evals/canary/look.py": _allow(
-        "loads the set it was planned for, to answer its questions", PARSE, DIGESTS
+        "gets the set's questions from look_plan.canary_planned_for, the loader's one call; no file itself"
     ),
     "evals/canary/measure.py": _allow(
-        "loads the set to look at it, and checks it against the other sets", PARSE, DIGESTS
+        "gets the set's questions from look_plan.canary_planned_for, the loader's one call; no file itself"
     ),
     "core/canary_looks.py": _allow("the one reader of the looks taken", READINGS, MEASUREMENTS),
     "core/records/canary.py": _allow("says where a reading is kept", PATHS, READINGS),
@@ -154,17 +186,14 @@ ALLOWED: Mapping[str, Allowance] = {
         STATE,
     ),  # fmt: skip
     # The canary's command line, and the units that keep its questions out of the other sets.
-    "cli/eval_canary.py": _allow("the evaluation and its repeat", PARSE, HASH, DIGESTS),
+    "cli/eval_canary.py": _allow("generation alone: plans and runs it, reads no file of the set"),
     "cli/eval_canary_looks.py": _allow(
-        "the evaluation and its repeat; names the measurement a new one pairs with",
-        PARSE,
-        HASH,
-        DIGESTS,
+        "the two look modes; reads the measurements to name the one a new measurement pairs with",
         MEASUREMENTS,
     ),
     "cli/datasets.py": _allow("generation and the freeze", LOCAL_FILES, HASH, DIGESTS),
     "core/vault_layout.py": _allow("names the folder for the merge guard", PATHS),
-    "core/named_paths.py": _allow("reads a path something names", PATHS),
+    "core/named_paths.py": _allow("reads a path a caller names, and answers absent in the canary"),
     "evals/golden/freeze.py": _allow("refuses a canary question, by digest", DIGESTS),
     "evals/train_bootstrap.py": _allow("skips a canary question, by digest", DIGESTS),
     "core/operations/curate_example.py": _allow("refuses a canary question, by digest", DIGESTS),
@@ -187,13 +216,16 @@ READER_NAMES: Mapping[Reach, frozenset[str]] = {
     HASH: frozenset({"canary_in_force", "judge_canary", "read_canary_files"}),
     LOCAL_FILES: frozenset({"read_staging"}),
     DIGESTS: frozenset({"digests_held", "other_sets_held"}),
-    READINGS: frozenset({"READINGS_FOLDER", "read_readings"}),
-    MEASUREMENTS: frozenset({"MEASUREMENTS_FOLDER", "read_measurements"}),
+    READINGS: frozenset({"READINGS_FOLDER", "read_readings", "read_readings_at"}),
+    MEASUREMENTS: frozenset({"MEASUREMENTS_FOLDER", "read_measurements", "read_measurements_at"}),
     STATE: frozenset({"STATE_FILENAME", "canary_state_path"}),
 }
 
-#: The state file's own names reach it and nothing else: they are not a way to name the folder.
-FOLDER_NAMES = CANARY_NAMES - READER_NAMES[STATE]
+#: The three records' own names reach each record and nothing else: they are not a way to name
+#: the folder.
+FOLDER_NAMES = (
+    CANARY_NAMES - READER_NAMES[STATE] - READER_NAMES[READINGS] - READER_NAMES[MEASUREMENTS]
+)
 
 #: A string literal that spells one of the three records. A bare ``state.json`` counts, but the
 #: other machine files that end in ``state.json`` (``loop-state.json``, ``compile-state.json``,
@@ -217,6 +249,22 @@ def violations(root: Path, allowed: Mapping[str, Allowance] = ALLOWED) -> list[s
         for reach, line in sorted(reaches_of(_parse(path)).items(), key=lambda item: item[1]):
             if reach not in permitted:
                 found.append(f"{label}:{line} reaches the canary ({reach.value})")
+    return found
+
+
+def unused_entries(root: Path, allowed: Mapping[str, Allowance] = ALLOWED) -> dict[str, list[str]]:
+    """For each listed module ``root`` holds, the reaches its entry allows and the module does not make.
+
+    An entry wider than its module is a hole: a later edit to the module reaches the canary by it
+    and no rule notices.
+    """
+    found: dict[str, list[str]] = {}
+    for label, entry in sorted(allowed.items()):
+        if (root / label).is_file():
+            made = set(reaches_of(_parse(root / label)))
+            unused = sorted(reach.value for reach in entry.reaches - made)
+            if unused:
+                found[label] = unused
     return found
 
 
@@ -369,6 +417,14 @@ READS_THE_RECORDS = {
     "the readings' folder": ("from knotica.core.records.canary import READINGS_FOLDER", READINGS),
     "the readings' reader": ("from knotica.core.canary_looks import read_readings", READINGS),
     "the readings' folder spelled out": ('FOLDER = "t/.knotica/canary/readings"', READINGS),
+    "the readings' reader at a commit": (
+        "from knotica.core.canary_looks import read_readings_at",
+        READINGS,
+    ),
+    "the measurements' reader at a commit": (
+        "from knotica.core.canary_looks import read_measurements_at",
+        MEASUREMENTS,
+    ),
     "the measurements' folder": (
         "from knotica.core.records.canary_measurement import MEASUREMENTS_FOLDER",
         MEASUREMENTS,
@@ -435,15 +491,30 @@ def test_a_module_allowed_the_state_file_may_not_read_the_readings(tmp_path: Pat
     assert found[0].startswith("core/probe.py:3 ") and READINGS.value in found[0]
 
 
-@pytest.mark.parametrize(
-    "module", ["core/status_canary.py", "core/operations/adopt_canary_band.py"]
-)
-def test_the_entry_of_each_module_of_this_part_is_what_the_module_reaches_and_no_more(
-    module: str,
-) -> None:
-    reached = set(reaches_of(_parse(SRC_ROOT / module)))
+def test_the_entry_of_each_listed_module_is_what_the_module_reaches_and_no_more() -> None:
+    assert unused_entries(SRC_ROOT) == {}
 
-    assert reached == set(ALLOWED[module].reaches)
+
+def test_an_entry_that_lists_a_reach_its_module_does_not_make_is_reported(tmp_path: Path) -> None:
+    allowed = {"core/probe.py": _allow("says more than it does", PARSE, DIGESTS, PATHS)}
+    probe = tmp_path / "core/probe.py"
+    probe.parent.mkdir(parents=True)
+    probe.write_text("from knotica.evals.canary.seal import digests_held\n", encoding="utf-8")
+
+    assert unused_entries(tmp_path, allowed) == {
+        "core/probe.py": sorted([PARSE.value, PATHS.value])
+    }
+
+
+def test_an_entry_that_lists_exactly_what_its_module_reaches_is_not_reported(
+    tmp_path: Path,
+) -> None:
+    allowed = {"core/probe.py": _allow("checks disjointness", DIGESTS)}
+    probe = tmp_path / "core/probe.py"
+    probe.parent.mkdir(parents=True)
+    probe.write_text("from knotica.evals.canary.seal import digests_held\n", encoding="utf-8")
+
+    assert unused_entries(tmp_path, allowed) == {}
 
 
 def test_a_module_allowed_one_reach_still_fails_on_another(tmp_path: Path) -> None:
@@ -517,6 +588,38 @@ def test_a_docstring_that_mentions_the_canarys_file_names_nothing(tmp_path: Path
     )
 
     assert found == []
+
+
+# --- What the scan does not see, held as a fact so its docstring cannot go stale ------------------
+
+#: A probe that reaches the canary by one of the routes the docstring admits it cannot see, and
+#: what the scan says of it: nothing. A scan changed to see one of them fails here, and the
+#: docstring's sentence for it is then taken out.
+STILL_UNSEEN = {
+    "a path whose letters differ in case": 'ROOT = "t/.Knotica/Canary/Canary.jsonl"',
+    "a path given as bytes": 'ROOT = b"t/.knotica/canary/canary.jsonl"',
+    "a path taken from a docstring": '"""t/.knotica/canary/canary.jsonl"""\nROOT = __doc__\n',
+    "a name reached through getattr": (
+        "from knotica.evals.canary import seal\n\nREAD = getattr(seal, 'canary_in_force')\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("source", STILL_UNSEEN.values(), ids=STILL_UNSEEN.keys())
+def test_the_routes_the_docstring_says_the_scan_cannot_see_are_not_seen(
+    tmp_path: Path, source: str
+) -> None:
+    assert _violations_of_probe(tmp_path, "core/probe.py", source) == []
+
+
+def test_a_name_defined_with_def_is_no_use_of_it_but_a_call_of_it_is(tmp_path: Path) -> None:
+    """A definition reaches nothing: the reader's body does, through the paths it spells."""
+    defined = "def read_staging(store, topic):\n    return None\n"
+    called = "from elsewhere import read_staging\n\nread_staging(1, 2)\n"
+
+    assert _violations_of_probe(tmp_path, "core/probe.py", defined) == []
+    found = _violations_of_probe(tmp_path, "core/probe.py", called)
+    assert [line for line in found if LOCAL_FILES.value in line]
 
 
 # --- Who may import the acts, their values and their output -------------------------------------------

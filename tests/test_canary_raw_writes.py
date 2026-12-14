@@ -27,7 +27,8 @@ THE_TWO_WRITES = frozenset(
         "evals/canary/staging.py::remove_files",
     }
 )
-#: What names a canary folder: the layout's helpers and constants, or a path spelled out.
+#: What names a canary folder: the layout's helpers and constants (the two record folders among
+#: them), or a path spelled out.
 CANARY_NAMES = frozenset(
     {
         "CANARY_DIR",
@@ -35,6 +36,8 @@ CANARY_NAMES = frozenset(
         "STAGING_FILENAME",
         "SHEET_FILENAME",
         "STATE_FILENAME",
+        "READINGS_FOLDER",
+        "MEASUREMENTS_FOLDER",
         "canary_folder",
         "canary_set_path",
         "canary_manifest_path",
@@ -123,6 +126,20 @@ PROBES = {
 
         def leak(folder):
             os.remove(folder / CANARY_DIR / "state.json")
+    """,
+    "a write into the readings' folder by its constant": """
+        from pathlib import Path
+        from knotica.core.records.canary import READINGS_FOLDER
+
+        def leak(root: Path, topic: str) -> None:
+            (root / topic / READINGS_FOLDER / "r.json").write_text("x")
+    """,
+    "a removal in the measurements' folder by its constant through the module": """
+        import os
+        from knotica.core.records import canary_measurement
+
+        def leak(root, topic):
+            os.remove(root / topic / canary_measurement.MEASUREMENTS_FOLDER / "m.json")
     """,
     "a write at module scope": """
         from knotica.evals.canary.seal import sheet_path

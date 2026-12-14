@@ -3,7 +3,8 @@
 The loop state is written only by ``core/loop_state.py`` (``write_loop_state``), a
 measurement record only by ``core/operations/record_noise.py``, a canary reading and a
 canary measurement only by ``core/operations/record_canary.py``, a canary's state file only
-by ``core/operations/adopt_canary_band.py`` and the golden set's two
+by ``core/operations/adopt_canary_band.py``, a canary's two set files (``canary.jsonl`` and its
+``MANIFEST.json``) only by its freeze, ``evals/canary/freeze.py``, and the golden set's two
 files (``golden.jsonl`` and its ``MANIFEST.json``) only by a person's freeze,
 ``evals/golden/freeze.py``. This scan of
 ``src/knotica`` fails the build when a module other than the record's owner both opens a
@@ -13,7 +14,9 @@ it reads the canary and never writes it.
 
 The adoption also reads the measurements it pools, so it may spell their folder; two rules
 hold its writing instead: every write or delete of its transaction names the state file where
-the write is, and every transaction it opens names ``TransactionOperation.BAND_ADOPT``.
+the write is, and every transaction it opens names ``TransactionOperation.BAND_ADOPT``. The same
+two rules hold the freeze, which may spell no other record: its writes name a file of the set and
+its transaction names ``TransactionOperation.CANARY_FREEZE``.
 
 Stated limits: a path built under some other name, or reached through another module's
 helper, is out of the scan's reach, so it is a structural tripwire, not a proof; a write of
@@ -64,6 +67,11 @@ OWNERS = {
         frozenset({"canary_state_path", "STATE_FILENAME"}),
         (".knotica/canary/state.json",),
     ),
+    "canary set": (
+        "evals/canary/freeze.py",
+        frozenset({"canary_set_path", "canary_manifest_path", "CANARY_FILENAME"}),
+        (".knotica/canary/canary.jsonl", ".knotica/canary/MANIFEST.json"),
+    ),
     "golden set": (
         "evals/golden/freeze.py",
         frozenset({"golden_dataset_path", "golden_manifest_path"}),
@@ -79,8 +87,14 @@ RECORD_PATH_OWNERS = frozenset({OWNERS["measurement record"][0], OWNERS["canary 
 #: (:func:`writes_beyond_own_record`) and that the transaction is opened under its own operation
 #: (:func:`operations_off_the_record`), as a module that owns one record and reads another must.
 ADOPTION = OWNERS["canary state"][0]
-MAY_SPELL_TO_READ = {ADOPTION: {"canary record": frozenset({"MEASUREMENTS_FOLDER"})}}
-OWN_OPERATION = {ADOPTION: "BAND_ADOPT"}
+#: The freeze owns the canary's two set files and reads no other record: the same two rules hold
+#: it, with nothing it may spell to read.
+FREEZE = OWNERS["canary set"][0]
+MAY_SPELL_TO_READ = {
+    ADOPTION: {"canary record": frozenset({"MEASUREMENTS_FOLDER"})},
+    FREEZE: {},
+}
+OWN_OPERATION = {ADOPTION: "BAND_ADOPT", FREEZE: "CANARY_FREEZE"}
 WRITE_METHODS = frozenset({"write", "delete"})
 
 
@@ -316,14 +330,83 @@ def forge(store, root, principal, reading):
         txn.write(reading.record_path, reading.to_json())
 """
 
-A_CANARY_SETS_OWN_FILE = """
+ROGUE_CANARY_SET_PATH = """
+from knotica.core.transaction import VaultTransaction
+from knotica.evals.canary.seal import canary_set_path
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write(canary_set_path("t"), "{}")
+"""
+
+ROGUE_CANARY_MANIFEST_PATH = """
+from knotica.core.transaction import VaultTransaction
+from knotica.evals import canary
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write(canary.seal.canary_manifest_path("t"), "{}")
+"""
+
+ROGUE_CANARY_SET_NAME = """
+from knotica.core.transaction import VaultTransaction
+from knotica.evals.canary.seal import CANARY_FILENAME
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write(f"t/.knotica/canary/{CANARY_FILENAME}", "{}")
+"""
+
+ROGUE_CANARY_SET_LITERAL = """
 from knotica.core.transaction import VaultTransaction
 
 
-def write(store, root, principal):
+def forge(store, root, principal):
     with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
         txn.write("t/.knotica/canary/canary.jsonl", "{}")
 """
+
+ROGUE_CANARY_MANIFEST_LITERAL = """
+from knotica.core.transaction import VaultTransaction
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write("t/.knotica/canary/MANIFEST.json", "{}")
+"""
+
+#: The shape of the freeze: the two files of the set, in one transaction, under its own operation.
+THE_FREEZE = """
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.transaction import VaultTransaction
+from knotica.evals.canary.seal import canary_manifest_path, canary_set_path
+
+
+def freeze(store, root, principal, topic, body, manifest):
+    with VaultTransaction(
+        store, root, TransactionOperation.CANARY_FREEZE, topic, "x", principal=principal
+    ) as transaction:
+        transaction.write(canary_set_path(topic), body)
+        transaction.write(canary_manifest_path(topic), manifest)
+"""
+
+THE_FREEZE_UNDER_ANOTHER_OPERATION = THE_FREEZE.replace("CANARY_FREEZE", "CANARY_RECORD")
+
+THE_FREEZE_UNDER_A_VARIABLE_OPERATION = THE_FREEZE.replace(
+    "TransactionOperation.CANARY_FREEZE", "operation"
+)
+
+THE_FREEZE_WRITING_THE_STATE_FILE = THE_FREEZE + (
+    '        transaction.write(f"{topic}/.knotica/canary/state.json", "{}")\n'
+)
+
+THE_FREEZE_WRITING_A_PATH_IT_BUILT_FIRST = THE_FREEZE.replace(
+    "transaction.write(canary_manifest_path(topic), manifest)",
+    'path = f"{topic}/.knotica/canary/state.json"\n        transaction.write(path, manifest)',
+)
 
 ROGUE_STATE_FILE = """
 from knotica.core.operation_classes import TransactionOperation
@@ -440,7 +523,11 @@ def write(store, root, principal):
         pytest.param(ROGUE_STATE_FILE, ["canary state"], id="the-state-files-path-function"),
         pytest.param(ROGUE_STATE_NAME, ["canary state"], id="the-state-files-name"),
         pytest.param(ROGUE_STATE_LITERAL, ["canary state"], id="a-literal-state-file"),
-        pytest.param(A_CANARY_SETS_OWN_FILE, [], id="a-canary-sets-own-file"),
+        pytest.param(ROGUE_CANARY_SET_PATH, ["canary set"], id="the-sets-path-function"),
+        pytest.param(ROGUE_CANARY_MANIFEST_PATH, ["canary set"], id="the-manifests-path-function"),
+        pytest.param(ROGUE_CANARY_SET_NAME, ["canary set"], id="the-sets-name"),
+        pytest.param(ROGUE_CANARY_SET_LITERAL, ["canary set"], id="a-literal-set-file"),
+        pytest.param(ROGUE_CANARY_MANIFEST_LITERAL, ["canary set"], id="a-literal-manifest"),
         pytest.param(ROGUE_GOLDEN_SET, ["golden set"], id="the-golden-set-helper"),
         pytest.param(ROGUE_GOLDEN_LITERAL, ["golden set"], id="a-literal-golden-set"),
         pytest.param(A_COMPILED_MANIFEST, [], id="a-compiled-programs-manifest"),
@@ -554,3 +641,54 @@ def test_no_owner_of_a_record_is_a_report() -> None:
     owners = [owner for owner, _names, _fragments in OWNERS.values()]
 
     assert [o for o in owners if any(fnmatch.fnmatch(o, pattern) for pattern in REPORTS)] == []
+
+
+# --- the canary's two set files: one owner, the freeze, under its own operation -------------
+
+
+def test_the_freeze_is_the_one_owner_of_the_set_and_its_manifest() -> None:
+    assert records_written_outside_their_owner(FREEZE, THE_FREEZE) == []
+    assert records_written_outside_their_owner("core/rogue.py", THE_FREEZE) == ["canary set"]
+    for owner in ("core/operations/record_canary.py", ADOPTION):
+        assert records_written_outside_their_owner(owner, THE_FREEZE) == ["canary set"]
+
+
+def test_the_freeze_is_not_the_owner_of_the_other_canary_records() -> None:
+    assert records_written_outside_their_owner(FREEZE, ROGUE_STATE_LITERAL) == ["canary state"]
+    assert records_written_outside_their_owner(FREEZE, ROGUE_CANARY_LITERAL) == ["canary record"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        pytest.param(THE_FREEZE_UNDER_ANOTHER_OPERATION, id="another-operation"),
+        pytest.param(THE_FREEZE_UNDER_A_VARIABLE_OPERATION, id="an-operation-not-named"),
+    ),
+)
+def test_a_transaction_of_the_freeze_not_under_canary_freeze_is_reported(source: str) -> None:
+    assert operations_off_the_record(FREEZE, source) != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        pytest.param(THE_FREEZE_WRITING_THE_STATE_FILE, id="the-state-file-named-in-the-write"),
+        pytest.param(THE_FREEZE_WRITING_A_PATH_IT_BUILT_FIRST, id="a-path-built-first"),
+    ),
+)
+def test_a_write_of_the_freeze_that_does_not_name_a_file_of_the_set_is_reported(
+    source: str,
+) -> None:
+    assert writes_beyond_own_record(FREEZE, source) != []
+
+
+def test_the_freeze_opens_its_transaction_under_canary_freeze_and_writes_the_set_only() -> None:
+    assert operations_off_the_record(FREEZE, THE_FREEZE) == []
+    assert writes_beyond_own_record(FREEZE, THE_FREEZE) == []
+
+
+def test_the_freeze_as_built_writes_only_the_set_under_canary_freeze() -> None:
+    source = (SRC_ROOT / FREEZE).read_text(encoding="utf-8")
+
+    assert writes_beyond_own_record(FREEZE, source) == []
+    assert operations_off_the_record(FREEZE, source) == []
