@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.named_paths import named_exists, read_named
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.topics import require_topic
@@ -253,7 +254,7 @@ def _resolve_page(store: VaultStore, vault_path: Path, topic: str, name: str) ->
     relative = name if name.endswith(".md") else f"{name}.md"
     topic_rel = f"{topic}/{relative}" if not relative.startswith(f"{topic}/") else relative
     for candidate in (topic_rel, relative):
-        if store.exists(candidate):
+        if named_exists(store, candidate):
             abs_path = vault_path / candidate
             return {
                 "exists": True,
@@ -286,10 +287,7 @@ def _enrich_support_offsets(
                 continue
             if page not in raw_cache:
                 info = _resolve_page(store, vault_path, topic, page)
-                if info["exists"]:
-                    raw_cache[page] = store.read_text(info["relative"])
-                else:
-                    raw_cache[page] = None
+                raw_cache[page] = read_named(store, info["relative"]) if info["exists"] else None
             raw = raw_cache[page]
             located = _locate_quote(raw, quote) if raw is not None else None
             if located:

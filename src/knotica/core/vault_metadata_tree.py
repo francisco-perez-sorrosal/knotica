@@ -1,7 +1,8 @@
 """Deterministic vault metadata tree — ``.knotica`` substrate + optional root overlays.
 
 Read-only walk over what exists on disk. Used by the dashboard Vault pane and the
-``vault_metadata_tree`` MCP tool. Never lists wiki content pages.
+``vault_metadata_tree`` MCP tool. Never lists wiki content pages, and lists a topic's canary
+folder (or a link that leads into it) by its name alone, with nothing inside it.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from knotica.core.named_paths import is_canary_location
 from knotica.core.page import TopicNotFoundError
 from knotica.core.schema import validated_topic
 from knotica.core.topics import is_topic, topic_directories
@@ -85,7 +87,9 @@ def _walk_dir(store: VaultStore, vault_path: Path, rel_dir: str) -> dict[str, An
     children: list[dict[str, Any]] = []
     for entry in store.list_dir(rel_dir):
         child_rel = f"{rel_dir}/{entry}"
-        if _looks_like_dir(store, child_rel):
+        if is_canary_location(store, child_rel):
+            children.append(_named_only(store, child_rel))
+        elif _looks_like_dir(store, child_rel):
             children.append(_walk_dir(store, vault_path, child_rel))
         else:
             children.append(_node_from_path(store, vault_path, child_rel))
@@ -96,6 +100,19 @@ def _walk_dir(store: VaultStore, vault_path: Path, rel_dir: str) -> dict[str, An
         "exists": True,
         "children": children,
     }
+
+
+def _named_only(store: VaultStore, rel_path: str) -> dict[str, Any]:
+    """A node for an entry the tree names and never opens: no children, no size, no mtime."""
+    node: dict[str, Any] = {
+        "name": rel_path.rsplit("/", 1)[-1],
+        "path": rel_path,
+        "kind": "file",
+        "exists": True,
+    }
+    if _looks_like_dir(store, rel_path):
+        node.update(kind="dir", children=[])
+    return node
 
 
 def _node_from_path(store: VaultStore, vault_path: Path, rel_path: str) -> dict[str, Any]:

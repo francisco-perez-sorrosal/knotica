@@ -17,18 +17,24 @@ without one is the gap this tuple exists to close.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import json
+import urllib.parse
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from knotica.core.golden_review import load_golden_review
 from knotica.core.notes.anchor import AnchorRecord, parse_note
 from knotica.core.notes.reconcile import reconcile_notes
 from knotica.core.notes.resolve import Projection
 from knotica.core.notes.store import NotesListing, _PassCache, list_notes, read_note
 from knotica.core.notes_config import DEFAULT_COMPLETE_ORPHAN_THRESHOLD, DEFAULT_GUESS_THRESHOLD
+from knotica.core.vault_metadata_tree import gather_vault_metadata_tree
 from knotica.mcp_server.tools_dispatch_notes_common import _drift_live_quote
+from knotica.store import LocalFSStore
 from support.bound import capture_note, reanchor
 from support.named_path_world import (
     HIDDEN,
@@ -233,6 +239,34 @@ def _notes_reanchor_accepting_the_projection(world: World, name: str) -> str:
     return repr((_shape_of(result), _what_a_note_file_records(world, NOTE_ID)))
 
 
+# ---------------------------------------------------------------------------
+# A golden review's staging row: the pages its support and pages_used name
+# ---------------------------------------------------------------------------
+
+STAGING_ROW_PATH = f"{TOPIC}/.knotica/datasets/golden.staging.jsonl"
+
+
+def _golden_review_over(world: World, name: str, quote: str) -> dict[str, Any]:
+    """What ``load_golden_review`` builds over a staging row whose support and pages name ``name``."""
+    row = {
+        "question": "Which sentence does the reviewed page hold?",
+        "reference_answer": "The sentence the support quotes.",
+        "citations": [],
+        "pages_used": [name],
+        "support": [{"quote": quote, "page": name}],
+    }
+    path = world.root / STAGING_ROW_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    return load_golden_review(world.store, world.root, TOPIC)
+
+
+def _golden_load(world: World, name: str) -> str:
+    review = _golden_review_over(world, name, HIDDEN_QUOTE)
+    # A page's name also sits percent-encoded in its Obsidian address; read it as the name.
+    return urllib.parse.unquote(repr((review["candidates"], review["pages"])))
+
+
 @dataclass(frozen=True)
 class Reader:
     """One unit that reads a path something else names, driven against a world."""
@@ -251,6 +285,7 @@ NAMED_PATH_READERS = (
     Reader("note_capture: a claimed page", _note_capture),
     Reader("notes.reanchor: onto a page", _notes_reanchor_onto),
     Reader("notes.reanchor: accepting the projection", _notes_reanchor_accepting_the_projection),
+    Reader("golden.load: the pages of a staging row", _golden_load),
 )
 
 HIDDEN_NAME_FORMS = (
@@ -455,3 +490,94 @@ def test_accepting_the_projection_of_an_anchor_on_an_ordinary_page_follows_it_as
         "reanchored",
         DRIFTED_PAGE_TEXT.strip(),
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "relative"),
+    [
+        pytest.param(ORDINARY, ORDINARY, id="direct"),
+        pytest.param(f"{TOPIC}/ordinarylink/inner.md", f"{TOPIC}/ordinarylink/inner.md", id="link"),
+        pytest.param(f"{TOPIC}/./page.md", f"{TOPIC}/./page.md", id="single-dot"),
+        pytest.param("page", ORDINARY, id="bare-name-in-the-topic"),
+    ],
+)
+def test_golden_load_finds_an_ordinary_page_and_locates_its_quote_as_today(
+    world: World, name: str, relative: str
+) -> None:
+    review = _golden_review_over(world, name, PAGE_QUOTE)
+
+    page = review["pages"][name]
+    (entry,) = review["candidates"][0]["support"]
+    assert (page["exists"], page["relative"]) == (True, relative)
+    assert entry["current"]["char_start"] == 0
+
+
+def test_golden_load_reports_a_page_that_never_existed_as_missing_as_today(world: World) -> None:
+    review = _golden_review_over(world, NEVER_WAS, PAGE_QUOTE)
+
+    page = review["pages"][NEVER_WAS]
+    (entry,) = review["candidates"][0]["support"]
+    assert (page["exists"], page["relative"]) == (False, NEVER_WAS)
+    assert "current" not in entry
+
+
+# ---------------------------------------------------------------------------
+# The metadata tree: a topic's .knotica as today, but a canary folder with nothing inside it
+# ---------------------------------------------------------------------------
+
+
+def _every_node(nodes: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for node in nodes:
+        yield node
+        yield from _every_node(node.get("children", []))
+
+
+def _tree_of(store_root: Path) -> list[dict[str, Any]]:
+    return gather_vault_metadata_tree(LocalFSStore(store_root), store_root)["children"]
+
+
+def test_the_tree_walks_every_folder_of_a_topics_knotica_as_today(tmp_path: Path) -> None:
+    # A folder named canary anywhere but at <topic>/.knotica/canary is an ordinary folder.
+    for folder in (f"{TOPIC}/.knotica/datasets/canary", ".knotica/canary"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "note.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / TOPIC / ".knotica" / "loop-state.json").write_text("{}\n", encoding="utf-8")
+
+    nodes = {node["path"]: node for node in _every_node(_tree_of(tmp_path))}
+
+    assert set(nodes) >= {
+        ".knotica/canary/note.json",
+        f"{TOPIC}/.knotica/datasets/canary/note.json",
+        f"{TOPIC}/.knotica/loop-state.json",
+    }
+    assert nodes[f"{TOPIC}/.knotica/loop-state.json"]["size"] == len("{}\n")
+
+
+def _the_worlds_tree(world: World) -> dict[str, dict[str, Any]]:
+    """The tree of the world's topic, whose ``.knotica`` also holds a file and a link to a file in the canary folder."""
+    knotica = world.root / TOPIC / ".knotica"
+    (knotica / "elsewhere").unlink()  # a link out of the vault stops the walk, as it does today
+    (knotica / "loop-state.json").write_text("{}\n", encoding="utf-8")
+    (knotica / "filealias").symlink_to("canary/hidden.md")
+    return {node["path"]: node for node in _every_node(_tree_of(world.root))}
+
+
+def test_the_tree_lists_a_canary_folder_by_its_name_with_no_entry_inside_it(world: World) -> None:
+    nodes = _the_worlds_tree(world)
+
+    canary = nodes[f"{TOPIC}/.knotica/canary"]
+    assert (canary["name"], canary["kind"], canary["children"]) == ("canary", "dir", [])
+    assert not [path for path in nodes if path.startswith(f"{TOPIC}/.knotica/canary/")]
+    assert nodes[f"{TOPIC}/.knotica/loop-state.json"]["size"] == len("{}\n")
+
+
+@pytest.mark.parametrize("alias", ["alias", "filealias"])
+def test_the_tree_lists_a_link_into_the_canary_folder_with_nothing_of_what_it_leads_to(
+    world: World, alias: str
+) -> None:
+    nodes = _the_worlds_tree(world)
+
+    link = nodes[f"{TOPIC}/.knotica/{alias}"]
+    assert not {"size", "mtime"} & set(link)
+    assert link.get("children", []) == []
+    assert "hidden.md" not in json.dumps(list(nodes.values()))
