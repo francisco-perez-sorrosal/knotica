@@ -644,6 +644,7 @@ selectors:
       - tests/test_canary_load.py
       - tests/test_canary_select.py
       - tests/test_canary_checks.py
+      - tests/test_canary_prompts.py
       - tests/test_evals_harness.py
       - tests/test_evals_run_answers.py
       - tests/test_repeat_plan.py
