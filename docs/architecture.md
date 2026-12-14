@@ -13,7 +13,7 @@
 | **Type** | Stateless MCP server + CLI over a versioned Obsidian vault; Claude plugin |
 | **Language / Framework** | Python 3.12+ (uv) / official `mcp` SDK (`FastMCP`) |
 | **Architecture pattern** | Hexagonal, single-mutation-core |
-| **Last verified against code** | 2026-12-10 |
+| **Last verified against code** | 2026-12-14 |
 
 Verification is not a promise about a manual pass. `scripts/check_architecture_coverage.py` runs on
 every `make verify` and fails when a package's module count drifts from `.ai-state/DESIGN.md` § 3a's
@@ -147,7 +147,7 @@ knotica's own records (the loop state, the golden set, a page's own path in a tr
 A new reader is held to the seam by two tests and by review:
 
 - `NAMED_PATH_READERS` in `tests/test_named_path_readers.py` is the tuple of units that read such a path. One probe holds each row to the same oracle: the reply for a name in a dot location is the reply for a name that never existed. The metadata tree and the export are not rows, because each answers a dot location differently on purpose. Each has tests of its own, named in `TESTS_OF_THEIR_OWN` of `tests/test_named_path_census.py`.
-- `tests/test_named_path_census.py` lists every verb the server registers. It fails, naming `unit(parameter)`, when a verb takes a parameter that names a path and its unit is neither a row, nor one that refuses a dot segment by name (`read_page`, `list_links`, `write_page`), nor declared to mean something else.
+- `tests/test_named_path_census.py` lists every verb the server registers. It fails, naming `unit(parameter)`, when a verb takes a parameter that names a path and its unit is neither a row, nor one that refuses a dot segment by name (`read_page`, `list_links`, `write_page`, and `gap_report` for the pages it is given), nor declared to mean something else.
 - Neither test sees a unit that reads a path out of a page's text, as the export does for its attachments, nor a new action of a dispatcher the tuple already holds. Review holds those.
 
 ## 4. Interfaces
