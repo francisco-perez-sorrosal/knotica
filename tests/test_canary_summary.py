@@ -185,22 +185,25 @@ def _provenance(*, extra: dict[CitationKey, StoredAt] | None = None) -> dict[Cit
 
 
 def _independent_digest(members: tuple[Candidate, ...], scrub: Any = _fake_scrub) -> Digest:
-    """The sha256 of the stored format, written out here and not got from the code under test."""
-    lines = [
-        json.dumps(
-            {
-                "id": member.candidate_id,
-                "question": member.question,
-                "reference_answer": member.reference_answer,
-                "citation_key": member.citation_key,
-                "support": member.support,
-            },
-            ensure_ascii=False,
+    """The sha256 of the stored format, written out here and not got from the code under test.
+
+    Each text is scrubbed first and the id is the hash of the text stored, as the writer stores it.
+    """
+    lines = []
+    for member in members:
+        question, answer, support = (
+            scrub(text)[0] for text in (member.question, member.reference_answer, member.support)
         )
-        + "\n"
-        for member in members
-    ]
-    return Digest(hashlib.sha256(scrub("".join(lines))[0].encode("utf-8")).hexdigest())
+        stored_id = "canary-" + hashlib.sha256(f"{question}\0{answer}".encode()).hexdigest()[:16]
+        fields = {
+            "id": stored_id,
+            "question": question,
+            "reference_answer": answer,
+            "citation_key": member.citation_key,
+            "support": support,
+        }
+        lines.append(json.dumps(fields, ensure_ascii=False) + "\n")
+    return Digest(hashlib.sha256("".join(lines).encode("utf-8")).hexdigest())
 
 
 def _sign(

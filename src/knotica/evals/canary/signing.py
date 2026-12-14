@@ -1,10 +1,14 @@
 """What a person signs: the summary of a staging file, and the body its digest is taken over.
 
 A generation's end and the freeze's preview call :func:`summarise` with the same inputs and
-print the same value; the freeze calls :func:`stored_body` for the text it stores. The digest
-is the SHA-256 of that one function's result, so what is signed is what is written. The would-be
-set is the first ``size`` accepted candidates in the selection order that the person did not
-drop; the next accepted candidate takes a dropped member's place.
+print the same value; the freeze writes the lines of :func:`stored_members` as the text of
+:func:`stored_body`. The digest is the SHA-256 of that one function's result, so what is signed
+is what is written. The would-be set is the first ``size`` accepted candidates in the selection
+order that the person did not drop; the next accepted candidate takes a dropped member's place.
+
+What is stored is each question, answer and quote after the writer's scrub, under the id of
+that text: a candidate's id in the staging file is the id of the text before the scrub, which is
+how a person drops it, and it differs from the stored one only where the scrub changed the text.
 
 Pure: the writer's scrub arrives as an argument (the shape of ``core.scrub.scrub``) and who
 stored each record as data the caller built from the vault's history. No text of a question, an
@@ -12,7 +16,7 @@ answer or a quote is held by what this module returns.
 """
 
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -27,6 +31,7 @@ from knotica.evals.canary.seal import (
     DropReason,
     Flag,
     canary_body,
+    canary_id,
 )
 from knotica.evals.canary.select import document_key_of
 from knotica.evals.canary.staging import Accepted, Candidate, Dropped, StagingFile
@@ -37,8 +42,10 @@ __all__ = [
     "Scrub",
     "StoredAt",
     "UnknownDropIdError",
+    "UnstorableSetError",
     "generated",
     "stored_body",
+    "stored_members",
     "summarise",
 ]
 
@@ -66,6 +73,25 @@ class UnknownDropIdError(ValueError):
         self.ids = tuple(ids)
 
 
+class UnstorableSetError(ValueError):
+    """The would-be set cannot be stored as signed; the fields hold counts, never a text.
+
+    ``rescrubbed``: the writer's scrub still changes the body (a pattern across fields, or one
+    that matches an id). ``repeated_questions`` and ``repeated_ids``: members beyond the first
+    that share a question text or an id once each text is scrubbed.
+    """
+
+    def __init__(self, *, rescrubbed: bool, repeated_questions: int, repeated_ids: int) -> None:
+        super().__init__(
+            "the set cannot be stored as signed: "
+            f"scrub changes the body again: {'yes' if rescrubbed else 'no'}, "
+            f"questions repeated: {repeated_questions}, ids repeated: {repeated_ids}"
+        )
+        self.rescrubbed = rescrubbed
+        self.repeated_questions = repeated_questions
+        self.repeated_ids = repeated_ids
+
+
 @dataclass(frozen=True)
 class _Outcome:
     """Where each candidate ended once the person's drops are applied."""
@@ -81,14 +107,16 @@ def summarise(
     provenance: Provenance,
     scrub: Scrub,
 ) -> GenerationSummary:
-    """The summary of ``staging`` with ``drops`` applied; raises :class:`UnknownDropIdError`.
+    """The summary of ``staging`` with ``drops`` applied.
+
+    Raises :class:`UnknownDropIdError`, and :class:`UnstorableSetError` for a set that cannot be
+    stored as signed.
 
     An accepted candidate the person drops moves to ``dropped`` as ``person``; one the reviewer
     already dropped keeps its reason. A repeated id counts once. A candidate whose record is
     absent from ``provenance`` is a ``ValueError``: provenance covers every eligible record.
     """
     outcome = _outcome(staging, drops)
-    members = [_question(candidate) for candidate in outcome.members]
     return GenerationSummary(
         principal=staging.principal,
         corpus_ref=staging.corpus_ref,
@@ -108,19 +136,31 @@ def summarise(
         models=staging.models,
         stopped_by=staging.stopped_by,
         spent_usd=staging.spent_usd,
-        scrubbed=_scrubbed(members, scrub),
-        digest=Digest(body_sha256(_scrubbed_body(members, scrub))),
+        scrubbed=_scrubbed(outcome.members, scrub),
+        digest=Digest(body_sha256(_stored_body(outcome.members, scrub))),
     )
 
 
+def stored_members(
+    staging: StagingFile, drops: Collection[CandidateId], scrub: Scrub
+) -> tuple[CanaryQuestion, ...]:
+    """The would-be set as it is stored: each text scrubbed, each id the hash of the text kept.
+
+    The freeze writes these lines and takes ``question_digests`` from these questions; nothing
+    else computes either.
+    """
+    return _stored_members(_outcome(staging, drops).members, scrub)
+
+
 def stored_body(staging: StagingFile, drops: Collection[CandidateId], scrub: Scrub) -> str:
-    """The exact text the freeze stores for the would-be set: its body, then the writer's scrub.
+    """The exact text the freeze stores for the would-be set: the stored members, one line each.
 
     The one place the stored text is made: the digest of :func:`summarise` is taken over it, so a
-    freeze that writes this text writes what the person signed.
+    freeze that writes this text writes what the person signed. Raises
+    :class:`UnstorableSetError` where the writer's scrub would still change this text, or two
+    members would share a question text or an id.
     """
-    members = [_question(candidate) for candidate in _outcome(staging, drops).members]
-    return _scrubbed_body(members, scrub)
+    return _stored_body(_outcome(staging, drops).members, scrub)
 
 
 def generated(summary: GenerationSummary) -> dict[str, object]:
@@ -146,26 +186,49 @@ def _outcome(staging: StagingFile, drops: Collection[CandidateId]) -> _Outcome:
     )
 
 
-def _question(candidate: Candidate) -> CanaryQuestion:
+def _stored_members(candidates: Iterable[Candidate], scrub: Scrub) -> tuple[CanaryQuestion, ...]:
+    return tuple(_stored(candidate, scrub) for candidate in candidates)
+
+
+def _stored(candidate: Candidate, scrub: Scrub) -> CanaryQuestion:
+    question = scrub(candidate.question)[0]
+    reference_answer = scrub(candidate.reference_answer)[0]
     return CanaryQuestion(
-        id=candidate.candidate_id,
-        question=candidate.question,
-        reference_answer=candidate.reference_answer,
+        id=canary_id(question, reference_answer),
+        question=question,
+        reference_answer=reference_answer,
         citation_key=candidate.citation_key,
-        support=candidate.support,
+        support=scrub(candidate.support)[0],
     )
 
 
-def _scrubbed_body(members: Iterable[CanaryQuestion], scrub: Scrub) -> str:
-    return scrub(canary_body(members))[0]
+def _stored_body(candidates: Iterable[Candidate], scrub: Scrub) -> str:
+    members = _stored_members(candidates, scrub)
+    body = canary_body(members)
+    rescrubbed = scrub(body)[0] != body
+    repeated_questions = _repeats(member.question for member in members)
+    repeated_ids = _repeats(member.id for member in members)
+    if rescrubbed or repeated_questions or repeated_ids:
+        raise UnstorableSetError(
+            rescrubbed=rescrubbed,
+            repeated_questions=repeated_questions,
+            repeated_ids=repeated_ids,
+        )
+    return body
 
 
-def _scrubbed(members: Iterable[CanaryQuestion], scrub: Scrub) -> int:
-    """How many questions, answers and quotes of ``members`` the scrub would change."""
+def _repeats(values: Iterable[Hashable]) -> int:
+    """How many of ``values`` repeat an earlier one."""
+    held = list(values)
+    return len(held) - len(set(held))
+
+
+def _scrubbed(candidates: Iterable[Candidate], scrub: Scrub) -> int:
+    """How many questions, answers and quotes of ``candidates`` the scrub changes."""
     texts = (
         text
-        for member in members
-        for text in (member.question, member.reference_answer, member.support)
+        for candidate in candidates
+        for text in (candidate.question, candidate.reference_answer, candidate.support)
     )
     return sum(scrub(text)[0] != text for text in texts)
 
