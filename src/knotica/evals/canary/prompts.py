@@ -55,7 +55,9 @@ GENERATOR_MAX_TOKENS: Final = 1024
 REVIEW_MAX_TOKENS: Final = 256
 
 #: The reasons the act gives a drop itself, which a reviewer may not give.
-_ACT_REASONS: Final = frozenset({DropReason.UNPARSEABLE, DropReason.EQUAL_TEXT, DropReason.PERSON})
+_ACT_REASONS: Final = frozenset(
+    {DropReason.UNPARSEABLE, DropReason.EQUAL_TEXT, DropReason.PERSON, DropReason.UNREVIEWED}
+)
 #: What a reviewer may say, in the order the set declares them.
 REVIEWER_REASONS: Final = tuple(reason for reason in DropReason if reason not in _ACT_REASONS)
 

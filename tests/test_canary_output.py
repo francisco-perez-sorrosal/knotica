@@ -157,6 +157,7 @@ def test_the_refusal_reasons_are_the_closed_set_the_acts_name() -> None:
         "records-missing",
         "commit-failed",
         "failed",
+        "failed-nothing-billed",
         "interrupted",
     }
 

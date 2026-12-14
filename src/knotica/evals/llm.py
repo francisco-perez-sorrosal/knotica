@@ -484,6 +484,7 @@ class AnthropicClient:
                 # of the current judge tier) cannot, so its output length is a
                 # draw rather than a constant.
                 reproducible="temperature" in create_kwargs,
+                usage=_reported_usage(response),
             )
         return Completion(
             text=_extract_text(response.content),
@@ -594,7 +595,23 @@ class LLMIncompleteResponseError(KnoticaError):
     back to its surviving samples -- catches exactly that case. Catching plain
     ``KnoticaError`` there would also swallow auth rejections and rate limits,
     which must fail the run rather than be quietly dropped from a median.
+
+    ``usage`` is what the response reported: the API billed it although the client hands
+    over no text, and a caller that keeps a ledger of spend reads it from here. It is
+    ``None`` when the response reported none.
     """
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str,
+        fix: str | None = None,
+        retryable: bool | None = None,
+        *,
+        usage: TokenUsage | None = None,
+    ) -> None:
+        super().__init__(code, message, fix, retryable)
+        self.usage = usage
 
 
 def _incomplete_response_error(
@@ -604,6 +621,7 @@ def _incomplete_response_error(
     snapshot: str,
     max_tokens: int,
     reproducible: bool = True,
+    usage: TokenUsage | None = None,
 ) -> LLMIncompleteResponseError:
     """Map an unfinished response's ``stop_reason`` to its typed error.
 
@@ -638,6 +656,7 @@ def _incomplete_response_error(
             " model declined the request (stop_reason: refusal).",
             fix="Rephrase the question; the identical request will be declined again.",
             retryable=False,
+            usage=usage,
         )
     return LLMIncompleteResponseError(
         ErrorCode.LLM_API_ERROR,
@@ -657,6 +676,7 @@ def _incomplete_response_error(
             )
         ),
         retryable=(stop_reason == _BUDGET_STOP_REASON and not reproducible),
+        usage=usage,
     )
 
 
@@ -677,6 +697,21 @@ def _usage_from_response(usage: _ResponseUsage) -> TokenUsage:
         cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
         cache_creation_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
     )
+
+
+def _reported_usage(response: _MessagesResponse) -> TokenUsage | None:
+    """The usage an unfinished response reported, or None when it reported none.
+
+    The error path must not raise a second error over a malformed ``usage`` block: the
+    caller that reads it is accounting for money, and an unfinished response is billed.
+    """
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    try:
+        return _usage_from_response(usage)
+    except AttributeError:
+        return None
 
 
 @dataclass(frozen=True, slots=True)

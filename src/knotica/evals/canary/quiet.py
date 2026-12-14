@@ -5,7 +5,9 @@ and print text that must never reach a terminal, a log or a file. :func:`sealed_
 holds that by construction, not by a list of loggers: logging disabled above every level,
 warnings ignored, the standard output and error (the Python streams and the two
 descriptors a child process inherits) sent to a sink, each restored exactly on every
-exit, a return, an exception or an interrupt.
+exit, a return, an exception or an interrupt. The log handlers the loggers had at the start
+are the ones they have at the end: a library that configures logging inside the span (the
+model vendor's client does, under its debug variable) leaves no handler bound to the sink.
 
 What the span cannot close, as the specification states it: the routes the caller's
 environment controls (the model endpoint's address, proxy settings, a key log file, the
@@ -39,7 +41,7 @@ def sealed_channels() -> Iterator[None]:
     propagates and the act's adapter maps it with
     :func:`knotica.evals.canary.output.refusal_for_failure`.
     """
-    with _streams_to_sink(), _logging_closed(), warnings.catch_warnings():
+    with _streams_to_sink(), _logging_closed(), _handlers_kept(), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         yield
 
@@ -52,6 +54,22 @@ def _logging_closed() -> Iterator[None]:
         yield
     finally:
         logging.disable(previous)
+
+
+@contextmanager
+def _handlers_kept() -> Iterator[None]:
+    """Give every logger the handlers it had on entry; a logger made inside the span has none."""
+    saved = {logger: logger.handlers[:] for logger in _all_loggers()}
+    try:
+        yield
+    finally:
+        for logger in _all_loggers():
+            logger.handlers[:] = saved.get(logger, [])
+
+
+def _all_loggers() -> list[logging.Logger]:
+    named = logging.root.manager.loggerDict.values()
+    return [logging.root, *(logger for logger in named if isinstance(logger, logging.Logger))]
 
 
 @contextmanager

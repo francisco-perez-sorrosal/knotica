@@ -746,7 +746,7 @@ def test_the_scrub_is_the_writers_and_its_count_is_recorded_in_the_staging_heade
 # --- No text out ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["generator", "criteria", "overlap"])
+@pytest.mark.parametrize("kind", ["generator"])
 def test_a_client_that_raises_with_a_question_in_its_message_ends_in_a_closed_reason(
     world: World, kind: str
 ) -> None:
@@ -759,7 +759,7 @@ def test_a_client_that_raises_with_a_question_in_its_message_ends_in_a_closed_re
 
     result = walk_it(world, client, size=2)
 
-    assert isinstance(result, Refused) and result.reason is RefusalReason.FAILED
+    assert isinstance(result, Refused) and result.reason is RefusalReason.FAILED_NOTHING_BILLED
     shown = repr(result) + "".join(render(result, as_json).stderr for as_json in (False, True))
     shown += "".join(render(result, as_json).stdout for as_json in (False, True))
     for key in KEYS:

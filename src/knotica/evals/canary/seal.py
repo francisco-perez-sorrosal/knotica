@@ -41,7 +41,7 @@ from knotica.evals.golden.manifest import (
     parse_json_object,
     read_set_manifest,
 )
-from knotica.store import VaultStore
+from knotica.store import PathOutsideVaultError, VaultStore
 
 __all__ = [
     "CANARY_ID_PREFIX",
@@ -155,7 +155,10 @@ class Verdict(StrEnum):
 
 
 class DropReason(StrEnum):
-    """Why a candidate was dropped: the reviewer's six, then the act's own three."""
+    """Why a candidate was dropped: the reviewer's six, then the act's own four.
+
+    ``unreviewed`` is the walk's alone: the run stopped before the candidate's review finished.
+    """
 
     NOT_GROUNDED = "not-grounded"
     NOT_STANDALONE = "not-standalone"
@@ -166,6 +169,7 @@ class DropReason(StrEnum):
     UNPARSEABLE = "unparseable"
     EQUAL_TEXT = "equal-text"
     PERSON = "person"
+    UNREVIEWED = "unreviewed"
 
 
 class Flag(StrEnum):
@@ -419,8 +423,12 @@ class CanaryFiles:
 
 
 def read_canary_files(store: VaultStore, topic: str) -> CanaryFiles | None:
-    """Both files of ``topic``'s canary folder, once each; None when neither exists."""
-    if not (store.exists(canary_manifest_path(topic)) or store.exists(canary_set_path(topic))):
+    """Both files of ``topic``'s canary folder, once each; None when neither exists.
+
+    A folder or file that is a link leading out of the vault is present and cannot be read:
+    its files read as missing, so the canary is unloadable and never an error of the caller.
+    """
+    if not (_exists(store, canary_manifest_path(topic)) or _exists(store, canary_set_path(topic))):
         return None
     return CanaryFiles(
         manifest=_read_text(store, canary_manifest_path(topic)),
@@ -489,11 +497,19 @@ def _read_manifest(store: VaultStore, topic: str) -> CanaryManifest | None:
     return None if text is None else parse_canary_manifest(text)
 
 
+def _exists(store: VaultStore, path: str) -> bool:
+    """Whether something is at ``path``; a link that leads out of the vault is something."""
+    try:
+        return store.exists(path)
+    except PathOutsideVaultError:
+        return True
+
+
 def _read_text(store: VaultStore, path: str) -> str | None:
-    """The file's text, or None when it is missing or cannot be read as UTF-8."""
+    """The file's text, or None when it is missing, leads out of the vault or is not UTF-8."""
     try:
         return store.read_text(path)
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError, PathOutsideVaultError):
         return None
 
 

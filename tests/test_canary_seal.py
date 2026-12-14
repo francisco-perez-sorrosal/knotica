@@ -278,6 +278,7 @@ def test_the_closed_sets_hold_exactly_their_members_in_order() -> None:
         "unparseable",
         "equal-text",
         "person",
+        "unreviewed",
     ]
     assert [stopped.value for stopped in StoppedBy] == [
         "target",

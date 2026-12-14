@@ -36,6 +36,7 @@ _NO_FLAG = "(no flag)"
 _NOTHING_TO_OPEN = (
     "No candidate was flagged and every document was stored by a person or reads unknown."
 )
+_UNREVIEWED_WORDS = "the run stopped before this candidate's review finished"
 _INLINE_MARKUP = re.compile(r"[\\`\[\]<|]")
 _FREEZE_COMMAND = "knotica improve freeze --canary"
 
@@ -322,6 +323,8 @@ def _verdict_words(candidate: Candidate) -> str:
     match candidate.verdict:
         case Accepted():
             return "accept"
+        case Dropped(reason=DropReason.UNREVIEWED as reason):
+            return f"drop, {reason} ({_UNREVIEWED_WORDS})"
         case Dropped(reason=reason):
             return f"drop, {reason}"
 

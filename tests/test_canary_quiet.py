@@ -238,3 +238,47 @@ def test_an_inner_span_leaves_the_outer_one_sealed(
 
     assert handler.seen == []
     assert capfd.readouterr().out == ""
+
+
+# --- The handlers the span found are the handlers after it -----------------------------
+
+
+def test_a_library_that_configures_logging_inside_the_span_leaves_no_handler_behind() -> None:
+    before = list(logging.root.handlers)
+
+    with sealed_channels():
+        logging.basicConfig(level=logging.DEBUG, force=True)
+        assert logging.root.handlers != before
+
+    assert list(logging.root.handlers) == before
+
+
+def test_no_logging_error_follows_a_span_in_which_a_library_configured_logging() -> None:
+    """A fresh interpreter, as the command line runs: the library's own records come after the span."""
+    child = (
+        "import logging\n"
+        "from knotica.evals.canary.quiet import sealed_channels\n"
+        "with sealed_channels():\n"
+        "    logging.basicConfig(level=logging.DEBUG)\n"
+        "logging.getLogger('library.after.the.span').error('after the span')\n"
+    )
+
+    run = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=False)
+
+    assert run.returncode == 0
+    assert "Logging error" not in run.stderr and "closed file" not in run.stderr
+
+
+def test_a_handler_the_caller_had_before_the_span_is_the_one_it_has_after_it(
+    handler: _Handler,
+) -> None:
+    named = logging.getLogger("canary.output.probe")
+    before = list(named.handlers), list(logging.root.handlers)
+
+    with sealed_channels():
+        named.addHandler(logging.NullHandler())
+        logging.root.addHandler(logging.NullHandler())
+        logging.getLogger("a.logger.first.made.inside.the.span").addHandler(logging.NullHandler())
+
+    assert (list(named.handlers), list(logging.root.handlers)) == before
+    assert logging.getLogger("a.logger.first.made.inside.the.span").handlers == []

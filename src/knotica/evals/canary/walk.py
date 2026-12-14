@@ -12,16 +12,19 @@ goes to the judge's model, through the one client, in the one shape :mod:`prompt
 The owner pays for the run, so the amount confirmed is a ceiling and not a hope: before a candidate
 is started, the tokens every call so far reported plus that candidate's three calls at their
 ceilings are priced once, and a candidate whose price would pass the amount is not started (the
-walk stops with ``confirmed-amount``). Tokens are summed whole and priced once, by the plan's one
-pricing function, so the sum is exact. A call that raises counts nothing it did not report, which
-is why a raise ends the walk instead of going on.
+walk stops with ``confirmed-amount``); and :mod:`spend` starts no call whose own ceiling would take
+the recorded spend past the amount, so a response above its ceiling cannot be followed by one the
+amount does not cover. A call that raises counts nothing it did not report, which is why a raise
+ends the walk instead of going on.
 
 A call that raises, or a person who interrupts, ends the walk at once and starts no further call;
-the candidates written so far are kept in the two local files, with ``failed`` or ``interrupted``
-as what stopped it and the spend the returned calls reported. Every generator reply paid for is
-counted: one that leaves no row (outside its format, or a candidate an earlier one repeats exactly)
-is counted in the staging file's header and kept nowhere else. Equal text is judged on the text as
-the writer will store it, so two candidates the scrub makes one are one candidate.
+what the run paid for is kept in the two local files, with ``failed`` or ``interrupted`` as what
+stopped it and the spend the returned calls reported, and a candidate the generator wrote whose
+review did not finish is a row dropped ``unreviewed``. Every generator reply paid for is counted:
+one that leaves no row (outside its format, which a reply cut at its maximum or refused by the
+model is, or a candidate an earlier one repeats exactly) is counted in the staging file's header
+and kept nowhere else. Equal text is judged on the text as the writer will store it, so two
+candidates the scrub makes one are one candidate.
 
 Nothing that is a candidate's, a record's or an exception's text leaves this module except in the
 two local files: the result is the summary (numbers, identifiers and closed values), a failure of
@@ -72,8 +75,9 @@ from knotica.evals.canary.staging import (
     render_staging,
     write_files,
 )
+from knotica.evals.canary.spend import AmountReached, CallFailed, Session, Stopped
 from knotica.evals.canary.summary import GenerationSummary, InForce, PrincipalId, PrincipalRef
-from knotica.evals.llm import LLMClient, TokenUsage
+from knotica.evals.llm import LLMClient
 from knotica.store import VaultStore
 
 __all__ = ["GenerationRun", "run_generation", "staged_provenance"]
@@ -86,38 +90,6 @@ class GenerationRun:
     topic: TopicName
     summary: GenerationSummary
     confirmed_usd: float
-
-
-class _CallFailed(Exception):
-    """A call to the client raised. It carries nothing: what the client said never gets this far."""
-
-
-class _Session:
-    """One client, one model, and the tokens every call so far reported.
-
-    The only mutable thing in the walk: the ledger the spend rule reads before each candidate.
-    """
-
-    def __init__(self, client: LLMClient, snapshot: str) -> None:
-        self._client = client
-        self._snapshot = snapshot
-        self.tokens = Tokens(0, 0)
-
-    def reply(self, request: prompts.Request) -> str:
-        """The text the model answered to ``request``; :class:`_CallFailed` when the client raised."""
-        try:
-            completion = self._client.complete(
-                snapshot=self._snapshot,
-                system=request.system,
-                messages=[request.message],
-                temperature=0.0,
-                max_tokens=request.max_tokens,
-                json_schema=request.json_schema,
-            )
-        except Exception:
-            raise _CallFailed from None
-        self.tokens += _reported(completion.usage)
-        return completion.text
 
 
 def run_generation(
@@ -134,10 +106,10 @@ def run_generation(
 
     ``vcs`` is read for who stored each drawn record, ``store`` is where the two local files go,
     ``principal`` is who ran the generation and ``scrub`` the vault writer's own. A call that
-    raises, or an interrupt, ends the walk where it stands: with at least one candidate written
-    the files are left as for any other end (``failed`` or ``interrupted``) and the run returned;
-    with none, a raise is the ``failed`` refusal and an interrupt is left to the caller, and
-    nothing is written. The history that could not be read is a ``failed`` refusal before any
+    raises, or an interrupt, ends the walk where it stands: once any reply was paid for the files
+    are left as for any other end (``failed`` or ``interrupted``) and the run returned; before
+    that, a raise is the ``failed-nothing-billed`` refusal and an interrupt is left to the
+    caller, and nothing is written. The history that could not be read is a ``failed`` refusal before any
     request, and a set the writer's scrub would still change is its own refusal, written nowhere.
     A plan with no confirmed amount is a preview and a ``ValueError``; the ignore rule failing is
     an :class:`~knotica.evals.canary.staging.IgnoreRuleError`, before the first request.
@@ -152,13 +124,13 @@ def run_generation(
     try:
         provenance = _provenance(vcs, plan.topic, plan.selection.corpus_ref, plan.selection.order)
     except (GitError, ValueError):
-        return Refused(reason=RefusalReason.FAILED)
+        return Refused(reason=RefusalReason.FAILED_NOTHING_BILLED)
     ensure_ignored(store, plan.topic)
-    session = _Session(client, plan.models.generator)
-    ledger = _walk(plan, session, confirmed, scrub)
-    if not ledger.rows and ledger.stopped is StoppedBy.FAILED:
-        return Refused(reason=RefusalReason.FAILED)
-    if not ledger.rows and ledger.stopped is StoppedBy.INTERRUPTED:
+    session = Session(client, plan.models.generator, confirmed)
+    ledger = _walk(plan, session, scrub)
+    if ledger.paid_for_nothing and ledger.stopped is StoppedBy.FAILED:
+        return Refused(reason=RefusalReason.FAILED_NOTHING_BILLED)
+    if ledger.paid_for_nothing and ledger.stopped is StoppedBy.INTERRUPTED:
         raise KeyboardInterrupt
     staging = _staging(plan, principal, ledger, session.tokens)
     try:
@@ -188,6 +160,11 @@ class _Ledger:
     def accepted(self) -> int:
         return sum(isinstance(row.verdict, Accepted) for row in self.rows)
 
+    @property
+    def paid_for_nothing(self) -> bool:
+        """Whether no generator reply returned: every reply paid for is a row or is counted."""
+        return not self.rows and not self.unrowed.total
+
     def note(self, outcome: Candidate | DropReason) -> None:
         """Keep a candidate as a row, or count a reply that leaves none."""
         if isinstance(outcome, Candidate):
@@ -198,64 +175,60 @@ class _Ledger:
             self.unrowed = replace(self.unrowed, equal_text=self.unrowed.equal_text + 1)
 
 
-def _walk(plan: Plan, session: _Session, confirmed_usd: float, scrub: Scrub) -> _Ledger:
+def _walk(plan: Plan, session: Session, scrub: Scrub) -> _Ledger:
     """Ask about the records in order; the ledger holds what was written and what ended the walk.
 
-    A call that raised or an interrupt ends it here, whatever the candidate in hand had reached:
-    that candidate is not written and no further call is made.
+    A call that raised, the amount, or an interrupt ends it here, whatever the candidate in hand
+    had reached: that candidate is in the ledger as far as its review got, and no further call
+    is made.
     """
     ledger = _Ledger()
     try:
-        ledger.stopped = _ask_in_order(plan, session, confirmed_usd, scrub, ledger)
-    except _CallFailed:
+        ledger.stopped = _ask_in_order(plan, session, scrub, ledger)
+    except CallFailed:
         ledger.stopped = StoppedBy.FAILED
+    except AmountReached:
+        ledger.stopped = StoppedBy.CONFIRMED_AMOUNT
     except KeyboardInterrupt:
         ledger.stopped = StoppedBy.INTERRUPTED
     return ledger
 
 
-def _ask_in_order(
-    plan: Plan, session: _Session, confirmed_usd: float, scrub: Scrub, ledger: _Ledger
-) -> StoppedBy:
+def _ask_in_order(plan: Plan, session: Session, scrub: Scrub, ledger: _Ledger) -> StoppedBy:
     """Walk the selection order into ``ledger`` and say where the walk came to an end."""
     for key in plan.selection.order:
         if ledger.accepted >= plan.target:
             return StoppedBy.TARGET
-        if _would_pass(plan, session, key, confirmed_usd):
+        if session.would_pass(candidate_tokens(plan.texts[key], plan.held_questions)):
             return StoppedBy.CONFIRMED_AMOUNT
-        ledger.note(_screen(plan, session, key, ledger.rows, scrub))
+        _screen(plan, session, key, scrub, ledger)
     return StoppedBy.TARGET if ledger.accepted >= plan.target else StoppedBy.RECORDS_EXHAUSTED
 
 
-def _would_pass(plan: Plan, session: _Session, key: CitationKey, confirmed_usd: float) -> bool:
-    """Whether the spend so far and this record's three calls at their ceilings pass the amount."""
-    ceiling = session.tokens + candidate_tokens(plan.texts[key], plan.held_questions)
-    return usd_of(plan.models.generator, ceiling) > confirmed_usd
-
-
-def _screen(
-    plan: Plan, session: _Session, key: CitationKey, earlier: Sequence[Candidate], scrub: Scrub
-) -> Candidate | DropReason:
-    """The candidate ``key``'s record gives, or the reason a reply leaves no row to keep of it.
+def _screen(plan: Plan, session: Session, key: CitationKey, scrub: Scrub, ledger: _Ledger) -> None:
+    """Put into ``ledger`` what the record ``key`` gives: a row, or a reply counted that leaves none.
 
     A reply outside the generator's format has no question to carry (``unparseable``), and a
     candidate whose question and answer an earlier one has word for word would have its id twice
     (``equal-text``); the file holds neither. Both calls were made and paid for, and are counted.
+    A candidate is a row dropped ``unreviewed`` until a review says otherwise, so a stop in the
+    middle of its review leaves it as that.
     """
     text = plan.texts[key]
     drafted = prompts.parse_candidate(session.reply(prompts.generator_request(text)))
     if isinstance(drafted, prompts.Unparseable):
-        return DropReason.UNPARSEABLE
+        return ledger.note(DropReason.UNPARSEABLE)
     identifier = canary_id(drafted.question, drafted.reference_answer)
+    earlier = ledger.rows
     if any(candidate.candidate_id == identifier for candidate in earlier):
-        return DropReason.EQUAL_TEXT
-    return Candidate(
+        return ledger.note(DropReason.EQUAL_TEXT)
+    row = Candidate(
         candidate_id=identifier,
         question=drafted.question,
         reference_answer=drafted.reference_answer,
         support=drafted.support,
         citation_key=key,
-        verdict=_verdict(plan, session, drafted, text, earlier, scrub),
+        verdict=Dropped(DropReason.UNREVIEWED),
         flags=flags_for(
             question=drafted.question,
             answer=drafted.reference_answer,
@@ -264,11 +237,17 @@ def _screen(
             compared_with=[*plan.held_questions, *(candidate.question for candidate in earlier)],
         ),
     )
+    try:
+        verdict = _verdict(plan, session, drafted, text, earlier, scrub)
+    except (Stopped, KeyboardInterrupt):
+        ledger.note(row)
+        raise
+    ledger.note(replace(row, verdict=verdict))
 
 
 def _verdict(
     plan: Plan,
-    session: _Session,
+    session: Session,
     drafted: prompts.Candidate,
     record_text: str,
     earlier: Sequence[Candidate],
@@ -306,14 +285,6 @@ def _reviewed(reply: str) -> CandidateVerdict:
             return Dropped(reason)
         case prompts.Unparseable():
             return Dropped(DropReason.UNPARSEABLE)
-
-
-def _reported(usage: TokenUsage) -> Tokens:
-    """Tokens in (cached ones too: they are priced, so counting them errs high) and out."""
-    return Tokens(
-        usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens,
-        usage.output_tokens,
-    )
 
 
 # --- What is left behind -------------------------------------------------------------------------

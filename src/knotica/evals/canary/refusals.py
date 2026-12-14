@@ -59,6 +59,7 @@ class RefusalReason(StrEnum):
     RECORDS_MISSING = "records-missing"
     COMMIT_FAILED = "commit-failed"
     FAILED = "failed"
+    FAILED_NOTHING_BILLED = "failed-nothing-billed"
     INTERRUPTED = "interrupted"
 
 
@@ -333,6 +334,11 @@ SENTENCES: dict[RefusalReason, Callable[[Refused], tuple[str, str]]] = {
     ),
     RefusalReason.FAILED: lambda _: (
         "the canary act failed; no detail is shown, because it could hold a record's text.",
+        "run the command again; if it fails again, report it.",
+    ),
+    RefusalReason.FAILED_NOTHING_BILLED: lambda _: (
+        "the canary act failed before any request was reported as billed; nothing was written. "
+        "No detail is shown, because it could hold a record's text.",
         "run the command again; if it fails again, report it.",
     ),
     RefusalReason.INTERRUPTED: lambda _: (

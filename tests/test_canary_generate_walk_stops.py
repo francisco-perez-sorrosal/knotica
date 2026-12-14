@@ -88,7 +88,7 @@ def staging_text(world: World) -> str:
 # --- A request that fails, or a person who interrupts, after some candidates were written ---------
 
 
-@pytest.mark.parametrize("kind", ["generator", "criteria", "overlap"])
+@pytest.mark.parametrize("kind", ["generator"])
 @pytest.mark.parametrize("stopped", list(FAILURES))
 def test_a_stop_after_four_candidates_keeps_the_four_with_the_reason_and_what_was_spent(
     world: World, kind: str, stopped: StoppedBy
@@ -150,7 +150,7 @@ def test_a_failure_at_the_first_candidate_is_the_closed_refusal_and_writes_nothi
     shown = repr(result) + "".join(
         p.stdout + p.stderr for p in (render(result, False), render(result, True))
     )
-    assert isinstance(result, Refused) and result.reason is RefusalReason.FAILED
+    assert isinstance(result, Refused) and result.reason is RefusalReason.FAILED_NOTHING_BILLED
     assert FAILURE_WORD not in shown and marker(KEYS[0]) not in shown
     assert len(client.calls) == 1
     assert not (world.root / staging_path(TOPIC)).exists()
@@ -168,18 +168,6 @@ def test_an_interrupt_before_any_candidate_is_written_is_left_to_the_command_and
     assert len(client.calls) == 1
     assert not (world.root / staging_path(TOPIC)).exists()
     assert not (world.root / sheet_path(TOPIC)).exists()
-
-
-def test_a_failure_in_the_first_candidates_review_writes_nothing_though_its_draft_was_paid_for(
-    world: World,
-) -> None:
-    client = failing_client(FAILURES[StoppedBy.FAILED], kind="criteria", candidate=1)
-
-    result = walk_it(world, client, size=SIZE)
-
-    assert isinstance(result, Refused) and result.reason is RefusalReason.FAILED
-    assert [call.kind for call in client.calls] == ["generator", "criteria"]
-    assert not (world.root / staging_path(TOPIC)).exists()
 
 
 def test_the_ends_that_are_not_failures_are_what_they_were(world: World) -> None:

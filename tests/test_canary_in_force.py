@@ -8,9 +8,12 @@ documented layout, every question invented.
 
 import hashlib
 import json
+import os
 from pathlib import Path
+from typing import Any
 
 import pytest
+from support.bound import bootstrap_trainset, curate_example, freeze
 
 from knotica.core.records import QARecord
 from knotica.core.records.qa import question_digest
@@ -32,8 +35,10 @@ from knotica.evals.canary.seal import (
     other_sets_held,
     parse_canary_line,
 )
+from knotica.evals.golden import GoldenSetFloorWarning
 from knotica.evals.golden.contract import GoldenSetIntegrityError
 from knotica.evals.golden.manifest import GoldenManifest, _parse_manifest, _render_manifest
+from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from knotica.store import LocalFSStore
 
 TOPIC = "memory-core"
@@ -563,3 +568,122 @@ def test_a_topic_with_neither_golden_nor_trainset_holds_no_other_digests(tmp_pat
 
 def test_the_digest_type_is_the_one_the_records_package_defines() -> None:
     assert Digest is seal.Digest
+
+
+# --- A link that leads out of the vault is a canary that cannot be loaded --------------------
+
+#: The shapes of a hand-made link: the whole folder, and each of its two files.
+LINKS = ("the folder", "the manifest", "the set")
+LINK_TARGET_TEXT = "text of a file outside the vault"
+
+
+def link_out_of_the_vault(root: Path, where: str, topic: str = TOPIC) -> None:
+    """Make ``where`` of the topic's canary folder a link to a place outside ``root``."""
+    outside = root.parent / f"outside-{root.name}"
+    outside.mkdir()
+    (outside / "canary.jsonl").write_text(LINK_TARGET_TEXT, encoding="utf-8")
+    (outside / "MANIFEST.json").write_text(LINK_TARGET_TEXT, encoding="utf-8")
+    folder = root / topic / ".knotica" / "canary"
+    if where == "the folder":
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(outside, folder)
+        return
+    folder.mkdir(parents=True)
+    name = "MANIFEST.json" if where == "the manifest" else "canary.jsonl"
+    os.symlink(outside / name, folder / name)
+    other = "canary.jsonl" if where == "the manifest" else "MANIFEST.json"
+    (folder / other).write_text("text of a file inside the vault", encoding="utf-8")
+
+
+@pytest.mark.parametrize("where", LINKS)
+def test_a_link_out_of_the_vault_reads_as_a_canary_that_cannot_be_loaded(
+    tmp_path: Path, where: str
+) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    link_out_of_the_vault(root, where)
+
+    found = canary_in_force(LocalFSStore(root), TOPIC, NO_OTHERS)
+
+    assert isinstance(found, Unloadable) and found.reason is UnloadableReason.MANIFEST
+
+
+@pytest.mark.parametrize("where", LINKS)
+def test_a_link_out_of_the_vault_holds_no_digests_and_its_target_is_never_read(
+    tmp_path: Path, where: str
+) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    link_out_of_the_vault(root, where)
+    store = LocalFSStore(root)
+
+    assert digests_held(store, TOPIC) == frozenset()
+    files = seal.read_canary_files(store, TOPIC)
+    assert files is not None
+    assert LINK_TARGET_TEXT not in (files.manifest, files.body)
+
+
+@pytest.fixture
+def linked_vault(template_vault: Path, request: pytest.FixtureRequest) -> Path:
+    """A real vault whose topic's canary folder, or one of its files, is a link out of it."""
+    link_out_of_the_vault(template_vault, request.param, topic="agentic-systems")
+    return template_vault
+
+
+WRITER_TOPIC = "agentic-systems"
+
+
+@pytest.mark.parametrize("linked_vault", LINKS, indirect=True)
+def test_curate_example_keeps_working_on_a_topic_whose_canary_is_a_link_out(
+    linked_vault: Path,
+) -> None:
+    result = curate_example(
+        LocalFSStore(linked_vault),
+        linked_vault,
+        WRITER_TOPIC,
+        query="Which zqfresh index does the sketch keep?",
+        answer="The sketch keeps its index in one file.",
+        verdict="good",
+        pages_used=(),
+    )
+
+    assert result["appended"] is True
+
+
+@pytest.mark.parametrize("linked_vault", LINKS, indirect=True)
+def test_the_trainset_bootstrap_keeps_working_on_a_topic_whose_canary_is_a_link_out(
+    linked_vault: Path,
+) -> None:
+    pairs = [{"question": f"Which zqfresh index number {n}?", "answer": "One."} for n in (1, 2)]
+    client = FakeLLMClient(
+        Completion(text=json.dumps(pairs), usage=TokenUsage(input_tokens=10, output_tokens=50))
+    )
+
+    result = bootstrap_trainset(
+        LocalFSStore(linked_vault),
+        linked_vault,
+        WRITER_TOPIC,
+        client,
+        "test-worker-snapshot",
+        target_n=2,
+        per_page=5,
+    )
+
+    assert result["appended"] == 2
+
+
+@pytest.mark.parametrize("linked_vault", LINKS, indirect=True)
+def test_the_golden_freeze_keeps_working_on_a_topic_whose_canary_is_a_link_out(
+    linked_vault: Path,
+) -> None:
+    candidate: dict[str, Any] = {
+        "question": "Where does the retrieval step of the sketch store its zqfresh index?",
+        "reference_answer": "In one file.",
+        "citations": ["smith2024"],
+        "pages_used": ["agent-workflow-memory"],
+    }
+
+    with pytest.warns(GoldenSetFloorWarning):
+        result = freeze(LocalFSStore(linked_vault), linked_vault, WRITER_TOPIC, [candidate])
+
+    assert result.changed is True
