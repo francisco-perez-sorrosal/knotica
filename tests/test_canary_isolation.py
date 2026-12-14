@@ -112,14 +112,7 @@ ALLOWED: Mapping[str, Allowance] = {
 #: Listed modules that a lane of the part has built and the tree does not hold yet; their entries
 #: follow the requirement, not code, so widen one on the merge if its module needs more. Delete a
 #: name here when its module merges.
-WAITING_TO_MERGE = frozenset(
-    {
-        "evals/canary/sheet.py",
-        "evals/canary/signing.py",
-        "evals/canary/walk.py",
-        "evals/canary/freeze.py",
-    }
-)
+WAITING_TO_MERGE: frozenset[str] = frozenset()
 
 #: Modules that report on a topic; none may import the loader, whatever else is listed for it.
 REPORTS = ("core/status*.py", "mcp_server/*", "cli/status.py", "dashboard/*")
