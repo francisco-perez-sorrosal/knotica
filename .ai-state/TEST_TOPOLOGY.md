@@ -679,6 +679,7 @@ selectors:
       - tests/test_canary_staging.py
       - tests/test_canary_raw_writes.py
       - tests/test_canary_isolation.py
+      - tests/test_canary_look_records_hold_no_text.py
       - tests/test_canary_generate_plan.py
       - tests/test_canary_generate_walk.py
       - tests/test_canary_generate_walk_stops.py
