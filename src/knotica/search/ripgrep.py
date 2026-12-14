@@ -32,6 +32,27 @@ walk, and with an explicit ``--glob '!**/.*'`` so hidden files and dot-folders
 are excluded regardless of ripgrep's version-dependent hidden-path defaults --
 matching the fallback's own dot-skipping walk exactly.
 
+**In-process engine** (``in_process=True``). Ripgrep is a child process whose
+command line carries the query's terms, where any other process on the machine
+can read them; a caller that must not let a query out of its own process asks
+for the walk instead, which starts no child at all. Its candidate selection
+follows what ripgrep would list, so the shared pass ranks the same files and a
+page is the same under either engine. Where the two cannot agree the module says
+so and the tests pin it:
+
+* a symbolic link to a file is never a candidate (ripgrep does not follow it; the
+  corpus statistics still count it, as they do under ripgrep);
+* a file with a NUL byte in its first 64 KiB is never a candidate, and one with a
+  NUL byte later is searched only up to the line holding it, as ripgrep does with
+  the block it read;
+* a file in UTF-16 is not a candidate here, and ripgrep lists it after transcoding,
+  but the shared pass reads bytes as UTF-8 and counts no term in it, so it drops
+  out of the page either way;
+* case folding is Python's (``str.lower``) where ripgrep's is Unicode simple case
+  folding: a character the two fold differently could make this engine list a file
+  ripgrep would not (the shared pass then counts what is really there), and none
+  is known in the text a vault holds.
+
 Read-only boundary: this module never writes, locks, or touches git.
 """
 
@@ -71,6 +92,11 @@ _MARKDOWN_SUFFIX = ".md"
 #: hidden-path handling, which ``--no-ignore`` disables on ripgrep 15+) so the
 #: rg file set matches the pure-Python fallback's dot-skipping walk exactly.
 _HIDDEN_EXCLUDE_GLOB = "!**/.*"
+
+#: Ripgrep reads a file in blocks of this size and treats a file as binary, and does
+#: not search it, when it finds a NUL byte in the first block it reads.
+_RG_FIRST_BLOCK_BYTES = 64 * 1024
+_NUL = b"\0"
 
 #: rg exit codes that mean the scan itself succeeded (0 = matches, 1 = none).
 _RG_OK_EXIT_CODES = frozenset({0, 1})
@@ -112,17 +138,22 @@ class RipgrepBackend:
     Args:
         root: The vault root directory (e.g. ``LocalFSStore.root``). Resolved
             at construction; must already exist and be a directory.
+        in_process: Search with this process's own walk even when ripgrep is
+            installed, so no child process is started and no term of a query is
+            on any command line. ``False`` (the default) uses ripgrep when it is
+            on ``PATH``, as always.
 
     Raises:
         NotADirectoryError: If ``root`` does not exist or is not a directory.
     """
 
-    def __init__(self, root: str | PurePath) -> None:
+    def __init__(self, root: str | PurePath, *, in_process: bool = False) -> None:
         resolved = Path(root).resolve()
         if not resolved.is_dir():
             raise NotADirectoryError(f"Vault root is not an existing directory: {root}")
         self._root = resolved
-        self._rg_path = shutil.which("rg")
+        self._in_process = in_process
+        self._rg_path = None if in_process else shutil.which("rg")
 
     def search(
         self,
@@ -155,6 +186,8 @@ class RipgrepBackend:
             return paginate((), query, offset, page_size, cursor_families)
         if self._rg_path is not None:
             candidates = self._candidates_ripgrep(terms, scan_dirs)
+        elif self._in_process:
+            candidates = _candidates_like_ripgrep(self._root, scan_dirs, families, terms)
         else:
             candidates = list(_walk_markdown_files(self._root, scan_dirs, families))
         doc_count, average_bytes = _corpus_stats(self._root, scan_dirs, families)
@@ -244,6 +277,36 @@ def _walk_markdown_files(
                 rel_path = file_path.relative_to(root).as_posix()
                 if family_of(rel_path) in families:
                     yield file_path
+
+
+def _candidates_like_ripgrep(
+    root: Path, scan_dirs: Iterable[Path], families: frozenset[Family], terms: list[str]
+) -> list[Path]:
+    """The files ripgrep would list for ``terms``, chosen by this process's own reads.
+
+    Only the files the in-process engine and ripgrep could otherwise disagree on are
+    decided here (see the module docstring); counting and scoring stay in the shared pass.
+    """
+    lowered_terms = [term.lower() for term in terms]
+    return [
+        file_path
+        for file_path in _walk_markdown_files(root, scan_dirs, families)
+        if _ripgrep_would_list(file_path, lowered_terms)
+    ]
+
+
+def _ripgrep_would_list(file_path: Path, lowered_terms: list[str]) -> bool:
+    """Whether ripgrep would list this file: not a link, and a term in the text it searches."""
+    if file_path.is_symlink():
+        return False
+    raw = file_path.read_bytes()
+    first_nul = raw.find(_NUL)
+    if first_nul >= 0:
+        if first_nul < _RG_FIRST_BLOCK_BYTES:
+            return False
+        raw = raw[: raw.rfind(b"\n", 0, first_nul) + 1]
+    text = raw.decode("utf-8", errors="replace").lower()
+    return any(term in text for term in lowered_terms)
 
 
 def _corpus_stats(

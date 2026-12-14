@@ -223,6 +223,9 @@ class MessagesApiRunner:
             scalar's per-item token measure ``T`` without a second (billed) model
             call. ``None`` uses a fresh single-call cache (no cross-call reuse), so
             an unshared runner calls the model on every ``run`` exactly as before.
+        in_process_search: Retrieve with the search backend's own walk instead of
+            ripgrep, so no child process is started and no term of a question is on
+            a command line. ``False`` (the default) retrieves as the runner always has.
     """
 
     def __init__(
@@ -232,11 +235,13 @@ class MessagesApiRunner:
         *,
         cache: ResponseCache | None = None,
         instructions_override: str | None = None,
+        in_process_search: bool = False,
     ) -> None:
         self._llm = llm_client
         self._worker_snapshot = worker_snapshot
         self._cache = cache
         self._instructions_override = instructions_override
+        self._in_process_search = in_process_search
 
     def run(self, store: VaultStore, topic: str, question: str) -> Prediction:
         """Drive the clone's ``query.md`` headlessly and return a :class:`Prediction`.
@@ -265,7 +270,7 @@ class MessagesApiRunner:
 
     def _retrieve(self, store: VaultStore, topic: str, question: str) -> list[Page]:
         """Search the clone for key terms, then read the balanced top-K pages."""
-        backend = RipgrepBackend(_store_root(store))
+        backend = RipgrepBackend(_store_root(store), in_process=self._in_process_search)
         results = retrieve_search_results(backend, topic, question, limit=DEFAULT_MAX_PAGES)
         return [read_page(store, topic, result.path) for result in results]
 

@@ -542,3 +542,56 @@ def test_the_synthesis_prompt_hash_rotates_when_the_system_prompt_changes() -> N
         "a changed system prompt (an evolved query.md or schema) must rotate the "
         "runner's synthesis prompt hash, so an evolved instrument is a cold cache"
     )
+
+
+# ---------------------------------------------------------------------------
+# Where retrieval runs: ripgrep by default, this process on request
+# ---------------------------------------------------------------------------
+
+
+class _RecordingBackend(RipgrepBackend):
+    """The real backend, noting how the runner built it."""
+
+    built_in_process: list[bool] = []
+
+    def __init__(self, root, *, in_process: bool = False) -> None:  # noqa: ANN001
+        type(self).built_in_process.append(in_process)
+        super().__init__(root, in_process=in_process)
+
+
+@pytest.fixture
+def backends_built(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    _RecordingBackend.built_in_process = []
+    monkeypatch.setattr("knotica.evals.runner.RipgrepBackend", _RecordingBackend)
+    return _RecordingBackend.built_in_process
+
+
+def test_a_runner_searches_the_way_it_always_has_unless_asked_otherwise(
+    template_vault, backends_built: list[bool]
+) -> None:
+    fake = FakeLLMClient(_structured_completion(answer="a", citations=[]))
+
+    _runner(fake).run(_store(template_vault), TOPIC, RETRIEVAL_QUESTION)
+
+    assert backends_built == [False]
+
+
+def test_a_runner_asked_to_search_in_process_builds_an_in_process_backend(
+    template_vault, backends_built: list[bool]
+) -> None:
+    fake = FakeLLMClient(_structured_completion(answer="a", citations=[]))
+    runner = MessagesApiRunner(fake, WORKER_SNAPSHOT, in_process_search=True)
+
+    runner.run(_store(template_vault), TOPIC, RETRIEVAL_QUESTION)
+
+    assert backends_built == [True]
+
+
+def test_an_in_process_runner_retrieves_the_pages_the_default_runner_does(template_vault) -> None:
+    canned = _structured_completion(answer="a", citations=[RETRIEVED_SOURCE_KEY])
+    default = _runner(FakeLLMClient(canned)).run(_store(template_vault), TOPIC, RETRIEVAL_QUESTION)
+    in_process = MessagesApiRunner(
+        FakeLLMClient(canned), WORKER_SNAPSHOT, in_process_search=True
+    ).run(_store(template_vault), TOPIC, RETRIEVAL_QUESTION)
+
+    assert in_process.pages == default.pages
