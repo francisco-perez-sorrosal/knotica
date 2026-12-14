@@ -57,10 +57,13 @@ from knotica.cli.common import (
 )
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
 from knotica.core.records.canary import LookOutcome
+from knotica.core.status_canary import metrics_canary
 from knotica.core.vcs import VaultVcs
+from knotica.evals.canary.alarm_tables import LookStanding
 from knotica.evals.canary.generate import Plan, UnknownRefError, plan_generation
 from knotica.evals.canary.look import run_evaluation
 from knotica.evals.canary.look_output import (
@@ -471,16 +474,27 @@ def _carry_out(
                 raise
             return Refused(reason=RefusalReason.NO_CREDENTIAL)
         if isinstance(confirmed.plan, LookPlan):
-            return run_evaluation(
+            look = run_evaluation(
                 confirmed,
                 source_root=vault.path,
                 client=client,
                 config=config,
                 principal=principal,
             )
+            return look if isinstance(look, Refused) else look.stood(_standing(vault, look.topic))
         return run_measurement(
             confirmed, source_root=vault.path, client=client, config=config, principal=principal
         )
+
+
+def _standing(vault: ResolvedVault, topic: TopicName) -> LookStanding:
+    """Where the topic's canary and alarm stand now that the look's record is committed.
+
+    Read once, from the one report builder, after the act returned: the look's own decision is
+    the record's, and this is what a read finds with that record in the vault.
+    """
+    store = LocalFSStore(vault.path)
+    return LookStanding.of(metrics_canary(store, topic, read_loop_state(store, topic)))
 
 
 def _generate(plan: Plan, vault: ResolvedVault, principal: Principal) -> GenerationDone | Refused:

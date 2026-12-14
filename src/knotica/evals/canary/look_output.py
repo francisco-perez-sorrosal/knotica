@@ -4,14 +4,12 @@ A look's or a measurement's output is one of the four values below, printed by
 :func:`knotica.evals.canary.output.render` (layouts :mod:`~knotica.evals.canary.look_tables`).
 Their fields are numbers, bools, closed literals, enums and the newtypes of
 :data:`LOOK_IDENTIFIERS` and of ``output``; a census test fails on a bare ``str``, so no
-question, answer or quote has a field to sit in, and no per-question row exists at all: a look
-prints aggregates. The one other kind of field is a decision of ``core.records.canary``, whose
-own construction checks close its one string, a commit reference.
+question, answer or quote has a field to sit in, and no per-question row exists: a look prints
+aggregates. A decision of ``core.records.canary`` is the one other field: its own checks close
+its one string, a commit reference.
 
 A score reaches the screen only through a committed record: ``LookRecorded`` and
-``MeasurementRecorded`` have no constructor, only :meth:`from_record`, which reads the record the
-vault's writer returned. The two previews are built from a plan by the act and hold what a
-person confirms an amount against.
+``MeasurementRecorded`` have only :meth:`from_record`, which reads what the vault's writer returned.
 """
 
 from dataclasses import dataclass
@@ -27,6 +25,7 @@ from knotica.core.records.canary import (
     _alarm_wire,
 )
 from knotica.core.records.canary_measurement import CanaryMeasurement, StopReason
+from knotica.evals.canary.alarm_tables import CanaryObject, LookStanding
 from knotica.evals.canary.refusals import LocalPath, TopicName
 from knotica.evals.canary.seal import CommitSha, Digest
 from knotica.evals.canary.summary import ModelName
@@ -38,8 +37,10 @@ JSON_SCHEMA_VERSION = 1
 RecordId = NewType("RecordId", str)
 #: The fingerprint of the instrument a band was measured on.
 InstrumentVersion = NewType("InstrumentVersion", str)
-#: The strings a look's values may hold beyond ``output``'s identifiers.
-LOOK_IDENTIFIERS: frozenset[object] = frozenset({RecordId, InstrumentVersion})
+#: What a look's values may hold beyond ``output``'s identifiers: the standing after the look.
+LOOK_IDENTIFIERS: frozenset[object] = frozenset(
+    {RecordId, InstrumentVersion, CanaryObject, LookStanding}
+)
 
 EstimateBasis = Literal["last-canary", "last-evaluation-scaled", "ceiling"]
 #: Why a look is at the commit it is at: the newest main reading's, ``--ref``, or the head.
@@ -166,9 +167,8 @@ def _commit_of(corpus_ref: str) -> CommitSha:
 class LookRecorded:
     """A look after its record was committed: the aggregates of that record and nothing else.
 
-    ``band`` is the canary band the look was decided under, which the record does not keep
-    unless the alarm was decided. A look that was not scored holds no score of any kind. The
-    loss shown is the conservative one; the central figure is never printed.
+    ``band`` is the band the look was decided under (the record keeps it only if the alarm was
+    decided). An unscored look holds no score; the loss shown is the conservative one.
     """
 
     topic: TopicName
@@ -184,6 +184,7 @@ class LookRecorded:
     detectable_loss_upper: float | None
     detectable_loss_upper_questions: float | None
     cost_usd: float
+    standing: LookStanding | None = None
 
     @classmethod
     def from_record(cls, reading: CanaryReading, band: CanaryBandView | None) -> Self:
@@ -217,6 +218,10 @@ class LookRecorded:
             cost_usd=reading.cost_usd,
             **scored,
         )
+
+    def stood(self, standing: LookStanding) -> Self:
+        """This look, with where the alarm and the canary stand once its record was committed."""
+        return _sealed(type(self), **{**vars(self), "standing": standing})
 
     @property
     def corpus_ref(self) -> str:
@@ -350,6 +355,7 @@ def _look_run(look: LookRecorded) -> dict[str, object]:
         "detectable_loss_upper_questions": look.detectable_loss_upper_questions,
         "cost_usd": look.cost_usd,
         "alarm": None if look.alarm is None else _alarm_wire(look.alarm),
+        **({} if look.standing is None else {"canary": look.standing.canary}),
     }
 
 

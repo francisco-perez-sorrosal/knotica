@@ -31,6 +31,10 @@ Sentence = NewType("Sentence", str)
 AlarmState = Literal["none", "unarmed", "quiet", "fired"]
 _STATES: tuple[AlarmState, ...] = get_args(AlarmState)
 
+#: The canary object of ``metrics_read`` (without its readings), carried as the one report
+#: builder made it: numbers, closed words and the words module's sentences.
+CanaryObject = NewType("CanaryObject", dict[str, object])
+
 #: How a refusal of the adoption's own begins, by code: what tells it from an error that
 #: carries text of something else (a store's, a record's).
 _OWN_REFUSALS: Mapping[ErrorCode, str] = {
@@ -81,6 +85,23 @@ class AlarmNow:
             reason=reason,
             message=None if message is None else Sentence(message),
         )
+
+
+@dataclass(frozen=True, kw_only=True)
+class LookStanding:
+    """Where the topic's alarm and canary stand after a look's record, as the report builder says."""
+
+    alarm_now: AlarmNow
+    canary: CanaryObject
+
+    @classmethod
+    def of(cls, report: Mapping[str, object]) -> Self:
+        """The standing a ``metrics_read`` canary object states, its readings left out."""
+        alarm = report.get("alarm")
+        if not isinstance(alarm, Mapping):
+            raise ValueError("a canary object carries its alarm")
+        kept = {key: value for key, value in report.items() if key != "readings"}
+        return cls(alarm_now=AlarmNow.of(alarm), canary=CanaryObject(kept))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -282,12 +303,17 @@ def _done_lines(done: AdoptionDone) -> list[str]:
     return [*lines, _alarm_row(done.alarm)]
 
 
-def _alarm_row(alarm: AlarmNow) -> str:
+def alarm_words(alarm: AlarmNow) -> str:
+    """Where the alarm stands, as the value of an ``alarm`` row: its state, its reason, its sentence."""
     if alarm.message is None:
-        return _row("alarm", _NO_CANARY)
+        return _NO_CANARY
     head = alarm.state if alarm.reason is None else f"{alarm.state} ({alarm.reason})"
     sentence = alarm.message.removeprefix(_STATE_PREFIX.format(alarm.state.capitalize()))
-    return _row("alarm", f"{head}: {sentence}")
+    return f"{head}: {sentence}"
+
+
+def _alarm_row(alarm: AlarmNow) -> str:
+    return _row("alarm", alarm_words(alarm))
 
 
 def _row(label: str, value: str) -> str:

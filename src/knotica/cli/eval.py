@@ -54,8 +54,9 @@ from __future__ import annotations
 
 import argparse
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from knotica.cli import eval_canary
@@ -71,6 +72,7 @@ from knotica.cli.common import (
     principal_from_args,
     unconfigured,
 )
+from knotica.core import canary_words
 from knotica.core.band import BandStatus, InUse, Stale, render_band
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -79,7 +81,9 @@ from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.principal import Principal
 from knotica.core.records import MetricsRecord, RecordParseError
+from knotica.core.status_canary import canary_report
 from knotica.core.status_noise import band_status_of
+from knotica.evals.canary.seal import UnloadableReason
 from knotica.evals.config import MAX_NUM_THREADS, NUM_THREADS, HarnessConfig
 from knotica.evals.golden import (
     GoldenCandidateError,
@@ -339,7 +343,8 @@ def _run_eval(
         return EXIT_ERROR
 
     _warn_instrument_drift(console, previous_version, result.record)
-    _emit_record(console, args, result, _band_in_use(vault.path, args.topic))
+    band, canary = _standing(vault.path, args.topic)
+    _emit_record(console, args, result, band, canary)
     return EXIT_SUCCESS
 
 
@@ -524,19 +529,26 @@ def _render_bootstrap(
 
 
 def _emit_record(
-    console: Console, args: argparse.Namespace, result: EvalRunResult, band: BandStatus
+    console: Console,
+    args: argparse.Namespace,
+    result: EvalRunResult,
+    band: BandStatus,
+    canary: Mapping[str, object],
 ) -> None:
-    """Render the appended record, with the band in use, as a table or a ``--json`` envelope."""
+    """Render the appended record, with the band in use and the canary, as a table or ``--json``."""
     if args.json:
-        console.data(_json_payload(result.record, result.clone_root, band))
+        console.data(_json_payload(result.record, result.clone_root, band, canary))
     else:
-        _render_table(console, result.record, result.clone_root, band)
+        _render_table(console, result.record, result.clone_root, band, canary)
 
 
-def _band_in_use(vault_path: Path, topic: str) -> BandStatus:
-    """The topic's band as the live vault's loop state and golden set in force leave it."""
+def _standing(vault_path: Path, topic: str) -> tuple[BandStatus, Mapping[str, object]]:
+    """The topic's band as the live vault's loop state and golden set in force leave it, and
+    its canary as the one report builder states it (``{"state": "none"}`` when it has none)."""
     store = LocalFSStore(vault_path)
-    return band_status_of(read_loop_state(store, topic), read_golden_manifest_sha(store, topic))
+    loop_state = read_loop_state(store, topic)
+    band = band_status_of(loop_state, read_golden_manifest_sha(store, topic))
+    return band, canary_report(store, topic, loop_state)
 
 
 def _scalar_with_band(scalar: float, band: BandStatus) -> str:
@@ -548,6 +560,22 @@ def _scalar_with_band(scalar: float, band: BandStatus) -> str:
             return f"{scalar:.4f} (no band in use: the adopted band is stale)"
         case _:
             return f"{scalar:.4f} (no band in use)"
+
+
+def _canary_value(canary: Mapping[str, object]) -> str | None:
+    """The value of the table's ``canary scalar`` row, in the words module's forms, from the
+    report's object; ``None`` for a topic with no canary, which has no such row."""
+    if canary["state"] == "none":
+        return None
+    if canary["state"] == "unloadable":
+        return canary_words.unloadable_line(UnloadableReason(str(canary["reason"])))
+    scalar, recorded_at = canary["scalar"], canary["recorded_at"]
+    if not isinstance(scalar, float) or not isinstance(recorded_at, str):
+        return canary_words.NO_LOOK_YET
+    band = canary["band"]
+    assert isinstance(band, dict)
+    note = band["spread"] if band["state"] == "in_use" else band["state"]
+    return canary_words.canary_scalar_line(scalar, datetime.fromisoformat(recorded_at), note)
 
 
 def _resolved_manifest_path(clone_root: Path, record: MetricsRecord) -> str | None:
@@ -563,7 +591,9 @@ def _resolved_manifest_path(clone_root: Path, record: MetricsRecord) -> str | No
     return str(clone_root / record.artifact_ref)
 
 
-def _json_payload(record: MetricsRecord, clone_root: Path, band: BandStatus) -> str:
+def _json_payload(
+    record: MetricsRecord, clone_root: Path, band: BandStatus, canary: Mapping[str, object]
+) -> str:
     """Build the stable ``--json`` envelope for one eval record.
 
     Carries the record's own fields (scalar, the four components, ``corpus_ref``,
@@ -572,7 +602,8 @@ def _json_payload(record: MetricsRecord, clone_root: Path, band: BandStatus) -> 
     (``clone_root`` + ``artifact_ref``) -- the absolute file where the full
     reproducibility detail (exact token/USD totals, the judge cache hit-rate, the
     per-example breakdown) is written, and the clone a human reviews the eval commit
-    from. ``band`` is the topic's band in use, or its state alone when it has none.
+    from. ``band`` is the topic's band in use, or its state alone when it has none; ``canary``
+    is the topic's canary as the one report builder states it, carried as built.
     """
     import json
 
@@ -585,6 +616,7 @@ def _json_payload(record: MetricsRecord, clone_root: Path, band: BandStatus) -> 
         "harness_version": record.harness_version,
         "scalar": record.scalar,
         "band": render_band(band),
+        "canary": canary,
         "components": {
             "qa_accuracy": components.qa_accuracy,
             "citation_validity": components.citation_validity,
@@ -601,13 +633,19 @@ def _json_payload(record: MetricsRecord, clone_root: Path, band: BandStatus) -> 
 
 
 def _render_table(
-    console: Console, record: MetricsRecord, clone_root: Path, band: BandStatus
+    console: Console,
+    record: MetricsRecord,
+    clone_root: Path,
+    band: BandStatus,
+    canary: Mapping[str, object],
 ) -> None:
     """Print the human-readable scalar + components table for one eval record."""
     components = record.components
     console.data(f"knotica eval    topic: {record.topic}")
     console.data("")
     console.data(f"  scalar             {_scalar_with_band(record.scalar, band)}")
+    if (canary_value := _canary_value(canary)) is not None:
+        console.data(f"  {canary_words.CANARY_SCALAR_LABEL:<19}{canary_value}")
     console.data(f"  qa accuracy        {components.qa_accuracy:.4f}")
     console.data(f"  citation validity  {components.citation_validity:.4f}")
     console.data(f"  lint violations    {components.lint_violations:.0f}")

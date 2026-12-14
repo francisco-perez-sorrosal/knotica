@@ -216,6 +216,7 @@ _ALARM_TABLES = "knotica.evals.canary.alarm_tables"
 _TABLES_OF_A_LOOK = {
     "knotica.core.comparison",
     "knotica.core.records.canary",
+    _ALARM_TABLES,
     _LOOK_OUTPUT,
     _TABLES,
 }
@@ -225,6 +226,7 @@ _KNOTICA_IMPORTS = [
     (
         look_output,
         {
+            _ALARM_TABLES,
             "knotica.core.band",
             "knotica.core.records.canary",
             "knotica.core.records.canary_measurement",

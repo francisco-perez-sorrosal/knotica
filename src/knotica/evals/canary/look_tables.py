@@ -18,6 +18,7 @@ from knotica.core.records.canary import (
     LookReason,
     Unarmed,
 )
+from knotica.evals.canary.alarm_tables import alarm_words
 from knotica.evals.canary.look_output import (
     CanaryBandView,
     LookCommitWhy,
@@ -217,6 +218,11 @@ def _scored_rows(look: LookRecorded) -> list[str]:
         row("canary scalar", _scalar_line(look.scalar, look.band)),
         row("this look", first),
         *(continued(line) for line in rest),
+        *(
+            []
+            if look.standing is None
+            else [row("alarm now", alarm_words(look.standing.alarm_now))]
+        ),
     ]
     if look.detectable_loss_upper is not None:
         loss = look.detectable_loss_upper

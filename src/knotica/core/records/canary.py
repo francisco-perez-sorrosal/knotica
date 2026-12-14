@@ -75,6 +75,8 @@ __all__ = [
 READING_SCHEMA_VERSION = 1
 
 _RECORD = "canary reading"
+#: What ``datetime.isoformat`` writes for UTC, which every written moment spells as ``Z`` instead.
+_UTC_OFFSET = "+00:00"
 _MACHINE_DIR = ".knotica"
 CANARY_FOLDER = f"{_MACHINE_DIR}/{CANARY_DIR}"
 #: Where a topic keeps its readings, relative to the topic's folder.
@@ -529,12 +531,17 @@ class CanaryReading:
 # ---------------------------------------------------------------------------
 
 
+def _written_moment(moment: datetime) -> str:
+    """A moment in its one written form, the band's and every report's: UTC with a ``Z``."""
+    return moment.astimezone(UTC).isoformat().replace(_UTC_OFFSET, "Z")
+
+
 def _wire(value: object) -> object:
     match value:
         case StrEnum():
             return value.value
         case datetime():
-            return value.astimezone(UTC).isoformat()
+            return _written_moment(value)
         case Multiples():
             return value.model_dump()
         case tuple():
