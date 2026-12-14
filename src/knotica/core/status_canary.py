@@ -31,12 +31,7 @@ from knotica.core.band import (
 )
 from knotica.core import canary_alarm, canary_words
 from knotica.core.canary_comparisons import EvaluationLine, QualityMatrix
-from knotica.core.canary_looks import (
-    in_look_order,
-    looks_taken,
-    read_measurements,
-    read_readings,
-)
+from knotica.core.canary_looks import looks_taken, read_measurements, read_readings
 from knotica.core.comparison import Verdict
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import LoopState
@@ -48,7 +43,14 @@ from knotica.core.metrics import (
     read_metrics_window,
 )
 from knotica.core.records import MetricsRecord, NoiseMeasurement
-from knotica.core.records.canary import CanaryReading, Decided, MainWord, ScoredReading, Unarmed
+from knotica.core.records.canary import (
+    CanaryReading,
+    Decided,
+    MainWord,
+    ScoredReading,
+    Unarmed,
+    in_look_order,
+)
 from knotica.core.records.canary_measurement import CanaryMeasurement
 from knotica.core.status_noise import RECORDED_MEASUREMENTS_LIMIT, band_status_of
 from knotica.core.vault_layout import NOISE_RECORDS_FOLDER

@@ -14,7 +14,7 @@ taken however the working tree has been edited since, and one it does not hold i
 
 import logging
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Protocol
@@ -31,7 +31,6 @@ from knotica.core.vcs import VaultVcs
 
 __all__ = [
     "ScoredLook",
-    "in_look_order",
     "looks_taken",
     "newest_scored_look",
     "next_look",
@@ -95,7 +94,7 @@ class ScoredLook:
 
 def read_readings(store: _Tree, topic: str) -> tuple[CanaryReading, ...]:
     """The topic's readings of every set, in the order of their file names; one that cannot be
-    read is skipped with a warning. The order of the looks is :func:`in_look_order`'s."""
+    read is skipped with a warning. The order of the looks is the record module's ``in_look_order``."""
     return _read_folder(store, topic, READINGS_FOLDER, CanaryReading.from_json)
 
 
@@ -113,13 +112,6 @@ def read_readings_at(vcs: VaultVcs, ref: str, topic: str) -> tuple[CanaryReading
 def read_measurements_at(vcs: VaultVcs, ref: str, topic: str) -> tuple[CanaryMeasurement, ...]:
     """The measurements the commit ``ref`` holds, read as :func:`read_measurements` reads the tree."""
     return read_measurements(_CommittedTree(vcs, ref), topic)
-
-
-def in_look_order(readings: Iterable[CanaryReading]) -> tuple[CanaryReading, ...]:
-    """The readings of one canary set, oldest first: by look number, which the writer assigns
-    inside the vault's lock, and never by the id or the time (two looks recorded in one second
-    are ordered by a random suffix there, and an id is drawn before the lock is held)."""
-    return tuple(sorted(readings, key=lambda reading: reading.look))
 
 
 def looks_taken(

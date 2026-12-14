@@ -23,7 +23,6 @@ from test_canary_alarm_on_read import (
 from test_status_canary import World, build
 
 from knotica.core.canary_alarm import AlarmFired, AlarmQuiet, AlarmUnarmed
-from knotica.core.canary_looks import in_look_order
 from knotica.core.comparison import Verdict
 from knotica.core.records.canary import (
     DecidedState,
@@ -31,6 +30,7 @@ from knotica.core.records.canary import (
     LookReason,
     MainWord,
     UnscoredReading,
+    in_look_order,
 )
 from knotica.core.status_canary import metrics_canary
 from knotica.store.local import LocalFSStore

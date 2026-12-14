@@ -18,7 +18,7 @@ import dataclasses
 import json
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -67,6 +67,7 @@ __all__ = [
     "ScoredReading",
     "Unarmed",
     "UnscoredReading",
+    "in_look_order",
     "new_measurement_id",
     "word_of",
 ]
@@ -524,6 +525,13 @@ class CanaryReading:
         if recorded_at != record.recorded_at:
             raise RecordParseError(f"{_RECORD} record field 'recorded_at' disagrees with its id")
         return record
+
+
+def in_look_order(readings: Iterable[CanaryReading]) -> tuple[CanaryReading, ...]:
+    """The readings of one canary set, oldest first: by look number, which the writer assigns
+    inside the vault's lock, and never by the id or the time (two looks recorded in one second
+    are ordered by a random suffix there, and an id is drawn before the lock is held)."""
+    return tuple(sorted(readings, key=lambda reading: reading.look))
 
 
 # ---------------------------------------------------------------------------

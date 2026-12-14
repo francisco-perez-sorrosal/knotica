@@ -44,7 +44,6 @@ from knotica.core.canary_comparisons import (
     main_side,
     standard_errors,
 )
-from knotica.core.canary_looks import in_look_order
 from knotica.core.comparison import Comparison, Verdict
 from knotica.core.loop_state import LoopState
 from knotica.core.records.canary import (
@@ -59,6 +58,7 @@ from knotica.core.records.canary import (
     OnReadReason,
     ScoredReading,
     Unarmed,
+    in_look_order,
     word_of,
 )
 
