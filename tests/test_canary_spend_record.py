@@ -462,8 +462,9 @@ def test_a_first_request_that_fails_refuses_in_words_that_say_nothing_was_writte
     assert len(client.calls) == 1
 
 
-def test_the_refusal_of_a_failed_act_in_general_is_what_it_was() -> None:
+def test_the_refusal_of_a_failed_act_in_general_never_says_that_nothing_was_billed() -> None:
     printed = refusals.refusal(Refused(reason=RefusalReason.FAILED))
 
-    assert "billed" not in printed
     assert printed.startswith("knotica: the canary act failed; no detail is shown")
+    assert "some may have been billed" in printed
+    assert "nothing was written" not in printed and "before any request" not in printed
