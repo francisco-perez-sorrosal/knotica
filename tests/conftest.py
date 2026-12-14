@@ -26,6 +26,7 @@ The spine that every mutation test builds on (helpers live in
 Zero network; a fixture instantiation is a local copytree (well under 1 s).
 """
 
+import os
 import shutil
 import stat
 import tempfile
@@ -101,6 +102,32 @@ def template_vault(vault_seed: Path, tmp_path: Path) -> Path:
     vault = tmp_path / "vault"
     shutil.copytree(vault_seed, vault)
     return vault
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_ambient_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Point ``KNOTICA_CONFIG`` at a file that does not exist, for every test.
+
+    A test that asks for neither ``isolated_home`` nor ``vault_config`` would
+    otherwise resolve the developer's own ``config.toml`` and, through it, a real
+    vault: a command wired to a test that forgot the fixture then reads that
+    vault, or commits to it. With the variable set to a missing file such a test
+    sees the unconfigured state, as it does on CI, where no configuration exists.
+
+    ``isolated_home`` still clears the variable and ``vault_config`` still sets
+    its own; ``monkeypatch`` restores this value after each of them.
+    """
+    previous = os.environ.get("KNOTICA_CONFIG")
+    os.environ["KNOTICA_CONFIG"] = str(
+        tmp_path_factory.getbasetemp() / "no-ambient-config" / "config.toml"
+    )
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("KNOTICA_CONFIG", None)
+        else:
+            os.environ["KNOTICA_CONFIG"] = previous
 
 
 @pytest.fixture
