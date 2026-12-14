@@ -603,6 +603,7 @@ selectors:
       - tests/test_cli_eval_repeats.py
       - tests/test_cli_canary_units.py
       - tests/test_cli_eval_canary.py
+      - tests/test_cli_eval_canary_run.py
       - tests/test_mode_selection.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
@@ -666,6 +667,8 @@ selectors:
       - tests/test_canary_raw_writes.py
       - tests/test_canary_isolation.py
       - tests/test_canary_generate_plan.py
+      - tests/test_canary_generate_walk.py
+      - tests/test_canary_signing_stored.py
       - tests/test_canary_look_plan.py
       - tests/test_canary_trainset_disjoint.py
       - tests/test_canary_golden_freeze.py
