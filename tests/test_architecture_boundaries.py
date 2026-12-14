@@ -215,6 +215,18 @@ RAW_WRITE_FUNCTION_ALLOWLIST = frozenset(
         # library prints of a question or a record reaches a terminal or a log.
         # The device is no file of any vault, and nothing written to it is kept.
         "evals/canary/quiet.py::_streams_to_sink",
+        # Write and remove the canary's two local files, the staging file and the review
+        # sheet, in a topic's gitignored canary folder: candidates for a person's freeze,
+        # deliberately never committed (the frozen set reaches the vault only through
+        # VaultTransaction). Each path is confined to the vault root, and
+        # `tests/test_canary_raw_writes.py` fails on any other raw write that names a canary
+        # folder, so these two are the whole of it.
+        "evals/canary/staging.py::write_files",
+        "evals/canary/staging.py::remove_files",
+        # Appends the two patterns of those local files to the vault's own git exclude file,
+        # `info/exclude` beside its repository, in a vault made before the patterns reached
+        # the template's `.gitignore`: a file no commit carries, never vault content.
+        "evals/canary/staging.py::ensure_ignored",
         # Backs up and patches the Claude Desktop app's own config file --
         # external application state, never vault content. Public because
         # `cli/desktop.py` calls it: the Desktop-entry shape is defined once,

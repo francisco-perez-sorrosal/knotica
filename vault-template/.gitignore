@@ -16,5 +16,10 @@
 # Eval bootstrap scratchpad (human review before freeze; never committed).
 **/.knotica/datasets/golden.staging.jsonl
 
+# Canary generation's two local files (candidates for a person's freeze, and the sheet
+# they are read from; never committed -- the frozen set is `canary.jsonl` and its manifest).
+**/.knotica/canary/canary.staging.jsonl
+**/.knotica/canary/canary.review.md
+
 # NOTE: .knotica/ itself IS committed — it carries agent state (datasets/qa.jsonl, prompts/,
 # compiled/) that is part of the wiki's versioned substrate. Do not ignore it.
