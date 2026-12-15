@@ -14,6 +14,7 @@ import {
 } from "./lanes/improve/client";
 import { learnToolCalls, type LearnToolCalls } from "./lanes/learn/client";
 import { tendToolCalls, type TendToolCalls } from "./lanes/tend/client";
+import { overviewToolCalls, type OverviewToolCalls } from "./overview/client";
 import type { PaneId } from "./types";
 
 /** What the SDK's `callTool` resolves to -- named so the raw result can be held
@@ -49,8 +50,8 @@ export interface ToolClient
     AnswerToolCalls,
     ImproveToolCalls,
     FillToolCalls,
-    TendToolCalls {
-  vaultUse(name: string): Promise<Record<string, unknown>>;
+    TendToolCalls,
+    OverviewToolCalls {
   vaultCreate(
     name: string,
     path: string,
@@ -75,10 +76,10 @@ export interface ToolClient
 
 /**
  * Declaration merging is what makes the composition real rather than nominal:
- * the six lane groups are installed onto this prototype at module load, and
- * this interface tells the compiler they are there. `implements ToolClient`
- * below is then a genuine check over the whole merged member set, not just
- * over the handful of methods the class body declares.
+ * the six lane groups and the overview's are installed onto this prototype at
+ * module load, and this interface tells the compiler they are there.
+ * `implements ToolClient` below is then a genuine check over the whole merged
+ * member set, not just over the handful of methods the class body declares.
  */
 // biome-ignore lint/correctness/noUnusedVariables: merged with the class of the same name below; Biome does not model interface/class declaration merging.
 interface BaseToolClient
@@ -87,7 +88,8 @@ interface BaseToolClient
     AnswerToolCalls,
     ImproveToolCalls,
     FillToolCalls,
-    TendToolCalls {}
+    TendToolCalls,
+    OverviewToolCalls {}
 
 /**
  * Everything a tool client does that is not a tool call: the transport hook
@@ -104,10 +106,6 @@ abstract class BaseToolClient implements ToolClient {
   abstract readonly mount: Mount;
   abstract sendMessage(text: string): Promise<void>;
   abstract updateModelContext(text: string): Promise<void>;
-
-  vaultUse(name: string): Promise<Record<string, unknown>> {
-    return this.call("vault", { action: "use", name });
-  }
 
   vaultCreate(
     name: string,
@@ -160,6 +158,7 @@ installToolCallGroups(
   improveToolCalls,
   fillToolCalls,
   tendToolCalls,
+  overviewToolCalls,
 );
 
 /** Standalone client for the dashboard's own stateless streamable-HTTP mount. */

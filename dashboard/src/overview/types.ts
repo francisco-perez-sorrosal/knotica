@@ -1,0 +1,103 @@
+/**
+ * Wire shapes of the `vault` dispatcher's `overview` action: every configured
+ * vault, each with its topics, as the server renders them in one read.
+ *
+ * A vault is read or it is a hole, and so is each of its topics: the two are
+ * discriminated on `status`, so a hole has no score or attention to mistake
+ * for a zero. Closed sets the server may grow (`managed`, `reason`,
+ * `direction`, a signal's `kind`) are `string` here and are narrowed by the
+ * words module, which shows a value it does not know as itself. Re-exported
+ * from `src/types.ts`.
+ */
+
+/** The five kinds of author a commit is attributed to, as the server counts them. */
+export type ActivityKind =
+  | "human"
+  | "agent"
+  | "gate"
+  | "policy"
+  | "unattributed";
+
+/** Each kind's newest commit time (ISO 8601, UTC) or `null`; or that the history could not be read. */
+export type OverviewActivity =
+  | { status: "unavailable" }
+  | ({ status: "read" } & Record<ActivityKind, string | null>);
+
+/** A topic's newest evaluation, which a baseline probe's fixed zero never is. */
+export interface OverviewScore {
+  scalar: number;
+  generation: number;
+  timestamp: string;
+  harness_version: string;
+}
+
+/** The noise band, as far as the overview reads it: whether one is in use, and its spread. */
+export type OverviewBand =
+  | { state: "none" }
+  | { state: "in_use"; spread: number; harness_version: string }
+  | { state: "stale"; reason: string; spread: number; harness_version: string };
+
+/** Where a topic is heading; `reason` is present only for `unknown`. */
+export interface Trend {
+  direction: string;
+  reason?: string;
+}
+
+/** One row of what needs a person: its urgency, the lane to act in, and how many. */
+export interface Signal {
+  kind: string;
+  urgency: "blocked" | "waiting" | "running";
+  lane: string;
+  count: number;
+}
+
+export interface OverviewTopicRead {
+  name: string;
+  status: "read";
+  score: OverviewScore | null;
+  band: OverviewBand;
+  trend: Trend;
+  last_activity: OverviewActivity;
+  signals: Signal[];
+}
+
+export interface OverviewTopicHole {
+  name: string;
+  status: "unavailable";
+  reason: string;
+}
+
+export type OverviewTopic = OverviewTopicRead | OverviewTopicHole;
+
+/** How many signal rows of each urgency a vault's topics hold. */
+export interface OverviewAttention {
+  blocked: number;
+  waiting: number;
+  running: number;
+}
+
+interface OverviewVaultIdentity {
+  name: string;
+  /** The configured default, which the billed loop follows. */
+  default: boolean;
+  managed: string;
+}
+
+export interface OverviewVaultRead extends OverviewVaultIdentity {
+  status: "read";
+  last_activity: OverviewActivity;
+  attention: OverviewAttention;
+  topics: OverviewTopic[];
+}
+
+export interface OverviewVaultHole extends OverviewVaultIdentity {
+  status: "unavailable";
+  reason: string;
+}
+
+export type OverviewVault = OverviewVaultRead | OverviewVaultHole;
+
+/** Every configured vault, in the order the server lists them. */
+export interface VaultOverview {
+  vaults: OverviewVault[];
+}

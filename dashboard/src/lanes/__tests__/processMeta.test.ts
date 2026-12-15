@@ -153,6 +153,7 @@ const READ_ONLY_CLIENT_METHODS: readonly string[] = [
   "notesList",
   "notesRead",
   "notesDrift",
+  "vaultOverview",
 ];
 
 /**
@@ -479,11 +480,12 @@ describe("G2 — every registered process is wired, every marker is a real id", 
 // ---------------------------------------------------------------------------
 
 /**
- * The seven modules that *define* the client surface. A definition is not a
+ * The eight modules that *define* the client surface. A definition is not a
  * trigger; interdicting them would forbid the client from existing.
  */
 const CLIENT_DEFINITION_SOURCES: readonly string[] = [
   "toolClient.ts",
+  "overview/client.ts",
   "lanes/home/client.ts",
   "lanes/learn/client.ts",
   "lanes/answer/client.ts",

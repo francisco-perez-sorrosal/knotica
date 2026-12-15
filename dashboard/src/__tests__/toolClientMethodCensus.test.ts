@@ -8,6 +8,7 @@ import { homeToolCalls } from "../lanes/home/client";
 import { improveToolCalls } from "../lanes/improve/client";
 import { learnToolCalls } from "../lanes/learn/client";
 import { tendToolCalls } from "../lanes/tend/client";
+import { overviewToolCalls } from "../overview/client";
 
 /**
  * Pins the `toolClient.ts` split (`td-057`'s client half) so the
@@ -149,10 +150,15 @@ const MOVED_METHODS: Record<string, readonly string[]> = {
   home: ["wikiStatus"],
 };
 
-/** The 3 methods that stayed in the shell -- there is no vault lane, and
+/** The methods that stayed in the shell -- there is no vault lane, and
  * inventing one to hold them would reopen the catch-all shape `td-057`
  * closes. */
-const SHELL_METHODS = ["vaultUse", "vaultCreate", "createTopic"] as const;
+const SHELL_METHODS = ["vaultCreate", "createTopic"] as const;
+
+/** The overview's group (`overview/client.ts`), which sits beside the lanes
+ * and not among them: the overview is the level above every vault, so it is
+ * no lane's. `vaultUse` moved here from the shell. */
+const OVERVIEW_METHODS = ["vaultOverview", "vaultUse"] as const;
 
 /** Transport methods every mount (`HttpToolClient`/`BridgeToolClient`)
  * implements differently -- part of `ToolClient` but outside the
@@ -166,6 +172,7 @@ const TRANSPORT_METHODS = [
 
 const PRE_SPLIT_TOOL_CALL_METHODS: readonly string[] = [
   ...SHELL_METHODS,
+  ...OVERVIEW_METHODS,
   ...Object.values(MOVED_METHODS).flat(),
 ];
 
@@ -176,6 +183,7 @@ const LANE_GROUPS: Record<string, Record<string, unknown>> = {
   answer: answerToolCalls as unknown as Record<string, unknown>,
   learn: learnToolCalls as unknown as Record<string, unknown>,
   home: homeToolCalls as unknown as Record<string, unknown>,
+  overview: overviewToolCalls as unknown as Record<string, unknown>,
 };
 
 /** A recording fake host: records every call, replies with a queued payload. */
@@ -220,8 +228,8 @@ beforeAll(() => {
 });
 
 describe("the fixture's own bookkeeping matches the recorded split plus later additions", () => {
-  it("51 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead) plus 3 shell methods totals 54", () => {
-    expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(54);
+  it("51 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead), 2 overview methods and 2 shell methods total 55", () => {
+    expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(55);
   });
 });
 
@@ -267,14 +275,31 @@ describe("every lane group installs exactly its assigned methods", () => {
   }
 });
 
+describe("the overview's group installs exactly its assigned methods", () => {
+  it(`declares exactly its ${OVERVIEW_METHODS.length} assigned methods, no more and no fewer`, () => {
+    expect(Object.keys(LANE_GROUPS.overview).sort()).toEqual(
+      [...OVERVIEW_METHODS].sort(),
+    );
+  });
+
+  it.each(OVERVIEW_METHODS)(
+    "installs %s as a function on the composed prototype",
+    (name) => {
+      expect(
+        typeof (censusClient as unknown as Record<string, unknown>)[name],
+      ).toBe("function");
+    },
+  );
+});
+
 // ---------------------------------------------------------------------------
-// (3) The three methods with no lane home stay off every lane group, and
-//     still dispatch through the shell with their original wire shape.
+// (3) The methods with no lane home stay off every lane group, and still
+//     dispatch through the shell with their original wire shape.
 // ---------------------------------------------------------------------------
 
-describe("the three shell methods stay off every lane's tool-call group", () => {
+describe("the shell methods stay off every group", () => {
   it.each(SHELL_METHODS)(
-    "%s is not declared by any of the six lane tool-call groups",
+    "%s is not declared by any lane or overview tool-call group",
     (name) => {
       const owners = Object.entries(LANE_GROUPS)
         .filter(([, group]) => Object.hasOwn(group, name))
@@ -284,7 +309,7 @@ describe("the three shell methods stay off every lane's tool-call group", () => 
   );
 });
 
-describe("the three shell methods still dispatch through the shell with their original wire shape", () => {
+describe("the shell methods, and vaultUse after its move, dispatch with their original wire shape", () => {
   it("vaultUse sends the vault dispatcher's use action", async () => {
     const { app, calls } = fakeApp();
     const client = new BridgeToolClient(app);

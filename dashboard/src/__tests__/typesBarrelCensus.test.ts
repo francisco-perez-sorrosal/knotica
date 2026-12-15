@@ -391,6 +391,59 @@ describe("every moved declaration is still importable from the root barrel (roun
   }
 });
 
+/**
+ * The overview's wire types sit beside the lanes (`overview/types.ts`), not
+ * among them, and reach the barrel the same way: `export type` only, from one
+ * block, declared in the module they are named after.
+ */
+const OVERVIEW_TYPES: readonly string[] = [
+  "ActivityKind",
+  "OverviewActivity",
+  "OverviewScore",
+  "OverviewBand",
+  "Trend",
+  "Signal",
+  "OverviewTopicRead",
+  "OverviewTopicHole",
+  "OverviewTopic",
+  "OverviewAttention",
+  "OverviewVaultRead",
+  "OverviewVaultHole",
+  "OverviewVault",
+  "VaultOverview",
+];
+
+describe("every overview declaration is declared in overview/types.ts and re-exported from the root barrel", () => {
+  let overviewSource: string;
+  let barrelBlock: string;
+
+  beforeAll(() => {
+    overviewSource = fsModule.readFileSync(
+      pathModule.join(srcDir, "overview", "types.ts"),
+      "utf-8",
+    );
+    const match = typesSource.match(
+      /export type \{([\s\S]*?)\} from "\.\/overview\/types";/,
+    );
+    if (!match) {
+      throw new Error(
+        'No "export type { ... } from "./overview/types"" block found in types.ts',
+      );
+    }
+    barrelBlock = match[1];
+  });
+
+  it.each(OVERVIEW_TYPES)("declares %s", (name) => {
+    expect(overviewSource).toMatch(
+      new RegExp(`^export (?:interface|type) ${name}\\b`, "m"),
+    );
+  });
+
+  it.each(OVERVIEW_TYPES)("re-exports %s", (name) => {
+    expect(barrelBlock).toMatch(new RegExp(`\\b${name}\\b`));
+  });
+});
+
 describe("the census's own bookkeeping matches the split's recorded total", () => {
   it("141 moved declarations across the six lanes", () => {
     expect(TOTAL_MOVED_DECLARATIONS).toBe(141);

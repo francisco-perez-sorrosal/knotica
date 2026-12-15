@@ -333,3 +333,19 @@ export type {
   AttentionKind,
   AttentionRow,
 } from "./lanes/home/types";
+export type {
+  ActivityKind,
+  OverviewActivity,
+  OverviewScore,
+  OverviewBand,
+  Trend,
+  Signal,
+  OverviewTopicRead,
+  OverviewTopicHole,
+  OverviewTopic,
+  OverviewAttention,
+  OverviewVaultRead,
+  OverviewVaultHole,
+  OverviewVault,
+  VaultOverview,
+} from "./overview/types";
