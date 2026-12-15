@@ -351,6 +351,7 @@ selectors:
       - tests/test_ingest_activity.py
       - tests/test_last_activity.py
       - tests/test_overview_value.py
+      - tests/test_overview_read.py
       - tests/test_links.py
       - tests/test_lint.py
       - tests/test_lint_citation_wikilinks.py
