@@ -6,7 +6,7 @@ the repository -- a different reason to change from the write surface in
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +29,12 @@ _ROW_FIELD_COUNT = 3
 #: and the trailer paragraph, each ended by ``%x1f``, then the names ``--name-only`` lists.
 _ADDED_FORMAT = "%x1e%H%x1f%cs%x1f%(trailers:only,unfold)%x1f"
 _ADDED_FIELD_COUNT = 4
+#: One record per commit for the activity read: the id, the committer's date as seconds since
+#: the epoch (one instant whatever zone the commit was made in), the parents and the trailer
+#: paragraph, each ended by ``%x1f``, then the names ``--name-only`` lists.
+_ACTIVITY_FORMAT = "%x1e%H%x1f%ct%x1f%P%x1f%(trailers:only,unfold)%x1f"
+_ACTIVITY_FIELD_COUNT = 5
+_PATH_SEPARATOR = b"/"
 
 #: What ``git diff --raw`` reports a path's new mode as, read as what the branch leaves
 #: there: a removed entry has the null mode; a symbolic link (120000) and a gitlink
@@ -119,6 +125,21 @@ class AddedRecord:
     principal: Principal | None
 
 
+@dataclass(frozen=True)
+class ActivityRow:
+    """One commit of the activity read: when, who declared it and which top-level names it touched.
+
+    ``touched`` holds the first path segment of every path the commit's change touches, as the
+    bytes git stored (never decoded, so a name that is not UTF-8 reads like any other). The
+    change of a merge is taken against its first parent.
+    """
+
+    sha: str
+    committed_at: int
+    trailers: str
+    touched: frozenset[bytes]
+
+
 class VaultHistoryQueries:
     """Read-only history queries; the host class supplies ``_run``."""
 
@@ -149,6 +170,42 @@ class VaultHistoryQueries:
             optional_locks=False,
         )
         return [_parse_row(record) for record in _records(result.stdout)]
+
+    def activity_rows(self, ref: str) -> list[ActivityRow]:
+        """Return every commit reachable from ``ref``, newest first, in at most two git calls.
+
+        One ``git log`` lists the commits with the names each changes (a merge lists none); a
+        second call, made only when the history holds a merge, takes the change of every merge
+        against its first parent. A merged branch's own commits are rows too. Names are read
+        with ``--no-renames``, so both sides of a rename count, and quoted by git (ASCII
+        output), then unquoted to bytes. Raises ``GitError`` when ``ref`` cannot be read and
+        ``ValueError`` when git's output does not split into records.
+        """
+        result = self._run(
+            [
+                *_QUOTED_NAMES,
+                "-c",
+                "trailer.separators=:",
+                "log",
+                "--no-renames",
+                "--name-only",
+                f"--format={_ACTIVITY_FORMAT}",
+                ref,
+                "--",
+            ],
+            optional_locks=False,
+        )
+        parsed = [_parse_activity(record) for record in _records(result.stdout)]
+        first_parents = {row.sha: parents[0] for row, parents in parsed if len(parents) > 1}
+        if not first_parents:
+            return [row for row, _ in parsed]
+        merge_changes = self._first_parent_changes(first_parents)
+        return [
+            replace(row, touched=merge_changes.get(row.sha, frozenset()))
+            if row.sha in first_parents
+            else row
+            for row, _ in parsed
+        ]
 
     def incoming_entries(self, base: str, head: str) -> list[IncomingEntry]:
         """Return each path ``head`` changed since it forked from ``base``, in one git call.
@@ -189,6 +246,38 @@ class VaultHistoryQueries:
         if len(fields) % 2:
             raise ValueError(f"malformed raw diff: {result.stdout[:80]!r}")
         return list(zip(fields[::2], fields[1::2], strict=True))
+
+    def _first_parent_changes(self, first_parents: dict[str, str]) -> dict[str, frozenset[bytes]]:
+        """Read, in one ``git diff-tree``, what each merge changed against its first parent.
+
+        ``diff-tree --stdin`` echoes a line that is not an id as it is, so a marker line before
+        each pair names whose names follow: a path can never be told from an id by its look,
+        and a merge that changed nothing prints nothing of its own.
+        """
+        requests = "".join(
+            f"{_RECORD_SEPARATOR}{merge}\n{merge} {parent}\n"
+            for merge, parent in first_parents.items()
+        )
+        result = self._run(
+            [
+                *_QUOTED_NAMES,
+                "diff-tree",
+                "--stdin",
+                "--no-commit-id",
+                "-r",
+                "--name-only",
+                "--no-renames",
+            ],
+            input_text=requests,
+            optional_locks=False,
+        )
+        changes: dict[str, frozenset[bytes]] = {}
+        for record in _records(result.stdout):
+            merge, _, listing = record.partition("\n")
+            if merge not in first_parents:
+                raise ValueError(f"malformed merge change: {record[:80]!r}")
+            changes[merge] = _top_level_names(listing)
+        return changes
 
     def _unmerged_entries(self) -> list[IncomingEntry]:
         """Read each conflicted path as its incoming side, from ``git ls-files -u``."""
@@ -490,6 +579,22 @@ def _parse_added(record: str) -> list[AddedRecord]:
     ]
 
 
+def _parse_activity(record: str) -> tuple[ActivityRow, tuple[str, ...]]:
+    """Read one commit's record of ``_ACTIVITY_FORMAT`` and the names it changes."""
+    fields = record.split(_FIELD_SEPARATOR)
+    if len(fields) != _ACTIVITY_FIELD_COUNT:
+        raise ValueError(f"malformed history record: {record[:80]!r}")
+    sha, committed_at, parents, trailers, listing = fields
+    row = ActivityRow(sha, int(committed_at), trailers, _top_level_names(listing))
+    return row, tuple(parents.split())
+
+
+def _top_level_names(listing: str) -> frozenset[bytes]:
+    """The first path segment of each name in a quoted listing, one name to a line."""
+    names = (_unquoted_bytes(name) for name in listing.split("\n") if name)
+    return frozenset(name.split(_PATH_SEPARATOR, 1)[0] for name in names)
+
+
 def _parse_entry(meta: str, path: str) -> IncomingEntry:
     """Read ``:<old mode> <new mode> <old sha> <new sha> <status>`` for ``path``."""
     modes = meta.removeprefix(":").split()[:_RAW_MODE_FIELDS]
@@ -520,12 +625,17 @@ def _parse_listed(record: str) -> tuple[str, str]:
 
 def _unquoted(name: str) -> str:
     """A listed name with git's quoting undone, its bytes read as UTF-8 (strictly)."""
+    return _unquoted_bytes(name).decode("utf-8")
+
+
+def _unquoted_bytes(name: str) -> bytes:
+    """A listed name with git's quoting undone, as the bytes git stored."""
     if not name.startswith(_QUOTE):
-        return name
+        return name.encode("utf-8")
     body = name.removeprefix(_QUOTE)
     if not body.endswith(_QUOTE):
         raise ValueError(f"malformed quoted name: {name[:80]!r}")
-    return _C_ESCAPE.sub(_unescaped, body[:-1].encode("utf-8")).decode("utf-8")
+    return _C_ESCAPE.sub(_unescaped, body[:-1].encode("utf-8"))
 
 
 def _unescaped(match: "re.Match[bytes]") -> bytes:
