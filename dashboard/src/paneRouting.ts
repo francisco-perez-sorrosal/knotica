@@ -131,3 +131,70 @@ export function resolveAnchor(lane: string, focus: string): LaneAnchor {
   const stage = declared.some((entry) => entry.id === focus) ? focus : null;
   return { lane: resolved, stage };
 }
+
+/**
+ * Which of the dashboard's two surfaces an address opens: the cross-vault
+ * overview, or one vault's lanes. Declared here, where the address is read, not
+ * in `core/process_model.py`: the lanes are the server's process model, the
+ * level above them is only a place to be.
+ *
+ * `vault` and `topic` are `null` when the address names none; the vault level
+ * then opens the configured default's lanes. One that names nothing and sits on
+ * Home would share the overview's address, so `resolveLevel` never makes it.
+ */
+export type Level =
+  | { readonly kind: "overview" }
+  | {
+      readonly kind: "vault";
+      readonly vault: string | null;
+      readonly topic: string | null;
+      readonly anchor: LaneAnchor;
+    };
+
+/** Any of these makes the address a destination in a vault. */
+const DESTINATION_PARAMS = ["vault", "topic", "lane", "pane", "focus"];
+const CONNECTION_PARAMS = ["mcp", "mount"];
+
+/**
+ * Resolve an address's query to its level; an empty value is as unnamed as an
+ * absent one. The anchor follows the usual rules: `?lane=` (with `?focus=`) wins
+ * over the `?pane=` alias, and a `?focus=` alone navigates nowhere.
+ */
+export function resolveLevel(query: URLSearchParams): Level {
+  const named = DESTINATION_PARAMS.some((name) => query.get(name));
+  if (!named) return { kind: "overview" };
+  const lane = query.get("lane");
+  const anchor: LaneAnchor = lane
+    ? resolveAnchor(lane, query.get("focus") ?? "")
+    : { lane: resolvePane(query.get("pane")), stage: null };
+  return {
+    kind: "vault",
+    vault: query.get("vault") || null,
+    topic: query.get("topic") || null,
+    anchor,
+  };
+}
+
+/**
+ * The address that opens `level`, built on `base` (usually the current one): its
+ * path and `mcp`/`mount` survive, its destination and fragment do not. The
+ * overview is the bare address every lane returns to.
+ */
+export function levelAddress(level: Level, base: string): string {
+  const params = new URLSearchParams();
+  if (level.kind === "vault") {
+    if (level.vault) params.set("vault", level.vault);
+    if (level.topic) params.set("topic", level.topic);
+    const { lane, stage } = level.anchor;
+    if (lane !== DEFAULT_PANE || stage) params.set("lane", lane);
+    if (stage) params.set("focus", stage);
+  }
+  const address = new URL(base);
+  for (const name of CONNECTION_PARAMS) {
+    const value = address.searchParams.get(name);
+    if (value !== null) params.set(name, value);
+  }
+  address.search = params.toString();
+  address.hash = "";
+  return address.toString();
+}
