@@ -35,7 +35,11 @@ const POLL_INTERVAL_MS = 3000;
  */
 export interface HandoffDispatch {
   tier: DispatchTier;
-  /** The literal `/knotica:<command> <suggestion-id> <topic>` line. */
+  /**
+   * The literal `/knotica:<command> <suggestion-id> <topic> <vault>` line. The
+   * vault is always the one shown, so the plugin command never falls back to
+   * the configured default when the dashboard is looking at another vault.
+   */
   dispatchLine: string;
   /** The prose-first payload a non-slash host routes on. */
   dispatchText: string;
@@ -104,8 +108,11 @@ export function HandoffStage({
     };
   }, [client, topic, suggestionId, vault, active]);
 
-  const dispatchLine = `/knotica:${command} ${suggestionId} ${topic}`;
-  const dispatchText = `${ask}\n\n${dispatchLine}`;
+  const dispatchLine = `/knotica:${command} ${suggestionId} ${topic} ${vault}`;
+  // Prose and command say the same vault, so a reader of either is never
+  // surprised by the other.
+  const prose = `${ask} It works in the vault ${vault}.`;
+  const dispatchText = `${prose}\n\n${dispatchLine}`;
 
   /* Computed once, here, and handed to both mount points: the embedding
      stage cannot re-derive the tier or the prose-first payload without
@@ -120,7 +127,7 @@ export function HandoffStage({
 
   return (
     <div class="handoff-stage">
-      <p class="handoff-ask">{ask}</p>
+      <p class="handoff-ask">{prose}</p>
 
       {error ? (
         <p role="alert" class="handoff-error">

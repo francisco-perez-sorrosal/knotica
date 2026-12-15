@@ -331,6 +331,8 @@ function renderHandoffStage(
   client: ToolClient,
   overrides: {
     active?: boolean;
+    vault?: string;
+    command?: string;
     renderYouControl?: ReturnType<typeof fakeYouControl>;
   } = {},
 ) {
@@ -340,8 +342,8 @@ function renderHandoffStage(
       client={client}
       topic={TOPIC}
       suggestionId={SUGGESTION_ID}
-      vault={VAULT}
-      command={COMMAND}
+      vault={overrides.vault ?? VAULT}
+      command={overrides.command ?? COMMAND}
       ask={ASK}
       active={overrides.active ?? true}
       renderYouControl={renderYouControl}
@@ -715,6 +717,33 @@ describe("conditional polling discipline — only the active item polls, only at
       expect.objectContaining({ state: "client_wrote" }),
       expect.anything(),
     );
+  });
+});
+
+describe("the handoff line names the vault shown", () => {
+  it.each([
+    ["ingest", "research"],
+    ["fill", "kb"],
+  ])("%s on %s: prose, dispatch, copy", async (command, vault) => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn(async () => undefined) },
+      configurable: true,
+    });
+    const line = `/knotica:${command} ${SUGGESTION_ID} ${TOPIC} ${vault}`;
+    const prose = `${ASK} It works in the vault ${vault}.`;
+    const payload = `${prose}\n\n${line}`;
+    const { client, sendMessage } = fakeClient({
+      responses: [WAITING_ON_CLIENT],
+      hostCapabilities: { message: {} },
+    });
+    renderHandoffStage(client, { command, vault });
+    await vi.waitFor(() => expect(dispatchControlPresent()).toBe(true));
+    expect(screen.getByText(prose)).toBeTruthy();
+    expect(screen.getByText(line)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /send to claude/i }));
+    expect(sendMessage).toHaveBeenCalledWith(payload);
+    fireEvent.click(screen.getByRole("button", { name: /copy it instead/i }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(payload);
   });
 });
 
