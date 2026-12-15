@@ -1,9 +1,10 @@
 """The session nudge's canary clause, and the nudge it leaves as it was.
 
 An attention row's ``canary_alarm`` is null unless the topic's alarm is fired, and then it is
-the fired object whose ``word`` says what the main answers did. The nudge counts that word --
-never the message -- and adds one clause among the ``Needs attention:`` items, after the
-blocked signals and before the pending suggestions. A vault with no fired alarm prints the
+the fired object whose ``word`` says what the main answers did. A topic carrying a
+``canary_alarm`` signal counts by that word -- never the message -- and the nudge adds one
+clause among the ``Needs attention:`` items, after the blocked signals and before the pending
+suggestions. A vault with no fired alarm prints the
 nudge it always printed, byte for byte.
 """
 
@@ -18,10 +19,9 @@ import pytest
 from knotica.cli.common import Console
 from knotica.cli.status import render_nudge
 from knotica.core.config import ResolvedVault
+from test_status_nudge import _signals
 
 VAULT = ResolvedVault(name="main", path=Path("/data/knotica"))
-GATE_BLOCKED = {"baseline_unreachable": {"reason": "moved"}}
-ARENA_ABORTED = {"stage": "aborted"}
 
 
 def _render(topics: list[dict[str, Any]]) -> str:
@@ -37,13 +37,7 @@ def _render(topics: list[dict[str, Any]]) -> str:
 
 
 def _row(name: str, **fields: Any) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "topic": name,
-        "suggestions": {"pending": 0, "refused_awaiting_rework": 0},
-        "compile_ready": False,
-        "runner": {"alive": False},
-    }
-    return row | fields
+    return {"topic": name, "signals": []} | fields
 
 
 def _fired(word: str, message: str = "a message that counts for nothing") -> dict[str, Any]:
@@ -57,6 +51,11 @@ def _fired(word: str, message: str = "a message that counts for nothing") -> dic
     }
 
 
+def _alarmed(name: str, alarm: dict[str, Any]) -> dict[str, Any]:
+    """A row the server raised the canary signal for, carrying the fired alarm's object."""
+    return _row(name, canary_alarm=alarm, signals=_signals(canary_alarm=1))
+
+
 def _attention_line(output: str) -> str:
     return next(line for line in output.splitlines() if line.startswith("Needs attention:"))
 
@@ -68,11 +67,14 @@ def _busy_rows(**extra: Any) -> list[dict[str, Any]]:
     return [
         _row(
             "alpha",
-            suggestions={"pending": 2, "refused_awaiting_rework": 1},
-            compile_ready=True,
-            runner={"alive": True},
-            gate=GATE_BLOCKED,
-            arena=ARENA_ABORTED,
+            signals=_signals(
+                baseline_unreachable=1,
+                refused_rework=1,
+                arena_aborted=1,
+                pending_suggestions=2,
+                compile_ready=1,
+                runner_active=1,
+            ),
             **extra,
         ),
         _row("beta", **extra),
@@ -99,7 +101,7 @@ def test_a_vault_with_nothing_to_say_prints_no_attention_line_when_the_alarm_is_
 
 
 def test_a_fired_alarm_adds_one_clause_counting_its_word() -> None:
-    line = _attention_line(_render([_row("alpha", canary_alarm=_fired("held"))]))
+    line = _attention_line(_render([_alarmed("alpha", _fired("held"))]))
 
     assert line == (
         "Needs attention: 1 canary alarm(s) fired -- main answers rose on 0, held on 1, "
@@ -109,8 +111,8 @@ def test_a_fired_alarm_adds_one_clause_counting_its_word() -> None:
 
 def test_two_topics_one_that_rose_and_one_that_held_add_to_two() -> None:
     topics = [
-        _row("alpha", canary_alarm=_fired("rose")),
-        _row("beta", canary_alarm=_fired("held")),
+        _alarmed("alpha", _fired("rose")),
+        _alarmed("beta", _fired("held")),
         _row("gamma", canary_alarm=None),
     ]
 
@@ -121,7 +123,7 @@ def test_two_topics_one_that_rose_and_one_that_held_add_to_two() -> None:
 
 def test_the_clause_comes_after_the_blocked_signals_and_before_the_pending_suggestions() -> None:
     topics = _busy_rows()
-    topics[1] = _row("beta", canary_alarm=_fired("rose"))
+    topics[1] = _alarmed("beta", _fired("rose"))
 
     assert _attention_line(_render(topics)) == (
         "Needs attention: 1 gate(s) blocked -- baseline unreachable, rebaseline needed, "
@@ -132,7 +134,7 @@ def test_the_clause_comes_after_the_blocked_signals_and_before_the_pending_sugge
 
 
 def test_the_counts_come_from_the_word_and_never_from_the_message() -> None:
-    topics = [_row("alpha", canary_alarm=_fired("rose", "answers held, held, held"))]
+    topics = [_alarmed("alpha", _fired("rose", "answers held, held, held"))]
 
     assert "rose on 1, held on 0" in _attention_line(_render(topics))
 
@@ -144,19 +146,25 @@ def test_a_row_with_a_null_or_absent_alarm_adds_nothing(alarm: str | None) -> No
     assert "canary" not in _render([row])
 
 
+def test_a_fired_alarm_object_without_its_signal_is_not_counted() -> None:
+    topics = [_row("alpha", canary_alarm=_fired("held"))]
+
+    assert "canary" not in _render(topics)
+
+
 @pytest.mark.parametrize("word", ["fell", "", "ROSE", None, 3])
 def test_a_word_outside_rose_and_held_is_counted_in_neither_and_never_raised(
     word: object,
 ) -> None:
-    topics = [_row("alpha", canary_alarm=_fired("held") | {"word": word}), _row("beta")]
+    topics = [_alarmed("alpha", _fired("held") | {"word": word}), _row("beta")]
 
     assert "canary" not in _render(topics)
 
 
 def test_a_skipped_word_leaves_the_counts_of_the_others_unchanged() -> None:
     topics = [
-        _row("alpha", canary_alarm=_fired("fell")),
-        _row("beta", canary_alarm=_fired("held")),
+        _alarmed("alpha", _fired("fell")),
+        _alarmed("beta", _fired("held")),
     ]
 
     assert "1 canary alarm(s) fired -- main answers rose on 0, held on 1," in (

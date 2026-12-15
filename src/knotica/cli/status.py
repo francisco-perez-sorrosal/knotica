@@ -32,6 +32,7 @@ from knotica.cli.common import (
     truncate,
     unconfigured,
 )
+from knotica.core.attention_signals import SignalKind
 from knotica.core.canary_words import nudge_clause
 from knotica.core.config import ConfigState, ResolvedVault, diagnose
 from knotica.core.page import TopicNotFoundError
@@ -148,18 +149,67 @@ def _cli_json(payload: dict[str, Any]) -> str:
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
 
-def _fired_canary_alarms(topics: list[dict[str, Any]]) -> tuple[int, int]:
-    """How many fired canary alarms say the main answers rose, and how many say they held.
+#: The nudge's clauses on either side of the canary's, in the order they are said. A clause is
+#: a signal kind and its words; the count is the kind's ``count`` summed over the topics.
+_CLAUSES_BEFORE_CANARY: tuple[tuple[SignalKind, str], ...] = (
+    (
+        SignalKind.BASELINE_UNREACHABLE,
+        "{count} gate(s) blocked -- baseline unreachable, rebaseline needed",
+    ),
+    (SignalKind.REFUSED_REWORK, "{count} refused-awaiting-rework"),
+    (SignalKind.ARENA_ABORTED, "{count} arena race(s) aborted"),
+)
+_CLAUSES_AFTER_CANARY: tuple[tuple[SignalKind, str], ...] = (
+    (SignalKind.PENDING_SUGGESTIONS, "{count} pending suggestion(s)"),
+    (SignalKind.GAPS_AWAITING_DISCOVERY, "{count} open gap(s) with no discovery run yet"),
+    (
+        SignalKind.GAPS_ANSWERED_IN_VAULT,
+        "{count} open gap(s) the vault already answers -- fix retrieval/linking, or dismiss",
+    ),
+    (SignalKind.COMPILE_READY, "{count} topic(s) compile-ready"),
+    (SignalKind.RUNNER_ACTIVE, "{count} runner(s) running"),
+)
 
-    Counted from each row's ``canary_alarm.word`` alone; a row with no alarm, and a word that
-    is neither, count in neither.
+
+def _signals_of_kind(topic: dict[str, Any], kind: SignalKind) -> list[dict[str, Any]]:
+    """The topic's signal rows of ``kind``; a row without ``signals`` has none."""
+    return [row for row in topic.get("signals") or () if row["kind"] == kind]
+
+
+def _signal_total(topics: list[dict[str, Any]], kind: SignalKind) -> int:
+    """The ``count`` of every row of ``kind``, summed over the topics."""
+    return sum(row["count"] for topic in topics for row in _signals_of_kind(topic, kind))
+
+
+def _fired_canary_alarms(topics: list[dict[str, Any]]) -> tuple[int, int]:
+    """How many topics' fired canary alarms say the main answers rose, and how many say held.
+
+    A topic counts when it carries a ``canary_alarm`` signal, and its word is read from the
+    row's ``canary_alarm.word`` alone; a word that is neither counts in neither.
     """
     words = [
-        alarm["word"]
-        for t in topics
-        if isinstance(alarm := t.get("canary_alarm"), dict) and isinstance(alarm.get("word"), str)
+        (topic.get("canary_alarm") or {}).get("word")
+        for topic in topics
+        if _signals_of_kind(topic, SignalKind.CANARY_ALARM)
     ]
     return words.count("rose"), words.count("held")
+
+
+def _clauses(
+    topics: list[dict[str, Any]], clauses: tuple[tuple[SignalKind, str], ...]
+) -> list[str]:
+    """The words of each kind of ``clauses`` that some topic carries, in their order."""
+    totals = ((template, _signal_total(topics, kind)) for kind, template in clauses)
+    return [template.format(count=total) for template, total in totals if total]
+
+
+def _attention_items(topics: list[dict[str, Any]]) -> list[str]:
+    """Every clause of the ``Needs attention:`` line, from the server's ``signals`` alone."""
+    items = _clauses(topics, _CLAUSES_BEFORE_CANARY)
+    rose, held = _fired_canary_alarms(topics)
+    if rose or held:
+        items.append(nudge_clause(rose, held))
+    return items + _clauses(topics, _CLAUSES_AFTER_CANARY)
 
 
 def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault) -> None:
@@ -168,20 +218,19 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     Leads with the active knowledge base (name + path) so every session states
     which vault is live -- the honest, ground-truth answer to "which KB am I on?"
     (the nudge only runs once a vault has resolved READY). Both callers
-    (``home`` and ``status --nudge``) now request ``view="attention"``, so this
-    reads the per-topic ``suggestions.pending`` / ``suggestions.refused_awaiting_rework``
-    / ``compile_ready`` / ``runner.alive`` fields -- unchanged field names,
-    computed identically in the ``summary`` view too, which is why a
-    ``summary``-shaped payload still renders correctly here.
+    (``home`` and ``status --nudge``) request ``view="attention"``.
+
+    The attention items are the server's own ``signals`` of each topic row, counted
+    and worded here and decided nowhere here: a row without ``signals`` says nothing,
+    however its other fields read. The canary clause counts the topics carrying a
+    ``canary_alarm`` signal by that row's ``canary_alarm.word``, never by its message.
 
     Two ``attention``-only fields are read defensively via ``.get`` so a
     ``summary`` payload (which never computes them) renders without them
     rather than raising: ``last_lint.stale`` (a staleness line only -- never a
     re-walked count) and ``drift`` (one unconditional line stating drift is
     not checked from the CLI -- there is no expand affordance here, so an
-    anchor is never resolved). A row's ``canary_alarm`` is read the same way: null
-    or absent adds nothing, and a fired one adds one clause counted from its
-    ``word``, never from its message. There is deliberately no drifted-notes item:
+    anchor is never resolved). There is deliberately no drifted-notes item:
     the attention payload never computes ``totals.notes.drifted`` (resolving
     note anchors is exactly the cost dec-092's cheap view refuses to pay), so
     a clause reading it could never fire and would document a signal the
@@ -193,57 +242,7 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     if names:
         console.data(f"This vault covers topics: {', '.join(names)}")
 
-    pending = sum(t["suggestions"]["pending"] for t in topics)
-    refused = sum(t["suggestions"]["refused_awaiting_rework"] for t in topics)
-    # `or {}` rather than a `.get` default: a payload that nulls `runner`
-    # explicitly hands back `None`, which `.get("runner", {})` would return and
-    # then dereference.
-    compile_ready = sum(1 for t in topics if t.get("compile_ready"))
-    running = sum(1 for t in topics if (t.get("runner") or {}).get("alive"))
-    # The four signals below mirror the dashboard Home inbox's derivations
-    # exactly (`attentionRows.ts`) -- the CLI nudge once rendered only four of
-    # the (then) seven attention signals, so a jammed gate or a rotting gap
-    # queue was visible on one surface and silent on the other. All are read
-    # defensively so an older payload renders one signal short rather than
-    # raising.
-    unreachable = sum(
-        1 for t in topics if (t.get("gate") or {}).get("baseline_unreachable") is not None
-    )
-    aborted = sum(1 for t in topics if (t.get("arena") or {}).get("stage") == "aborted")
-    undiscovered_gaps = sum(
-        (t.get("gaps") or {}).get("open_total", 0)
-        for t in topics
-        if (t.get("gaps") or {}).get("open_total", 0)
-        and not (t.get("suggestions") or {}).get("total", 0)
-    )
-    # A gap the last drain found every candidate for already stored in the
-    # vault: acquisition is done, so the fault is retrieval or linking (or the
-    # gap is stale and wants dismissing). Server-stamped on the gap record, so
-    # this is a plain count read, never a discovery run.
-    answered_gaps = sum((t.get("gaps") or {}).get("answered_in_vault", 0) for t in topics)
-    items = []
-    if unreachable:
-        items.append(f"{unreachable} gate(s) blocked -- baseline unreachable, rebaseline needed")
-    if refused:
-        items.append(f"{refused} refused-awaiting-rework")
-    if aborted:
-        items.append(f"{aborted} arena race(s) aborted")
-    rose, held = _fired_canary_alarms(topics)
-    if rose or held:
-        items.append(nudge_clause(rose, held))
-    if pending:
-        items.append(f"{pending} pending suggestion(s)")
-    if undiscovered_gaps:
-        items.append(f"{undiscovered_gaps} open gap(s) with no discovery run yet")
-    if answered_gaps:
-        items.append(
-            f"{answered_gaps} open gap(s) the vault already answers -- "
-            "fix retrieval/linking, or dismiss"
-        )
-    if compile_ready:
-        items.append(f"{compile_ready} topic(s) compile-ready")
-    if running:
-        items.append(f"{running} runner(s) running")
+    items = _attention_items(topics)
     if items:
         console.data("Needs attention: " + ", ".join(items))
     _render_human_touch(console, payload)

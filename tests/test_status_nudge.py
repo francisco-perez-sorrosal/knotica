@@ -27,6 +27,7 @@ from knotica.cli import home as home_module
 from knotica.cli import status as status_module
 from knotica.cli.common import EXIT_SUCCESS, Console
 from knotica.cli.status import render_nudge
+from knotica.core.attention_signals import Signal, SignalKind, render_signals
 from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault
 
 
@@ -124,6 +125,13 @@ def _has_line_with(output: str, *substrings: str) -> bool:
     return any(all(s.lower() in line.lower() for s in substrings) for line in output.splitlines())
 
 
+def _signals(**counts: int) -> list[dict[str, object]]:
+    """A topic's ``signals`` as the server answers them; each kind is named, a zero is no row."""
+    return render_signals(
+        [Signal(SignalKind(kind), count) for kind, count in counts.items() if count]
+    )
+
+
 def _attention_payload(
     *,
     pending: int = 0,
@@ -135,16 +143,22 @@ def _attention_payload(
 ) -> dict[str, Any]:
     """A ``view="attention"`` payload shaped like ``core.status._attention_status``'s real return.
 
-    One topic carries every requested count, and ``totals`` is kept consistent
-    with it -- so a test does not care whether ``render_nudge`` sums the
-    per-topic fields or reads the pre-summed totals directly; both read the
-    same numbers from this fixture.
+    One topic carries every requested count, both in its raw fields and as the
+    ``signals`` the server raises for them; ``totals`` is kept consistent with
+    it. ``render_nudge`` reads the rows' ``signals`` alone, so the raw fields
+    and ``totals`` only keep the fixture shaped like the real payload.
     """
     topic_row = {
         "topic": "agentic-systems",
         "suggestions": {"pending": pending, "refused_awaiting_rework": refused},
         "compile_ready": compile_ready,
         "runner": {"alive": runner_alive},
+        "signals": _signals(
+            refused_rework=refused,
+            pending_suggestions=pending,
+            compile_ready=int(compile_ready),
+            runner_active=int(runner_alive),
+        ),
     }
     return {
         "schema_version": 1,
@@ -478,22 +492,14 @@ def test_status_without_the_nudge_flag_still_uses_the_default_summary_view(
 
 
 # ---------------------------------------------------------------------------
-# CLI/dashboard Home parity -- the three signals the nudge once could not say
+# CLI/dashboard Home parity -- every kind the server signals, in its own words
 # ---------------------------------------------------------------------------
 
 
-def _parity_payload(**row_overrides: Any) -> dict[str, Any]:
-    """An attention payload whose one topic carries the newer signal blocks."""
+def _signalled_payload(**counts: int) -> dict[str, Any]:
+    """An attention payload whose one topic carries the signals named by ``counts``."""
     payload = _attention_payload()
-    payload["topics"][0].update(
-        {
-            "suggestions": {"pending": 0, "refused_awaiting_rework": 0, "total": 0},
-            "gaps": {"open_total": 0},
-            "arena": {"stage": None},
-            "gate": {"baseline_unreachable": None},
-        }
-    )
-    payload["topics"][0].update(row_overrides)
+    payload["topics"][0]["signals"] = _signals(**counts)
     return payload
 
 
@@ -504,40 +510,44 @@ def test_nudge_reports_an_unreachable_gate_baseline() -> None:
 
     render_nudge(
         console,
-        _parity_payload(gate={"baseline_unreachable": {"baseline": 0.95, "last_scalar": 0.89}}),
+        _signalled_payload(baseline_unreachable=1),
         ResolvedVault(name="main", path=Path("/data/knotica")),
     )
 
     assert _has_line_with(out.getvalue(), "baseline unreachable", "rebaseline")
 
 
-def test_nudge_reports_open_gaps_only_when_discovery_never_ran() -> None:
-    # Same conservative rule as the dashboard: fires only when nothing was
-    # ever proposed, so it cannot false-positive on a topic mid-pipeline.
+def test_nudge_reports_open_gaps_when_the_server_signals_no_discovery_run() -> None:
     console, out = _console()
 
     render_nudge(
         console,
-        _parity_payload(gaps={"open_total": 3}),
+        _signalled_payload(gaps_awaiting_discovery=3),
         ResolvedVault(name="main", path=Path("/data/knotica")),
     )
 
     assert _has_line_with(out.getvalue(), "3 open gap(s)", "no discovery")
 
 
-def test_nudge_stays_quiet_about_gaps_once_anything_was_proposed() -> None:
+def test_nudge_derives_no_signal_from_a_rows_raw_fields() -> None:
+    """The rule is the server's: a row whose fields would raise every signal, and whose
+    ``signals`` hold none, says nothing."""
     console, out = _console()
-
-    render_nudge(
-        console,
-        _parity_payload(
-            gaps={"open_total": 3},
-            suggestions={"pending": 0, "refused_awaiting_rework": 0, "total": 1},
-        ),
-        ResolvedVault(name="main", path=Path("/data/knotica")),
+    payload = _signalled_payload()
+    payload["topics"][0].update(
+        {
+            "suggestions": {"pending": 2, "refused_awaiting_rework": 1, "total": 0},
+            "gaps": {"open_total": 3, "answered_in_vault": 2},
+            "arena": {"stage": "aborted"},
+            "gate": {"baseline_unreachable": {"baseline": 0.95, "last_scalar": 0.89}},
+            "compile_ready": True,
+            "runner": {"alive": True},
+        }
     )
 
-    assert "open gap" not in out.getvalue()
+    render_nudge(console, payload, ResolvedVault(name="main", path=Path("/data/knotica")))
+
+    assert "Needs attention" not in out.getvalue()
 
 
 def test_nudge_reports_open_gaps_the_vault_already_answers() -> None:
@@ -548,33 +558,19 @@ def test_nudge_reports_open_gaps_the_vault_already_answers() -> None:
 
     render_nudge(
         console,
-        _parity_payload(gaps={"open_total": 2, "answered_in_vault": 2}),
+        _signalled_payload(gaps_answered_in_vault=2),
         ResolvedVault(name="main", path=Path("/data/knotica")),
     )
 
     assert _has_line_with(out.getvalue(), "2 open gap(s) the vault already answers", "dismiss")
 
 
-def test_nudge_stays_quiet_when_no_open_gap_is_answered_in_vault() -> None:
+def test_nudge_stays_quiet_about_answered_gaps_when_the_server_signals_other_kinds_only() -> None:
     console, out = _console()
 
     render_nudge(
         console,
-        _parity_payload(gaps={"open_total": 2, "answered_in_vault": 0}),
-        ResolvedVault(name="main", path=Path("/data/knotica")),
-    )
-
-    assert "already answers" not in out.getvalue()
-
-
-def test_nudge_survives_a_gap_block_that_predates_the_answered_in_vault_field() -> None:
-    """One signal short, never a traceback: the same defensive contract every
-    other post-parity field is read under."""
-    console, out = _console()
-
-    render_nudge(
-        console,
-        _parity_payload(gaps={"open_total": 2}),
+        _signalled_payload(gaps_awaiting_discovery=2),
         ResolvedVault(name="main", path=Path("/data/knotica")),
     )
 
@@ -586,23 +582,29 @@ def test_nudge_reports_an_aborted_arena_race() -> None:
 
     render_nudge(
         console,
-        _parity_payload(arena={"stage": "aborted"}),
+        _signalled_payload(arena_aborted=1),
         ResolvedVault(name="main", path=Path("/data/knotica")),
     )
 
     assert _has_line_with(out.getvalue(), "arena race(s) aborted")
 
 
-def test_nudge_survives_an_explicitly_nulled_runner_and_an_absent_compile_ready() -> None:
-    """A payload variant that *nulls* a block rather than omitting it must cost
-    one signal, not the whole nudge -- ``.get("runner", {})`` hands back the
-    ``None`` it was given, and a bracket read of an absent key raises."""
+def test_nudge_sums_each_kinds_count_over_the_topics() -> None:
     console, out = _console()
-    payload = _parity_payload(
-        suggestions={"pending": 2, "refused_awaiting_rework": 0, "total": 2},
-        runner=None,
-    )
-    payload["topics"][0].pop("compile_ready", None)
+    payload = _signalled_payload(pending_suggestions=2)
+    payload["topics"].append({"topic": "other", "signals": _signals(pending_suggestions=3)})
+
+    render_nudge(console, payload, ResolvedVault(name="main", path=Path("/data")))
+
+    assert _has_line_with(out.getvalue(), "5 pending suggestion(s)")
+
+
+def test_nudge_survives_a_row_whose_signals_are_null_or_absent() -> None:
+    """A row that *nulls* or omits ``signals`` must cost that row's signals, not the whole nudge."""
+    console, out = _console()
+    payload = _signalled_payload(pending_suggestions=2)
+    payload["topics"].append({"topic": "nulled", "signals": None})
+    payload["topics"].append({"topic": "absent"})
 
     render_nudge(console, payload, ResolvedVault(name="main", path=Path("/data")))
 
@@ -610,7 +612,7 @@ def test_nudge_survives_an_explicitly_nulled_runner_and_an_absent_compile_ready(
 
 
 def test_nudge_renders_a_pre_parity_payload_one_signal_short_not_raising() -> None:
-    """An older server omits the gate/arena/gaps blocks entirely."""
+    """A payload with the pending signal and none of the gate/arena/gaps rows still renders."""
     console, out = _console()
 
     render_nudge(
