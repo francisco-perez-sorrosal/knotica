@@ -5181,6 +5181,20 @@ button.process-outcome-go:hover {
 .topic-table {
   width: 100%;
   border-collapse: collapse;
+  /* Fixed, so every card's columns line up whatever its topics hold. */
+  table-layout: fixed;
+}
+.topic-table thead th:nth-child(1) {
+  width: 18%;
+}
+.topic-table thead th:nth-child(2) {
+  width: 16%;
+}
+.topic-table thead th:nth-child(3) {
+  width: 19%;
+}
+.topic-table thead th:nth-child(4) {
+  width: 18%;
 }
 .topic-table caption {
   position: absolute;
@@ -5227,7 +5241,14 @@ button.process-outcome-go:hover {
   align-self: center;
   flex: none;
 }
+/* A hint's term may wrap in a narrow column: its lines start together. */
+.topic-table .term-hint-trigger {
+  text-align: left;
+}
 .topic-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -5403,6 +5424,13 @@ button.process-outcome-go:hover {
 .overview-view {
   display: grid;
   gap: var(--space-3);
+}
+/* The setup command, then the other way to do it beneath: stacked, as the
+   state's sentence and line are when the server's own words stand there. */
+.overview-view .empty-state-extra {
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
 }
 .overview-meta {
   margin: 0;

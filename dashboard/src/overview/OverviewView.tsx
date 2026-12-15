@@ -70,7 +70,7 @@ export function OverviewView({
   const defaultNow =
     answer?.vaults.find((vault) => vault.default)?.name ?? null;
   return (
-    <div class="overview-view">
+    <main class="pane-main overview-view">
       <p class="overview-meta">{metaText(mount, state, now)}</p>
       {answer ? (
         <>
@@ -100,7 +100,7 @@ export function OverviewView({
       ) : (
         <Unanswered failure={failure} />
       )}
-    </div>
+    </main>
   );
 }
 
