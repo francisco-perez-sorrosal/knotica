@@ -12,6 +12,7 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [MCP resources and prompts](#mcp-resources-and-prompts)
 - [Plugin aliases](#plugin-aliases)
 - [Who acted: trailers, the declaration and the human-touch metric](#who-acted-trailers-the-declaration-and-the-human-touch-metric)
+- [The overview: every configured vault in one read](#the-overview-every-configured-vault-in-one-read)
 - [Capability classes](#capability-classes)
 - [Vault layout](#vault-layout)
 - [Error envelope](#error-envelope)
@@ -95,7 +96,7 @@ silently discarded.
 | `desktop status` | No | (common only) | Read-only. Prints `command`, `args`, `env` (names only, never values). |
 | `mcp` | Serves | `--vault NAME` none<br>`--http` off<br>`--host HOST` `127.0.0.1`<br>`--port PORT` `8765` | Serves the MCP tool surface. Stdio mode blocks until disconnect; stdout is the JSON-RPC channel — no diagnostic byte reaches it. `--http` needs the server's HTTP extra (`uvicorn`). |
 | `status` | No | `--json` off<br>`--topic NAME` none<br>`--wide` off<br>`--nudge` off | Pure read: pages/curated/unpushed counts per topic, last lint. With `--nudge`: renders the cross-topic attention view using `view="attention"` (cheaper than default: no full-vault lint walk, no note-anchor git subprocess — renders the same signal set the dashboard Home derives: unreachable gate baselines, refused-awaiting-rework, aborted arena races, pending suggestions, open gaps with no discovery run, open gaps the vault already answers, compile-ready topics, live runners — eight signals, the same eight). `--nudge` is used by `knotica home` and kept permanently in the API because the shipped SessionStart hook calls it. Every form also reports the vault's `human_touch` block (table: one `Human touches per merged change` line; `--json`: the `human_touch` key) — see [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
-| `overview` | No | `--json` off (a table) | Pure read, never billed, nothing kept: every vault the configuration names, each with its topics' scores, bands and trends, its last activity and what needs attention, from one call of `read_overview` — the same answer the `vault` tool gives with `action="overview"`. `--json` prints exactly that object (`indent=2`, no other byte) on stdout. The table has a title, a header and one line per vault: its name (cut at 17 characters with `…`), `default` for the configuration's default, `managed`, the `blocked`, `waiting` and `running` counts, and the newest commit a person or an agent made as `person 3d ago` or `agent 2h ago` (its date past 30 days, `none yet` when neither has one, `unreadable` when its history could not be read); then one line per topic: its name, its score to four decimals with `±` and the spread where its band is in use (`-` with no score), and its trend, with the reason in parentheses when it is `unknown`; under a topic with signals one `needs:` line names their kinds as raw identifiers in the answer's order, continued on further lines at the same indent between two kinds. A vault or a topic that could not be read is a line reading `unavailable` and its reason. No colour, and no line passes 80 columns. Exit `0` once it answered, holes included; `3` with no vault configured or none named (the message, then `To fix:`, on stderr, nothing on stdout) |
+| `overview` | No | `--json` off (a table) | Pure read, never billed, nothing kept: every vault the configuration names, each with its topics' scores, bands and trends, its last activity and what needs attention, from one call of `read_overview` — the same answer the `vault` tool gives with `action="overview"`. `--json` prints exactly that object (`indent=2`, no other byte) on stdout. The table has a title, a header and one line per vault: its name (cut at 17 characters with `…`), `default` for the configuration's default, `managed`, the `blocked`, `waiting` and `running` counts, and the newest commit a person or an agent made as `person 3d ago` or `agent 2h ago` (its date past 30 days, `none yet` when neither has one, `unreadable` when its history could not be read); then one line per topic: its name, its score to four decimals with `±` and the spread where its band is in use (`-` with no score), and its trend, with the reason in parentheses when it is `unknown`; under a topic with signals one `needs:` line names their kinds as raw identifiers in the answer's order, continued on further lines at the same indent between two kinds. A vault or a topic that could not be read is a line reading `unavailable` and its reason. No colour, and no line passes 80 columns. Exit `0` once it answered, holes included; `3` with no vault configured or none named, nothing on stdout and a message on stderr that depends on the cause ([when nothing is configured](#when-nothing-is-configured)); `2` for a bad flag. Every field and value of the answer, and how each is decided: [the overview](#the-overview-every-configured-vault-in-one-read) |
 | `prompt <operation>` | No | `operation` positional, required (`ingest`\|`query`\|`lint`\|`curate`)<br>`--topic NAME` `""`<br>`--vault NAME` the configured default vault<br>`--source`, `--question`, `--verdict` parity-only, not consumed by this adapter | Renders the vault-resolved operation prompt body verbatim to stdout — byte-identical with the MCP `prompts/get` handler. `--vault` renders that configured vault's prompt; a name that does not resolve is named on standard error, nothing is printed, and the exit is `3`. |
 | `home` | No | (common only) | The cross-topic inbox: what needs attention right now, as plain text. Exits `0` **unconditionally** — an unconfigured install is an empty inbox, not an error — and signals emptiness with empty stdout. Polls the MCP `wiki_status` tool with `view="attention"` (no full-vault lint, no note-anchor resolution — only per-topic gap queue and runner liveness). Implemented via `status --nudge` to keep the two surfaces aligned. |
 | `learn` | No | (common only) | Guidance only, exits `0`: Learn is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:ingest` and `knotica prompt ingest`. |
@@ -197,6 +198,7 @@ A `stale` band is shown but **not applied**: every comparison is then decided as
 | `wiki_status` summary of several topics | `gate.band`, `loop.band` | `null`; each row of `topics` carries its own `band`. |
 | `metrics_read` | `band` at the top level, beside the window | The `band` object. |
 | `improve eval --json` | `band` | The `band` object. |
+| `vault action=overview` and `knotica overview --json` | each read topic's `band` | The `band` object, as `metrics_read` answers it for that topic. |
 | `improve eval` (table) | the `scalar` line | `x ± y` with both to four decimals when a band is in use; `x (no band in use)` when none was put into use; `x (no band in use: the adopted band is stale)` when it is stale. |
 
 The table of `knotica status` and the tool `home` report no scalar and are unchanged (the table names no canary). `knotica status --json` carries each topic's `canary` object (see [The reports](#the-reports)), `{"state": "none"}` for a topic with no canary.
@@ -749,7 +751,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 
 | Dispatcher | Actions | `mode=` dry-run/apply? | Params beyond `action`/`topic`/`vault` |
 |---|---|---|---|
-| `vault` | `list`, `overview`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface. `overview` refuses `NOT_CONFIGURED` only when no vault is configured, and its refusal's `cause` names which case it is: `no_file` (no configuration file), `unreadable_file` (the file cannot be read), `invalid_file` (it is not valid TOML) or `no_vault` (it names no vault) |
+| `vault` | `list`, `overview`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface. `overview` takes none of these and answers every vault ([the overview](#the-overview-every-configured-vault-in-one-read)); it refuses `NOT_CONFIGURED` only when no vault is configured, naming the case in its `cause` ([the four causes](#when-nothing-is-configured)) |
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
@@ -886,8 +888,8 @@ README omitted despite it being a full, shipped alias.
 | `/knotica:create` | `[name]` | Create + initialize a new knowledge base; switches to it. |
 | `/knotica:use` | `[vault-name]` | Switch or inspect the active knowledge base; no arg reports status + lists configured vaults. |
 | `/knotica:headless` | `[on\|off\|status]` | Enable, disable, or check server-side LLM mode (`query`, `compile`, the loop's evals — not the arena, which makes no model call). |
-| `/knotica:ingest` | `<source-url> [topic] [vault]` | Fetch a source, place it by topic, write pages, log. |
-| `/knotica:fill` | `<suggestion-id> [topic] [vault]` | Continue writing into an open candidate session — the Fill lane's ingest handoff dispatch target. |
+| `/knotica:ingest` | `<source-url> [topic] [vault]` | Fetch a source, place it by topic, write pages, log. `[vault]` is a configured vault's name; its default is none, and then every tool call serves the configured default vault ([what a vault given changes](#handing-off-to-a-vault)). |
+| `/knotica:fill` | `<suggestion-id> [topic] [vault]` | Continue writing into an open candidate session — the Fill lane's ingest handoff dispatch target. `[vault]` as for `/knotica:ingest`: none by default, the configured default vault. |
 | `/knotica:query` | `<question> [topic]` | Answer a question grounded in curated topic pages. |
 | `/knotica:lint` | `[topic]` | Lint pages against the schema. |
 | `/knotica:curate` | `[topic] [verdict]` | Curate the last interaction into compile-ready training signal. |
@@ -1011,6 +1013,244 @@ Human touches per merged change: unavailable (history could not be read)
 > one stored source is one touch, and a chat that commits nothing is none. It also measures
 > declarations, not people: an agent that declares itself `human` is counted as one (see the
 > warning above).
+
+## The overview: every configured vault in one read
+
+`vault` with `action="overview"` (MCP) and `knotica overview` (command line) give one answer: every
+vault this machine's `config.toml` names, each with its topics' scores, bands and trends, when it was
+last touched and by what kind of author, and what needs attention. It is one call with nothing to
+page through, and it reads this machine's configuration only: a vault on another machine, a hosted
+vault and a vault not configured here are not listed. Both units are class `read`, so every kind of
+principal may call them under the [shipped policy](#shipped-policy); their census rows are
+`vault.overview` and `cli: overview`.
+
+**What a call never does.** It makes no commit, moves no ref, creates, changes or deletes no file in
+any vault, leaves `config.toml` byte for byte as it was (the configured default included: moving it
+is `vault action=use`, class `admin`, never the overview), starts no clone, loop, evaluation or
+daemon, writes nothing under the temporary directory or the home directory, makes no request to a
+model, takes no vault's lock and waits on none, bills nothing and keeps nothing: every answer is
+computed at the call from `config.toml` and the vaults, so a new commit or evaluation shows at the
+next call. Nothing in the loop reads it. The opt-in dispatch telemetry (`KNOTICA_TELEMETRY_DIR`,
+[off by default](configuration.md)) records a call over MCP as it does every tool call.
+
+### Calling it
+
+| Surface | Call | Arguments (default) |
+|---|---|---|
+| MCP | `vault` with `action="overview"` | `action` is the only argument it reads. `name` (`""`), `path` (`""`), `make_default` (`False`) and `topic` (`""`) are ignored, and there is no `vault` argument: the call names every vault itself. The principal's declaration, `principal_kind`, `principal_id` and `principal_surface` (each `""`), applies as on every tool. |
+| Command line | `knotica overview [--json]` | `--json` off, which prints a table. The six flags common to every command keep their [defaults](#flags-common-to-every-top-level-subcommand): `--quiet` off, `--verbose` off, `--no-color` off, `--no-input` off, `--principal-kind` and `--principal-id` empty. The command takes no `--vault`. |
+
+`--json` prints the object the MCP call answers (the success envelope carries no `warnings`),
+`indent=2`, as the only bytes on standard output; parsed, the two are equal. The table is read off
+that same object, so the two surfaces cannot disagree.
+
+### The answer
+
+`{"vaults": [...]}`: one entry for each vault `vault action=list` lists, in its order (sorted by
+name). Nothing in the answer totals, averages or ranks the scores, signals or activity of two vaults
+or of two topics.
+
+**A vault entry.**
+
+| Field | Value |
+|---|---|
+| `name` | The vault's name in `config.toml`. |
+| `default` | `true` for the one vault `default_vault` names, `false` for every other; `false` for all when `default_vault` names no configured vault. |
+| `managed` | How the vault relates to the catalog, which knotica does not have yet: `standalone` for every vault, read or not, derived at each call and never stored or configured. The set is closed and a later release adds a value; a reader shows a value it does not know as it is. |
+| `status` | `read` or `unavailable`. |
+| `reason` | Only when `unavailable`: one of the five values below. |
+| `last_activity` | Only when `read`: [when the vault was last touched](#last-activity). |
+| `attention` | Only when `read`: `{blocked, waiting, running}`, the number of its topics' signal rows of each urgency (see [signals](#signals)). |
+| `topics` | Only when `read`: one row for each topic, `[]` for a vault with none. |
+
+An `unavailable` vault holds exactly `name`, `default`, `managed`, `status` and `reason`, and the
+other vaults are read all the same. Its `reason` is the first of these that applies:
+
+| `reason` | The vault |
+|---|---|
+| `no_path` | Its table under `[vaults]` names no path. |
+| `missing` | Its path does not exist or is not a folder. |
+| `not_git` | Its folder holds no `.git`. |
+| `not_vault` | Its folder holds no `SCHEMA.md` at its root that is a file. |
+| `unreadable` | The operating system failed while making those checks or while listing the vault's root. |
+
+The answer holds no path of the machine and no text of an error: every reason is a value of a closed
+set, and the failure itself goes to the server's log.
+
+**A topic row.** Topics are listed as every status view lists them (a folder at the vault's root
+that is not hidden and not a [reserved name](#reserved-top-level-names)), in that list's order and
+spelled as the vault's filesystem returns them. A row that was read holds `name`, `status` `read`,
+`score`, `band`, `trend`, `last_activity` and `signals`, and nothing of the topic's canary but its
+`canary_alarm` row among `signals`. A topic that could not be read holds `name`, `status`
+`unavailable` and `reason` `unreadable`, and no other field.
+
+| Field | Value |
+|---|---|
+| `score` | `{scalar, generation, timestamp, harness_version}` of the newest evaluation record, or `null` when the topic has none. `null` is never `0`. |
+| `band` | The [`band` object](#the-scalar-with-its-band) `improve action=metrics_read` answers for the same topic, field for field; its `state` is `in_use` exactly when a band is in use. |
+| `trend` | `{direction}` with `rising`, `falling` or `level`; or `{direction: "unknown", reason}` with one of four reasons. |
+| `last_activity` | [When the topic was last touched](#last-activity). |
+| `signals` | The [rows](#signals) that hold of the topic, `[]` for none. |
+
+#### How each value is decided
+
+**Score.** The newest evaluation record is the record of the topic's `metrics.jsonl` with the
+highest `generation` among those that are evaluations: a `harness_version` that is none of
+`naive-cold-start`, `lexical-cold-start`, `lexical-cold-start-train` and `retrieval-cold-start` (a
+baseline probe's fixed `0.0` is never a score), an `n_examples` above zero and a finite scalar. A
+malformed line of the history is skipped, as `metrics_read` skips it, and makes no hole. The score is
+never a reading of the topic's canary. Each score is on its topic's own golden set: two scores are
+never comparable, and the answer never ranks them.
+
+**Trend.** The newest evaluation record against the one before it by `generation`. The `direction` is
+`unknown`, with the first of these reasons that applies:
+
+| `reason` | The topic |
+|---|---|
+| `no_record` | Has no evaluation record. |
+| `one_record` | Has exactly one. |
+| `not_comparable` | Has two that are not two readings of one thing: they carry different `harness_version`s, or the `manifest.json` under `<topic>/.knotica/eval-runs/gen-<generation>/` of either generation is missing, unreadable, malformed, reached through a link or names no `dataset_sha256`, or the two digests differ. |
+| `no_band` | Has no band in use (none, or a `stale` band, which is not applied), or the band in use was measured under another `harness_version` than the two records'. |
+
+Otherwise there is no `reason` and the `direction` is `rising` when the newest scalar minus the
+previous one is above the margin, `falling` when it is below the margin's negative, and `level`
+otherwise, a difference exactly on the margin being `level`. The margin is the band's `alarm`
+multiple times its `spread` times the square root of two (one run on each side), the rule every
+comparison of a scalar with its reference uses: a band of spread `0.003` and `alarm` multiple `3`
+gives a margin of `0.0127`. A change inside the noise is therefore never a trend, a real change
+smaller than the margin reads `level`, and a topic with no band in use reads `unknown` (`no_band`)
+until a person [puts one into use](#putting-the-measurements-into-use-improve-loop---adopt-band). The
+band is applied to two records scored on one golden set, which may be an older set than the one the
+band was measured on.
+
+#### Last activity
+
+A vault's `last_activity`, and each topic's, is `{status: "read", human, agent, gate, policy,
+unattributed}`, or `{status: "unavailable"}` and no time.
+
+- Each of `human`, `agent`, `gate` and `policy` is the time of the newest commit reachable from the
+  vault's default branch whose trailer block names that [principal kind](#the-four-trailers);
+  `unattributed` is the newest commit with no complete trailer block (all history written before
+  commits carried one, and any commit made by hand without one, so who made it is not known). A kind
+  with no such commit is `null`.
+- A time is the commit's committer date in UTC, `YYYY-MM-DDTHH:MM:SSZ`, and "newest" is the greatest
+  date, not the last commit on the branch. A commit made on a machine with a wrong clock shows that
+  clock's time.
+- A topic counts only the commits whose change touches a path below its folder; a merge's change is
+  taken against its first parent, and the merged branch's own commits count too.
+- Only the default branch's history counts. Candidate branches, the loop's clones, uncommitted edits
+  and branches not merged are not activity.
+- It is `unavailable` when the vault's history cannot be read (its default branch cannot be found,
+  or git fails or times out), for the vault and for every topic of it; the rest of the entry is read
+  all the same.
+- A person's or an agent's commit is activity; a gate's or the loop's is the system keeping itself in
+  order, so a vault nobody touched does not look active.
+
+#### Signals
+
+A row of `signals` is `{kind, urgency, lane, count}`. The kinds are a closed set, each with one
+urgency and one lane, and the rows a topic raises come in this order:
+
+| `kind` | `urgency` | `lane` | Holds when | `count` |
+|---|---|---|---|---|
+| `refused_rework` | `blocked` | `fill` | the topic's suggestions hold `refused_awaiting_rework` above zero | that number |
+| `pending_suggestions` | `waiting` | `fill` | they hold `pending` above zero | that number |
+| `gaps_awaiting_discovery` | `waiting` | `fill` | its gaps hold `open_total` above zero and its suggestions a `total` of zero | the open gaps |
+| `gaps_answered_in_vault` | `waiting` | `fill` | its gaps hold `answered_in_vault` above zero | that number |
+| `arena_aborted` | `blocked` | `improve` | the last stage of its arena is `aborted` | `1` |
+| `baseline_unreachable` | `blocked` | `improve` | its gate's `baseline_unreachable` finding is present | `1` |
+| `canary_alarm` | `waiting` | `improve` | the `alarm` of its `canary` object is `fired` | `1` |
+| `compile_ready` | `waiting` | `improve` | it is compile-ready | `1` |
+| `runner_active` | `running` | `improve` | its runner is `alive`, read from the runner's heartbeat | `1` |
+
+This is the rule the Home lane applies, moved unchanged, so `home`, `knotica home` and the overview
+cannot disagree, with its known false negative: open gaps beside one old suggestion raise no
+`gaps_awaiting_discovery` row. The canary's alarm is a signal exactly as the `canary` object says: it
+fires and stays fired as that object says, and the overview neither decides it again nor reads the
+canary's files. A vault's `attention` counts rows, not their `count`. A vault or a topic needs
+attention exactly when it holds a `blocked` or a `waiting` row; `running` alone is not a need. The age
+of the last lint, drift and the human-touch metric are not signals.
+
+#### Holes
+
+- **A vault** that cannot be read is an `unavailable` entry (above) and hides no other.
+- **A topic** is a hole, `unreadable`, when the operating system or git fails reading one of its
+  records (a git process past its timeout included), a record's text does not decode, a record's
+  reader refuses it, or its folder cannot be listed; its sibling topics and its vault are read all the
+  same. One reader's failure on a record makes the whole topic a hole. Any other exception is a
+  defect and fails the call.
+
+### The command's table
+
+`knotica overview` prints a title, a header, then for each vault one line and one line for each of
+its topics, as its [row](#subcommands) describes. Every state is a word and colour carries none;
+no line passes 80 columns. A vault that could not be read is `unavailable (<reason>)` and so is a
+topic; a read vault with no topic shows `(no topics)`. A vault's newest activity is the newer of its
+`human` and `agent` times, as `person 3d ago` or `agent 2h ago` (minutes, hours or days, its date
+once past 30 days, `none yet` when it has neither, `unreadable` when its history is `unavailable`);
+`gate`, `policy` and `unattributed` times are in `--json`. A topic's score is to four decimals, with
+`±` and the band's `spread` where its band is `in_use` and `-` with no score; its trend is the
+`direction`, with the `reason` in parentheses when it is `unknown`. Under a topic with signals one
+`needs:` line names their kinds, continued on further lines at the same indent, between two kinds and
+never inside one. The footer repeats that each score is on its topic's own golden set.
+
+### When nothing is configured
+
+The overview refuses only when no vault is configured, and the refusal names which case it is. Over
+MCP it is the `NOT_CONFIGURED` error with its `cause` ([the error envelope](#error-envelope) holds the
+field's shape); the command exits `3` with nothing on standard output and, on standard error:
+
+| `cause` | The configuration | `knotica overview` prints on standard error |
+|---|---|---|
+| `no_file` | has no file at `$KNOTICA_CONFIG` or the default location | the [shared unconfigured message](#exit-codes), alone |
+| `unreadable_file` | has a file the process cannot read | `Config file <path> could not be read (<error>).`, then `To fix:` and the fix every `NOT_CONFIGURED` carries |
+| `invalid_file` | has a file that is not valid TOML | `Config file <path> is not valid TOML (<error>).`, then the same `To fix:` line |
+| `no_vault` | has a file that names no vault | `Config file <path> names no vault.`, then the same `To fix:` line |
+
+A surface chooses its words from the `cause`, never from the message. A vault that is configured but
+cannot be read is never this refusal: it is an entry of the answer, and the command exits `0`.
+The other exit statuses are the shared ones: `0` once it answered, holes included, and `2` for a bad
+flag. `6` cannot occur under the shipped policy, which grants `read` to every kind of principal.
+
+### Handing off to a vault
+
+`knotica prompt <operation> --vault NAME` renders the named configured vault's operation prompt; its
+default is the configured default vault, and a name that does not resolve is named on standard error
+with exit `3` (see its [row](#subcommands)). The handoff commands `/knotica:ingest <source-url>
+[topic] [vault]` and `/knotica:fill <suggestion-id> [topic] [vault]` take the same name as `[vault]`:
+with none (the default) they pass no vault, and every tool call serves the configured default vault.
+With one, they pass `vault=<name>` on every knotica tool call that takes a `vault` (all but
+`read_protocol`, which serves the default vault's protocol only) and read that vault's protocol with
+`knotica prompt ingest --vault <name>`.
+
+### Limits
+
+- **Not one snapshot.** Vaults are read one after another, never as of one moment. A commit made while
+  a call reads (by the loop, an agent or a person) can leave one entry's fields from before it and
+  others from after; the next read shows the later state.
+- **Same-named topics are two rows.** Two vaults holding a topic of the same name answer two rows,
+  each under its own vault, never merged.
+- **A topic's name is the filesystem's.** On a filesystem that keeps a name in another Unicode form
+  than git holds (macOS can), the topic's `last_activity`, asked of git under that spelling, can read
+  `null` though commits exist.
+- **A score is one evaluation on its own golden set.** Scores of two topics are never comparable, and
+  the trend compares two single evaluations: it reads `level` for a real change smaller than the
+  margin and `unknown` on a topic with no band in use.
+- **The cost of attention grows with a topic's canary.** Reading what needs attention takes 12 store
+  reads for a topic with no canary, 29 for one with a band in use, and one more for each look after
+  the first, for every topic of every vault at every call. The answer is not paginated and grows with
+  the vaults and topics; knotica states no time bound for it.
+- **Text that cannot be encoded as UTF-8** (a folder name holding bytes that are not UTF-8, on Linux)
+  is shown as its escape written out, as every tool's answer is. The command prints in standard
+  output's own encoding and fails at the print on an output that cannot take a character, as every
+  knotica command does.
+- **A call that names an unreadable vault itself still fails.** `vault action=overview`, `list` and
+  `status` survive a vault that cannot be read; any other call that names it fails with the operating
+  system's error. A vault holding a topic folder the process may not list is answered by the overview,
+  that topic a hole, while `wiki_status` on that vault still fails.
+- **The dashboard's view can be 10 seconds old.** The dashboard reads the overview again 10 seconds
+  after each read settles, and marks the configured default as of its last read; the command and the
+  tool read at the call. Its make-default control calls `vault action=use` (see [dashboard](dashboard.md)).
 
 ## Capability classes
 
