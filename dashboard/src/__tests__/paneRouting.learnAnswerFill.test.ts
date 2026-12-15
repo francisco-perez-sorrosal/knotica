@@ -12,15 +12,15 @@ import { PANE_BY_PARAM, resolvePane } from "../paneRouting";
  * 2. The legacy `ingest`/`ask`/`sources` keys degrade onto those same three
  *    lanes, so a bookmark minted before the dissolution still lands
  *    somewhere specific rather than on the generic default.
- * 3. `App.tsx` mounts the three lanes when selected, fed from the app's
+ * 3. `VaultLevel.tsx` mounts the three lanes when selected, fed from the app's
  *    own poll state — `status.value`/`client`/the resolved topic and vault/
  *    `obsidianCtx` — not a fresh per-lane fetch, and carries their nav tabs.
  *
- * `App.tsx` renders through Preact, and this file intentionally has a `.ts`
+ * `VaultLevel.tsx` renders through Preact, and this file intentionally has a `.ts`
  * (not `.tsx`) extension — `vitest.config.ts`'s "unit" project runs `.test.ts`
  * files under Node, with no DOM, mirroring `paneRouting.test.ts`/
  * `paneRouting.improveTend.test.ts` next to it. The wiring claim is verified
- * by reading `App.tsx`'s own source text, the same technique
+ * by reading `VaultLevel.tsx`'s own source text, the same technique
  * `paneRouting.improveTend.test.ts` and `m4DissolutionCensus.test.tsx` (group
  * (d)'s nav-tab scan) both already use. `fs`/`path`/`url` are loaded through a
  * dynamic `import()` whose specifier is a variable, not a string literal (no
@@ -30,7 +30,7 @@ import { PANE_BY_PARAM, resolvePane } from "../paneRouting";
  * Load-bearing assumptions about the not-yet-landed wiring (the paired
  * implementation wins on conflict; each independently falsified):
  *
- *   1. Each new pane's conditional render in `App.tsx` follows the file's own
+ *   1. Each new pane's conditional render in `VaultLevel.tsx` follows the file's own
  *      uniform shape, `{pane === "<id>" ? (\n  <Component ... />\n) : null}`.
  *   2. Each new lane is threaded with exactly the prop names its own
  *      already-landed signature declares — not a guess, since Preact prop
@@ -75,13 +75,13 @@ beforeAll(async () => {
   const pathModule = (await import(PATH_MODULE_NAME)) as unknown as PathModule;
   const urlModule = (await import(URL_MODULE_NAME)) as unknown as UrlModule;
   const testDir = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
-  const appPath = pathModule.join(testDir, "..", "App.tsx");
+  const appPath = pathModule.join(testDir, "..", "VaultLevel.tsx");
   appSource = fsModule.readFileSync(appPath, "utf-8");
 });
 
 /**
  * Extracts the `{pane === "<paneId>" ? ( ... ) : null}` block for `paneId`
- * from `App.tsx`'s source, or `null` if that pane has no such block yet.
+ * from `VaultLevel.tsx`'s source, or `null` if that pane has no such block yet.
  * Anchored on the render-conditional shape, not the bare `pane === "X"`
  * comparison, mirroring `paneRouting.improveTend.test.ts`'s own helper — the
  * nav tab buttons also compare `pane === "X"` (inside a `class={...}` guard),
@@ -147,7 +147,7 @@ describe("the legacy ingest/ask/sources keys degrade to the lanes that absorbed 
   });
 });
 
-describe("App.tsx mounts LearnLane/AnswerLane/FillLane, fed from the app's own poll state", () => {
+describe("VaultLevel.tsx mounts LearnLane/AnswerLane/FillLane, fed from the app's own poll state", () => {
   it("imports LearnLane from its landed lane module", () => {
     expect(appSource).toMatch(
       /import\s*\{\s*LearnLane\s*\}\s*from\s*["']\.\/lanes\/learn\/LearnLane["']/,

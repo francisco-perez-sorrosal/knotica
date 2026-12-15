@@ -13,19 +13,19 @@ import type { PaneId } from "../types";
  *    (`dashboard/src/lanes/improve/ImproveLane.tsx`,
  *    `dashboard/src/lanes/tend/TendLane.tsx`), are reachable end to end for
  *    the first time.
- * 2. `App.tsx` mounts both components when their pane is selected, wired
+ * 2. `VaultLevel.tsx` mounts both components when their pane is selected, wired
  *    from the app's own poll state — `status.value`/`metrics.value`/
  *    `client`/the resolved topic and vault — not a second, lane-owned fetch.
  *
- * `App.tsx` renders through Preact, and this file intentionally has a `.ts`
+ * `VaultLevel.tsx` renders through Preact, and this file intentionally has a `.ts`
  * (not `.tsx`) extension — `vitest.config.ts`'s "unit" project runs `.test.ts`
  * files under Node, with no DOM, mirroring `paneRouting.test.ts`/
- * `paneRouting.lanes.test.ts` next to it. Mounting the real `<App />` and
+ * `paneRouting.lanes.test.ts` next to it. Mounting the real `<VaultLevel />` and
  * asserting on a render tree is therefore not available from this file; the
  * wiring claim is instead verified the same way
  * `ProveStage.test.tsx`'s "no cross-lane navigation prop survives anywhere
  * under lanes/improve" suite verifies a structural property no runtime
- * render can see — by reading `App.tsx`'s own source text. `fs`/`path`/`url`
+ * render can see — by reading `VaultLevel.tsx`'s own source text. `fs`/`path`/`url`
  * are loaded through a dynamic `import()` whose specifier is a variable, not
  * a string literal (the project carries no `@types/node`, so a literal
  * `import ... from "node:fs"` would fail `tsc --noEmit`; a non-literal
@@ -35,7 +35,7 @@ import type { PaneId } from "../types";
  * Load-bearing assumptions about the not-yet-landed wiring (the paired
  * implementation wins on conflict; each independently falsified):
  *
- *   1. Each pane's conditional render in `App.tsx` follows the file's own
+ *   1. Each pane's conditional render in `VaultLevel.tsx` follows the file's own
  *      uniform shape, `{pane === "<id>" ? (\n  <Component ... />\n) : null}`
  *      — uniformly true of every surviving pane.
  *   2. `ImproveLane`/`TendLane` are threaded with exactly the prop names
@@ -45,7 +45,7 @@ import type { PaneId } from "../types";
  *      — not a guess, since Preact prop destructuring makes any other
  *      attribute name a silent no-op for the receiving component.
  *   3. The *values* handed to those props are the same identifiers every
- *      other pane in `App.tsx` already reads from the app-level poll —
+ *      other pane in `VaultLevel.tsx` already reads from the app-level poll —
  *      `status.value`, `metrics.value`, `client`, `topic`,
  *      `resolvedVaultName`, `obsidianCtx` — proving "fed from the app poll,"
  *      not a fresh per-lane data source. This is the one part of the
@@ -76,13 +76,13 @@ beforeAll(async () => {
   const pathModule = (await import(PATH_MODULE_NAME)) as unknown as PathModule;
   const urlModule = (await import(URL_MODULE_NAME)) as unknown as UrlModule;
   const testDir = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
-  const appPath = pathModule.join(testDir, "..", "App.tsx");
+  const appPath = pathModule.join(testDir, "..", "VaultLevel.tsx");
   appSource = fsModule.readFileSync(appPath, "utf-8");
 });
 
 /**
  * Extracts the `{pane === "<paneId>" ? ( ... ) : null}` block for `paneId`
- * from `App.tsx`'s source, or `null` if that pane has no such block yet.
+ * from `VaultLevel.tsx`'s source, or `null` if that pane has no such block yet.
  * Deliberately anchored on the render-conditional shape
  * (`{pane === "X" ? (`), not the bare `pane === "X"` comparison — the nav
  * tab buttons also compare `pane === "X"` (inside a `class={...}` guard),
@@ -133,7 +133,7 @@ describe("the surviving panes' own ?pane= resolutions are untouched by the lane 
   });
 });
 
-describe("App.tsx mounts ImproveLane and TendLane, fed from the app's own poll state", () => {
+describe("VaultLevel.tsx mounts ImproveLane and TendLane, fed from the app's own poll state", () => {
   it("imports ImproveLane from its landed lane module", () => {
     expect(appSource).toMatch(
       /import\s*\{\s*ImproveLane\s*\}\s*from\s*["']\.\/lanes\/improve\/ImproveLane["']/,

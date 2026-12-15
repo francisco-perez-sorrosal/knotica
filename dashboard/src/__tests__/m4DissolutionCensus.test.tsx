@@ -103,7 +103,7 @@ beforeAll(async () => {
   const testDir = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
   srcDir = pathModule.join(testDir, "..");
   appSource = fsModule.readFileSync(
-    pathModule.join(srcDir, "App.tsx"),
+    pathModule.join(srcDir, "VaultLevel.tsx"),
     "utf-8",
   );
   typesSource = fsModule.readFileSync(

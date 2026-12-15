@@ -77,7 +77,7 @@ import type { PaneId } from "../types";
  * Load-bearing assumption : `HomeLane`'s smoke-render props
  * (`client`, `vault`, `onOpenLane`) are a best-effort guess read off Step
  * 113's own implementation text (`client.wikiStatus("", vault, "attention")`
- * on mount; `onOpenLane: (lane: PaneId) => void` passed down from `App.tsx`),
+ * on mount; `onOpenLane: (lane: PaneId) => void` passed down from `VaultLevel.tsx`),
  * not real code -- leaning on this codebase's established cross-cutting
  * invariant that every pane/lane tolerates `client: null` gracefully.
  * Whichever implementer lands the lane wins on conflict; if the real props
@@ -121,7 +121,7 @@ beforeAll(async () => {
   const testDir = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
   srcDir = pathModule.join(testDir, "..");
   appSource = fsModule.readFileSync(
-    pathModule.join(srcDir, "App.tsx"),
+    pathModule.join(srcDir, "VaultLevel.tsx"),
     "utf-8",
   );
   typesSource = fsModule.readFileSync(

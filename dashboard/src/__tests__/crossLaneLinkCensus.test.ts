@@ -58,7 +58,7 @@ beforeAll(async () => {
   const testDir = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
   srcDir = pathModule.join(testDir, "..");
   appSource = fsModule.readFileSync(
-    pathModule.join(srcDir, "App.tsx"),
+    pathModule.join(srcDir, "VaultLevel.tsx"),
     "utf-8",
   );
 });
@@ -135,10 +135,10 @@ const CROSS_LANE_PROPS = [
   "onOpenLoop",
 ] as const;
 
-describe("no survivor outside App.tsx/lanes declares a retiring cross-lane onOpen* prop", () => {
+describe("no survivor outside VaultLevel.tsx/lanes declares a retiring cross-lane onOpen* prop", () => {
   it("finds zero occurrences of the four retiring prop names", () => {
     const files = collectSourceFiles(srcDir).filter(
-      (file) => !file.endsWith("/App.tsx") && !file.includes("/lanes/"),
+      (file) => !file.endsWith("/VaultLevel.tsx") && !file.includes("/lanes/"),
     );
     const offenders: string[] = [];
     for (const file of files) {
@@ -156,7 +156,7 @@ describe("no survivor outside App.tsx/lanes declares a retiring cross-lane onOpe
 /**
  * The sharpened form of the rule above. "No lane may invent its own cross-lane
  * prop" was never repealed -- it was tightened: there is now exactly **one**
- * cross-lane callback, `App.tsx` owns it, and every anchor handed to it comes
+ * cross-lane callback, `VaultLevel.tsx` owns it, and every anchor handed to it comes
  * out of a registry validated against the lane/stage model.
  *
  * The four-name interdiction above is untouched and stays untouched: those are
@@ -168,7 +168,7 @@ describe("no survivor outside App.tsx/lanes declares a retiring cross-lane onOpe
  * Three groups, each naming a distinct way the contract can rot.
  */
 describe("navigation has exactly one owner and no ad-hoc destinations", () => {
-  /** The mechanism module and the seam it publishes through. `App.tsx` reaches
+  /** The mechanism module and the seam it publishes through. `VaultLevel.tsx` reaches
    *  navigation only by calling `useAnchorNavigation`, so it is deliberately
    *  *not* on this list: the owner is one module, not "App plus a module". */
   const NAVIGATION_OWNERS = [
