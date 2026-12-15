@@ -1,11 +1,14 @@
 """Acceptance: the overview over the real stdio transport and on the command line, its class
-and census, what a call never does, making a vault the default, and the falsifier's record.
+and census, what a call never does, making a vault the default, the prompt a handoff
+follows, and the falsifier's record.
 
 Over MCP the read is ``vault`` with ``action`` ``overview``; refused ``NOT_CONFIGURED`` with
 no configuration, one that is not valid TOML, or one that names no vault. On the command
 line it is ``knotica overview``, whose ``--json`` prints exactly the MCP answer, whose table
-prints a line per vault and per topic, and whose exit statuses are 0 and 3. Both units are
-class ``read``. A call writes nothing anywhere, moves no default and calls no model.
+prints a line per vault and per topic (with, under a topic that has signals, a ``needs``
+line naming their kinds) and fits 80 columns, and whose exit statuses are 0 and 3. Both
+units are class ``read``. A call writes nothing anywhere, moves no default and calls no
+model. ``knotica prompt`` renders the named vault's prompt, or the default vault's.
 """
 
 from __future__ import annotations
@@ -17,15 +20,27 @@ from pathlib import Path
 
 import pytest
 
-from drivers.attention_states import runner_alive, suggestions
+from drivers.attention_states import (
+    ORDER,
+    arena_stage,
+    compile_ready,
+    open_gaps,
+    require_signal_kinds,
+    runner_alive,
+    suggestions,
+)
 from drivers.census import census_entries
 from drivers.control_center import (
     Configured,
+    eighty_columns,
     entry,
     error_code,
     everything_under,
     footprint,
     isolated_child_environment,
+    kinds_named,
+    knotica_from_cli,
+    needs_lines,
     overview,
     overview_from_cli,
     overview_help,
@@ -34,6 +49,8 @@ from drivers.control_center import (
     over_stdio,
     stdio_answer,
     stdio_error_code,
+    topic_line_at,
+    topic_row,
     vault_call,
     wiki_status,
     write_config,
@@ -195,7 +212,6 @@ def line_holding(text: str, *tokens: str) -> str | None:
         ),
         pytest.param(("gone", "standalone", "unavailable", "missing"), id="a-hole-with-its-reason"),
         pytest.param((TOPIC, "0.9000", "±", "0.0156", "rising"), id="a-topic-score-band-and-trend"),
-        pytest.param((TOPIC, "pending_suggestions"), id="a-topics-signal-kinds"),
         pytest.param(
             ("other-topic", "unknown", "no_record"), id="an-unknown-trend-with-its-reason"
         ),
@@ -215,6 +231,75 @@ def test_the_table_prints_no_plus_minus_for_a_topic_whose_band_is_not_in_use(
     line = line_holding(overview_from_cli().stdout, "other-topic")
 
     assert line is not None and "±" not in line, line
+
+
+BUSY = "busy-topic"
+#: The kinds the busy topic holds, in the specification's order: more than one line of
+#: 80 columns can name.
+BUSY_KINDS = [
+    "refused_rework",
+    "pending_suggestions",
+    "gaps_answered_in_vault",
+    "arena_aborted",
+    "compile_ready",
+    "runner_active",
+]
+
+
+@pytest.fixture
+def a_busy_topic(two_vaults_one_hole: dict[str, Path]) -> dict[str, Path]:
+    """``busy-topic`` of ``main`` holds the six kinds of ``BUSY_KINDS``."""
+    main = two_vaults_one_hole["main"]
+    add_topic(main, BUSY)
+    suggestions(main, BUSY, pending=2, refused=1)
+    open_gaps(main, BUSY, 2, answered=1)
+    arena_stage(main, BUSY, "aborted")
+    compile_ready(main, BUSY)
+    runner_alive(main, BUSY)
+    require_signal_kinds("main", BUSY, BUSY_KINDS)
+    return two_vaults_one_hole
+
+
+def eighty_column_table() -> str:
+    run = overview_from_cli(environment=eighty_columns())
+    assert run.exit_code == 0, command_text(run)
+    return run.stdout
+
+
+def test_under_a_topic_with_signals_a_needs_line_names_its_kinds_in_the_answers_order(
+    two_vaults_one_hole: dict[str, Path],
+) -> None:
+    block = needs_lines(eighty_column_table(), TOPIC)
+
+    in_answer = [signal["kind"] for signal in topic_row("main", TOPIC)["signals"]]
+    assert (kinds_named(block), in_answer) == (["pending_suggestions"], ["pending_suggestions"])
+
+
+def test_a_topics_own_line_names_none_of_its_signal_kinds(a_busy_topic: dict[str, Path]) -> None:
+    lines = eighty_column_table().splitlines()
+
+    line = lines[topic_line_at(lines, BUSY)]
+    assert [kind for kind in ORDER if kind in line] == [], line
+
+
+def test_a_topic_with_no_signal_has_no_needs_line_under_it(
+    two_vaults_one_hole: dict[str, Path],
+) -> None:
+    assert needs_lines(eighty_column_table(), "other-topic") == []
+
+
+def test_kinds_that_do_not_fit_continue_at_the_same_indent_between_two_kinds_never_inside_one(
+    a_busy_topic: dict[str, Path],
+) -> None:
+    block = needs_lines(eighty_column_table(), BUSY)
+
+    assert (len(block) > 1, kinds_named(block)) == (True, BUSY_KINDS), block
+
+
+def test_no_line_of_the_table_passes_80_columns(a_busy_topic: dict[str, Path]) -> None:
+    table = eighty_column_table()
+
+    assert [line for line in table.splitlines() if len(line) > 80] == [], table
 
 
 @pytest.mark.parametrize("output", [(), ("--json",)], ids=["table", "json"])
@@ -442,6 +527,63 @@ def test_use_on_a_vault_the_configuration_does_not_hold_is_refused_and_moves_not
         "INVALID_ARGUMENT",
         before,
     )
+
+
+# ---------------------------------------------------------------------------
+# The prompt a handoff follows is the named vault's
+# ---------------------------------------------------------------------------
+
+PROMPT_MARK = "This ingest prompt belongs to the vault named {}."
+
+
+@pytest.fixture
+def two_vaults_whose_prompts_differ(
+    vault_config: Path, template_vault: Path, vault_seed: Path, tmp_path: Path
+) -> dict[str, Path]:
+    """``main`` (the default) and ``other``, each ingest prompt ending in its own mark."""
+    vaults = {"main": template_vault, "other": new_vault(vault_seed, tmp_path, "other")}
+    for name, vault in vaults.items():
+        prompt = vault / ".knotica" / "prompts" / "ingest.md"
+        body = prompt.read_text(encoding="utf-8")
+        prompt.write_text(f"{body.rstrip()}\n\n{PROMPT_MARK.format(name)}\n", encoding="utf-8")
+        commit_all(vault, "mark the ingest prompt with the vault's name")
+    write_config(vault_config, [Configured(n, p) for n, p in vaults.items()], default="main")
+    return vaults
+
+
+def marks_in(text: str) -> list[str]:
+    return [name for name in ("main", "other") if PROMPT_MARK.format(name) in text]
+
+
+def test_the_prompt_command_given_a_vault_renders_that_vaults_prompt(
+    two_vaults_whose_prompts_differ: dict[str, Path],
+) -> None:
+    run = knotica_from_cli("prompt", "ingest", "--vault", "other")
+
+    assert (run.exit_code, marks_in(run.stdout)) == (0, ["other"]), command_text(run)
+
+
+def test_the_prompt_command_given_no_vault_renders_the_default_vaults_prompt(
+    two_vaults_whose_prompts_differ: dict[str, Path],
+) -> None:
+    run = knotica_from_cli("prompt", "ingest")
+
+    assert (run.exit_code, marks_in(run.stdout)) == (0, ["main"]), command_text(run)
+
+
+def test_the_prompt_command_refuses_an_unknown_vault_as_another_command_does_printing_nothing(
+    two_vaults_whose_prompts_differ: dict[str, Path],
+) -> None:
+    elsewhere = knotica_from_cli("diagnose", "--topic", TOPIC, "--vault", "nowhere")
+    assert elsewhere.exit_code != 0 and "nowhere" in elsewhere.stderr, command_text(elsewhere)
+
+    run = knotica_from_cli("prompt", "ingest", "--vault", "nowhere")
+
+    assert (run.exit_code, run.stdout, "nowhere" in run.stderr) == (
+        elsewhere.exit_code,
+        "",
+        True,
+    ), command_text(run)
 
 
 # ---------------------------------------------------------------------------

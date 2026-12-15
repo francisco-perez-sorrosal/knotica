@@ -15,7 +15,10 @@ the scenario chooses, in any time zone.
 
 Holes: a vault whose configuration names no path, a missing path, a folder with no
 ``.git``, one with no root ``SCHEMA.md``, a root the process may not search or may not
-list; a topic folder the process may not list and a topic whose records it may not read.
+list; a topic folder the process may not list, a topic whose records it may not read, and
+a topic holding a record whose reader fails on it (bytes in no text encoding where the
+gap-fill queue or the gap records belong). A malformed line of the scalar history is no
+hole: it is a line its reader skips, written here as it stands.
 Permissions taken away are given back when the scenario ends; a scenario that needs a
 permission to bind skips where it does not (the superuser).
 """
@@ -125,11 +128,13 @@ class Record:
         return json.dumps(body)
 
 
-def write_records(vault: Path, topic: str, records: Sequence[Record]) -> None:
-    """Write the topic's scalar history, oldest first (uncommitted)."""
+def write_records(vault: Path, topic: str, records: Sequence[Record | str]) -> None:
+    """Write the topic's scalar history, oldest first (uncommitted); a ``str`` is a line as
+    it stands, malformed or not."""
     path = vault / topic / ".knotica" / "metrics.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(record.line(topic) + "\n" for record in records), encoding="utf-8")
+    lines = [r.line(topic) if isinstance(r, Record) else r for r in records]
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
 
 def write_manifest(
@@ -381,6 +386,29 @@ def plain_folder_without_git_or_schema(tmp_path: Path, label: str) -> Path:
 def a_file_where_the_vault_should_be(tmp_path: Path, label: str) -> Path:
     path = tmp_path / label
     path.write_text("a file, not a folder\n", encoding="utf-8")
+    return path
+
+
+#: Bytes no reader of a text record can decode, so its reader fails on the record rather
+#: than skipping one line of it.
+UNDECODABLE = b"\xff\xfe a record in no text encoding\n"
+#: The records ``record_its_reader_fails_on`` can break, by the name a scenario gives them.
+BREAKABLE_RECORDS = ("suggestion-queue", "gap-records")
+
+
+def record_its_reader_fails_on(vault: Path, topic: str, record: str) -> Path:
+    """Replace the topic's ``record`` (one of ``BREAKABLE_RECORDS``) with ``UNDECODABLE``.
+
+    Committed, so the vault is clean and only the record's content is wrong.
+    """
+    from knotica.core.gap_classifier import gaps_path
+    from knotica.core.gapfill import suggestions_path
+
+    relative = {"suggestion-queue": suggestions_path, "gap-records": gaps_path}[record](topic)
+    path = vault / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(UNDECODABLE)
+    commit_all(vault, f"a {record} no reader can decode")
     return path
 
 

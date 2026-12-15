@@ -148,6 +148,19 @@ URGENCY = {kind: urgency for kind, urgency, _ in SIGNAL_TABLE}
 LANE = {kind: lane for kind, _, lane in SIGNAL_TABLE}
 
 
+def require_signal_kinds(vault_name: str, topic: str, kinds: list[str]) -> None:
+    """A fixture's own check: by the specification's rule over the attention view's fields
+    (an existing surface), ``topic`` holds exactly ``kinds``, in that order."""
+    from drivers.control_center import wiki_status
+    from drivers.entry_points import _data
+
+    result = wiki_status("attention", vault=vault_name)
+    assert not result.is_error, result.payload
+    rows = {row["topic"]: row for row in _data(result.payload)["topics"]}
+    found = [signal["kind"] for signal in expected_signals(rows[topic])]
+    assert found == kinds, f"the fixture's {topic} holds {found}, not {kinds}"
+
+
 def expected_signals(row: dict) -> list[dict]:
     """The signals the specification's rule gives one row of the attention view.
 

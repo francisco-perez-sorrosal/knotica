@@ -7,6 +7,10 @@ line, run as a child with the test's own home and configuration. The answer's on
 top-level field is ``vaults``. Until the action and the command exist, every reader here
 fails on the refusal or the exit status the base gives, which names what is missing.
 
+The table is read as the specification lays it out: a topic's line, and under the line of a
+topic that has signals an indented line beginning with the word ``needs``, continued at the
+same indent. Any other command (``knotica prompt``, ``knotica diagnose``) runs the same way.
+
 A configuration is written here from a list of vaults, each a name and a path (or no
 path at all), with a default that may name any of them or none.
 """
@@ -16,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -231,6 +236,65 @@ def overview_from_cli(
         encoding="utf-8",
         errors="backslashreplace",
         env=dict(environment) if environment is not None else child_environment(),
+        timeout=180,
+    )
+    return CliRun(completed.returncode, completed.stdout, completed.stderr)
+
+
+def eighty_columns() -> dict[str, str]:
+    """The test's environment for a child, on a terminal of 80 columns."""
+    return {**child_environment(), "COLUMNS": "80"}
+
+
+def topic_line_at(lines: Sequence[str], topic: str) -> int:
+    """The index of the first line of a table naming ``topic`` as a word of its own."""
+    named = re.compile(rf"(?<![\w-]){re.escape(topic)}(?![\w-])")
+    found = next((i for i, line in enumerate(lines) if named.search(line)), None)
+    assert found is not None, f"no line of the table names {topic}:\n" + "\n".join(lines)
+    return found
+
+
+def needs_lines(table: str, topic: str) -> list[str]:
+    """The lines under ``topic``'s line that name its signals: the first, indented deeper
+    than the topic's line, begins with the word ``needs``; each further one sits at that
+    same indent. Empty when the line under the topic's is no such line."""
+    lines = table.splitlines()
+    at = topic_line_at(lines, topic)
+    under = lines[at + 1 :]
+    if not under or not _starts_with_needs(under[0]) or _indent(under[0]) <= _indent(lines[at]):
+        return []
+    block = [under[0]]
+    for line in under[1:]:
+        if not line.strip() or _indent(line) != _indent(block[0]) or _starts_with_needs(line):
+            break
+        block.append(line)
+    return block
+
+
+def kinds_named(block: Sequence[str]) -> list[str]:
+    """The words a ``needs`` block names after ``needs``, separators and wrapping dropped."""
+    words = [w for w in re.split(r"[\s,;:]+", " ".join(block)) if w]
+    assert words[:1] == ["needs"], block
+    return words[1:]
+
+
+def _starts_with_needs(line: str) -> bool:
+    return re.match(r"needs\b", line.strip()) is not None
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def knotica_from_cli(*args: str) -> CliRun:
+    """``knotica <args>`` in a child with the test's own home and configuration."""
+    completed = subprocess.run(
+        [*knotica_command(), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="backslashreplace",
+        env=child_environment(),
         timeout=180,
     )
     return CliRun(completed.returncode, completed.stdout, completed.stderr)

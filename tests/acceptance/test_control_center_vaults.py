@@ -4,7 +4,8 @@
 ``vault`` with ``action`` ``list`` lists, in that order, with its ``name``, ``default``,
 ``managed`` (``standalone``) and ``status``. A vault it read carries ``last_activity``,
 ``attention`` and ``topics``; one it could not read carries one ``reason`` of a closed
-set and nothing else. A topic it could not read is a hole of its own. The listing of
+set and nothing else. A topic it could not read (an error of the operating system, or a
+record its reader fails on, but not a line a reader skips) is a hole of its own. The listing of
 vaults, and the status of every other vault, survive a vault that cannot be read.
 """
 
@@ -30,6 +31,7 @@ from drivers.control_center import (
 )
 from drivers.entry_points import TOPIC, _data
 from drivers.vault_states import (
+    BREAKABLE_RECORDS,
     NOT_LISTABLE,
     NOT_READABLE,
     NOT_SEARCHABLE,
@@ -41,6 +43,7 @@ from drivers.vault_states import (
     new_vault,
     permissions,
     plain_folder_without_git_or_schema,
+    record_its_reader_fails_on,
     vault_whose_schema_is_a_folder,
     vault_without_schema,
     write_records,
@@ -356,6 +359,66 @@ def test_a_topic_whose_records_the_process_may_not_read_is_a_hole_with_only_its_
         row = topic_rows("main")["omega-topic"]
 
     assert row == {"name": "omega-topic", "status": "unavailable", "reason": "unreadable"}
+
+
+@pytest.fixture
+def a_record_its_reader_fails_on(
+    request: pytest.FixtureRequest,
+    three_topics: Path,
+    vault_config: Path,
+    vault_seed: Path,
+    tmp_path: Path,
+) -> Path:
+    """``omega-topic`` of ``main`` holds the record the param names, in bytes no reader can
+    decode; a second vault, ``other``, is configured beside it."""
+    other = new_vault(vault_seed, tmp_path, "other")
+    write_config(
+        vault_config, [Configured("main", three_topics), Configured("other", other)], "main"
+    )
+    return record_its_reader_fails_on(three_topics, "omega-topic", request.param)
+
+
+@pytest.mark.parametrize("a_record_its_reader_fails_on", BREAKABLE_RECORDS, indirect=True)
+def test_a_topic_holding_a_record_its_reader_fails_on_is_a_hole_with_only_its_name_status_and_reason(
+    a_record_its_reader_fails_on: Path,
+) -> None:
+    row = topic_rows("main")["omega-topic"]
+
+    assert row == {"name": "omega-topic", "status": "unavailable", "reason": "unreadable"}
+
+
+@pytest.mark.parametrize("a_record_its_reader_fails_on", BREAKABLE_RECORDS, indirect=True)
+def test_a_record_its_reader_fails_on_hides_neither_its_siblings_nor_any_other_vault(
+    a_record_its_reader_fails_on: Path,
+) -> None:
+    rows = topic_rows("main")
+
+    assert (
+        entry("main")["status"],
+        rows["alpha-topic"]["status"],
+        rows[TOPIC]["status"],
+        entry("other")["status"],
+    ) == ("read", "read", "read", "read")
+
+
+@pytest.mark.parametrize("a_record_its_reader_fails_on", BREAKABLE_RECORDS, indirect=True)
+def test_the_answer_holds_neither_the_records_path_nor_the_text_of_the_readers_failure(
+    a_record_its_reader_fails_on: Path, tmp_path: Path
+) -> None:
+    text = answer_text(overview())
+
+    assert str(tmp_path) not in text and str(tmp_path.resolve()) not in text
+    assert [word for word in ("codec", "decode", "0xff", "Errno") if word in text] == [], text
+
+
+def test_a_malformed_line_of_the_evaluation_history_makes_no_hole_and_the_lines_that_parse_score(
+    three_topics: Path,
+) -> None:
+    write_records(three_topics, "omega-topic", [Record(1, 0.4), "{ not a record", Record(2, 0.6)])
+    commit_all(three_topics, "a malformed line between two evaluations")
+
+    row = topic_rows("main")["omega-topic"]
+    assert (row["status"], row["score"]["generation"], row["score"]["scalar"]) == ("read", 2, 0.6)
 
 
 # ---------------------------------------------------------------------------
