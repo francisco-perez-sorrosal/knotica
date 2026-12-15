@@ -58,42 +58,72 @@ export type ToolCallGroup<T> = T & ThisType<ToolCaller>;
 export const LLM_CALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
+ * What a refusal said, apart: its message alone, its fix, and the cause it
+ * named. A surface chooses its words from `cause`, never from the message.
+ */
+export interface RefusalWords {
+  readonly message: string;
+  readonly fix?: string;
+  readonly cause?: string;
+}
+
+/**
  * The server said no, and said why: an error envelope that carries a `code`.
  * A caller branches on `code`; a transport failure or a timeout is a plain
  * `Error`, so `instanceof ToolRefusal` is how "refused" is told from "no answer".
+ * `message` is the formatted text (message, then `To fix: …`); `said` holds
+ * the parts, and is the formatted text alone when no parts were given.
  */
 export class ToolRefusal extends Error {
+  readonly said: RefusalWords;
+
   constructor(
     message: string,
     readonly code: string,
+    said?: RefusalWords,
   ) {
     super(message);
     this.name = "ToolRefusal";
+    this.said = said ?? { message };
   }
 }
 
 /** Turn MCP error envelopes / JSON blobs into a readable message (never "[object Object]"). */
 export function formatToolFailure(payload: unknown, name: string): string {
   if (typeof payload === "string" && payload.trim()) return payload;
-  const err = errorBody(payload);
-  if (typeof err?.message === "string" && err.message.trim()) {
-    const fix =
-      typeof err.fix === "string" && err.fix.trim()
-        ? ` To fix: ${err.fix}`
-        : "";
-    return `${err.message}${fix}`;
-  }
-  return `${name} failed`;
+  const words = refusalWords(errorBody(payload));
+  if (words === undefined) return `${name} failed`;
+  return words.fix === undefined
+    ? words.message
+    : `${words.message} To fix: ${words.fix}`;
 }
 
 /** The error a failed call throws: a `ToolRefusal` when the envelope carries a code, else a plain `Error`. */
 export function toolFailure(payload: unknown, name: string): Error {
   const message = formatToolFailure(payload, name);
-  const code = errorBody(payload)?.code;
+  const body = errorBody(payload);
+  const code = body?.code;
   return typeof code === "string" && code.trim()
-    ? new ToolRefusal(message, code)
+    ? new ToolRefusal(message, code, refusalWords(body) ?? { message })
     : new Error(message);
 }
+
+function refusalWords(
+  body: Record<string, unknown> | undefined,
+): RefusalWords | undefined {
+  const message = filled(body?.message);
+  if (message === undefined) return undefined;
+  const fix = filled(body?.fix);
+  const cause = filled(body?.cause);
+  return {
+    message,
+    ...(fix === undefined ? {} : { fix }),
+    ...(cause === undefined ? {} : { cause }),
+  };
+}
+
+const filled = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value : undefined;
 
 function errorBody(payload: unknown): Record<string, unknown> | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;

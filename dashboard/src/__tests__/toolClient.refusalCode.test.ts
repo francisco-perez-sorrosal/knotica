@@ -86,6 +86,59 @@ describe("a refusal keeps its code", () => {
   });
 });
 
+describe("a refusal keeps what the server said apart", () => {
+  it("holds the message alone and the fix, with no cause when none was named", () => {
+    const cause = thrownBy(() => extractToolPayload(envelope(REFUSAL), "tool"));
+
+    expect((cause as ToolRefusal).said).toEqual({
+      message: "That action is not allowed here.",
+      fix: "Ask the owner to grant it.",
+    });
+  });
+
+  it("holds the cause the server named", () => {
+    const cause = thrownBy(() =>
+      extractToolPayload(
+        envelope({
+          error: {
+            code: "NOT_CONFIGURED",
+            message: "Config file c.toml is not valid TOML.",
+            fix: "Run setup.",
+            cause: "invalid_file",
+          },
+        }),
+        "tool",
+      ),
+    );
+
+    expect((cause as ToolRefusal).said).toEqual({
+      message: "Config file c.toml is not valid TOML.",
+      fix: "Run setup.",
+      cause: "invalid_file",
+    });
+    expect((cause as ToolRefusal).message).toBe(
+      "Config file c.toml is not valid TOML. To fix: Run setup.",
+    );
+  });
+
+  it("holds no fix when the server gave none", () => {
+    const cause = thrownBy(() =>
+      extractToolPayload(
+        envelope({ error: { code: "busy", message: "Try later." } }),
+        "tool",
+      ),
+    );
+
+    expect((cause as ToolRefusal).said).toEqual({ message: "Try later." });
+  });
+
+  it("holds the formatted message when built from it alone", () => {
+    expect(new ToolRefusal("No. To fix: ask.", "ACCESS_DENIED").said).toEqual({
+      message: "No. To fix: ask.",
+    });
+  });
+});
+
 describe("no code means no refusal", () => {
   it("throws a plain error when the envelope has no code", () => {
     const cause = thrownBy(() =>

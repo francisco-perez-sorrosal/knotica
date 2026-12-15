@@ -374,42 +374,105 @@ describe("OverviewView when a read fails", () => {
     expect(view.container.querySelector(".empty-state")).toBeNull();
   });
 
-  it("shows the not-configured state, with the setup command, for NOT_CONFIGURED", async () => {
+  it.each(["no_file", "no_vault"])(
+    "shows the not-configured state, with the setup command, for NOT_CONFIGURED with cause %s",
+    async (cause) => {
+      const { client } = stubClient(() => Promise.reject(notConfigured(cause)));
+      const view = mount(client);
+      await elapse(0);
+
+      expect(text(view.container, ".empty-state-title")).toBe(
+        "No knowledge base is configured",
+      );
+      expect(text(view.container, ".empty-state-sentence")).toBe(
+        "knotica lists the vaults its configuration names, and it names none yet.",
+      );
+      expect(text(view.container, ".copy-block-code")).toBe("/knotica:setup");
+      expect(
+        view.getByRole("button", { name: "Copy the setup command for Claude" }),
+      ).not.toBeNull();
+      expect(text(view.container, ".empty-state-extra")).toContain(
+        "or run knotica init in a terminal.",
+      );
+      expect(view.container.querySelector(".overview-refusal")).toBeNull();
+      expect(text(view.container, ".empty-state-extra")).not.toContain(
+        "To fix:",
+      );
+    },
+  );
+
+  it.each([
+    ["unreadable_file", "unreadable_file"],
+    ["no cause", undefined],
+    ["a cause this build does not know", "no_such_cause"],
+  ])(
+    "gives the refusal's own message and its fix, with no setup text, for %s",
+    async (_label, cause) => {
+      const { client } = stubClient(() => Promise.reject(notConfigured(cause)));
+      const view = mount(client);
+      await elapse(0);
+
+      expect(text(view.container, ".empty-state-title")).toBe(
+        "No knowledge base is configured",
+      );
+      expect(text(view.container, ".empty-state-sentence")).toBe(SAID_MESSAGE);
+      expect(text(view.container, ".empty-state-extra")).toBe(
+        `To fix: ${SAID_FIX}`,
+      );
+      expect(view.container.querySelector(".copy-block")).toBeNull();
+      expect(view.container.textContent).not.toContain("in a terminal");
+    },
+  );
+
+  it("gives an invalid file its own message and fix in place of the setup text", async () => {
+    const message =
+      "Config file /home/a/config.toml is not valid TOML (Invalid value).";
     const { client } = stubClient(() =>
       Promise.reject(
-        new ToolRefusal("knotica is not configured", "NOT_CONFIGURED"),
+        new ToolRefusal(`${message} To fix: ${SAID_FIX}`, "NOT_CONFIGURED", {
+          message,
+          fix: SAID_FIX,
+          cause: "invalid_file",
+        }),
       ),
     );
     const view = mount(client);
     await elapse(0);
 
-    expect(text(view.container, ".empty-state-title")).toBe(
-      "No knowledge base is configured",
+    expect(text(view.container, ".empty-state-sentence")).toBe(message);
+    expect(text(view.container, ".empty-state-extra")).toBe(
+      `To fix: ${SAID_FIX}`,
     );
-    expect(text(view.container, ".empty-state-sentence")).toBe(
-      "knotica lists the vaults its configuration names, and it names none yet.",
-    );
-    expect(text(view.container, ".copy-block-code")).toBe("/knotica:setup");
-    expect(
-      view.getByRole("button", { name: "Copy the setup command for Claude" }),
-    ).not.toBeNull();
-    expect(text(view.container, ".empty-state-extra")).toContain(
-      "or run knotica init in a terminal.",
-    );
+    expect(view.container.querySelector(".copy-block")).toBeNull();
   });
 
-  it("shows the refusal's own words in that state, which alone tell a file that does not parse", async () => {
-    const said =
-      "Config file /home/a/config.toml is not valid TOML (Invalid value). To fix: Run `/knotica:setup`.";
+  it("adds no fix line when the refusal carries no fix", async () => {
     const { client } = stubClient(() =>
-      Promise.reject(new ToolRefusal(said, "NOT_CONFIGURED")),
+      Promise.reject(
+        new ToolRefusal(SAID_MESSAGE, "NOT_CONFIGURED", {
+          message: SAID_MESSAGE,
+          cause: "unreadable_file",
+        }),
+      ),
     );
     const view = mount(client);
     await elapse(0);
 
-    expect(text(view.container, ".overview-refusal")).toBe(said);
+    expect(text(view.container, ".empty-state-sentence")).toBe(SAID_MESSAGE);
+    expect(view.container.querySelector(".empty-state-extra")).toBeNull();
   });
 });
+
+const SAID_MESSAGE =
+  "Config file /home/a/config.toml could not be read (Permission denied).";
+const SAID_FIX = "Run `/knotica:setup` (Claude Code) or `knotica init` (CLI).";
+
+const notConfigured = (cause: string | undefined): ToolRefusal =>
+  new ToolRefusal(`${SAID_MESSAGE} To fix: ${SAID_FIX}`, "NOT_CONFIGURED", {
+    message: SAID_MESSAGE,
+    fix: SAID_FIX,
+    ...(cause === undefined ? {} : { cause }),
+  });
 
 describe("OverviewView meta text", () => {
   it("tells when the read was and how long ago", async () => {

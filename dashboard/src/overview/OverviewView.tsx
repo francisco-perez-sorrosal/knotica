@@ -32,6 +32,14 @@ export interface OverviewViewProps {
 const CLOCK_TICK_MS = 1_000;
 const NEXT_READ = `The next read is in ${OVERVIEW_READ_INTERVAL_MS / 1_000} s.`;
 const NOT_CONFIGURED = "NOT_CONFIGURED";
+const NOT_CONFIGURED_TITLE = "No knowledge base is configured";
+/**
+ * The causes for which the setup command is the next act: nothing names a
+ * vault yet. A file that cannot be read or parsed is told in its own words,
+ * and so is any refusal whose cause this build does not know (or that names
+ * none), since what the server said is true whatever happened.
+ */
+const SETUP_CAUSES: ReadonlySet<string> = new Set(["no_file", "no_vault"]);
 const SERVER_HINT =
   "Is the knotica server running? Start it with: knotica mcp --http --port 8765";
 
@@ -254,14 +262,30 @@ function Unanswered({ failure }: { failure: Error | null }): JSX.Element {
       </p>
     );
   if (failure instanceof ToolRefusal && failure.code === NOT_CONFIGURED)
+    return <NotConfigured refusal={failure} />;
+  return (
+    <EmptyState
+      icon="state:unknown"
+      title="The overview could not be read"
+      sentence={failure.message}
+    >
+      <>
+        {failure instanceof ToolRefusal ? null : <p>{SERVER_HINT}</p>}
+        <p>{NEXT_READ}</p>
+      </>
+    </EmptyState>
+  );
+}
+
+function NotConfigured({ refusal }: { refusal: ToolRefusal }): JSX.Element {
+  const { message, fix, cause } = refusal.said;
+  if (cause !== undefined && SETUP_CAUSES.has(cause))
     return (
       <EmptyState
         icon="state:unknown"
-        title="No knowledge base is configured"
+        title={NOT_CONFIGURED_TITLE}
         sentence="knotica lists the vaults its configuration names, and it names none yet."
       >
-        {/* The refusal's own words: a file that does not parse is refused too, and only they say so. */}
-        <p class="overview-refusal">{failure.message}</p>
         <CopyBlock
           code="/knotica:setup"
           actionLabel="Copy the setup command for Claude"
@@ -274,13 +298,10 @@ function Unanswered({ failure }: { failure: Error | null }): JSX.Element {
   return (
     <EmptyState
       icon="state:unknown"
-      title="The overview could not be read"
-      sentence={failure.message}
+      title={NOT_CONFIGURED_TITLE}
+      sentence={message}
     >
-      <>
-        {failure instanceof ToolRefusal ? null : <p>{SERVER_HINT}</p>}
-        <p>{NEXT_READ}</p>
-      </>
+      {fix === undefined ? null : <p>{`To fix: ${fix}`}</p>}
     </EmptyState>
   );
 }
