@@ -11,7 +11,6 @@ import { FillLane } from "./lanes/fill/FillLane";
 import { HomeLane } from "./lanes/home/HomeLane";
 import { ImproveLane } from "./lanes/improve/ImproveLane";
 import { LearnLane } from "./lanes/learn/LearnLane";
-import { ProcessBrief } from "./lanes/ProcessBrief";
 import { ProcessOutcome } from "./lanes/ProcessOutcome";
 import type { ProcessId } from "./lanes/processMeta";
 import { TendLane } from "./lanes/tend/TendLane";
@@ -29,7 +28,12 @@ import {
   findTopicRow,
   resolveTopicBaseline,
 } from "./topicHelpers";
-import type { MetricsWindow, PaneId, WikiStatus } from "./types";
+import type {
+  AvailableVault,
+  MetricsWindow,
+  PaneId,
+  WikiStatus,
+} from "./types";
 
 /**
  * One vault, seen through its six lanes: the chrome, the status read that keeps
@@ -76,6 +80,22 @@ function errorRemediationHint(message: string): string | null {
   return "Is the knotica server running? Start it with: knotica mcp --http --port 8765";
 }
 
+/** A not-ready vault keeps its place in the list, disabled, and says why. */
+function vaultOptionLabel(
+  entry: AvailableVault,
+  defaultVault: string | undefined,
+): string {
+  if (!entry.ready) return `${entry.name} (not ready)`;
+  return entry.name === defaultVault ? `${entry.name} (default)` : entry.name;
+}
+
+/** Sets one coordinate of the address in place; a reload lands on it. */
+function writeAddress(key: "vault" | "topic", value: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set(key, value);
+  window.history.replaceState({}, "", url);
+}
+
 function shortenPath(path: string): string {
   if (!path) return "";
   const home = path.startsWith("/Users/")
@@ -102,14 +122,12 @@ export function VaultLevel({
   /* What the last chrome process did. It is held here rather than in
      `CreateDrawer` because both of that drawer's forms close on success --
      an outcome parked inside it would be unmounted by the very click that
-     produced it. Superseded by the next chrome action, never cleared on a
-     timer. */
+     produced it. Superseded by the next chrome action (a vault selection
+     clears it), never cleared on a timer. */
   const [chromeOutcome, setChromeOutcome] = useState<ProcessId | null>(null);
   const topicRef = useRef(topic);
   const vaultRef = useRef(vault);
   const clientRef = useRef<ToolClient | null>(null);
-  /** Last-observed ``default_vault``; undefined until the first ``wiki_status`` lands. */
-  const lastDefaultRef = useRef<string | undefined>(undefined);
   /* The address setters are read through refs so a caller handing in a fresh
      closure each render cannot restart the poll. */
   const onVaultChangeRef = useRef(onVaultChange);
@@ -141,9 +159,12 @@ export function VaultLevel({
         // previous vault, whose topic-scoped reads 404 and break the whole view.
         const vaultWide = await toolClient.wikiStatus("", vaultArg);
         catalog.value = vaultWide;
+        // An address with no vault is given the one the read resolved, so a
+        // reload shows the same vault even after the default moves.
         if (!vaultRef.current && vaultWide.vault_name) {
           onVaultChangeRef.current(vaultWide.vault_name);
           vaultRef.current = vaultWide.vault_name;
+          writeAddress("vault", vaultWide.vault_name);
         }
         const topics = vaultWide.topics.map((row) => row.topic);
         let topicArg = topicRef.current;
@@ -151,9 +172,7 @@ export function VaultLevel({
           topicArg = topics[0];
           onTopicChangeRef.current(topicArg);
           topicRef.current = topicArg;
-          const url = new URL(window.location.href);
-          url.searchParams.set("topic", topicArg);
-          window.history.replaceState({}, "", url);
+          writeAddress("topic", topicArg);
         }
         if (topics.includes(topicArg)) {
           const [topicScoped, nextMetrics] = await Promise.all([
@@ -192,25 +211,6 @@ export function VaultLevel({
     return () => window.clearInterval(timer);
   }, [client, refreshStatus]);
 
-  // Follow the server's ``default_vault`` when it changes externally (e.g. a
-  // `/knotica:use` from Claude Desktop/Code) — but never override an explicit
-  // initial ``?vault=`` selection on first observation.
-  useEffect(() => {
-    const nextDefault = catalog.value?.default_vault;
-    if (!nextDefault) return;
-    if (lastDefaultRef.current === undefined) {
-      lastDefaultRef.current = nextDefault;
-      return;
-    }
-    if (nextDefault === lastDefaultRef.current) return;
-    lastDefaultRef.current = nextDefault;
-    if (nextDefault === vaultRef.current) return;
-    onVaultChangeRef.current(nextDefault);
-    const url = new URL(window.location.href);
-    url.searchParams.set("vault", nextDefault);
-    window.history.replaceState({}, "", url);
-  }, [catalog.value?.default_vault]);
-
   const resolvedVaultName =
     vault || catalog.value?.vault_name || status.value?.vault_name || "";
   const vaultName = resolvedVaultName || "…";
@@ -226,6 +226,7 @@ export function VaultLevel({
   };
   const vaultOpenUri = obsidianOpenVaultFromContext(obsidianCtx);
   const available = catalog.value?.available_vaults ?? [];
+  const defaultVault = catalog.value?.default_vault;
   const topics = catalog.value?.topics.map((row) => row.topic) ?? [topic];
   const topicRow =
     findTopicRow(status.value, topic) ?? findTopicRow(catalog.value, topic);
@@ -265,26 +266,25 @@ export function VaultLevel({
               ? { label: "LLM · deps", tone: "bad" }
               : null;
 
-  async function selectVault(name: string, process: ProcessId = "vault.use") {
+  /* Looking at a vault, nothing more: the configured default -- what a billed
+     loop follows -- is moved only by the overview's make-default control. A
+     selection is no process, so it clears the last creation's outcome line
+     rather than leaving one about a vault no longer shown. */
+  function selectVault(name: string) {
     onVaultChange(name);
-    const url = new URL(window.location.href);
-    url.searchParams.set("vault", name);
-    window.history.replaceState({}, "", url);
-    try {
-      await clientRef.current?.vaultUse(name);
-      await refreshStatus(true);
-      setChromeOutcome(process);
-    } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : String(cause);
-    }
+    setChromeOutcome(null);
+    writeAddress("vault", name);
+  }
+
+  async function showCreatedKb(name: string) {
+    selectVault(name);
+    setChromeOutcome("vault.create");
   }
 
   function selectTopic(name: string, process?: ProcessId) {
     onTopicChange(name);
     if (process) setChromeOutcome(process);
-    const url = new URL(window.location.href);
-    url.searchParams.set("topic", name);
-    window.history.replaceState({}, "", url);
+    writeAddress("topic", name);
   }
 
   function selectPane(next: PaneId) {
@@ -324,30 +324,31 @@ export function VaultLevel({
               </span>
               {available.length >= 1 ? (
                 <>
-                  {/* Sibling of the picker, never inside its `<label>`: a
-                      button inside a label activates the labelled control. */}
-                  <ProcessBrief process="vault.use" term="why switch" />
                   <label class="vault-picker vault-picker-inline">
-                    <span class="sr-only">Switch vault</span>
+                    <span class="sr-only">Vault shown</span>
                     <select
                       value={vault || vaultName}
                       onChange={(event) =>
-                        void selectVault(
-                          (event.target as HTMLSelectElement).value,
-                        )
+                        selectVault((event.target as HTMLSelectElement).value)
                       }
-                      aria-label="Switch vault"
+                      aria-label="Vault shown"
                     >
                       {available.map((entry) => (
-                        <option value={entry.name} key={entry.name}>
-                          {entry.name}
-                          {entry.name === catalog.value?.default_vault
-                            ? " (active)"
-                            : ""}
+                        <option
+                          value={entry.name}
+                          key={entry.name}
+                          disabled={!entry.ready}
+                        >
+                          {vaultOptionLabel(entry, defaultVault)}
                         </option>
                       ))}
                     </select>
                   </label>
+                  {/* Only when it is the vault shown: the default otherwise
+                      lives on the overview and in the options' mark. */}
+                  {resolvedVaultName && resolvedVaultName === defaultVault ? (
+                    <span class="health-chip neutral">default</span>
+                  ) : null}
                 </>
               ) : (
                 <h1 class="vault-title">
@@ -470,15 +471,14 @@ export function VaultLevel({
           open={showCreateDrawer}
           client={client}
           onClose={() => setShowCreateDrawer(false)}
-          onCreatedKb={(name) => selectVault(name, "vault.create")}
+          onCreatedKb={showCreatedKb}
           onCreatedTopic={(name) => selectTopic(name, "learn.create_topic")}
           onRefreshStatus={refreshStatus}
         />
 
-        {/* The chrome's own outcome line. All three of its processes replace
-            what the rest of the screen means -- a switched vault invalidates
-            every number, a created topic or KB is a surface with nothing in
-            it yet -- so each one names where to go and why. */}
+        {/* The chrome's own outcome line. Both of its processes replace what
+            the rest of the screen means -- a created topic or KB is a surface
+            with nothing in it yet -- so each one names where to go and why. */}
         {chromeOutcome ? <ProcessOutcome process={chromeOutcome} /> : null}
 
         <div class="app-chrome-band">
