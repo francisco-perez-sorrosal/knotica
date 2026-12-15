@@ -110,6 +110,7 @@ class Record:
     def line(self, topic: str) -> str:
         stamp = self.timestamp or f"2026-12-{(self.generation % 28) + 1:02d}T10:00:00Z"
         body = {
+            "schema_version": 1,
             "topic": topic,
             "timestamp": stamp,
             "generation": self.generation,
@@ -301,6 +302,15 @@ def merge_dated(
     message = "merge " + branch + "\n\n" + "\n".join(f"{k}: {v}" for k, v in trailers)
     _git_dated(vault, committed_at, "merge", "--no-ff", "-q", "-m", message, branch)
     return run_git(vault, "rev-parse", "HEAD").strip()
+
+
+def redate_head(vault: Path, committed_at: str) -> None:
+    """Give the checked-out commit the date ``committed_at``.
+
+    A seeded vault's first commit carries the day the suite runs and no attribution, so
+    it is the newest unattributed commit of any history built on it until it is dated.
+    """
+    _git_dated(vault, committed_at, "commit", "--amend", "--no-edit", "-q", "--date", committed_at)
 
 
 def checked_out_branch(vault: Path) -> str:

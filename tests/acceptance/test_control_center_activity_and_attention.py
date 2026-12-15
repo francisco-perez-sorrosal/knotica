@@ -32,6 +32,7 @@ from drivers.vault_states import (
     commit_dated,
     history_made_unreadable,
     merge_dated,
+    redate_head,
     trailer_block,
 )
 from support.vault import run_git
@@ -64,9 +65,11 @@ def attributed_history(vault_config: Path, template_vault: Path) -> Path:
 
     On the topic: human 2026-03-01T23:30:00+05:00, agent twice (the later commit carries the
     earlier date), an incomplete block and none at all. Off the topic: gate and policy.
-    A branch whose agent commit touched the topic is merged by the gate.
+    A branch whose agent commit touched the topic is merged by the gate. The seeded first
+    commit, which carries no attribution, is dated before them all.
     """
     vault = template_vault
+    redate_head(vault, "2026-02-01T00:00:00+00:00")
     on_topic = f"{TOPIC}/notes-by-hand.md"
     commit_dated(vault, "2026-03-01T23:30:00+05:00", trailer_block("human"), touching=on_topic)
     commit_dated(vault, "2026-03-05T08:00:00-08:00", trailer_block("agent"), touching=on_topic)
