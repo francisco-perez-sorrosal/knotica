@@ -81,6 +81,30 @@ def test_a_returned_failure_envelope_is_raised_again_with_every_field_it_carries
     assert raised.value.not_configured_cause is cause
 
 
+@pytest.mark.parametrize(
+    ("code", "cause"),
+    [("NOT_CONFIGURED", "a_cause_from_a_later_build"), ("TOPIC_NOT_FOUND", "no_file")],
+    ids=["a-cause-this-build-does-not-know", "a-cause-on-another-code"],
+)
+def test_a_returned_failure_with_a_cause_it_cannot_carry_is_raised_as_one_that_names_none(
+    code: str, cause: str
+) -> None:
+    returned = {
+        "error": {
+            "code": code,
+            "message": "Refused.",
+            "fix": "Do the next thing.",
+            "retryable": False,
+            "cause": cause,
+        }
+    }
+
+    with pytest.raises(KnoticaError) as raised:
+        envelope.raise_if_error(returned)
+
+    assert (raised.value.code.value, raised.value.not_configured_cause) == (code, None)
+
+
 def test_the_envelope_builders_are_the_only_places_a_tool_result_is_constructed() -> None:
     sites = sorted(
         site for path in sorted(SRC_ROOT.rglob("*.py")) for site in _constructor_sites(path)

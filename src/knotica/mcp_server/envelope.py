@@ -131,14 +131,26 @@ def raise_if_error(result: Mapping[str, Any]) -> None:
     error = result.get("error")
     if not isinstance(error, dict):
         return
-    cause = error.get("cause")
+    code = ErrorCode(error["code"])
     raise KnoticaError(
-        ErrorCode(error["code"]),
+        code,
         str(error["message"]),
         fix=str(error["fix"]),
         retryable=bool(error["retryable"]),
-        cause=None if cause is None else NotConfiguredCause(cause),
+        cause=_carried_cause(code, error.get("cause")),
     )
+
+
+def _carried_cause(code: ErrorCode, cause: object) -> NotConfiguredCause | None:
+    """The cause a returned refusal names, or ``None`` for one this build cannot carry.
+
+    A value outside the closed set, or one on any code but ``NOT_CONFIGURED``, reads as a
+    refusal that names none: the refusal is raised again as the server's, never turned into
+    a mistake of the caller's.
+    """
+    if code is not ErrorCode.NOT_CONFIGURED or not isinstance(cause, str):
+        return None
+    return next((known for known in NotConfiguredCause if known.value == cause), None)
 
 
 def with_deprecation_note(result: CallToolResult, replacement_action: str) -> CallToolResult:
