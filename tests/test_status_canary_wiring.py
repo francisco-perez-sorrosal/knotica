@@ -225,6 +225,7 @@ TODAYS_ATTENTION_ROW = json.loads(
   "interval_seconds": null,
   "pid": null
  },
+ "signals": [],
  "suggestions": {
   "approved_awaiting_ingest": 0,
   "deferred": 0,

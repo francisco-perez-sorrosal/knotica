@@ -385,6 +385,7 @@ selectors:
       - tests/test_schema.py
       - tests/test_scrub.py
       - tests/test_status_attention_budget.py
+      - tests/test_status_attention_signals.py
       - tests/test_status_attention_view.py
       - tests/test_status_human_touch.py
       - tests/test_status_lanes_block.py

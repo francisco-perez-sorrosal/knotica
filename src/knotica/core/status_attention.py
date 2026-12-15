@@ -5,17 +5,23 @@ that the dashboard's Home rail and ``knotica status --nudge`` both read through
 the served payload. Pure reads over a :class:`~knotica.store.VaultStore`: small
 file reads per topic, one git history read per vault, no lock, no mutation.
 
+What needs a person is decided here, once per topic, by the rule of
+:mod:`knotica.core.attention_signals` over the very fields the row answers.
+
 The canary is read through :mod:`knotica.core.status_canary` and nowhere else;
 this module opens no canary file of its own.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from knotica.core.arena import read_arena_state
+from knotica.core.attention_signals import AttentionFacts, Signal, render_signals, signals_of
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.lint import LOG_PATH
 from knotica.core.loop_heartbeat import read_runner_liveness
@@ -38,6 +44,7 @@ from knotica.store import VaultStore
 
 __all__ = [
     "LINT_STALE_AFTER_DAYS",
+    "AttentionReading",
     "attention_arena_block",
     "attention_row",
     "attention_status",
@@ -63,15 +70,14 @@ def attention_status(
 ) -> dict[str, Any]:
     """The ``view="attention"`` payload: the cross-topic inbox, on a hard budget.
 
-    Reports, for every topic in the vault, the honest fields its two consumers
-    -- ``knotica status --nudge`` and the dashboard's Home rail -- derive the
-    same eight attention signals from: pending suggestions,
-    refused-awaiting-rework, open gaps with no discovery yet, open gaps the
-    vault already answers, an aborted arena race, compile-readiness, runner
-    liveness, and an unreachable gate baseline.
-    Which of them *means* a row is the client's call, so this docstring names
-    the fields, never the rules -- ``cli/status.py`` and
-    ``dashboard/src/lanes/home/attentionRows.ts`` are where a signal is added.
+    Reports, for every topic in the vault, the honest fields behind what needs
+    a person -- pending suggestions, refused-awaiting-rework, open gaps with no
+    discovery yet, open gaps the vault already answers, an aborted arena race,
+    an unreachable gate baseline, a fired canary alarm, compile-readiness and
+    runner liveness -- and, as ``signals``, the rows the rule of
+    :mod:`knotica.core.attention_signals` decides from those same fields. The
+    rule is the server's; a surface draws its rows and words, never its own
+    decision, and a kind is added in that module, nowhere else.
 
     Three costs ``view="summary"`` pays are deliberately *not* paid here
     (dec-092), because a projection that costs what summary costs is not a
@@ -101,7 +107,7 @@ def attention_status(
             name,
             loop_state=read_loop_state(store, name),
             golden_in_force=read_golden_manifest_sha(store, name),
-        )
+        ).rendered
         for name in topic_directories(store)
     ]
     return {
@@ -132,7 +138,7 @@ def attention_row(
     *,
     loop_state: LoopState | None,
     golden_in_force: str | None,
-) -> dict[str, Any]:
+) -> AttentionReading:
     """One topic's attention row -- small file reads only, no git, no lint.
 
     ``loop_state`` and ``golden_in_force`` are read once per topic by the caller
@@ -166,13 +172,12 @@ def attention_row(
     exactly that topic reading "nothing needs you" as its whole pipeline
     jammed.
 
-    Only the honest numbers are returned; whether they *mean* a row is the
-    client's call, exactly as every other attention signal is derived
-    client-side.
+    The signals cost no read at all: they are decided from the fields just
+    read, so a row's ``signals`` and the numbers beside them cannot disagree.
     """
     trainset_n = count_query_train_examples(store, topic)
     gaps = gap_block(store, topic)
-    return {
+    fields: dict[str, Any] = {
         "topic": topic,
         "suggestions": suggestion_block(store, topic),
         "gaps": {
@@ -194,16 +199,56 @@ def attention_row(
             status_canary.canary_report(store, topic, loop_state)
         ),
     }
+    return AttentionReading.of(fields)
+
+
+@dataclass(frozen=True)
+class AttentionReading:
+    """One topic's attention as read once: the facts, the rule's rows over them, the answer.
+
+    ``rendered`` is the row the view answers: every field it held before the
+    rule moved to the server, then ``signals``. Build it with :meth:`of`, which
+    takes the facts from those fields themselves.
+    """
+
+    facts: AttentionFacts
+    signals: tuple[Signal, ...]
+    rendered: dict[str, Any]
+
+    @classmethod
+    def of(cls, fields: Mapping[str, Any]) -> AttentionReading:
+        facts = _facts_of(fields)
+        signals = signals_of(facts)
+        return cls(facts, signals, {**fields, "signals": render_signals(signals)})
+
+
+def _facts_of(fields: Mapping[str, Any]) -> AttentionFacts:
+    """The facts the rule reads, as the row's own fields hold them."""
+    suggestions, gaps = fields["suggestions"], fields["gaps"]
+    return AttentionFacts(
+        refused_awaiting_rework=suggestions["refused_awaiting_rework"],
+        pending=suggestions["pending"],
+        suggestions_total=suggestions["total"],
+        open_gaps=gaps["open_total"],
+        answered_in_vault=gaps["answered_in_vault"],
+        arena_stage=fields["arena"]["stage"],
+        # The finding is an object naming both scalars, or null when withheld.
+        baseline_unreachable=fields["gate"]["baseline_unreachable"] is not None,
+        canary_alarm=fields["canary_alarm"],
+        compile_ready=fields["compile_ready"],
+        runner_alive=fields["runner"]["alive"],
+    )
 
 
 def attention_arena_block(store: VaultStore, topic: str) -> dict[str, Any]:
     """The topic's last arena stage, or null when no race was ever recorded.
 
     One small file read; no git, no scoring, no variant resolution. The *stage
-    word* is all this returns -- whether an ``aborted`` race needs a decision is
-    the client's call. A corrupt or absent state file reads as ``None`` via
-    :func:`~knotica.core.arena.read_arena_state`, which is the honest answer:
-    "no race we can speak for", never a guessed stage.
+    word* is all this returns; whether that stage needs a person is the rule's
+    call, in :mod:`knotica.core.attention_signals`. A corrupt or absent state
+    file reads as ``None`` via :func:`~knotica.core.arena.read_arena_state`,
+    which is the honest answer: "no race we can speak for", never a guessed
+    stage.
     """
     state = read_arena_state(store, topic)
     return {"stage": state.stage.value if state is not None else None}
