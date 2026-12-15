@@ -154,19 +154,19 @@ function AttentionLine({
   );
 }
 
-// Each kind keeps its own word: the gate's and the loop's commits are never
-// folded into a person's or an agent's.
+// Newest first. Each kind keeps its own word: the gate's and the loop's
+// commits are never folded into a person's or an agent's.
 const told = (activity: ReadActivity, now: number): JSX.Element[] =>
   ACTIVITY_ORDER.flatMap((kind) => {
     const iso = activity[kind];
-    if (iso === null) return [];
-    const words = `${ACTIVITY_WORDS[kind]} ${relativeTime(iso, now)}`;
-    return [
+    return iso === null ? [] : [{ kind, iso }];
+  })
+    .sort((a, b) => Date.parse(b.iso) - Date.parse(a.iso))
+    .map(({ kind, iso }) => (
       <time key={kind} dateTime={iso}>
-        {words}
-      </time>,
-    ];
-  });
+        {`${ACTIVITY_WORDS[kind]} ${relativeTime(iso, now)}`}
+      </time>
+    ));
 
 function ActivityLine({
   id,

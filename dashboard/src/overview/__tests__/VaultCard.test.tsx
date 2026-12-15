@@ -243,9 +243,9 @@ describe("the activity line", () => {
   const line = (last_activity: OverviewActivity) =>
     activityWords(show(readVault("a", { last_activity })).card);
 
-  it("tells each kind that holds a time, in a fixed order", () => {
+  it("tells each kind that holds a time, newest first", () => {
     expect(line(ACTIVE)).toBe(
-      "last activity person 1 d ago · agent 2 h ago · gate 1 h ago · loop 3 h ago · unattributed 9 d ago",
+      "last activity gate 1 h ago · agent 2 h ago · loop 3 h ago · person 1 d ago · unattributed 9 d ago",
     );
   });
 
@@ -274,10 +274,10 @@ describe("the activity line", () => {
       card.querySelectorAll(".vault-activity-line time"),
     );
     expect(times.map((time) => time.getAttribute("datetime"))).toEqual([
-      ACTIVE.status === "read" ? ACTIVE.human : null,
-      ACTIVE.status === "read" ? ACTIVE.agent : null,
       ACTIVE.status === "read" ? ACTIVE.gate : null,
+      ACTIVE.status === "read" ? ACTIVE.agent : null,
       ACTIVE.status === "read" ? ACTIVE.policy : null,
+      ACTIVE.status === "read" ? ACTIVE.human : null,
       ACTIVE.status === "read" ? ACTIVE.unattributed : null,
     ]);
   });
