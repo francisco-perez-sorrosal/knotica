@@ -397,6 +397,18 @@ describe("OverviewView when a read fails", () => {
       "or run knotica init in a terminal.",
     );
   });
+
+  it("shows the refusal's own words in that state, which alone tell a file that does not parse", async () => {
+    const said =
+      "Config file /home/a/config.toml is not valid TOML (Invalid value). To fix: Run `/knotica:setup`.";
+    const { client } = stubClient(() =>
+      Promise.reject(new ToolRefusal(said, "NOT_CONFIGURED")),
+    );
+    const view = mount(client);
+    await elapse(0);
+
+    expect(text(view.container, ".overview-refusal")).toBe(said);
+  });
 });
 
 describe("OverviewView meta text", () => {

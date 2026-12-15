@@ -236,6 +236,8 @@ function Unanswered({ failure }: { failure: Error | null }): JSX.Element {
         title="No knowledge base is configured"
         sentence="knotica lists the vaults its configuration names, and it names none yet."
       >
+        {/* The refusal's own words: a file that does not parse is refused too, and only they say so. */}
+        <p class="overview-refusal">{failure.message}</p>
         <CopyBlock
           code="/knotica:setup"
           actionLabel="Copy the setup command for Claude"
