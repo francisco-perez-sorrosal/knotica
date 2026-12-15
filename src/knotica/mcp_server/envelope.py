@@ -25,7 +25,14 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent
 
-from knotica.core.errors import ErrorCode, KnoticaError, err, ok, transport_safe
+from knotica.core.errors import (
+    ErrorCode,
+    KnoticaError,
+    NotConfiguredCause,
+    err,
+    ok,
+    transport_safe,
+)
 from knotica.core.page import PageNotFoundError, TopicNotFoundError
 from knotica.search import InvalidCursorError
 
@@ -124,11 +131,13 @@ def raise_if_error(result: Mapping[str, Any]) -> None:
     error = result.get("error")
     if not isinstance(error, dict):
         return
+    cause = error.get("cause")
     raise KnoticaError(
         ErrorCode(error["code"]),
         str(error["message"]),
         fix=str(error["fix"]),
         retryable=bool(error["retryable"]),
+        cause=None if cause is None else NotConfiguredCause(cause),
     )
 
 

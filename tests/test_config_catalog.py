@@ -31,6 +31,7 @@ from knotica.core.config import (
     resolve,
     vault_catalog,
 )
+from knotica.core.errors import KnoticaError, NotConfiguredCause
 
 #: A root the process may not search: nothing inside it can be reached.
 NOT_SEARCHABLE = 0o600
@@ -190,6 +191,72 @@ def test_a_config_file_that_is_not_toml_is_a_config_problem(tmp_path: Path) -> N
     file.write_text("this is = = not toml\n", encoding="utf-8")
 
     assert isinstance(vault_catalog(file), ConfigProblem)
+
+
+@pytest.mark.parametrize(
+    ("content", "kind"),
+    [
+        pytest.param(None, NotConfiguredCause.NO_FILE, id="absent"),
+        pytest.param(b"this is = = not toml\n", NotConfiguredCause.INVALID_FILE, id="not-toml"),
+        pytest.param(b'default_vault = "\xff"\n', NotConfiguredCause.INVALID_FILE, id="not-utf8"),
+    ],
+)
+def test_a_config_problem_names_what_is_wrong_with_the_file(
+    content: bytes | None, kind: NotConfiguredCause, tmp_path: Path
+) -> None:
+    file = tmp_path / "config.toml"
+    if content is not None:
+        file.write_bytes(content)
+
+    problem = vault_catalog(file)
+
+    assert isinstance(problem, ConfigProblem)
+    assert problem.kind is kind
+
+
+def test_a_config_path_that_is_a_folder_is_an_unreadable_file(tmp_path: Path) -> None:
+    folder = tmp_path / "config.toml"
+    folder.mkdir()
+
+    problem = vault_catalog(folder)
+
+    assert isinstance(problem, ConfigProblem)
+    assert problem.kind is NotConfiguredCause.UNREADABLE_FILE
+
+
+def test_a_config_file_the_process_may_not_read_is_an_unreadable_file(tmp_path: Path) -> None:
+    file = tmp_path / "config.toml"
+    file.write_text('default_vault = "main"\n', encoding="utf-8")
+
+    with _held_at(file, 0):
+        problem = vault_catalog(file)
+
+    assert isinstance(problem, ConfigProblem)
+    assert problem.kind is NotConfiguredCause.UNREADABLE_FILE
+
+
+def test_a_config_problem_is_never_one_of_naming_no_vault() -> None:
+    with pytest.raises(ValueError, match="no_vault"):
+        ConfigProblem(kind=NotConfiguredCause.NO_VAULT, detail="names no vault")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, b"this is = = not toml\n"],
+    ids=["absent", "not-toml"],
+)
+def test_resolve_still_refuses_a_bad_config_file_with_no_cause(
+    content: bytes | None, tmp_path: Path
+) -> None:
+    file = tmp_path / "config.toml"
+    if content is not None:
+        file.write_bytes(content)
+
+    with pytest.raises(KnoticaError) as refused:
+        resolve(config_path=file)
+
+    assert refused.value.not_configured_cause is None
+    assert "cause" not in refused.value.envelope()["error"]
 
 
 def test_the_entries_come_in_name_order_with_the_configured_default(tmp_path: Path) -> None:

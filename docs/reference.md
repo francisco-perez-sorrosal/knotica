@@ -749,7 +749,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 
 | Dispatcher | Actions | `mode=` dry-run/apply? | Params beyond `action`/`topic`/`vault` |
 |---|---|---|---|
-| `vault` | `list`, `overview`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface |
+| `vault` | `list`, `overview`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface. `overview` refuses `NOT_CONFIGURED` only when no vault is configured, and its refusal's `cause` names which case it is: `no_file` (no configuration file), `unreadable_file` (the file cannot be read), `invalid_file` (it is not valid TOML) or `no_vault` (it names no vault) |
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
@@ -1345,6 +1345,13 @@ hand can.
 
 `ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a
 success envelope as warnings only.
+
+A failure is `{"error": {code, message, fix, retryable}}`: `code` is one of the codes below,
+`message` says what failed and why, `fix` is the next action, and `retryable` says whether the same
+call can succeed later. One refusal adds a fifth field: `vault` with `action="overview"` answers
+`NOT_CONFIGURED` with `cause`, one of `no_file`, `unreadable_file`, `invalid_file` or `no_vault`,
+so a surface chooses its words from the cause, never from the message. No other refusal carries
+`cause`, and a reader treats a value it does not know as a refusal that names none.
 
 | Code | Meaning | Fix |
 |---|---|---|

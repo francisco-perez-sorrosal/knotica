@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from mcp.types import CallToolResult
 
-from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.core.page import TopicNotFoundError
 from knotica.mcp_server import envelope
 
@@ -64,6 +64,21 @@ def test_a_clean_success_result_carries_its_payload_unchanged() -> None:
     result = envelope.success_result(payload)
 
     assert result.structuredContent == payload
+
+
+@pytest.mark.parametrize(
+    "cause", [None, NotConfiguredCause.NO_VAULT], ids=["no-cause", "with-a-cause"]
+)
+def test_a_returned_failure_envelope_is_raised_again_with_every_field_it_carries(
+    cause: NotConfiguredCause | None,
+) -> None:
+    sent = KnoticaError(ErrorCode.NOT_CONFIGURED, "Names no vault.", cause=cause)
+
+    with pytest.raises(KnoticaError) as raised:
+        envelope.raise_if_error(sent.envelope())
+
+    assert raised.value.envelope() == sent.envelope()
+    assert raised.value.not_configured_cause is cause
 
 
 def test_the_envelope_builders_are_the_only_places_a_tool_result_is_constructed() -> None:

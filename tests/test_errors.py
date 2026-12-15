@@ -224,6 +224,66 @@ def test_error_envelope_shape_matches_the_wire_contract():
 
 
 # ---------------------------------------------------------------------------
+# The cause a NOT_CONFIGURED refusal may name
+# ---------------------------------------------------------------------------
+
+
+def test_the_not_configured_causes_are_the_four_wire_values():
+    from knotica.core.errors import NotConfiguredCause
+
+    assert [cause.value for cause in NotConfiguredCause] == [
+        "no_file",
+        "unreadable_file",
+        "invalid_file",
+        "no_vault",
+    ]
+
+
+def test_a_not_configured_error_with_a_cause_carries_it_as_its_wire_value():
+    from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
+
+    error = KnoticaError(
+        ErrorCode.NOT_CONFIGURED, "No config file.", cause=NotConfiguredCause.NO_FILE
+    )
+
+    body = error.envelope()["error"]
+    assert error.not_configured_cause is NotConfiguredCause.NO_FILE
+    assert set(body) == {"code", "message", "fix", "retryable", "cause"}
+    assert body["cause"] == "no_file"
+    assert json.loads(json.dumps(body))["cause"] == "no_file"
+
+
+def test_an_error_built_without_a_cause_has_none_and_no_cause_key():
+    from knotica.core.errors import ErrorCode, KnoticaError, err
+
+    error = KnoticaError(ErrorCode.NOT_CONFIGURED, "No config file.")
+
+    assert error.not_configured_cause is None
+    assert "cause" not in error.envelope()["error"]
+    assert "cause" not in err(ErrorCode.NOT_CONFIGURED, "No config file.")["error"]
+
+
+def test_the_base_error_leaves_a_subclasss_own_cause_attribute_alone():
+    """A subclass names its own closed cause ``cause``, and a reader takes it from any error."""
+    from knotica.core.errors import ErrorCode, KnoticaError
+
+    class BranchSwitched(KnoticaError):
+        cause = "branch-switched"
+
+    assert BranchSwitched(ErrorCode.INVALID_ARGUMENT, "No.").cause == "branch-switched"
+
+
+@pytest.mark.parametrize("code_name", sorted(ERROR_CODE_NAMES - {"NOT_CONFIGURED"}))
+def test_a_cause_on_any_code_but_not_configured_is_refused(code_name: str):
+    from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause, err
+
+    with pytest.raises(ValueError, match="NOT_CONFIGURED"):
+        KnoticaError(ErrorCode[code_name], "No.", cause=NotConfiguredCause.NO_VAULT)
+    with pytest.raises(ValueError, match="NOT_CONFIGURED"):
+        err(ErrorCode[code_name], "No.", cause=NotConfiguredCause.NO_VAULT)
+
+
+# ---------------------------------------------------------------------------
 # Retryable flags + default fix texts — table-driven mirror of the contract
 # ---------------------------------------------------------------------------
 

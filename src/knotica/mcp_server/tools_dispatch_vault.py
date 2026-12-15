@@ -31,7 +31,7 @@ from knotica.core.config import (
     diagnose,
     list_vaults,
 )
-from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError
+from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.core.overview import render_overview
 from knotica.core.overview_read import read_overview
 from knotica.core.principal import Principal
@@ -100,7 +100,8 @@ _VAULT_DISPATCH_DESCRIPTION = (
     "lane, count: what needs attention, Home's rows). Each score is on its topic's "
     "own golden set: never compare, rank or total two. It holds no path, changes "
     "nothing (the default included: that is action=use) and refuses NOT_CONFIGURED "
-    "only when no vault is configured. To act on a vault, pass vault=<name> to the "
+    "only when no vault is configured, naming its cause (no_file, unreadable_file, "
+    "invalid_file or no_vault). To act on a vault, pass vault=<name> to the "
     "lane tools. action=use switches the active "
     "vault by flipping default_vault (name required; effective immediately, no "
     "restart). action=add registers an EXISTING vault path (name + path "
@@ -179,18 +180,16 @@ def _list_payload() -> dict[str, Any]:
 def _overview_payload() -> dict[str, Any]:
     overview = read_overview()
     if isinstance(overview, ConfigProblem):
-        raise _no_vault_configured(overview.detail)
+        raise _no_vault_configured(overview.detail, overview.kind)
     if not overview.vaults:
-        raise _no_vault_configured(f"Config file {config_file_path()} names no vault.")
+        raise _no_vault_configured(
+            f"Config file {config_file_path()} names no vault.", NotConfiguredCause.NO_VAULT
+        )
     return envelope.read_ok(render_overview(overview))
 
 
-def _no_vault_configured(detail: str) -> KnoticaError:
-    return KnoticaError(
-        code=ErrorCode.NOT_CONFIGURED,
-        message=detail,
-        fix=DEFAULT_FIX[ErrorCode.NOT_CONFIGURED],
-    )
+def _no_vault_configured(detail: str, cause: NotConfiguredCause) -> KnoticaError:
+    return KnoticaError(code=ErrorCode.NOT_CONFIGURED, message=detail, cause=cause)
 
 
 def _status_payload() -> dict[str, Any]:

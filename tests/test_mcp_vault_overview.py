@@ -60,6 +60,38 @@ def test_no_vault_configured_is_refused_not_configured_with_the_house_fix(
     assert error["message"]
 
 
+@pytest.mark.parametrize(
+    ("config_text", "cause"),
+    [
+        pytest.param(None, "no_file", id="no-configuration-file"),
+        pytest.param(
+            "schema_version = 1\ndefault_vault = [unclosed\n", "invalid_file", id="not-valid-toml"
+        ),
+        pytest.param(
+            'schema_version = 1\ndefault_vault = "main"\n', "no_vault", id="names-no-vault"
+        ),
+    ],
+)
+def test_the_refusal_names_its_cause(
+    config_text: str | None, cause: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(monkeypatch, tmp_path, config_text)
+
+    error = payload_of(_call({"action": "overview"}))["error"]
+
+    assert error["cause"] == cause
+
+
+def test_a_configuration_path_that_cannot_be_read_is_refused_as_an_unreadable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(monkeypatch, tmp_path, None).mkdir()
+
+    error = payload_of(_call({"action": "overview"}))["error"]
+
+    assert (error["code"], error["cause"]) == ("NOT_CONFIGURED", "unreadable_file")
+
+
 def test_the_refusal_names_the_configurations_problem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

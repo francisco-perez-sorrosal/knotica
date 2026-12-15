@@ -41,7 +41,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
-from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError
+from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError, NotConfiguredCause
 
 #: Environment variable overriding the config file location (test hook and
 #: power-user escape hatch). An explicit function argument wins over it.
@@ -133,9 +133,18 @@ class VaultCatalog:
 
 @dataclass(frozen=True, slots=True)
 class ConfigProblem:
-    """The config file itself could not be read or parsed; ``detail`` says why."""
+    """The config file itself is absent, unreadable or not TOML: ``kind`` says which, ``detail`` why.
 
+    A file that parses but names no vault is not a problem of the file, so ``kind`` is never
+    ``NO_VAULT``.
+    """
+
+    kind: NotConfiguredCause
     detail: str
+
+    def __post_init__(self) -> None:
+        if self.kind is NotConfiguredCause.NO_VAULT:
+            raise ValueError("a problem of the config file is never no_vault")
 
 
 def config_file_path(override: str | os.PathLike[str] | None = None) -> Path:
@@ -186,8 +195,8 @@ def diagnose(
     """
     file = config_file_path(config_path)
     config = _load_toml(file)
-    if isinstance(config, str):
-        return _unconfigured(config)
+    if isinstance(config, ConfigProblem):
+        return _unconfigured(config.detail)
 
     vault_name = vault if vault is not None else config.get("default_vault")
     if not isinstance(vault_name, str) or not vault_name:
@@ -218,18 +227,22 @@ def diagnose(
     )
 
 
-def _load_toml(file: Path) -> dict[str, Any] | str:
-    """Read and parse the config file; return the table, or a problem string."""
+def _load_toml(file: Path) -> dict[str, Any] | ConfigProblem:
+    """Read and parse the config file; return the table, or what is wrong with the file."""
     try:
         raw = file.read_bytes()
     except FileNotFoundError:
-        return f"No config file found at {file}."
+        return ConfigProblem(NotConfiguredCause.NO_FILE, f"No config file found at {file}.")
     except OSError as error:
-        return f"Config file {file} could not be read ({error})."
+        return ConfigProblem(
+            NotConfiguredCause.UNREADABLE_FILE, f"Config file {file} could not be read ({error})."
+        )
     try:
         return tomllib.loads(raw.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
-        return f"Config file {file} is not valid TOML ({error})."
+        return ConfigProblem(
+            NotConfiguredCause.INVALID_FILE, f"Config file {file} is not valid TOML ({error})."
+        )
 
 
 def list_vaults(
@@ -255,8 +268,8 @@ def vault_catalog(
 ) -> VaultCatalog | ConfigProblem:
     """Read ``config.toml`` once, fresh per call, and give every vault its first problem."""
     config = _load_toml(config_file_path(config_path))
-    if isinstance(config, str):
-        return ConfigProblem(detail=config)
+    if isinstance(config, ConfigProblem):
+        return config
     default = config.get("default_vault")
     vaults_table = config.get("vaults")
     names = sorted(vaults_table) if isinstance(vaults_table, dict) else []
@@ -346,7 +359,7 @@ def detect_mangled_vault_names(
     form a user can paste, and never rewrites ``config.toml`` itself.
     """
     config = _load_toml(config_file_path(config_path))
-    if isinstance(config, str):
+    if isinstance(config, ConfigProblem):
         return []
     vaults = config.get("vaults")
     if not isinstance(vaults, dict):

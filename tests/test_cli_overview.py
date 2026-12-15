@@ -331,6 +331,20 @@ def test_a_configuration_that_does_not_parse_exits_3_with_its_problem_then_the_f
     assert "not valid TOML" in message and fix.startswith("To fix: ")
 
 
+def test_a_configuration_path_that_cannot_be_read_exits_3_with_its_problem_then_the_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "config.toml"
+    config.mkdir()
+    monkeypatch.setenv("KNOTICA_CONFIG", str(config))
+
+    code, out, err = run_overview(capsys)
+
+    assert (code, out) == (EXIT_NOT_CONFIGURED, "")
+    message, fix = err.splitlines()[-2:]
+    assert "could not be read" in message and fix.startswith("To fix: ")
+
+
 def test_a_configuration_naming_no_vault_exits_3_the_same_way(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

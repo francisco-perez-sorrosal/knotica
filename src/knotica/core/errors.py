@@ -5,7 +5,7 @@ future loops). The envelope has exactly one discriminator: the **presence of an
 ``error`` key** means failure; its absence means success. There is no top-level
 status field. A success envelope is the result data itself, optionally carrying
 a ``warnings`` list; a failure envelope is ``{"error": {code, message, fix,
-retryable}}``.
+retryable}}``, plus ``cause`` on a ``NOT_CONFIGURED`` refusal that names one.
 
 Grammar for every error: "X failed because Y. To fix: Z." -- ``message`` states
 what and why, ``fix`` is the exact next action, ``code`` is a stable enum the
@@ -47,6 +47,15 @@ class ErrorCode(StrEnum):
     NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
     ANCHOR_DEGRADED = "ANCHOR_DEGRADED"
     ACCESS_DENIED = "ACCESS_DENIED"
+
+
+class NotConfiguredCause(StrEnum):
+    """Why nothing is configured: a surface chooses its words from this, never from a message."""
+
+    NO_FILE = "no_file"
+    UNREADABLE_FILE = "unreadable_file"
+    INVALID_FILE = "invalid_file"
+    NO_VAULT = "no_vault"
 
 
 #: Canonical fix text per code (the static part of the contract). Callers may
@@ -137,6 +146,11 @@ class KnoticaError(Exception):
         fix: The exact next action. Defaults to the code's canonical fix text.
         retryable: Whether retrying the same call can succeed. Defaults to the
             contract value for the code (true only for ``LOCK_BUSY``).
+        cause: Which of the closed causes a ``NOT_CONFIGURED`` refusal has, when the
+            caller knows it; any other code refuses one. Kept as
+            ``not_configured_cause``: subclasses already name their own closed cause
+            ``cause`` (``DefaultBranchNotCheckedOut``), and ``evals.canary.refusals`` reads
+            it from any error, so the base must not set that attribute.
     """
 
     def __init__(
@@ -145,17 +159,20 @@ class KnoticaError(Exception):
         message: str,
         fix: str | None = None,
         retryable: bool | None = None,
+        cause: NotConfiguredCause | None = None,
     ) -> None:
         _reject_warning_only_codes(code)
+        _reject_cause_off_not_configured(code, cause)
         super().__init__(message)
         self.code = code
         self.message = message
         self.fix = DEFAULT_FIX[code] if fix is None else fix
         self.retryable = (code in RETRYABLE_CODES) if retryable is None else retryable
+        self.not_configured_cause = cause
 
     def envelope(self) -> dict[str, Any]:
         """Render this error as the failure envelope ``{"error": {...}}``."""
-        return err(self.code, self.message, self.fix, self.retryable)
+        return err(self.code, self.message, self.fix, self.retryable, self.not_configured_cause)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,23 +234,27 @@ def err(
     message: str,
     fix: str | None = None,
     retryable: bool | None = None,
+    cause: NotConfiguredCause | None = None,
 ) -> dict[str, Any]:
     """Build a failure envelope ``{"error": {code, message, fix, retryable}}``.
 
     ``fix`` and ``retryable`` default to the code's contract values
     (:data:`DEFAULT_FIX`, :data:`RETRYABLE_CODES`) so correct usage is the
     path of least resistance. ``SECRET_SCRUBBED`` is refused -- it is a
-    warning by contract, never a failure.
+    warning by contract, never a failure. ``cause`` is carried only when
+    given, so an envelope built without one is the four fields exactly.
     """
     _reject_warning_only_codes(code)
-    return {
-        "error": {
-            "code": code.value,
-            "message": message,
-            "fix": DEFAULT_FIX[code] if fix is None else fix,
-            "retryable": (code in RETRYABLE_CODES) if retryable is None else retryable,
-        }
+    _reject_cause_off_not_configured(code, cause)
+    body: dict[str, Any] = {
+        "code": code.value,
+        "message": message,
+        "fix": DEFAULT_FIX[code] if fix is None else fix,
+        "retryable": (code in RETRYABLE_CODES) if retryable is None else retryable,
     }
+    if cause is not None:
+        body["cause"] = cause.value
+    return {"error": body}
 
 
 def transport_safe(value: Any) -> Any:
@@ -270,4 +291,12 @@ def _reject_warning_only_codes(code: ErrorCode) -> None:
         raise ValueError(
             f"{code.value} is a warning by contract (the operation succeeds); "
             "attach it to a success envelope via ok(..., warnings=[...])."
+        )
+
+
+def _reject_cause_off_not_configured(code: ErrorCode, cause: NotConfiguredCause | None) -> None:
+    """Fail fast when a cause is given to any refusal but ``NOT_CONFIGURED``."""
+    if cause is not None and code is not ErrorCode.NOT_CONFIGURED:
+        raise ValueError(
+            f"{code.value} carries no cause; only NOT_CONFIGURED names one ({cause.value})."
         )
