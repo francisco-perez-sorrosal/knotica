@@ -80,7 +80,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
 | 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | 5 drafts, numbered on merge |
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | 5 drafts, numbered on merge |
-| 1.6 | Control center: the cross-vault view | — | no | planned | | |
+| 1.6 | Control center: the cross-vault view | — | no | in progress | on the side branch `wip/control-center`; its specification is reviewed, the design is next | |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
@@ -687,6 +687,14 @@ No behavior changes.
 - **Order.** May run first in its stage, so the steps after it have somewhere to show their work.
 - **Falsifier.** If the owner still opens each vault in turn to learn its state, the overview is
   not carrying the right information.
+- **How the falsifier is read.** By two questions to the owner, fixed here before the view is built
+  (the owner's decision of 2026-12-14): "Since the overview landed, did you open vaults in turn to
+  learn their state?" and "What was missing?" The coordinator asks both, in this wording, on the day
+  the integration branch merges into `main` at the end of stage 1 (or at the owner's first session
+  after it), and again fourteen days after that first reading (or at the owner's first session after
+  that day). Each reading is a dated row of § 4 quoting both questions, the owner's two answers and
+  the verdict: fired when the owner answers yes to the first, not fired when no. Once fired, it
+  stays fired, and neither reading is skipped because of the other.
 
 ### Stage 2 — Harness
 
