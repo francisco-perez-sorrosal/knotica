@@ -1,0 +1,160 @@
+// What the overview says, as plain words. Every closed set the server may
+// grow is read here and nowhere else; a value not known is shown as itself
+// with its spaces, so a newer server's word reaches the person before the
+// dashboard learns it. Pure: no Preact, no page, no clock (callers pass `now`).
+
+import type { IconName } from "../icons";
+import type { SectionTone } from "../SectionCard";
+import type {
+  ActivityKind,
+  OverviewBand,
+  OverviewScore,
+  Signal,
+  Trend,
+} from "./types";
+
+export type WordTone = SectionTone | "muted" | "running";
+
+const SCORE_DECIMALS = 4;
+const SECOND_MS = 1_000;
+// Largest first, so the first unit a span reaches is the one it is told in.
+const AGE_UNITS: [seconds: number, word: string][] = [
+  [86_400, "d"],
+  [3_600, "h"],
+  [60, "min"],
+];
+
+const spaced = (value: string): string => value.replace(/_/g, " ");
+
+const plural = (count: number, noun: string): string =>
+  `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** `arrow` is null for an unknown trend, which the view draws as an icon. */
+export interface TrendWords {
+  arrow: string | null;
+  text: string;
+  tone: WordTone;
+}
+
+// A fall is a reason to look, not a failure: `warn`, never `bad`.
+const DIRECTION_WORDS = new Map<string, TrendWords>([
+  ["rising", { arrow: "↑", text: "rising", tone: "good" }],
+  ["falling", { arrow: "↓", text: "falling", tone: "warn" }],
+  ["level", { arrow: "→", text: "level", tone: "muted" }],
+]);
+
+const UNKNOWN_REASON_WORDS = new Map([
+  ["no_record", "no evaluation yet"],
+  ["one_record", "one evaluation so far"],
+  ["not_comparable", "last two evaluations not comparable"],
+  ["no_band", "no noise band in use"],
+]);
+
+export function trendWords({ direction, reason }: Trend): TrendWords {
+  const known = DIRECTION_WORDS.get(direction);
+  if (known) return known;
+  if (direction !== "unknown")
+    return { arrow: null, text: spaced(direction), tone: "neutral" };
+  const why =
+    reason === undefined
+      ? ""
+      : ` — ${UNKNOWN_REASON_WORDS.get(reason) ?? spaced(reason)}`;
+  return { arrow: null, text: `unknown${why}`, tone: "neutral" };
+}
+
+export interface SignalWords {
+  text: string;
+  icon: IconName;
+  tone: WordTone;
+}
+
+// Shape and tone both come from the urgency, so it never rests on colour.
+const URGENCY_LOOK: Record<Signal["urgency"], Omit<SignalWords, "text">> = {
+  blocked: { icon: "state:blocked", tone: "bad" },
+  waiting: { icon: "state:pending", tone: "warn" },
+  running: { icon: "state:running", tone: "running" },
+};
+
+const gaps = (n: number, tail: string) => `${plural(n, "open gap")}${tail}`;
+
+const SIGNAL_WORDS = new Map<string, (n: number) => string>([
+  ["refused_rework", (n) => `${n} refused, awaiting rework`],
+  ["pending_suggestions", (n) => plural(n, "pending suggestion")],
+  ["gaps_awaiting_discovery", (n) => gaps(n, ", no discovery yet")],
+  ["gaps_answered_in_vault", (n) => gaps(n, " the vault already answers")],
+  ["arena_aborted", () => "prompt race aborted"],
+  ["baseline_unreachable", () => "gate baseline unreachable"],
+  ["canary_alarm", () => "canary alarm fired"],
+  ["compile_ready", () => "ready to compile"],
+  ["runner_active", () => "runner running"],
+]);
+
+export function signalWords({ kind, urgency, count }: Signal): SignalWords {
+  const words = SIGNAL_WORDS.get(kind);
+  return {
+    text: words ? words(count) : `${spaced(kind)} (${count})`,
+    ...URGENCY_LOOK[urgency],
+  };
+}
+
+/** What to run to see what is wrong with a vault that cannot be read. */
+export const VAULT_HOLE_FIX =
+  "Run /knotica:use with no name to see what is wrong with it.";
+
+const VAULT_REASONS = new Map([
+  ["no_path", "no path is configured for it"],
+  ["missing", "its folder is missing"],
+  ["not_git", "its folder is not a git repository"],
+  ["not_vault", "its folder has no SCHEMA.md at its root"],
+  ["unreadable", "it cannot be read (a permission or system error)"],
+]);
+
+const TOPIC_REASONS = new Map([["unreadable", "its folder cannot be listed"]]);
+
+const unavailable = (known: Map<string, string>, reason: string): string =>
+  `unavailable — ${known.get(reason) ?? spaced(reason)}`;
+
+export const vaultReasonWords = (reason: string): string =>
+  unavailable(VAULT_REASONS, reason);
+
+export const topicReasonWords = (reason: string): string =>
+  unavailable(TOPIC_REASONS, reason);
+
+/** How a vault relates to the catalog, as words. */
+export const managedWords = spaced;
+
+/** The policy's commits are the loop's, so a person sees `loop`, not `policy`. */
+export const ACTIVITY_WORDS: Record<ActivityKind, string> = {
+  human: "person",
+  agent: "agent",
+  gate: "gate",
+  policy: "loop",
+  unattributed: "unattributed",
+};
+
+/**
+ * How long before `now` (ms since the epoch) a commit time was, in whole
+ * units rounded down. A time ahead of the clock reads as 0 s, never as a
+ * negative age; a time that cannot be read is shown as itself.
+ */
+export function relativeTime(iso: string, now: number): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return iso;
+  const seconds = Math.max(0, Math.floor((now - then) / SECOND_MS));
+  const unit = AGE_UNITS.find(([size]) => seconds >= size);
+  return unit
+    ? `${Math.floor(seconds / unit[0])} ${unit[1]} ago`
+    : `${seconds} s ago`;
+}
+
+/** Four decimals, `±` the spread only where a band is in use; never a zero for none. */
+export function scoreWords(
+  score: OverviewScore | null,
+  band: OverviewBand,
+): string {
+  if (score === null) return "no score yet";
+  const value = score.scalar.toFixed(SCORE_DECIMALS);
+  return band.state === "in_use"
+    ? `${value} ±${band.spread.toFixed(SCORE_DECIMALS)}`
+    : value;
+}

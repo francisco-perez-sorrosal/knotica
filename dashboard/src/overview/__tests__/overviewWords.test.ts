@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+
+import type { ActivityKind, OverviewBand, Signal, Trend } from "../types";
+import {
+  ACTIVITY_WORDS,
+  managedWords,
+  relativeTime,
+  scoreWords,
+  signalWords,
+  topicReasonWords,
+  trendWords,
+  VAULT_HOLE_FIX,
+  vaultReasonWords,
+} from "../overviewWords";
+
+/**
+ * The overview's words, keyed on the closed sets the server may grow: each
+ * known value reads as the interface design's table, and a value the module
+ * does not know is shown as itself, its underscores read as spaces.
+ */
+
+const NOW = Date.parse("2026-12-15T12:00:00Z");
+
+const signal = (
+  kind: string,
+  urgency: Signal["urgency"],
+  count = 1,
+): Signal => ({
+  kind,
+  urgency,
+  lane: "fill",
+  count,
+});
+
+describe("a trend that is going somewhere", () => {
+  it.each([
+    ["rising", "↑", "rising", "good"],
+    ["falling", "↓", "falling", "warn"],
+    ["level", "→", "level", "muted"],
+  ])("%s reads with its arrow and its tone", (direction, arrow, text, tone) => {
+    expect(trendWords({ direction })).toEqual({ arrow, text, tone });
+  });
+
+  it("never reads a fall as a failure", () => {
+    expect(trendWords({ direction: "falling" }).tone).not.toBe("bad");
+  });
+});
+
+describe("a trend that is not known", () => {
+  it.each([
+    ["no_record", "unknown — no evaluation yet"],
+    ["one_record", "unknown — one evaluation so far"],
+    ["not_comparable", "unknown — last two evaluations not comparable"],
+    ["no_band", "unknown — no noise band in use"],
+  ])("%s reads in words and never as level", (reason, text) => {
+    const trend: Trend = { direction: "unknown", reason };
+    expect(trendWords(trend)).toEqual({ arrow: null, text, tone: "neutral" });
+  });
+
+  it("shows a reason it does not know as itself with its spaces", () => {
+    expect(
+      trendWords({ direction: "unknown", reason: "golden_set_gone" }).text,
+    ).toBe("unknown — golden set gone");
+  });
+
+  it("says only unknown when no reason came", () => {
+    expect(trendWords({ direction: "unknown" }).text).toBe("unknown");
+  });
+
+  it("shows a direction it does not know as itself, and neutral", () => {
+    expect(trendWords({ direction: "swinging_wide" })).toEqual({
+      arrow: null,
+      text: "swinging wide",
+      tone: "neutral",
+    });
+  });
+});
+
+describe("a signal", () => {
+  it.each([
+    ["refused_rework", "blocked", 2, "2 refused, awaiting rework"],
+    ["pending_suggestions", "waiting", 51, "51 pending suggestions"],
+    ["pending_suggestions", "waiting", 1, "1 pending suggestion"],
+    ["gaps_awaiting_discovery", "waiting", 4, "4 open gaps, no discovery yet"],
+    ["gaps_awaiting_discovery", "waiting", 1, "1 open gap, no discovery yet"],
+    [
+      "gaps_answered_in_vault",
+      "waiting",
+      2,
+      "2 open gaps the vault already answers",
+    ],
+    ["arena_aborted", "blocked", 1, "prompt race aborted"],
+    ["baseline_unreachable", "blocked", 1, "gate baseline unreachable"],
+    ["canary_alarm", "waiting", 1, "canary alarm fired"],
+    ["compile_ready", "waiting", 1, "ready to compile"],
+    ["runner_active", "running", 1, "runner running"],
+  ] as const)("%s (%i) reads %s", (kind, urgency, count, text) => {
+    expect(signalWords(signal(kind, urgency, count)).text).toBe(text);
+  });
+
+  it.each([
+    ["blocked", "state:blocked", "bad"],
+    ["waiting", "state:pending", "warn"],
+    ["running", "state:running", "running"],
+  ] as const)(
+    "a %s one is drawn with the %s icon in the %s tone",
+    (urgency, icon, tone) => {
+      const { icon: drawn, tone: tinted } = signalWords(
+        signal("compile_ready", urgency),
+      );
+      expect({ icon: drawn, tone: tinted }).toEqual({ icon, tone });
+    },
+  );
+
+  it("shows a kind it does not know as itself with its count, under its urgency's icon", () => {
+    expect(signalWords(signal("disk_nearly_full", "blocked", 3))).toEqual({
+      text: "disk nearly full (3)",
+      icon: "state:blocked",
+      tone: "bad",
+    });
+  });
+});
+
+describe("a vault or a topic that cannot be read", () => {
+  it.each([
+    ["no_path", "unavailable — no path is configured for it"],
+    ["missing", "unavailable — its folder is missing"],
+    ["not_git", "unavailable — its folder is not a git repository"],
+    ["not_vault", "unavailable — its folder has no SCHEMA.md at its root"],
+    [
+      "unreadable",
+      "unavailable — it cannot be read (a permission or system error)",
+    ],
+  ])("a vault that is %s reads in words", (reason, text) => {
+    expect(vaultReasonWords(reason)).toBe(text);
+  });
+
+  it("shows a vault reason it does not know as itself with its spaces", () => {
+    expect(vaultReasonWords("quota_exceeded")).toBe(
+      "unavailable — quota exceeded",
+    );
+  });
+
+  it("says what to run to see what is wrong", () => {
+    expect(VAULT_HOLE_FIX).toBe(
+      "Run /knotica:use with no name to see what is wrong with it.",
+    );
+  });
+
+  it("reads the one reason of a topic in words", () => {
+    expect(topicReasonWords("unreadable")).toBe(
+      "unavailable — its folder cannot be listed",
+    );
+  });
+
+  it("shows a topic reason it does not know as itself with its spaces", () => {
+    expect(topicReasonWords("half_written")).toBe("unavailable — half written");
+  });
+});
+
+describe("how a vault is managed", () => {
+  it("reads standalone as the word", () => {
+    expect(managedWords("standalone")).toBe("standalone");
+  });
+
+  it("shows a value it does not know as itself with its spaces", () => {
+    expect(managedWords("catalog_linked")).toBe("catalog linked");
+  });
+});
+
+describe("the kinds of author", () => {
+  it("names each kind, the policy's commits as the loop's", () => {
+    const words: Record<ActivityKind, string> = {
+      human: "person",
+      agent: "agent",
+      gate: "gate",
+      policy: "loop",
+      unattributed: "unattributed",
+    };
+    expect(ACTIVITY_WORDS).toEqual(words);
+  });
+});
+
+describe("how long ago", () => {
+  it.each([
+    ["2026-12-15T11:59:16Z", "44 s ago"],
+    ["2026-12-15T11:48:00Z", "12 min ago"],
+    ["2026-12-15T10:00:00Z", "2 h ago"],
+    ["2026-12-14T12:00:00Z", "1 d ago"],
+    ["2026-12-09T12:00:00Z", "6 d ago"],
+  ])("%s reads %s", (iso, text) => {
+    expect(relativeTime(iso, NOW)).toBe(text);
+  });
+
+  it("rounds down, so a day short of a day is hours", () => {
+    expect(relativeTime("2026-12-14T12:00:01Z", NOW)).toBe("23 h ago");
+  });
+
+  it("reads a time ahead of the clock as now, not as a negative age", () => {
+    expect(relativeTime("2026-12-15T12:00:30Z", NOW)).toBe("0 s ago");
+  });
+
+  it("shows a time it cannot read as itself", () => {
+    expect(relativeTime("last tuesday", NOW)).toBe("last tuesday");
+  });
+});
+
+describe("a score", () => {
+  const inUse: OverviewBand = {
+    state: "in_use",
+    spread: 0.00288,
+    harness_version: "h1",
+  };
+  const stale: OverviewBand = {
+    state: "stale",
+    reason: "harness changed",
+    spread: 0.00288,
+    harness_version: "h0",
+  };
+  const score = {
+    scalar: 0.96437,
+    generation: 2,
+    timestamp: "t",
+    harness_version: "h1",
+  };
+
+  it("is four decimals with the spread when the band is in use", () => {
+    expect(scoreWords(score, inUse)).toBe("0.9644 ±0.0029");
+  });
+
+  it("is four decimals alone when no band is in use", () => {
+    expect(scoreWords(score, { state: "none" })).toBe("0.9644");
+  });
+
+  it("never takes a spread from a stale band", () => {
+    expect(scoreWords(score, stale)).toBe("0.9644");
+  });
+
+  it("keeps a zero-ending score at four decimals", () => {
+    expect(scoreWords({ ...score, scalar: 0.5 }, { state: "none" })).toBe(
+      "0.5000",
+    );
+  });
+
+  it("says no score yet when there is none, never zero", () => {
+    expect(scoreWords(null, inUse)).toBe("no score yet");
+  });
+});
