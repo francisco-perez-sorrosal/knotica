@@ -343,6 +343,7 @@ selectors:
       - tests/test_canary_alarm.py
       - tests/test_canary_alarm_on_read.py
       - tests/test_core_topics.py
+      - tests/test_topics_listing.py
       - tests/test_datasets_inventory.py
       - tests/test_errors.py
       - tests/test_eval_characterization.py

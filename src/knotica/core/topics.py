@@ -28,22 +28,33 @@ is still a copy of the policy -- three modules held their own, and one of them
 had drifted onto an inline re-implementation that never reached ``is_topic`` at
 all (``td-040``).
 
+:func:`topic_listing` is the same walk for a caller that reports on a vault: a
+folder the process may not list is named in the listing instead of ending it.
+
 Every consumer -- ``core.status``, ``core.lint``, ``core.vault_metadata_tree``,
 ``core.datasets_inventory``, ``core.golden_review``, ``mcp_server.tools_read``,
-``service.manager`` -- shares these three, so a search result can never disagree
+``service.manager`` -- shares these, so a search result can never disagree
 with the rest of the codebase about what counts as a topic.
 """
 
 from __future__ import annotations
 
 import errno
+from dataclasses import dataclass
 
 from knotica.core.page import TopicNotFoundError
 from knotica.core.schema import validated_topic
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES
 from knotica.store import VaultStore
 
-__all__ = ["is_topic", "require_topic", "topic_directories"]
+__all__ = ["Unlistable", "is_topic", "require_topic", "topic_directories", "topic_listing"]
+
+
+@dataclass(frozen=True)
+class Unlistable:
+    """A topic folder the process may not list, standing in for its name in a listing."""
+
+    name: str
 
 
 def is_topic(store: VaultStore, name: str) -> bool:
@@ -72,6 +83,24 @@ def topic_directories(store: VaultStore) -> list[str]:
     sorted, so filtering it preserves that order.
     """
     return [name for name in store.list_dir("") if is_topic(store, name)]
+
+
+def topic_listing(store: VaultStore) -> list[str | Unlistable]:
+    """Every topic at the vault root in :func:`topic_directories` order, a folder it cannot list named.
+
+    For a caller that reports on a vault rather than guards it: where
+    ``topic_directories`` lets a folder the process may not list end the walk,
+    this puts ``Unlistable(name)`` in that folder's place and lists its siblings.
+    The vault's root is not a topic folder, so an ``OSError`` on it propagates.
+    """
+    listing: list[str | Unlistable] = []
+    for name in store.list_dir(""):
+        try:
+            if is_topic(store, name):
+                listing.append(name)
+        except PermissionError:
+            listing.append(Unlistable(name))
+    return listing
 
 
 def require_topic(store: VaultStore, topic: str) -> str:
