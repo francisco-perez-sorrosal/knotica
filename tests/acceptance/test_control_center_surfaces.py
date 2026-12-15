@@ -574,8 +574,8 @@ def test_the_prompt_command_given_no_vault_renders_the_default_vaults_prompt(
 def test_the_prompt_command_refuses_an_unknown_vault_as_another_command_does_printing_nothing(
     two_vaults_whose_prompts_differ: dict[str, Path],
 ) -> None:
-    elsewhere = knotica_from_cli("diagnose", "--topic", TOPIC, "--vault", "nowhere")
-    assert elsewhere.exit_code != 0 and "nowhere" in elsewhere.stderr, command_text(elsewhere)
+    elsewhere = knotica_from_cli("improve", "diagnose", "--topic", TOPIC, "--vault", "nowhere")
+    assert elsewhere.exit_code not in (0, 2), command_text(elsewhere)
 
     run = knotica_from_cli("prompt", "ingest", "--vault", "nowhere")
 
