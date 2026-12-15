@@ -11,6 +11,7 @@ import {
   scoreHint,
   scoreWords,
   signalWords,
+  spaced,
   topicReasonWords,
   trendHint,
   trendWords,
@@ -160,6 +161,16 @@ describe("a vault or a topic that cannot be read", () => {
 
   it("shows a topic reason it does not know as itself with its spaces", () => {
     expect(topicReasonWords("half_written")).toBe("unavailable — half written");
+  });
+});
+
+describe("an identifier as words", () => {
+  it.each([
+    ["canary_alarm", "canary alarm"],
+    ["gaps_answered_in_vault", "gaps answered in vault"],
+    ["plain", "plain"],
+  ])("tells %s as %s", (identifier, words) => {
+    expect(spaced(identifier)).toBe(words);
   });
 });
 

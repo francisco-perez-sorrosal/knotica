@@ -148,3 +148,49 @@ describe("row action routes to the stage its kind names, not just the lane", () 
     expect(onOpenAnchor).toHaveBeenCalledWith("improve", "observe");
   });
 });
+
+describe("a row of a kind or lane this build does not know", () => {
+  const FUTURE_ROW: AttentionRow = {
+    topic: "rag-patterns",
+    lane: "tend",
+    urgency: "waiting",
+    kind: "from_the_future",
+    narration: "from the future",
+    action: "Open",
+  };
+
+  it("shows its urgency as plain words, with no rationale to open", () => {
+    const { container } = render(
+      <AttentionTable rows={[FUTURE_ROW]} onOpenAnchor={vi.fn()} />,
+    );
+
+    expect(container.querySelector("tbody")?.textContent).toContain("waiting");
+    expect(
+      screen.queryByRole("button", { name: "waiting — what this means" }),
+    ).toBeNull();
+  });
+
+  it("lands on the top of its own lane, there being no stage to name", () => {
+    const onOpenAnchor = vi.fn();
+    render(<AttentionTable rows={[FUTURE_ROW]} onOpenAnchor={onOpenAnchor} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^open$/i }));
+
+    expect(onOpenAnchor).toHaveBeenCalledWith("tend", null);
+  });
+
+  it.each(["from_the_future", "refused_rework"])(
+    "has no button when its lane is not one of the six (%s)",
+    (kind) => {
+      render(
+        <AttentionTable
+          rows={[{ ...FUTURE_ROW, kind, lane: "elsewhere" }]}
+          onOpenAnchor={vi.fn()}
+        />,
+      );
+
+      expect(screen.queryByRole("button", { name: /^open$/i })).toBeNull();
+      expect(screen.getByText("elsewhere")).toBeTruthy();
+    },
+  );
+});

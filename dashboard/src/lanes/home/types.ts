@@ -5,7 +5,7 @@
  * `import type { X } from "../../types"` still resolves.
  */
 
-import type { CanaryAlarmFired, PaneId } from "../../types";
+import type { CanaryAlarmFired, Signal } from "../../types";
 
 // ---------------------------------------------------------------------------
 // Home's cross-topic attention inbox (`dec-092`) --
@@ -40,21 +40,26 @@ export interface AttentionTopicRow {
   compile_ready: boolean;
   runner: { alive: boolean };
   /** The topic's last arena stage, or `null` when no race was ever recorded --
-   * "no race we can speak for", never a guessed stage. The server returns the
-   * stage word; whether `aborted` needs a human is derived here. */
+   * "no race we can speak for", never a guessed stage. Home does not read it:
+   * whether an aborted race needs a person is the server's call, sent in
+   * `signals`. */
   arena: { stage: string | null };
   /** `baseline_unreachable` is the server's finding that the frozen gate
    * baseline exceeds what the default branch itself measures -- a bar nothing
    * can clear, so the topic's whole pipeline is jammed. `null` when the bar is
    * reachable (or unknowable: cross-instrument, probe-anchored, unevaluated).
-   * Optional so a pre-field server payload still derives every other row. */
+   * Optional: a `baseline_unreachable` signal without it is told as its kind. */
   gate?: {
     baseline_unreachable: { baseline: number; last_scalar: number } | null;
   };
   /** The canary's alarm exactly as the server sent it -- `null` unless the
-   * alarm is fired, so a row exists for a firing and for nothing else. Optional
-   * so a server predating the canary still derives every other row. */
+   * alarm is fired. Optional: a `canary_alarm` signal without it is told as its
+   * kind. */
   canary_alarm?: CanaryAlarmFired | null;
+  /** The rows the server's rule raised for this topic, in its own order: the
+   * one decision of what needs a person, shared with the overview and the
+   * nudge. The fields above only supply the words a row is told in. */
+  signals: Signal[];
 }
 
 /** The `view="attention"` payload -- every topic's actionable signals plus
@@ -80,11 +85,10 @@ export interface AttentionStatus {
 
 export type AttentionUrgency = "blocked" | "waiting" | "running";
 
-/** Which of `deriveAttentionRows`'s signal branches produced a row --
- * drives `attentionMeta.ts`'s per-row rationale (why it is queued, what
- * acting on it unfolds). One kind per branch in `rowsForTopic`, never
- * derived from `urgency`/`lane` (four kinds share `waiting`, four share
- * `fill`). */
+/** The kinds of signal Home has words and a destination for -- the server's
+ * `SignalKind`, one entry each in `attentionMeta.ts`'s per-row rationale (why
+ * it is queued, what acting on it unfolds). Never derived from `urgency`/`lane`
+ * (four kinds share `waiting`, four share `fill`). */
 export type AttentionKind =
   | "refused_rework"
   | "pending_suggestions"
@@ -96,14 +100,16 @@ export type AttentionKind =
   | "canary_alarm"
   | "runner_active";
 
-/** One actionable row `deriveAttentionRows` emits -- one per independent
- * signal, not one per topic. `lane` routes the row's `[Open]`/`[Watch]`
- * button to the pane that owns the underlying object. */
+/** One actionable row `deriveAttentionRows` emits -- one per signal the
+ * server answers, not one per topic. `kind` and `lane` are the server's words,
+ * which a newer server may extend past `AttentionKind` and the six lanes; the
+ * row's `[Open]`/`[Watch]` button routes by them where this build knows them
+ * (`attentionMeta.ts::anchorOf`). */
 export interface AttentionRow {
   topic: string;
-  lane: PaneId;
+  lane: string;
   urgency: AttentionUrgency;
-  kind: AttentionKind;
+  kind: string;
   narration: string;
   action: "Open" | "Watch";
 }

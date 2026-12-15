@@ -1,144 +1,55 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+
+import type {
+  AttentionKind,
+  AttentionRow,
+  AttentionStatus,
+  AttentionTopicRow,
+  AttentionUrgency,
+  Signal,
+} from "../../../types";
+import attentionFired from "../../../__tests__/fixtures/canary/attention-fired.json";
+import { signalWords } from "../../../overview/overviewWords";
+import { URGENCY_ICON } from "../AttentionTable";
+import { deriveAttentionRows, sortAttentionRows } from "../attentionRows";
 
 /**
- * `deriveAttentionRows` -- the pure grouping function behind Home
- * (`dec-092`). RED-first: this suite spawns *before* its paired
- * implementer,
- * per the RED-handshake fix -- the standalone run below must fail at
- * collection with a missing-module error, which the paired implementation
- * step is gated on.
- *
- * `dashboard/src/lanes/home/attentionRows.ts` does not exist yet, so it is
- * loaded through a non-literal dynamic `import()` -- the same device
- * `laneRailState.test.ts` used for its own not-yet-existing module: a
- * literal `import { deriveAttentionRows } from "../attentionRows"` would
- * fail `tsc --noEmit` for the whole project the moment this file lands. The
- * types below are this suite's own mirror of the expected surface, not an
- * import of the real ones.
- *
- * **Payload shape is pinned from the live server seam, not from
- * the design's illustrative mockup.** Reading
- * `core/status.py::_attention_status`/`_attention_row` directly (the
- * mockup's `baseline_unreachable` / "gate blocked" / stale-ingest-session
- * "Blocked" members do not exist in the shipped payload -- the paired steps
- * already fixed the real shape to `{topic, suggestions: {pending,
- * refused_awaiting_rework}, compile_ready, runner: {alive}}` plus
- * vault-level `totals`/`last_lint`/`drift`), only the fields the server
- * actually returns are exercised here.
- *
- * **Load-bearing assumption (the paired implementer wins on
- * conflict):** each row carries `{topic, lane, urgency, narration, action}`.
- * `lane` routes `[Open]`/`[Watch]` to the right pane per the mockup's own
- * per-row lane tags ("fill · gate", "fill · approve", "improve · observe");
- * `refused_awaiting_rework` and `pending` both route to `"fill"` (both are
- * suggestion-lifecycle signals), `compile_ready` and `runner.alive` both
- * route to `"improve"` (both are Improve-lane signals in the mockup).
- * `action` is `"Watch"` only for `urgency: "running"` rows, `"Open"`
- * otherwise -- the mockup's own `[Open]`/`[Watch]` split. A topic can
- * surface **more than one row**, one per independent signal (the mockup's
- * own `rag-patterns` appears twice, once blocked once waiting) -- this is
- * why the function returns a flat array of rows, not one row per topic.
- * Narration text itself is the implementer's wording choice; these tests
- * only assert it is non-empty and topically relevant (contains a keyword
- * tied to the signal that produced the row), never an exact string.
+ * `deriveAttentionRows` reads the server's own `signals`: one row per signal,
+ * in the answer's order, its urgency and lane as sent, its words from the
+ * topic's other fields. The rule that decides a signal is the server's; these
+ * tests give the function answers and pin the rows, never a derivation.
  */
 
-interface AttentionSuggestions {
-  pending: number;
-  refused_awaiting_rework: number;
-  /** Optional in this mirror on purpose: the derivation must keep working
-   *  against a server whose `attention` view predates the field, and every
-   *  fixture below that omits it is exercising exactly that. */
-  total?: number;
+const FIRED = attentionFired.canary_alarm as NonNullable<
+  AttentionTopicRow["canary_alarm"]
+>;
+
+/** The server's urgency and lane for each kind, as the fixtures below send them. */
+const RULES: Record<AttentionKind, [AttentionUrgency, "fill" | "improve"]> = {
+  refused_rework: ["blocked", "fill"],
+  pending_suggestions: ["waiting", "fill"],
+  gaps_awaiting_discovery: ["waiting", "fill"],
+  gaps_answered_in_vault: ["waiting", "fill"],
+  arena_aborted: ["blocked", "improve"],
+  baseline_unreachable: ["blocked", "improve"],
+  canary_alarm: ["waiting", "improve"],
+  compile_ready: ["waiting", "improve"],
+  runner_active: ["running", "improve"],
+};
+
+function signal(kind: AttentionKind, count = 1): Signal {
+  const [urgency, lane] = RULES[kind];
+  return { kind, urgency, lane, count };
 }
 
-interface AttentionRunner {
-  alive: boolean;
-}
-
-interface AttentionTopicRow {
-  topic: string;
-  suggestions: AttentionSuggestions;
-  compile_ready: boolean;
-  runner: AttentionRunner;
-  /** Optional for the same back-compat reason as `suggestions.total`;
-   *  `answered_in_vault` is optional again *within* it, because a server that
-   *  sends the gap block can still predate the drain-time stamp. */
-  gaps?: { open_total: number; answered_in_vault?: number };
-  arena?: { stage: string | null };
-  gate?: {
-    baseline_unreachable: { baseline: number; last_scalar: number } | null;
-  };
-}
-
-interface AttentionTotals {
-  topics: number;
-  pending: number;
-  refused_awaiting_rework: number;
-  compile_ready: number;
-  runners_alive: number;
-}
-
-interface AttentionLastLint {
-  date: string | null;
-  age_days: number | null;
-  stale: boolean;
-}
-
-interface AttentionDrift {
-  default_collapsed: boolean;
-  count: number | null;
-}
-
-interface AttentionStatus {
-  schema_version: number;
-  vault_name: string;
-  topics: AttentionTopicRow[];
-  totals: AttentionTotals;
-  last_lint: AttentionLastLint;
-  drift: AttentionDrift;
-}
-
-type AttentionUrgency = "blocked" | "waiting" | "running";
-type AttentionLane = "learn" | "answer" | "improve" | "fill" | "tend";
-type AttentionKind =
-  | "refused_rework"
-  | "pending_suggestions"
-  | "gaps_awaiting_discovery"
-  | "gaps_answered_in_vault"
-  | "compile_ready"
-  | "arena_aborted"
-  | "runner_active";
-
-interface AttentionRow {
-  topic: string;
-  lane: AttentionLane;
-  urgency: AttentionUrgency;
-  kind: AttentionKind;
-  narration: string;
-  action: "Open" | "Watch";
-}
-
-interface AttentionRowsModule {
-  deriveAttentionRows(payload: AttentionStatus): AttentionRow[];
-  sortAttentionRows(rows: AttentionRow[]): AttentionRow[];
-}
-
-const ATTENTION_ROWS_MODULE_PATH = "../attentionRows";
-
-let attentionRows: AttentionRowsModule;
-
-beforeAll(async () => {
-  attentionRows = (await import(
-    ATTENTION_ROWS_MODULE_PATH
-  )) as AttentionRowsModule;
-});
-
-const QUIET_ROW: AttentionTopicRow = {
+const QUIET: AttentionTopicRow = {
   topic: "quiet-topic",
-  suggestions: { pending: 0, refused_awaiting_rework: 0 },
+  suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
+  gaps: { open_total: 0 },
+  arena: { stage: null },
   compile_ready: false,
   runner: { alive: false },
+  signals: [],
 };
 
 function payload(topics: AttentionTopicRow[]): AttentionStatus {
@@ -159,150 +70,176 @@ function payload(topics: AttentionTopicRow[]): AttentionStatus {
 }
 
 function rowsFor(topic: AttentionTopicRow): AttentionRow[] {
-  return attentionRows.deriveAttentionRows(payload([topic]));
+  return deriveAttentionRows(payload([topic]));
 }
 
-describe("blocked class -- a refused-awaiting-rework suggestion", () => {
-  const topic: AttentionTopicRow = {
+const ROUTED_WORDS: [AttentionKind, Partial<AttentionTopicRow>, string][] = [
+  [
+    "refused_rework",
+    { suggestions: { pending: 0, refused_awaiting_rework: 1, total: 1 } },
+    "1 suggestion(s) refused, awaiting rework.",
+  ],
+  [
+    "pending_suggestions",
+    { suggestions: { pending: 4, refused_awaiting_rework: 0, total: 4 } },
+    "4 suggestion(s) pending review.",
+  ],
+  [
+    "gaps_awaiting_discovery",
+    { gaps: { open_total: 3 } },
+    "3 open gap(s), no discovery run yet.",
+  ],
+  [
+    "gaps_answered_in_vault",
+    { gaps: { open_total: 2, answered_in_vault: 2 } },
+    "2 open gap(s) whose sources the vault already stores — retrieval or linking, not acquisition.",
+  ],
+  [
+    "arena_aborted",
+    { arena: { stage: "aborted" } },
+    "A prompt race was refused before scoring.",
+  ],
+  [
+    "baseline_unreachable",
+    {
+      gate: { baseline_unreachable: { baseline: 0.9581, last_scalar: 0.8923 } },
+    },
+    "Gate baseline 0.9581 is above the corpus's own 0.8923 — nothing can pass.",
+  ],
+  ["compile_ready", { compile_ready: true }, "Ready to compile."],
+  ["runner_active", { runner: { alive: true } }, "A loop runner is active."],
+];
+
+describe.each(ROUTED_WORDS)("a %s signal", (kind, fields, words) => {
+  const topic = {
+    ...QUIET,
     topic: "rag-patterns",
-    suggestions: { pending: 0, refused_awaiting_rework: 1 },
-    compile_ready: false,
-    runner: { alive: false },
+    ...fields,
+    signals: [signal(kind)],
   };
 
-  it("produces exactly one blocked row routed to fill", () => {
-    const rows = rowsFor(topic);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      topic: "rag-patterns",
-      urgency: "blocked",
-      kind: "refused_rework",
-      lane: "fill",
-      action: "Open",
-    });
-  });
-
-  it("narrates the refusal, not a generic placeholder", () => {
-    const [row] = rowsFor(topic);
-    expect(row.narration.length).toBeGreaterThan(0);
-    expect(row.narration).toMatch(/refus|rework/i);
+  it("is one row on the signal's own urgency and lane", () => {
+    const [urgency, lane] = RULES[kind];
+    expect(rowsFor(topic)).toEqual([
+      {
+        topic: "rag-patterns",
+        lane,
+        urgency,
+        kind,
+        narration: words,
+        action: urgency === "running" ? "Watch" : "Open",
+      },
+    ]);
   });
 });
 
-describe("waiting class -- pending suggestions", () => {
-  const topic: AttentionTopicRow = {
-    topic: "rag-patterns",
-    suggestions: { pending: 4, refused_awaiting_rework: 0 },
-    compile_ready: false,
-    runner: { alive: false },
-  };
-
-  it("produces exactly one waiting row routed to fill", () => {
-    const rows = rowsFor(topic);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      topic: "rag-patterns",
-      urgency: "waiting",
-      kind: "pending_suggestions",
-      lane: "fill",
-      action: "Open",
-    });
-  });
-
-  it("narrates the pending count", () => {
-    const [row] = rowsFor(topic);
-    expect(row.narration).toMatch(/pending|suggestion/i);
-  });
-});
-
-describe("waiting class -- compile-ready", () => {
-  const topic: AttentionTopicRow = {
-    topic: "agentic-systems",
-    suggestions: { pending: 0, refused_awaiting_rework: 0 },
-    compile_ready: true,
-    runner: { alive: false },
-  };
-
-  it("produces exactly one waiting row routed to improve", () => {
-    const rows = rowsFor(topic);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      topic: "agentic-systems",
-      urgency: "waiting",
-      kind: "compile_ready",
-      lane: "improve",
-      action: "Open",
-    });
-  });
-});
-
-describe("running class -- an alive runner", () => {
-  const topic: AttentionTopicRow = {
-    topic: "agentic-systems",
-    suggestions: { pending: 0, refused_awaiting_rework: 0 },
-    compile_ready: false,
-    runner: { alive: true },
-  };
-
-  it("produces exactly one running row routed to improve with a Watch action", () => {
-    const rows = rowsFor(topic);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      topic: "agentic-systems",
-      urgency: "running",
-      kind: "runner_active",
-      lane: "improve",
-      action: "Watch",
-    });
-  });
-});
-
-describe("quiet topics -- the fourth, correct class: not rendered", () => {
-  it("drops a fully quiet topic entirely", () => {
-    expect(attentionRows.deriveAttentionRows(payload([QUIET_ROW]))).toEqual([]);
+describe("the rows are the server's signals, nothing derived from the fields", () => {
+  it("drops a topic whose signals are empty, however its fields read", () => {
+    const loud: AttentionTopicRow = {
+      ...QUIET,
+      suggestions: { pending: 4, refused_awaiting_rework: 1, total: 5 },
+      gaps: { open_total: 3, answered_in_vault: 2 },
+      arena: { stage: "aborted" },
+      compile_ready: true,
+      runner: { alive: true },
+      signals: [],
+    };
+    expect(rowsFor(loud)).toEqual([]);
   });
 
   it("an empty vault (no topics) produces no rows", () => {
-    expect(attentionRows.deriveAttentionRows(payload([]))).toEqual([]);
+    expect(deriveAttentionRows(payload([]))).toEqual([]);
+  });
+
+  it("emits one row per signal in the answer's order, one topic or several", () => {
+    const topics: AttentionTopicRow[] = [
+      {
+        ...QUIET,
+        topic: "a",
+        signals: [signal("pending_suggestions", 4), signal("refused_rework")],
+      },
+      { ...QUIET, topic: "b" },
+      { ...QUIET, topic: "c", signals: [signal("runner_active")] },
+    ];
+    expect(
+      deriveAttentionRows(payload(topics)).map((r) => [r.topic, r.kind]),
+    ).toEqual([
+      ["a", "pending_suggestions"],
+      ["a", "refused_rework"],
+      ["c", "runner_active"],
+    ]);
+  });
+
+  it("words a row from the signal's own kind, not from another field that also reads true", () => {
+    const topic: AttentionTopicRow = {
+      ...QUIET,
+      suggestions: { pending: 9, refused_awaiting_rework: 1, total: 10 },
+      signals: [signal("refused_rework")],
+    };
+    expect(rowsFor(topic).map((r) => r.narration)).toEqual([
+      "1 suggestion(s) refused, awaiting rework.",
+    ]);
   });
 });
 
-describe("a single topic can surface more than one signal", () => {
-  it("emits one row per independent signal, not one row per topic", () => {
-    const topic: AttentionTopicRow = {
-      topic: "rag-patterns",
-      suggestions: { pending: 4, refused_awaiting_rework: 1 },
-      compile_ready: false,
-      runner: { alive: false },
-    };
-    const rows = rowsFor(topic);
-    const urgencies = rows.map((row) => row.urgency).sort();
-    expect(urgencies).toEqual(["blocked", "waiting"]);
-    expect(rows.every((row) => row.topic === "rag-patterns")).toBe(true);
-  });
+describe("a signal of a kind, a lane or an urgency this build does not know", () => {
+  const COMPILE = signal("compile_ready");
+  const ROW = {
+    topic: "quiet-topic",
+    lane: "improve",
+    urgency: "waiting",
+    kind: "compile_ready",
+    narration: "Ready to compile.",
+    action: "Open",
+  };
 
-  it("mixes quiet and non-quiet topics, keeping only the latter's rows", () => {
-    const busy: AttentionTopicRow = {
-      topic: "agentic-systems",
-      suggestions: { pending: 0, refused_awaiting_rework: 0 },
-      compile_ready: false,
-      runner: { alive: true },
-    };
-    const rows = attentionRows.deriveAttentionRows(payload([QUIET_ROW, busy]));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].topic).toBe("agentic-systems");
+  it.each([
+    [
+      "a kind: told as its kind in words, on the urgency and lane sent",
+      { ...COMPILE, kind: "from_the_future" },
+      { ...ROW, kind: "from_the_future", narration: "from the future" },
+    ],
+    [
+      "a kind named like an object's own member",
+      { ...COMPILE, kind: "toString", urgency: "blocked" },
+      { ...ROW, kind: "toString", urgency: "blocked", narration: "toString" },
+    ],
+    [
+      "a lane: still told in words, the lane as sent",
+      { ...COMPILE, lane: "elsewhere" },
+      { ...ROW, lane: "elsewhere" },
+    ],
+    [
+      "an urgency: asks to be looked at, as waiting",
+      { ...COMPILE, urgency: "urgent" },
+      ROW,
+    ],
+    [
+      "a running unknown kind: watched, not opened",
+      { ...COMPILE, kind: "from_the_future", urgency: "running" },
+      {
+        ...ROW,
+        kind: "from_the_future",
+        urgency: "running",
+        narration: "from the future",
+        action: "Watch",
+      },
+    ],
+  ])("gets its row, and the other rows stay: %s", (_why, odd, expected) => {
+    const topic = { ...QUIET, signals: [odd, signal("runner_active")] };
+    const rows = rowsFor(topic as AttentionTopicRow);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toEqual(expected);
+    expect(rows[1].kind).toBe("runner_active");
   });
 });
 
 describe("sortAttentionRows -- urgency-class ordering (blocked < waiting < running)", () => {
-  function row(
-    topic: string,
-    urgency: AttentionUrgency,
-    kind: AttentionKind,
-  ): AttentionRow {
+  function row(topic: string, kind: AttentionKind): AttentionRow {
+    const [urgency, lane] = RULES[kind];
     return {
       topic,
-      lane: "improve",
+      lane,
       urgency,
       kind,
       narration: "n",
@@ -311,31 +248,24 @@ describe("sortAttentionRows -- urgency-class ordering (blocked < waiting < runni
   }
 
   it("orders a cross-topic interleave into blocked, then waiting, then running", () => {
-    const running = row("topic-c", "running", "runner_active");
-    const blocked = row("topic-a", "blocked", "refused_rework");
-    const waiting = row("topic-b", "waiting", "pending_suggestions");
-
-    const sorted = attentionRows.sortAttentionRows([running, blocked, waiting]);
-
-    expect(sorted.map((r) => r.urgency)).toEqual([
-      "blocked",
-      "waiting",
-      "running",
+    const sorted = sortAttentionRows([
+      row("topic-c", "runner_active"),
+      row("topic-a", "refused_rework"),
+      row("topic-b", "pending_suggestions"),
     ]);
-    expect(sorted.map((r) => r.topic)).toEqual([
-      "topic-a",
-      "topic-b",
-      "topic-c",
+    expect(sorted.map((r) => [r.urgency, r.topic])).toEqual([
+      ["blocked", "topic-a"],
+      ["waiting", "topic-b"],
+      ["running", "topic-c"],
     ]);
   });
 
   it("is stable within a class -- same-urgency rows keep their original relative order", () => {
-    const first = row("topic-a", "blocked", "refused_rework");
-    const second = row("topic-b", "blocked", "refused_rework");
-    const third = row("topic-c", "blocked", "refused_rework");
-
-    const sorted = attentionRows.sortAttentionRows([third, first, second]);
-
+    const sorted = sortAttentionRows([
+      row("topic-c", "refused_rework"),
+      row("topic-a", "refused_rework"),
+      row("topic-b", "refused_rework"),
+    ]);
     expect(sorted.map((r) => r.topic)).toEqual([
       "topic-c",
       "topic-a",
@@ -345,286 +275,249 @@ describe("sortAttentionRows -- urgency-class ordering (blocked < waiting < runni
 
   it("does not mutate its input array", () => {
     const rows = [
-      row("topic-b", "waiting", "pending_suggestions"),
-      row("topic-a", "blocked", "refused_rework"),
+      row("topic-b", "pending_suggestions"),
+      row("topic-a", "refused_rework"),
     ];
     const original = [...rows];
-
-    attentionRows.sortAttentionRows(rows);
-
+    sortAttentionRows(rows);
     expect(rows).toEqual(original);
   });
 
-  it("mirrors deriveAttentionRows' own cross-topic output into class order", () => {
-    const blockedTopic: AttentionTopicRow = {
-      topic: "rag-patterns",
-      suggestions: { pending: 0, refused_awaiting_rework: 1 },
-      compile_ready: false,
-      runner: { alive: false },
-    };
-    const runningTopic: AttentionTopicRow = {
-      topic: "agentic-systems",
-      suggestions: { pending: 0, refused_awaiting_rework: 0 },
-      compile_ready: false,
-      runner: { alive: true },
-    };
-    const waitingTopic: AttentionTopicRow = {
-      topic: "gap-fill",
-      suggestions: { pending: 2, refused_awaiting_rework: 0 },
-      compile_ready: false,
-      runner: { alive: false },
-    };
-
-    // Derivation order deliberately not urgency order, so this test proves
-    // sortAttentionRows -- not deriveAttentionRows -- did the reordering.
-    const derived = attentionRows.deriveAttentionRows(
-      payload([runningTopic, waitingTopic, blockedTopic]),
-    );
-    const sorted = attentionRows.sortAttentionRows(derived);
-
-    expect(sorted.map((r) => r.urgency)).toEqual([
-      "blocked",
-      "waiting",
-      "running",
-    ]);
+  it("puts an aborted race above open gaps, because blocked outranks waiting", () => {
+    const topics: AttentionTopicRow[] = [
+      {
+        ...QUIET,
+        topic: "gappy",
+        signals: [signal("gaps_awaiting_discovery", 2)],
+      },
+      { ...QUIET, topic: "raced", signals: [signal("arena_aborted")] },
+    ];
+    const sorted = sortAttentionRows(deriveAttentionRows(payload(topics)));
+    expect(sorted.map((r) => r.topic)).toEqual(["raced", "gappy"]);
   });
 });
 
-/**
- * The two signals that close Home's surface holes. Both were conditions a user
- * had to already be standing in the right lane to discover -- which is Phase 1
- * of the lifecycle contract failing, not a missing nicety.
- */
-describe("waiting class -- open gaps that discovery never reached", () => {
-  const UNDISCOVERED: AttentionTopicRow = {
-    topic: "rag-patterns",
-    suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-    gaps: { open_total: 3 },
-    compile_ready: false,
-    runner: { alive: false },
-  };
-
-  it("produces exactly one waiting row routed to fill", () => {
-    const rows = rowsFor(UNDISCOVERED);
-
-    expect(rows).toHaveLength(1);
-    expect(rows[0].urgency).toBe("waiting");
-    expect(rows[0].lane).toBe("fill");
-    expect(rows[0].kind).toBe("gaps_awaiting_discovery");
-    expect(rows[0].action).toBe("Open");
-  });
-
-  it("narrates the open-gap count, so the row says how much is stalled", () => {
-    expect(rowsFor(UNDISCOVERED)[0].narration).toMatch(/\b3\b/);
-    expect(rowsFor(UNDISCOVERED)[0].narration).toMatch(/gap/i);
-  });
-
-  it("stays silent once anything has ever been proposed -- the conservative half", () => {
-    // The predicate is "nothing has ever been discovered here", not "nothing is
-    // pending". A topic mid-pipeline must not be reported as never-discovered.
-    const midPipeline: AttentionTopicRow = {
-      ...UNDISCOVERED,
-      suggestions: { pending: 0, refused_awaiting_rework: 0, total: 1 },
-    };
-
-    expect(
-      rowsFor(midPipeline).filter(
-        (row) => row.kind === "gaps_awaiting_discovery",
-      ),
-    ).toEqual([]);
-  });
-
-  it("stays silent when there are no open gaps at all", () => {
-    expect(rowsFor({ ...UNDISCOVERED, gaps: { open_total: 0 } })).toEqual([]);
-  });
-
-  it("stays silent against a server that does not send the fields yet", () => {
-    // One signal short beats a blank Home: the row is absent, nothing throws.
-    expect(rowsFor(QUIET_ROW)).toEqual([]);
-  });
-});
-
-/**
- * The eighth signal (`td-070`): a gap whose whole candidate yield a drain
- * found already stored in the vault. It was previously visible only in the
- * drain's own result, so an operator who did not run the drain never learned
- * that the missing piece is retrieval or linking rather than acquisition. The
- * server stamps it on the gap record (`answered_in_vault_at`) so Home reads it
- * as a count, paying no discovery cost (`dec-092`).
- */
-describe("waiting class -- open gaps the vault already answers", () => {
-  const ANSWERED: AttentionTopicRow = {
-    topic: "rag-patterns",
-    suggestions: { pending: 0, refused_awaiting_rework: 0, total: 4 },
-    gaps: { open_total: 2, answered_in_vault: 2 },
-    compile_ready: false,
-    runner: { alive: false },
-  };
-
-  it("produces exactly one waiting row routed to fill", () => {
-    const rows = rowsFor(ANSWERED);
-
-    expect(rows).toHaveLength(1);
-    expect(rows[0].urgency).toBe("waiting");
-    expect(rows[0].lane).toBe("fill");
-    expect(rows[0].kind).toBe("gaps_answered_in_vault");
-    expect(rows[0].action).toBe("Open");
-  });
-
-  it("narrates the count and says the sources are already stored", () => {
-    const narration = rowsFor(ANSWERED)[0].narration;
-    expect(narration).toMatch(/\b2\b/);
-    expect(narration).toMatch(/store|vault/i);
-  });
-
-  it("stays silent when no open gap carries the stamp", () => {
-    expect(
-      rowsFor({ ...ANSWERED, gaps: { open_total: 2, answered_in_vault: 0 } }),
-    ).toEqual([]);
-  });
-
-  it("stays silent against a server whose gap block predates the stamp", () => {
-    // One signal short beats a blank Home -- the same contract every other
-    // optionally-read field here holds to.
-    expect(rowsFor({ ...ANSWERED, gaps: { open_total: 2 } })).toEqual([]);
-  });
-
-  it("is independent of the never-discovered row -- a topic can carry both", () => {
-    // `answered_in_vault` says discovery ran and found nothing new;
-    // `gaps_awaiting_discovery` says it never ran. A payload asserting both is
-    // the server's business, and the derivation must not silently merge them.
-    const rows = rowsFor({
-      ...ANSWERED,
-      suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-    });
-
-    expect(rows.map((row) => row.kind).sort()).toEqual([
+describe("a signal that arrives without the field its words rest on", () => {
+  const UNGROUNDED: [AttentionKind, Partial<AttentionTopicRow>, string][] = [
+    [
       "gaps_answered_in_vault",
-      "gaps_awaiting_discovery",
-    ]);
-  });
-});
+      { gaps: { open_total: 2 } },
+      "gaps answered in vault",
+    ],
+    [
+      "baseline_unreachable",
+      { gate: { baseline_unreachable: null } },
+      "baseline unreachable",
+    ],
+    ["canary_alarm", { canary_alarm: null }, "canary alarm"],
+  ];
 
-describe("blocked class -- a prompt race refused before scoring", () => {
-  const ABORTED: AttentionTopicRow = {
-    topic: "agentic-systems",
-    suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-    gaps: { open_total: 0 },
-    compile_ready: false,
-    runner: { alive: false },
-    arena: { stage: "aborted" },
-  };
-
-  it("produces exactly one blocked row routed to improve", () => {
-    const rows = rowsFor(ABORTED);
-
-    expect(rows).toHaveLength(1);
-    expect(rows[0].urgency).toBe("blocked");
-    expect(rows[0].lane).toBe("improve");
-    expect(rows[0].kind).toBe("arena_aborted");
-    expect(rows[0].action).toBe("Open");
-  });
-
-  it("narrates the refusal rather than a generic placeholder", () => {
-    expect(rowsFor(ABORTED)[0].narration).toMatch(/refused|scoring/i);
-  });
-
-  it.each(["idle", "racing", "promoting", "completed", "reverted"])(
-    "stays silent for a %s race -- only aborted needs a human",
-    (stage) => {
-      // `reverted` is the one worth naming: it means "raced and nobody won",
-      // a normal terminal state. Treating it as blocked would cry wolf on
-      // every healthy race that failed to beat its baseline.
-      expect(rowsFor({ ...ABORTED, arena: { stage } })).toEqual([]);
+  it.each(UNGROUNDED)(
+    "tells %s as its kind in words, on the signal's own urgency and lane",
+    (kind, fields, words) => {
+      const [urgency, lane] = RULES[kind];
+      const topic = { ...QUIET, ...fields, signals: [signal(kind)] };
+      expect(rowsFor(topic)).toEqual([
+        {
+          topic: "quiet-topic",
+          lane,
+          urgency,
+          kind,
+          narration: words,
+          action: "Open",
+        },
+      ]);
     },
   );
 
-  it("stays silent when no race was ever recorded", () => {
-    expect(rowsFor({ ...ABORTED, arena: { stage: null } })).toEqual([]);
-  });
-});
+  it.each(UNGROUNDED)(
+    "never throws for %s, and a topic's other rows still show beside it",
+    (kind, fields) => {
+      const topic = {
+        ...QUIET,
+        ...fields,
+        signals: [
+          signal("refused_rework"),
+          signal(kind),
+          signal("runner_active"),
+        ],
+      };
+      expect(rowsFor(topic).map((r) => r.kind)).toEqual([
+        "refused_rework",
+        kind,
+        "runner_active",
+      ]);
+    },
+  );
 
-describe("the new signals sort into their classes with the old ones", () => {
-  it("puts an aborted race above open gaps, because blocked outranks waiting", () => {
-    const rows = attentionRows.deriveAttentionRows(
-      payload([
-        {
-          topic: "rag-patterns",
-          suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-          gaps: { open_total: 2 },
-          compile_ready: false,
-          runner: { alive: false },
-        },
-        {
-          topic: "agentic-systems",
-          suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-          gaps: { open_total: 0 },
-          compile_ready: false,
-          runner: { alive: false },
-          arena: { stage: "aborted" },
-        },
-      ]),
-    );
-
-    expect(
-      attentionRows.sortAttentionRows(rows).map((row) => row.kind),
-    ).toEqual(["arena_aborted", "gaps_awaiting_discovery"]);
-  });
-
-  it("emits both new rows for one topic that is simultaneously stalled and blocked", () => {
-    const rows = rowsFor({
-      topic: "rag-patterns",
-      suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-      gaps: { open_total: 1 },
-      compile_ready: false,
-      runner: { alive: false },
-      arena: { stage: "aborted" },
+  it("tells a signal whose field is absent the same way as one whose field is null", () => {
+    const absent = rowsFor({ ...QUIET, signals: [signal("canary_alarm")] });
+    const nulled = rowsFor({
+      ...QUIET,
+      canary_alarm: null,
+      signals: [signal("canary_alarm")],
     });
-
-    expect(rows.map((row) => row.kind).sort()).toEqual([
-      "arena_aborted",
-      "gaps_awaiting_discovery",
-    ]);
+    expect(absent).toEqual(nulled);
   });
 });
 
-describe("blocked class -- a gate baseline the corpus cannot reach", () => {
-  const JAMMED: AttentionTopicRow = {
-    topic: "agentic-systems",
-    suggestions: { pending: 0, refused_awaiting_rework: 0, total: 0 },
-    gaps: { open_total: 0 },
-    compile_ready: false,
-    runner: { alive: false },
-    arena: { stage: null },
-    gate: { baseline_unreachable: { baseline: 0.9581, last_scalar: 0.8923 } },
-  };
+describe("the rule's branch conditions live on the server only", () => {
+  // `@types/node` is not a project dependency, so `fs` is loaded the way the
+  // other source censuses load it.
+  const FS = "fs";
+  const OLD_CONDITIONS: [string, RegExp][] = [
+    ["refused count above zero", /refused_awaiting_rework\s*>\s*0/],
+    ["pending count above zero", /suggestions\??\.pending\s*>\s*0/],
+    [
+      "gaps with no suggestion ever",
+      /suggestions\??\.total\s*\?\?\s*0|suggestionsEverProposed/,
+    ],
+    ["answered gaps by a defaulted count", /answered_in_vault\s*\?\?\s*0/],
+    ["the arena's aborted stage", /\barena\??\.stage\s*===\s*"aborted"/],
+    ["the topic's runner alive", /\btopic\.runner\??\.alive/],
+    ["the topic's compile flag", /\btopic\.compile_ready/],
+  ];
 
-  it("produces exactly one blocked row routed to improve", () => {
-    const rows = rowsFor(JAMMED);
+  interface Fs {
+    readdirSync(path: string): string[];
+    statSync(path: string): { isDirectory(): boolean };
+    readFileSync(path: string, encoding: string): string;
+  }
 
-    expect(rows).toHaveLength(1);
-    expect(rows[0].urgency).toBe("blocked");
-    expect(rows[0].lane).toBe("improve");
-    expect(rows[0].kind).toBe("baseline_unreachable");
-    expect(rows[0].action).toBe("Open");
-  });
+  function sources(fs: Fs, dir: string): string[] {
+    return fs.readdirSync(dir).flatMap((name) => {
+      const path = `${dir}/${name}`;
+      if (fs.statSync(path).isDirectory())
+        return name === "__tests__" ? [] : sources(fs, path);
+      return /\.tsx?$/.test(name) ? [path] : [];
+    });
+  }
 
-  it("narrates both scalars, so the row proves the jam instead of asserting it", () => {
-    const narration = rowsFor(JAMMED)[0].narration;
+  it.each(OLD_CONDITIONS)(
+    "no source under dashboard/src tests %s",
+    async (_what, pattern) => {
+      const fs = (await import(FS)) as unknown as Fs;
+      const root = new URL("../../..", import.meta.url).pathname;
+      const holders = sources(fs, root).filter((path) =>
+        pattern.test(fs.readFileSync(path, "utf-8")),
+      );
+      expect(holders).toEqual([]);
+    },
+  );
+});
 
-    expect(narration).toContain("0.9581");
-    expect(narration).toContain("0.8923");
-  });
+describe("the overview, Home and the nudge tell one decision", () => {
+  const COUNTED: AttentionKind[] = [
+    "refused_rework",
+    "pending_suggestions",
+    "gaps_awaiting_discovery",
+    "gaps_answered_in_vault",
+  ];
+  const URGENCIES: AttentionUrgency[] = ["blocked", "waiting", "running"];
+  /** Kinds and lanes a newer server might send; the overview words them too. */
+  const FUTURE_KINDS = ["from_the_future", "disk_nearly_full"];
+  const LANES_SENT = ["fill", "improve", "tend", "elsewhere"];
 
-  it("stays silent when the server withholds the finding", () => {
-    expect(
-      rowsFor({ ...JAMMED, gate: { baseline_unreachable: null } }),
-    ).toEqual([]);
-  });
+  type Counts = Partial<Record<AttentionKind, number>>;
 
-  it("stays silent against a server that does not send the gate block yet", () => {
-    const { gate: _gate, ...preField } = JAMMED;
+  /** The fields a topic's words rest on, set from the counts its signals carry. */
+  function fieldsFor(counts: Counts): AttentionTopicRow {
+    const refused = counts.refused_rework ?? 0;
+    const pending = counts.pending_suggestions ?? 0;
+    return {
+      ...QUIET,
+      suggestions: {
+        pending,
+        refused_awaiting_rework: refused,
+        total: pending + refused,
+      },
+      gaps: {
+        open_total:
+          counts.gaps_awaiting_discovery ?? counts.gaps_answered_in_vault ?? 0,
+        answered_in_vault: counts.gaps_answered_in_vault,
+      },
+      arena: { stage: "aborted" },
+      gate: { baseline_unreachable: { baseline: 0.9, last_scalar: 0.8 } },
+      canary_alarm: FIRED,
+      compile_ready: true,
+      runner: { alive: true },
+    };
+  }
 
-    expect(rowsFor(preField as AttentionTopicRow)).toEqual([]);
-  });
+  /** A small seeded generator, so a failing answer is the same answer next run. */
+  function seeded(seed: number): () => number {
+    let state = seed;
+    return () => {
+      state = (state * 1664525 + 1013904223) % 2 ** 32;
+      return state / 2 ** 32;
+    };
+  }
+
+  function generated(next: () => number): AttentionStatus {
+    const pick = <T>(items: T[]) => items[Math.floor(next() * items.length)];
+    const known = Object.keys(RULES) as AttentionKind[];
+    const topics = Array.from({ length: Math.floor(next() * 6) }, (_, i) => {
+      const counts: Counts = {};
+      const signals: Signal[] = [];
+      for (const kind of [...known, ...FUTURE_KINDS]) {
+        if (next() >= 0.3) continue;
+        const count = 1 + Math.floor(next() * 9);
+        const [urgency, lane] = Object.hasOwn(RULES, kind)
+          ? RULES[kind as AttentionKind]
+          : [pick(URGENCIES), pick(LANES_SENT)];
+        if (Object.hasOwn(RULES, kind)) counts[kind as AttentionKind] = count;
+        signals.push({
+          kind,
+          urgency,
+          lane: next() < 0.2 ? "elsewhere" : lane,
+          count,
+        });
+      }
+      return { ...fieldsFor(counts), topic: `topic-${i}`, signals };
+    });
+    return payload(topics);
+  }
+
+  const leadingNumber = (words: string) => Number(words.match(/^\d+/)?.[0]);
+
+  it.each(Array.from({ length: 200 }, (_, seed) => seed))(
+    "agree on answer %i: every signal a row, told as the overview tells it, counted as the nudge counts it",
+    (seed) => {
+      const answer = generated(seeded(seed + 1));
+      const signals = answer.topics.flatMap((t) =>
+        t.signals.map((s) => ({ topic: t.topic, ...s })),
+      );
+      const rows = deriveAttentionRows(answer);
+
+      // The overview draws one row per signal, as sent.
+      expect(rows.map((r) => [r.topic, r.kind, r.lane, r.urgency])).toEqual(
+        signals.map((s) => [s.topic, s.kind, s.lane, s.urgency]),
+      );
+      // The table draws each row's icon from its urgency; the overview draws
+      // the same signal's from its own look. They must be the same icon.
+      signals.forEach((signal, i) => {
+        expect(URGENCY_ICON[rows[i].urgency]).toBe(signalWords(signal).icon);
+      });
+
+      // The nudge sums each kind's counts; Home and the overview each word the
+      // same count, topic by topic.
+      for (const kind of COUNTED) {
+        const nudge = signals
+          .filter((s) => s.kind === kind)
+          .reduce((n, s) => n + s.count, 0);
+        const told = (words: string[]) =>
+          words.reduce((n, w) => n + leadingNumber(w), 0);
+        expect(
+          told(rows.filter((r) => r.kind === kind).map((r) => r.narration)),
+        ).toBe(nudge);
+        expect(
+          told(
+            signals
+              .filter((s) => s.kind === kind)
+              .map((s) => signalWords(s).text),
+          ),
+        ).toBe(nudge);
+      }
+    },
+  );
 });

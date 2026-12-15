@@ -1,5 +1,6 @@
 import type { LaneAnchor } from "../../paneRouting";
-import type { AttentionKind } from "../../types";
+import { LANES } from "../../processModel";
+import type { AttentionKind, PaneId } from "../../types";
 
 export interface AttentionKindMeta {
   /** Why this row is queued -- the cause, grounded in server semantics. */
@@ -41,8 +42,9 @@ export interface AttentionKindMeta {
  * - `canary_alarm` -- the alarm's own `message` and `fix`, which the server
  *   words: the row narrates both, and `ObserveStage.tsx`'s SCALAR TREND card
  *   repeats them beside the canary's panel.
- * - `runner_active` -- `AttentionTopicRow.runner.alive`, the same signal
- *   `deriveAttentionRows` reads for this row's `action: "Watch"`.
+ * - `runner_active` -- `AttentionTopicRow.runner.alive`, the liveness the
+ *   server's signal of this kind rests on; its `running` urgency is why the
+ *   row's `action` is "Watch".
  * - `gaps_awaiting_discovery` -- `core/gapfill.py`'s discovery leg, which
  *   turns an open gap into ranked candidate sources; the row exists because
  *   nothing else reports a gap queue that discovery never reached.
@@ -120,3 +122,23 @@ export const ATTENTION_KIND_META: Record<AttentionKind, AttentionKindMeta> = {
     anchor: { lane: "improve", stage: "observe" },
   },
 };
+
+/** Whether this build has words and a destination for a kind the server sent. */
+export function isAttentionKind(kind: string): kind is AttentionKind {
+  return Object.hasOwn(ATTENTION_KIND_META, kind);
+}
+
+/** A row's rationale, or `null` for a kind this build does not know. */
+export function kindMeta(kind: string): AttentionKindMeta | null {
+  return isAttentionKind(kind) ? ATTENTION_KIND_META[kind] : null;
+}
+
+/**
+ * Where a row's button lands: its kind's stage; for a kind this build does not
+ * know, its lane's own landing; `null` (no button) when the lane is not one of
+ * the six, since there is nowhere to go.
+ */
+export function anchorOf(kind: string, lane: string): LaneAnchor | null {
+  if (!LANES.includes(lane)) return null;
+  return kindMeta(kind)?.anchor ?? { lane: lane as PaneId, stage: null };
+}

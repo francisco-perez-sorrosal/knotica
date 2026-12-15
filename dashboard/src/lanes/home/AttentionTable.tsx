@@ -5,9 +5,9 @@ import { Icon } from "../../icons";
 import { TermHint } from "../../TermHint";
 import type { OpenAnchor } from "../../paneRouting";
 import type { AttentionRow, AttentionUrgency } from "../../types";
-import { ATTENTION_KIND_META } from "./attentionMeta";
+import { anchorOf, kindMeta } from "./attentionMeta";
 
-const URGENCY_ICON: Record<AttentionUrgency, IconName> = {
+export const URGENCY_ICON: Record<AttentionUrgency, IconName> = {
   blocked: "state:blocked",
   waiting: "state:pending",
   running: "state:running",
@@ -34,7 +34,9 @@ const URGENCY_ORDER_EXPLANATION =
  * about, not merely on the lane that contains it — the anchor comes from the
  * row's `kind` in `attentionMeta.ts`, which is census-validated against the
  * lane/stage model. Dropping a user at the top of a six-stage lane and letting
- * them hunt is the failure this queue exists to prevent.
+ * them hunt is the failure this queue exists to prevent. A row of a kind this
+ * build does not know has no rationale, and lands on its lane's top; one whose
+ * lane is not one of the six has no button.
  */
 export function AttentionTable({
   rows,
@@ -65,33 +67,38 @@ export function AttentionTable({
       <tbody>
         {rows.map((row, index) => {
           const rank = index + 1;
-          const meta = ATTENTION_KIND_META[row.kind];
+          const meta = kindMeta(row.kind);
+          const anchor = anchorOf(row.kind, row.lane);
           return (
             <tr key={`${row.topic}-${row.kind}`} data-urgency={row.urgency}>
               <td class="attention-table-rank">#{rank}</td>
               <td>
                 <Icon name={URGENCY_ICON[row.urgency]} size={16} />
                 <span class="attention-table-urgency-label">
-                  <TermHint
-                    id={`home:attention:row:${row.topic}:${row.kind}`}
-                    term={row.urgency}
-                    title="Why this rank"
-                    body={`${meta.why} ${meta.unlocks}`}
-                  />
+                  {meta ? (
+                    <TermHint
+                      id={`home:attention:row:${row.topic}:${row.kind}`}
+                      term={row.urgency}
+                      title="Why this rank"
+                      body={`${meta.why} ${meta.unlocks}`}
+                    />
+                  ) : (
+                    row.urgency
+                  )}
                 </span>
               </td>
               <td class="attention-table-topic">{row.topic}</td>
               <td class="muted">{row.narration}</td>
               <td class="attention-table-lane-cell">
                 <span class="attention-table-lane">{row.lane}</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenAnchor(meta.anchor.lane, meta.anchor.stage)
-                  }
-                >
-                  {row.action}
-                </button>
+                {anchor && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAnchor(anchor.lane, anchor.stage)}
+                  >
+                    {row.action}
+                  </button>
+                )}
               </td>
             </tr>
           );

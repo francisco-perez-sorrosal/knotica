@@ -24,7 +24,8 @@ const AGE_UNITS: [seconds: number, word: string][] = [
   [60, "min"],
 ];
 
-const spaced = (value: string): string => value.replace(/_/g, " ");
+/** An identifier as words: its underscores become spaces. */
+export const spaced = (value: string): string => value.replace(/_/g, " ");
 
 const plural = (count: number, noun: string): string =>
   `${count} ${noun}${count === 1 ? "" : "s"}`;

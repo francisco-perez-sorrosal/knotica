@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { LANES, LANE_STAGES } from "../../../processModel";
-import { ATTENTION_KIND_META } from "../attentionMeta";
+import {
+  anchorOf,
+  ATTENTION_KIND_META,
+  isAttentionKind,
+  kindMeta,
+} from "../attentionMeta";
 
 /**
  * `ATTENTION_KIND_META` census -- the `laneMeta.test.ts` precedent applied to
@@ -67,4 +72,38 @@ describe("ATTENTION_KIND_META census", () => {
       stage: "observe",
     });
   });
+});
+
+describe("a kind or lane this build may not know", () => {
+  it("knows its nine kinds and not a kind named like an object's own member", () => {
+    expect(isAttentionKind("canary_alarm")).toBe(true);
+    expect(isAttentionKind("from_the_future")).toBe(false);
+    expect(isAttentionKind("toString")).toBe(false);
+  });
+
+  it("gives a known kind its rationale and an unknown one none", () => {
+    expect(kindMeta("compile_ready")).toBe(ATTENTION_KIND_META.compile_ready);
+    expect(kindMeta("from_the_future")).toBeNull();
+  });
+
+  it("routes a known kind to its stage", () => {
+    expect(anchorOf("compile_ready", "improve")).toEqual({
+      lane: "improve",
+      stage: "heal",
+    });
+  });
+
+  it("routes an unknown kind in a known lane to the lane's landing", () => {
+    expect(anchorOf("from_the_future", "tend")).toEqual({
+      lane: "tend",
+      stage: null,
+    });
+  });
+
+  it.each(["compile_ready", "from_the_future"])(
+    "routes %s in a lane that is not one of the six nowhere",
+    (kind) => {
+      expect(anchorOf(kind, "elsewhere")).toBeNull();
+    },
+  );
 });

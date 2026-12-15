@@ -60,11 +60,20 @@ interface AttentionSuggestions {
   refused_awaiting_rework: number;
 }
 
+interface AttentionSignal {
+  kind: string;
+  urgency: "blocked" | "waiting" | "running";
+  lane: string;
+  count: number;
+}
+
 interface AttentionTopicRow {
   topic: string;
   suggestions: AttentionSuggestions;
   compile_ready: boolean;
   runner: { alive: boolean };
+  gaps?: { open_total: number; answered_in_vault?: number };
+  signals: AttentionSignal[];
 }
 
 interface AttentionStatus {
@@ -98,6 +107,7 @@ const QUIET_TOPIC: AttentionTopicRow = {
   suggestions: { pending: 0, refused_awaiting_rework: 0 },
   compile_ready: false,
   runner: { alive: false },
+  signals: [],
 };
 
 const BLOCKED_TOPIC: AttentionTopicRow = {
@@ -105,6 +115,9 @@ const BLOCKED_TOPIC: AttentionTopicRow = {
   suggestions: { pending: 0, refused_awaiting_rework: 1 },
   compile_ready: false,
   runner: { alive: false },
+  signals: [
+    { kind: "refused_rework", urgency: "blocked", lane: "fill", count: 1 },
+  ],
 };
 
 const WAITING_TOPIC: AttentionTopicRow = {
@@ -112,6 +125,9 @@ const WAITING_TOPIC: AttentionTopicRow = {
   suggestions: { pending: 4, refused_awaiting_rework: 0 },
   compile_ready: false,
   runner: { alive: false },
+  signals: [
+    { kind: "pending_suggestions", urgency: "waiting", lane: "fill", count: 4 },
+  ],
 };
 
 const RUNNING_TOPIC: AttentionTopicRow = {
@@ -119,6 +135,9 @@ const RUNNING_TOPIC: AttentionTopicRow = {
   suggestions: { pending: 0, refused_awaiting_rework: 0 },
   compile_ready: false,
   runner: { alive: true },
+  signals: [
+    { kind: "runner_active", urgency: "running", lane: "improve", count: 1 },
+  ],
 };
 
 function attentionPayload(topics: AttentionTopicRow[]): AttentionStatus {
@@ -244,6 +263,76 @@ describe("running class", () => {
     fireEvent.click(within(container).getByRole("button", { name: /watch/i }));
     expect(onOpenAnchor).toHaveBeenCalledTimes(1);
     expect(onOpenAnchor).toHaveBeenCalledWith("improve", "observe");
+  });
+});
+
+describe("a signal that arrives without the field its words rest on", () => {
+  const UNGROUNDED_TOPIC: AttentionTopicRow = {
+    ...QUIET_TOPIC,
+    topic: "half-told",
+    gaps: { open_total: 2 },
+    signals: [
+      {
+        kind: "gaps_answered_in_vault",
+        urgency: "waiting",
+        lane: "fill",
+        count: 2,
+      },
+      { kind: "canary_alarm", urgency: "waiting", lane: "improve", count: 1 },
+      {
+        kind: "baseline_unreachable",
+        urgency: "blocked",
+        lane: "improve",
+        count: 1,
+      },
+    ],
+  };
+
+  it("renders every row, the three in their kind's words, beside the others", async () => {
+    const { container } = await renderHomeLane(
+      attentionPayload([UNGROUNDED_TOPIC, RUNNING_TOPIC]),
+    );
+    await vi.waitFor(() => expect(container.textContent).toMatch(/half-told/));
+    const table = within(container).getByRole("table");
+    const cells = Array.from(table.querySelectorAll("tbody tr")).map(
+      (tr) => tr.querySelector("td.muted")?.textContent,
+    );
+    expect(cells).toEqual([
+      "baseline unreachable",
+      "gaps answered in vault",
+      "canary alarm",
+      "A loop runner is active.",
+    ]);
+  });
+});
+
+describe("a signal of a kind or a lane this build does not know", () => {
+  it("still gets its row, in its kind's words, beside the others", async () => {
+    const topic: AttentionTopicRow = {
+      ...QUIET_TOPIC,
+      topic: "from-a-newer-server",
+      signals: [
+        {
+          kind: "from_the_future",
+          urgency: "blocked",
+          lane: "elsewhere",
+          count: 1,
+        },
+      ],
+    };
+    const { container } = await renderHomeLane(
+      attentionPayload([topic, RUNNING_TOPIC]),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toMatch(/from-a-newer-server/),
+    );
+    expect(container.textContent).not.toMatch(/nothing needs you/i);
+    const table = within(container).getByRole("table");
+    const cells = Array.from(table.querySelectorAll("tbody tr")).map(
+      (tr) => tr.querySelector("td.muted")?.textContent,
+    );
+    expect(cells).toEqual(["from the future", "A loop runner is active."]);
+    expect(table.querySelector("tr[data-urgency=blocked] button")).toBeNull();
   });
 });
 
