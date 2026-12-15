@@ -11,6 +11,9 @@ export interface CreateDrawerProps {
    *  extraction; `open` only gates whether the panel renders. */
   open: boolean;
   client: ToolClient | null;
+  /** The vault the dashboard shows -- `""` until the first read names it. A
+   *  topic is created here, never in whatever the default happens to be. */
+  vault: string;
   onClose: () => void;
   onCreatedKb: (name: string) => Promise<void>;
   onCreatedTopic: (name: string) => void;
@@ -27,6 +30,7 @@ export interface CreateDrawerProps {
 export function CreateDrawer({
   open,
   client,
+  vault,
   onClose,
   onCreatedKb,
   onCreatedTopic,
@@ -68,7 +72,7 @@ export function CreateDrawer({
     setNewKbError(null);
     try {
       const name = newKbName.trim() || newKbBasename(path);
-      await client.vaultCreate(name, path, newKbTopic.trim(), true);
+      await client.vaultCreate(name, path, newKbTopic.trim());
       onClose();
       setNewKbPath("");
       setNewKbName("");
@@ -89,11 +93,11 @@ export function CreateDrawer({
   async function submitNewTopic(event: Event) {
     event.preventDefault();
     const name = newTopicName.trim();
-    if (!client || !name) return;
+    if (!client || !vault || !name) return;
     setNewTopicBusy(true);
     setNewTopicError(null);
     try {
-      await client.createTopic(name);
+      await client.createTopic(name, vault);
       onClose();
       setNewTopicName("");
       await onRefreshStatus(true);
@@ -176,6 +180,10 @@ export function CreateDrawer({
         >
           Cancel
         </button>
+        <p class="microlabel">
+          It is added to this machine's vaults and shown here. It does not
+          become the default.
+        </p>
         {newKbError ? <p class="tone-bad">{newKbError}</p> : null}
       </form>
 
@@ -184,7 +192,7 @@ export function CreateDrawer({
         onSubmit={(event) => void submitNewTopic(event)}
       >
         <p class="microlabel chrome-create-drawer-title">
-          New topic
+          New topic in {vault || "…"}
           <ProcessBrief process="learn.create_topic" term="why another topic" />
         </p>
         <label class="heal-inline-field">
@@ -202,7 +210,7 @@ export function CreateDrawer({
         <button
           type="submit"
           class="primary"
-          disabled={newTopicBusy || !newTopicName.trim()}
+          disabled={newTopicBusy || !vault || !newTopicName.trim()}
           aria-busy={newTopicBusy || undefined}
         >
           {newTopicBusy ? (

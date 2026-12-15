@@ -27,12 +27,12 @@ export const VAULT_PROCESSES: Record<
     clientMethod: "vaultCreate",
     why: "A wiki lives in its own git repository at a path you choose, and until one exists there is nowhere for a topic, a page, a note or an eval to be written.",
     willDo:
-      "Creates the vault at the path you gave, seeds its first topic if you named one, and switches the dashboard to it. Nothing is billed. It writes a new repository and never touches a vault that already exists.",
+      "Creates the vault at the path you gave, seeds its first topic if you named one, and shows it here. The default stays as it is. Nothing is billed. It writes a new repository and never touches a vault that already exists.",
     previewMode: "none",
     progressMode: "busy",
     outcomeMode: "refresh",
     outcomeFallback:
-      "The knowledge base is created and the dashboard is now reading it.",
+      "The knowledge base is created and shown. The default is unchanged.",
     next: {
       kind: "always",
       go: {

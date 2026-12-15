@@ -58,11 +58,11 @@ export const LEARN_PROCESSES: Record<
     clientMethod: "createTopic",
     why: "A knowledge base is normally several topics and creating a vault seeds only the first, so without this the dashboard could start a wiki and then never grow it.",
     willDo:
-      "Creates the topic and its schema in the active vault and selects it. Nothing is billed. It adds a topic; it never touches the ones already there.",
+      "Creates the topic and its schema in the vault shown and selects it. Nothing is billed. It adds a topic; it never touches the ones already there.",
     previewMode: "none",
     progressMode: "busy",
     outcomeMode: "refresh",
-    outcomeFallback: "The topic is created in this vault and selected.",
+    outcomeFallback: "The topic is created in the vault shown and selected.",
     next: {
       kind: "always",
       go: {

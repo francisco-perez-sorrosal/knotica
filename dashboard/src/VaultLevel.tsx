@@ -491,6 +491,7 @@ export function VaultLevel({
         <CreateDrawer
           open={showCreateDrawer}
           client={client}
+          vault={resolvedVaultName}
           onClose={() => setShowCreateDrawer(false)}
           onCreatedKb={showCreatedKb}
           onCreatedTopic={(name) => selectTopic(name, "learn.create_topic")}
@@ -500,7 +501,16 @@ export function VaultLevel({
         {/* The chrome's own outcome line. Both of its processes replace what
             the rest of the screen means -- a created topic or KB is a surface
             with nothing in it yet -- so each one names where to go and why. */}
-        {chromeOutcome ? <ProcessOutcome process={chromeOutcome} /> : null}
+        {chromeOutcome ? (
+          <ProcessOutcome
+            process={chromeOutcome}
+            message={
+              chromeOutcome === "learn.create_topic"
+                ? `The topic is created in ${vaultName} and selected.`
+                : undefined
+            }
+          />
+        ) : null}
 
         <div class="app-chrome-band">
           <div class="chrome-controls">

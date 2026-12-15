@@ -1,9 +1,9 @@
 /**
- * Learn's half of `ToolClient`: the read-only ingest-activity feed.
+ * Learn's half of `ToolClient`: the read-only ingest-activity feed, and the
+ * one write the lane owns, a topic added to a vault.
  *
- * Learn explores what is already in the vault, so it mutates nothing and
- * reaches for exactly one tool: the **`learn` lane dispatcher**'s
- * `ingest_activity_read` action -- a lane action, not a registered tool
+ * Both go to the **`learn` lane dispatcher** -- its `ingest_activity_read` and
+ * `create_topic` actions are lane actions, not registered tools
  * (`docs/reference.md`, "Operator verbs").
  */
 
@@ -20,6 +20,20 @@ export interface LearnToolCalls {
     vault?: string,
     runId?: string,
   ): Promise<IngestActivity>;
+  /**
+   * `vault action=create` seeds at most one topic, so every topic after the
+   * first comes from here. The vault is required: a topic is written where the
+   * person is looking, and an empty name would fall to the configured default,
+   * which a billed loop follows.
+   *
+   * Deterministic and unbilled -- no server-side model -- so it keeps the
+   * default request timeout rather than the LLM deadline.
+   */
+  createTopic(
+    topic: string,
+    vault: string,
+    description?: string,
+  ): Promise<Record<string, unknown>>;
 }
 
 export const learnToolCalls: ToolCallGroup<LearnToolCalls> = {
@@ -34,6 +48,19 @@ export const learnToolCalls: ToolCallGroup<LearnToolCalls> = {
       vault,
       run_id: runId,
       limit: 120,
+    });
+  },
+
+  createTopic(
+    topic: string,
+    vault: string,
+    description = "",
+  ): Promise<Record<string, unknown>> {
+    return this.call(LANE, {
+      action: "create_topic",
+      topic,
+      description,
+      vault,
     });
   },
 };

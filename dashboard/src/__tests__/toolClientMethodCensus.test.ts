@@ -34,9 +34,9 @@ import { overviewToolCalls } from "../overview/client";
  *       method set, and every one of those methods is a real function on the
  *       composed prototype -- so a lane-to-lane swap (same aggregate count,
  *       wrong owner) fails here even where (1) alone would not notice.
- *   (3) the three methods with no lane home (`vaultUse`, `vaultCreate`,
- *       `createTopic`) stay off every lane group, and still dispatch through
- *       the shell with their original wire shape.
+ *   (3) the shell declares no tool-call method of its own: `vaultCreate`
+ *       and `vaultUse` belong to the overview's group, `createTopic` to
+ *       Learn's, and each dispatches with its wire shape.
  *   (4) `dashboard/src/toolClient.ts` stays under the plan's 400-line
  *       ceiling, and no `lanes/<lane>/client.ts` imports another lane's
  *       `client.ts` -- the two structural guarantees the split rested on.
@@ -146,19 +146,14 @@ const MOVED_METHODS: Record<string, readonly string[]> = {
     "sessionStatus",
   ],
   answer: ["query", "curateExample", "noteCapture", "gapReport"],
-  learn: ["ingestActivityRead"],
+  learn: ["ingestActivityRead", "createTopic"],
   home: ["wikiStatus"],
 };
 
-/** The methods that stayed in the shell -- there is no vault lane, and
- * inventing one to hold them would reopen the catch-all shape `td-057`
- * closes. */
-const SHELL_METHODS = ["vaultCreate", "createTopic"] as const;
-
 /** The overview's group (`overview/client.ts`), which sits beside the lanes
  * and not among them: the overview is the level above every vault, so it is
- * no lane's. `vaultUse` moved here from the shell. */
-const OVERVIEW_METHODS = ["vaultOverview", "vaultUse"] as const;
+ * no lane's. `vaultUse` and `vaultCreate` moved here from the shell. */
+const OVERVIEW_METHODS = ["vaultOverview", "vaultUse", "vaultCreate"] as const;
 
 /** Transport methods every mount (`HttpToolClient`/`BridgeToolClient`)
  * implements differently -- part of `ToolClient` but outside the
@@ -171,7 +166,6 @@ const TRANSPORT_METHODS = [
 ];
 
 const PRE_SPLIT_TOOL_CALL_METHODS: readonly string[] = [
-  ...SHELL_METHODS,
   ...OVERVIEW_METHODS,
   ...Object.values(MOVED_METHODS).flat(),
 ];
@@ -228,7 +222,7 @@ beforeAll(() => {
 });
 
 describe("the fixture's own bookkeeping matches the recorded split plus later additions", () => {
-  it("51 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead), 2 overview methods and 2 shell methods total 55", () => {
+  it("52 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead + createTopic), 3 overview methods and no shell method total 55", () => {
     expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(55);
   });
 });
@@ -293,23 +287,10 @@ describe("the overview's group installs exactly its assigned methods", () => {
 });
 
 // ---------------------------------------------------------------------------
-// (3) The methods with no lane home stay off every lane group, and still
-//     dispatch through the shell with their original wire shape.
+// (3) The methods that left the shell dispatch with their wire shape.
 // ---------------------------------------------------------------------------
 
-describe("the shell methods stay off every group", () => {
-  it.each(SHELL_METHODS)(
-    "%s is not declared by any lane or overview tool-call group",
-    (name) => {
-      const owners = Object.entries(LANE_GROUPS)
-        .filter(([, group]) => Object.hasOwn(group, name))
-        .map(([lane]) => lane);
-      expect(owners).toEqual([]);
-    },
-  );
-});
-
-describe("the shell methods, and vaultUse after its move, dispatch with their original wire shape", () => {
+describe("the methods that left the shell dispatch with their original wire shape", () => {
   it("vaultUse sends the vault dispatcher's use action", async () => {
     const { app, calls } = fakeApp();
     const client = new BridgeToolClient(app);
@@ -342,7 +323,7 @@ describe("the shell methods, and vaultUse after its move, dispatch with their or
           name: "research",
           path: "/vaults/research",
           topic: "",
-          make_default: true,
+          make_default: false,
           principal_surface: "dashboard",
         },
       },
@@ -353,7 +334,7 @@ describe("the shell methods, and vaultUse after its move, dispatch with their or
     const { app, calls } = fakeApp();
     const client = new BridgeToolClient(app);
 
-    await client.createTopic("physics");
+    await client.createTopic("physics", "research");
 
     expect(calls).toEqual([
       {
@@ -362,7 +343,7 @@ describe("the shell methods, and vaultUse after its move, dispatch with their or
           action: "create_topic",
           topic: "physics",
           description: "",
-          vault: "",
+          vault: "research",
           principal_surface: "dashboard",
         },
       },

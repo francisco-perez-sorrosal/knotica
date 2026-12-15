@@ -57,7 +57,7 @@ describe("principal surface on the dashboard's calls", () => {
   it("declares the dashboard on a topic-creating dispatcher call", async () => {
     const { client, calls } = recordingClient();
 
-    await client.createTopic("physics", "mechanics");
+    await client.createTopic("physics", "atlas", "mechanics");
 
     expect(calls[0].args).toMatchObject({
       action: "create_topic",
@@ -77,7 +77,7 @@ describe("principal surface on the dashboard's calls", () => {
   it("leaves the caller's own arguments untouched", async () => {
     const { client, calls } = recordingClient();
 
-    await client.vaultCreate("kb", "/tmp/kb", "", false);
+    await client.vaultCreate("kb", "/tmp/kb", "");
 
     expect(calls[0].args).toMatchObject({
       action: "create",

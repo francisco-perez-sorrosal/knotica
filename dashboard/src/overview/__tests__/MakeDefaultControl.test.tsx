@@ -540,7 +540,7 @@ describe("nothing else calls use", () => {
     const wire = host();
     const settle = (call: Promise<unknown>) => call.catch(() => undefined);
     await settle(wire.client.vaultCreate("atlas", "/vaults/atlas", "physics"));
-    await settle(wire.client.createTopic("chemistry", "", "atlas"));
+    await settle(wire.client.createTopic("chemistry", "atlas"));
     expect(wire.calls.length).toBe(2);
     expect(uses(wire.calls)).toEqual([]);
   });

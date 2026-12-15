@@ -39,8 +39,8 @@ const declareSurface = (args: Record<string, unknown>) => ({
  *
  * Its per-lane halves are declared beside the lanes that call them
  * (`lanes/<lane>/client.ts`); what is declared here is what belongs to no one
- * lane -- vault and topic administration, which the shell owns, and the
- * transport surface itself. Composition is by interface extension, so the
+ * lane -- the transport surface itself; the overview's group holds the vault
+ * calls. Composition is by interface extension, so the
  * member set is exactly the union: consumers see one type and import it from
  * one place, as they always have.
  */
@@ -52,17 +52,6 @@ export interface ToolClient
     FillToolCalls,
     TendToolCalls,
     OverviewToolCalls {
-  vaultCreate(
-    name: string,
-    path: string,
-    topic?: string,
-    makeDefault?: boolean,
-  ): Promise<Record<string, unknown>>;
-  createTopic(
-    topic: string,
-    description?: string,
-    vault?: string,
-  ): Promise<Record<string, unknown>>;
   /** Capabilities the current mount advertises -- `{}` off-bridge. Read once by `deriveDispatchTier`; no lane re-derives `mount` itself. */
   readonly hostCapabilities: HostCapabilities;
   /** Which transport this client speaks over -- fixed for the client's lifetime. */
@@ -93,7 +82,7 @@ interface BaseToolClient
 
 /**
  * Everything a tool client does that is not a tool call: the transport hook
- * subclasses fill in, and the vault/topic administration the shell drives.
+ * subclasses fill in.
  */
 abstract class BaseToolClient implements ToolClient {
   protected abstract call<T>(
@@ -106,46 +95,6 @@ abstract class BaseToolClient implements ToolClient {
   abstract readonly mount: Mount;
   abstract sendMessage(text: string): Promise<void>;
   abstract updateModelContext(text: string): Promise<void>;
-
-  vaultCreate(
-    name: string,
-    path: string,
-    topic = "",
-    makeDefault = true,
-  ): Promise<Record<string, unknown>> {
-    return this.call("vault", {
-      action: "create",
-      name,
-      path,
-      topic,
-      make_default: makeDefault,
-    });
-  }
-
-  /**
-   * `vault action=create` seeds at most one topic, so every topic after the
-   * first needed chat or the CLI. A knowledge base is normally several topics,
-   * which made "build a KB from the dashboard" false at the second topic.
-   *
-   * Deterministic and unbilled — no server-side model — so it keeps the default
-   * request timeout rather than the LLM deadline.
-   *
-   * `create_topic` is not a registered tool: it is the `learn` lane's `source`
-   * stage action, and `learn` is its primary lane per `docs/reference.md`'s
-   * operator-verb table.
-   */
-  createTopic(
-    topic: string,
-    description = "",
-    vault = "",
-  ): Promise<Record<string, unknown>> {
-    return this.call("learn", {
-      action: "create_topic",
-      topic,
-      description,
-      vault,
-    });
-  }
 
   abstract close(): Promise<void>;
 }
