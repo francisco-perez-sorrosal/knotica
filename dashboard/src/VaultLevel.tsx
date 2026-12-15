@@ -19,7 +19,7 @@ import {
   type ObsidianContext,
   obsidianOpenVaultFromContext,
 } from "./obsidianLinks";
-import { DEFAULT_PANE, type LaneAnchor } from "./paneRouting";
+import { DEFAULT_PANE, type LaneAnchor, levelAddress } from "./paneRouting";
 import type { ToolClient } from "./toolClient";
 import {
   baselineChipPrefix,
@@ -37,9 +37,9 @@ import type {
 
 /**
  * One vault, seen through its six lanes: the chrome, the status read that keeps
- * it current, the outcome line of the chrome's own processes, and the lane
- * switch. `App` boots the client and owns the address (vault, topic, pane);
- * this level reads and draws what that address names.
+ * it current, the outcome line of the chrome's own processes, the lane switch
+ * and the way back to the overview. `App` boots the client and holds the
+ * level, whose address (vault, topic, pane) this one reads and draws.
  */
 
 /** How often the status is read while this level is on screen. */
@@ -211,6 +211,18 @@ export function VaultLevel({
     return () => window.clearInterval(timer);
   }, [client, refreshStatus]);
 
+  // What this level read is one vault's: the next one shown must not start
+  // from it, as it would when the lanes open on a vault the address leaves
+  // unnamed.
+  useEffect(
+    () => () => {
+      catalog.value = null;
+      status.value = null;
+      metrics.value = null;
+    },
+    [],
+  );
+
   const resolvedVaultName =
     vault || catalog.value?.vault_name || status.value?.vault_name || "";
   const vaultName = resolvedVaultName || "…";
@@ -319,6 +331,15 @@ export function VaultLevel({
                 ◈
               </span>
               <span class="eyebrow">knotica</span>
+              {/* A link, not a button: a plain click is followed in place by
+                  the shell, and a modified one opens the overview elsewhere. */}
+              <a
+                class="overview-return"
+                href={levelAddress({ kind: "overview" }, window.location.href)}
+                aria-label="Overview of every vault"
+              >
+                <span aria-hidden="true">‹‹ </span>Overview
+              </a>
               <span class="brand-sep" aria-hidden="true">
                 ·
               </span>
