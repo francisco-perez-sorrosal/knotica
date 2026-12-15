@@ -496,8 +496,12 @@ def test_the_listings_reason_for_the_unreadable_vault_holds_no_path_and_no_syste
 ) -> None:
     result = vault_call(action)
 
-    text = answer_text(result.payload)
-    assert str(an_unreadable_root) not in text and "Errno" not in text, text
+    listed = {item["name"]: item for item in _data(result.payload)["vaults"]}
+    reason = listed["bad"]["detail"]
+    assert str(an_unreadable_root) not in reason and "Errno" not in reason, reason
+    assert "Errno" not in answer_text(result.payload)
+    # The listing answers each vault's configured path; the unreadable one's is no exception.
+    assert Path(listed["bad"]["path"]).name == an_unreadable_root.name, listed["bad"]
 
 
 @pytest.mark.parametrize("vault_name", ["main", "other"])
