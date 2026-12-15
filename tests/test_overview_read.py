@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,14 @@ from test_status_canary_wiring import (
 from knotica.core import overview_read, status_canary
 from knotica.core.gapfill.queue_io import suggestions_path
 from knotica.core.gate_inputs import read_golden_manifest_sha
-from knotica.core.last_activity import ActivityRead, ActivityUnavailable, Times, fold_activity
+from knotica.core.config import ConfigProblem, vault_catalog
+from knotica.core.last_activity import (
+    ActivityRead,
+    ActivityUnavailable,
+    Times,
+    fold_activity,
+    read_last_activity,
+)
 from knotica.core.loop_state import loop_state_path, read_loop_state
 from knotica.core.metrics import BASELINE_PROBE_HARNESS_VERSION, MAX_METRICS_LIMIT, metrics_path
 from knotica.core.overview import (
@@ -43,12 +51,12 @@ from knotica.core.overview import (
     render_overview,
     score_of,
 )
-from knotica.core.overview_read import READ_FAILURES, read_topic
+from knotica.core.overview_read import READ_FAILURES, read_overview, read_topic
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.status_attention import attention_row
 from knotica.core.status_noise import band_of
 from knotica.core.topic_trend import TrendReason, Unknown
-from knotica.core.vcs import GitError
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
@@ -484,3 +492,85 @@ def test_a_suggestion_queue_that_is_not_utf8_reads_as_a_hole_holding_no_path_or_
     assert entry == TopicHole(TOPIC)
     assert rendered == {"name": TOPIC, "status": "unavailable", "reason": "unreadable"}
     assert str(template_vault) not in json.dumps(rendered)
+
+
+# --- the vaults: the catalog read, and each vault by the same reader ---------------------------
+
+
+def write_config(
+    tmp_path: Path, vaults: Mapping[str, Path | None], default: str, file: str = "config.toml"
+) -> Path:
+    """A scratch ``config.toml`` naming ``vaults`` in the given order; ``None`` is no path."""
+    lines = ["schema_version = 1", f"default_vault = {json.dumps(default)}", ""]
+    for name, root in vaults.items():
+        lines.append(f"[vaults.{name}]")
+        if root is not None:
+            lines.append(f"path = {json.dumps(str(root))}")
+        lines.append("")
+    config = tmp_path / file
+    config.write_text("\n".join(lines), encoding="utf-8")
+    return config
+
+
+def two_vaults(tmp_path: Path, template_vault: Path, vault_seed: Path, default: str) -> Path:
+    """A configuration of ``alpha`` (the test's vault) and ``beta`` (a copy of the template)."""
+    beta = tmp_path / "beta-vault"
+    shutil.copytree(vault_seed, beta)
+    return write_config(tmp_path, {"alpha": template_vault, "beta": beta}, default)
+
+
+def _overview(config: Path) -> Overview:
+    overview = read_overview(config)
+    assert isinstance(overview, Overview), f"expected an overview, got {overview!r}"
+    return overview
+
+
+def test_every_configured_vault_is_read_in_the_catalogs_order(
+    tmp_path: Path, template_vault: Path, vault_seed: Path
+) -> None:
+    overview = _overview(two_vaults(tmp_path, template_vault, vault_seed, default="alpha"))
+
+    assert [vault.name for vault in overview.vaults] == ["alpha", "beta"]
+    assert all(isinstance(vault, VaultRead) for vault in overview.vaults)
+
+
+@pytest.mark.parametrize(
+    ("default", "flags"),
+    [
+        ("alpha", [True, False]),
+        ("beta", [False, True]),
+        ("", [False, False]),
+        ("nobody", [False, False]),
+    ],
+    ids=["first", "second", "none-named", "names-no-vault"],
+)
+def test_default_is_true_for_exactly_the_vault_the_configuration_names(
+    tmp_path: Path, template_vault: Path, vault_seed: Path, default: str, flags: list[bool]
+) -> None:
+    overview = _overview(two_vaults(tmp_path, template_vault, vault_seed, default=default))
+
+    assert [vault.default for vault in overview.vaults] == flags
+
+
+def test_a_configuration_that_cannot_be_read_is_the_catalogs_own_problem(tmp_path: Path) -> None:
+    missing = tmp_path / "no-such-config.toml"
+
+    assert read_overview(missing) == vault_catalog(missing)
+    assert isinstance(read_overview(missing), ConfigProblem)
+
+
+def test_a_vault_is_its_topics_read_by_the_topic_reader_and_its_own_history(
+    tmp_path: Path, template_vault: Path
+) -> None:
+    config = write_config(tmp_path, {"alpha": template_vault}, default="alpha")
+    activity = read_last_activity(VaultVcs(template_vault), [TOPIC])
+    assert isinstance(activity, ActivityRead)
+
+    (vault,) = _overview(config).vaults
+
+    assert isinstance(vault, VaultRead)
+    assert vault.managed is Managed.STANDALONE
+    assert vault.last_activity == activity.vault
+    assert vault.topics == (
+        read_topic(LocalFSStore(template_vault), template_vault, "alpha", TOPIC, activity),
+    )
