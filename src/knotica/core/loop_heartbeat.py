@@ -59,8 +59,8 @@ def read_runner_liveness(
 ) -> dict[str, Any]:
     """Liveness readout for status surfaces: ``{alive, pid, beat_at, interval_seconds}``.
 
-    ``alive`` is False when no heartbeat exists, the file is unreadable, or the
-    last beat is older than :data:`HEARTBEAT_STALE_FACTOR` intervals (a crashed
+    ``alive`` is False when no heartbeat exists, the file is unreadable, its
+    ``beat_at`` carries no UTC offset, or the last beat is older than :data:`HEARTBEAT_STALE_FACTOR` intervals (a crashed
     runner leaves a stale file behind; staleness, not existence, is the signal).
     """
     dead: dict[str, Any] = {"alive": False, "pid": None, "beat_at": None, "interval_seconds": None}
@@ -70,6 +70,10 @@ def read_runner_liveness(
         beat_at = datetime.fromisoformat(str(payload["beat_at"]))
         interval = float(payload.get("interval_seconds") or 2.0)
     except (OSError, ValueError, KeyError, TypeError):
+        return dead
+    if beat_at.tzinfo is None:
+        # A time with no UTC offset cannot be compared with the UTC clock: read it as
+        # malformed rather than guess which clock the writer used.
         return dead
     current = now if now is not None else datetime.now(UTC)
     age = (current - beat_at).total_seconds()
