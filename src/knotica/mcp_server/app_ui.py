@@ -57,16 +57,26 @@ _OPEN_DASHBOARD_DESCRIPTION = (
     "follows a source from capture to a committed page; `answer` follows a question to an "
     "answer plus a signal; `improve` follows the self-improvement loop from instrument to a "
     "merged artifact; `fill` follows a knowledge gap to a closed or quarantined source; "
-    '`tend` is vault health. Pass topic="" for a vault-wide view. '
+    "`tend` is vault health. With no topic, vault or lane it opens the overview of every "
+    "configured vault; with a vault it opens that vault's lanes. "
     "This tool only opens a view — it performs no vault operation and mutates nothing. "
     "On hosts without MCP Apps support it returns the standalone URL instead. "
     "Requires: nothing beyond a configured vault. "
-    "Params: topic (default vault-wide), an optional vault name, lane (one of the six "
+    "Params: topic (default none), an optional vault name, lane (one of the six "
     "names above), and focus — one free-form string naming a stage or an object within the "
     "lane. An unrecognised lane or focus degrades to the lane's own landing view rather "
     "than failing the call. "
     "Returns: the inline UI on an Apps host, or the standalone URL to open otherwise."
 )
+
+
+def _scope_phrase(topic: str, vault: str) -> str:
+    """Name what the dashboard opens on: a topic, a vault's lanes, or every vault."""
+    if topic:
+        return f"topic '{topic}'" + (f" in vault '{vault}'" if vault else "")
+    if vault:
+        return f"the lanes of vault '{vault}'"
+    return "the overview of every configured vault"
 
 
 def register_dashboard_app(mcp: FastMCP) -> None:
@@ -109,14 +119,13 @@ def register_dashboard_app(mcp: FastMCP) -> None:
         }
         query = urlencode({key: value for key, value in params.items() if value})
         url = f"{_HTTP_MOUNT_URL}?{query}" if query else _HTTP_MOUNT_URL
-        scope = f"topic '{cleaned}'" if cleaned else "the whole vault"
-        vault_bit = f" in vault '{params['vault']}'" if params["vault"] else ""
+        scope = _scope_phrase(cleaned, params["vault"])
         lane_bit = f", {params['lane']} lane" if params["lane"] else ""
         return [
             TextContent(
                 type="text",
                 text=(
-                    f"knotica dashboard for {scope}{vault_bit}{lane_bit}. "
+                    f"knotica dashboard: {scope}{lane_bit}. "
                     "If your host supports MCP Apps, the interactive dashboard opens here "
                     "(vault name and path in the chrome). "
                     f"Otherwise run `knotica mcp --http` and open {url} "

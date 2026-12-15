@@ -20,6 +20,7 @@ from knotica.dashboard import dashboard_html
 from knotica.mcp_server.app_ui import DASHBOARD_URI, MCP_APP_MIME
 
 TOPIC = "agentic-systems"
+VAULT = "knotica-memory"
 
 
 def _build_server() -> Any:
@@ -177,3 +178,35 @@ def test_open_dashboard_description_documents_lane_and_focus_params() -> None:
     description = (tool.description or "").lower()
     assert "lane" in description
     assert "focus" in description
+
+
+def test_open_dashboard_no_argument_reply_names_the_overview_of_every_vault() -> None:
+    result = anyio.run(_call_tool, _build_server(), "open_dashboard", {})
+    assert _response_text(result).startswith(
+        "knotica dashboard: the overview of every configured vault. "
+    )
+
+
+def test_open_dashboard_no_argument_writes_the_bare_http_mount_address() -> None:
+    result = anyio.run(_call_tool, _build_server(), "open_dashboard", {})
+    assert "open http://127.0.0.1:8765/ " in _response_text(result)
+
+
+def test_open_dashboard_vault_only_reply_names_that_vaults_lanes() -> None:
+    result = anyio.run(_call_tool, _build_server(), "open_dashboard", {"vault": VAULT})
+    body = _response_text(result)
+    assert f"knotica dashboard: the lanes of vault '{VAULT}'. " in body
+    assert f"vault={VAULT}" in body
+
+
+def test_open_dashboard_description_names_the_overview_and_the_vault_lanes() -> None:
+    listed = anyio.run(_list_tools, _build_server())
+    tool = next((t for t in listed.tools if t.name == "open_dashboard"), None)
+    assert tool is not None, "open_dashboard tool not registered"
+    description = (tool.description or "").lower()
+    assert (
+        "with no topic, vault or lane it opens the overview of every configured vault"
+        in description
+    )
+    assert "with a vault it opens that vault's lanes" in description
+    assert 'Pass topic="" for a vault-wide view' not in description
