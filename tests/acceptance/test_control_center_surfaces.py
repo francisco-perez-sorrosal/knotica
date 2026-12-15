@@ -14,6 +14,7 @@ model. ``knotica prompt`` renders the named vault's prompt, or the default vault
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -48,6 +49,7 @@ from drivers.control_center import (
     overview_request,
     over_stdio,
     stdio_answer,
+    stdio_error,
     stdio_error_code,
     topic_line_at,
     topic_row,
@@ -164,6 +166,59 @@ def test_over_stdio_with_no_vault_configured_the_call_is_refused_not_configured_
         "NOT_CONFIGURED",
         "NOT_CONFIGURED",
     )
+
+
+@pytest.mark.parametrize(
+    ("config_text", "cause"),
+    [
+        pytest.param(None, "no_file", id="no-configuration-file"),
+        pytest.param(
+            "schema_version = 1\ndefault_vault = [unclosed\n", "invalid_file", id="not-valid-toml"
+        ),
+        pytest.param(
+            'schema_version = 1\ndefault_vault = "main"\n', "no_vault", id="names-no-vault"
+        ),
+    ],
+)
+def test_over_stdio_the_refusal_names_which_cause_it_has(
+    config_text: str | None,
+    cause: str,
+    unconfigured_env: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "config" / "config.toml"
+    config.parent.mkdir()
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+    monkeypatch.setenv("KNOTICA_CONFIG", str(config))
+    workdir = tmp_path / "stdio"
+    workdir.mkdir()
+
+    (refused,) = over_stdio([overview_request()], workdir)
+
+    assert stdio_error(refused).get("cause") == cause, stdio_error(refused)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_over_stdio_a_configuration_file_that_may_not_be_read_is_refused_as_unreadable(
+    unconfigured_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "config" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('schema_version = 1\ndefault_vault = "main"\n', encoding="utf-8")
+    monkeypatch.setenv("KNOTICA_CONFIG", str(config))
+    workdir = tmp_path / "stdio"
+    workdir.mkdir()
+
+    config.chmod(0)
+    try:
+        (refused,) = over_stdio([overview_request()], workdir)
+    finally:
+        config.chmod(0o600)
+
+    error = stdio_error(refused)
+    assert (error.get("code"), error.get("cause")) == ("NOT_CONFIGURED", "unreadable_file"), error
 
 
 def test_over_stdio_a_topic_name_that_is_not_utf8_is_answered_as_its_escape_and_the_session_stays_open(

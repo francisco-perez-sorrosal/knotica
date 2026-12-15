@@ -202,17 +202,22 @@ def stdio_answer(reply: StdioReply) -> dict[str, Any]:
     return dict(_data(reply.structured))
 
 
-def stdio_error_code(reply: StdioReply) -> str | None:
+def stdio_error(reply: StdioReply) -> dict[str, Any]:
+    """The error a refused call answered, or an empty mapping when it was not refused."""
     if reply.failure is not None or not reply.is_error:
-        return None
+        return {}
     payload = reply.structured
     if payload is None and reply.text is not None:
         try:
             payload = json.loads(reply.text)
         except json.JSONDecodeError:
-            return None
+            return {}
     error = payload.get("error", {}) if isinstance(payload, dict) else {}
-    return error.get("code") if isinstance(error, dict) else None
+    return error if isinstance(error, dict) else {}
+
+
+def stdio_error_code(reply: StdioReply) -> str | None:
+    return stdio_error(reply).get("code")
 
 
 # ---------------------------------------------------------------------------
