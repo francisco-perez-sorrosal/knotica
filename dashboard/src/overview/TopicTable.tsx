@@ -1,0 +1,179 @@
+import type { JSX } from "preact";
+
+import { Icon } from "../icons";
+import { levelAddress } from "../paneRouting";
+import {
+  ACTIVITY_WORDS,
+  relativeTime,
+  scoreWords,
+  signalWords,
+  topicReasonWords,
+  trendWords,
+} from "./overviewWords";
+import type {
+  ActivityKind,
+  OverviewActivity,
+  OverviewTopic,
+  OverviewTopicRead,
+  Signal,
+} from "./types";
+
+// A table of scores, never a ranking: no bar, no sort, no colour by value.
+// Every state is said in words; colour and shape only repeat them.
+
+export interface TopicTableProps {
+  vault: string;
+  topics: OverviewTopic[];
+  /** Ms since the epoch, passed in so the table reads no clock. */
+  now: number;
+  /** The address the page was opened on; a topic's link keeps its connection. */
+  base: string;
+}
+
+const COLUMNS = ["score", "trend", "last activity", "needs you"] as const;
+
+// A person's or an agent's commit says more than a gate's or the loop's, so
+// the cell names the newest of the first pair and falls back to the rest.
+const ACTED: readonly ActivityKind[] = ["human", "agent"];
+const OTHERS: readonly ActivityKind[] = ["gate", "policy", "unattributed"];
+
+export function TopicTable({
+  vault,
+  topics,
+  now,
+  base,
+}: TopicTableProps): JSX.Element {
+  const href = (topic: string) =>
+    levelAddress(
+      {
+        kind: "vault",
+        vault,
+        topic,
+        anchor: { lane: "improve", stage: "observe" },
+      },
+      base,
+    );
+  return (
+    <table class="topic-table">
+      <caption>
+        {`Topics of ${vault}. Each score is on its topic's own golden set; scores of two topics are not comparable.`}
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">topic</th>
+          {COLUMNS.map((name) => (
+            <th scope="col" key={name}>
+              {name}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {topics.map((topic) =>
+          topic.status === "read" ? (
+            <ReadRow
+              key={topic.name}
+              topic={topic}
+              href={href(topic.name)}
+              now={now}
+            />
+          ) : (
+            <tr key={topic.name}>
+              <th scope="row">{topic.name}</th>
+              <td colSpan={COLUMNS.length} class="topic-hole">
+                {topicReasonWords(topic.reason)}
+              </td>
+            </tr>
+          ),
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+function ReadRow({
+  topic,
+  href,
+  now,
+}: {
+  topic: OverviewTopicRead;
+  href: string;
+  now: number;
+}): JSX.Element {
+  return (
+    <tr>
+      <th scope="row">
+        <a href={href}>{topic.name}</a>
+      </th>
+      <td data-label="score" class="topic-score">
+        {scoreWords(topic.score, topic.band)}
+      </td>
+      <td data-label="trend">
+        <TrendCell trend={topic.trend} />
+      </td>
+      <td data-label="last activity">
+        {lastActivity(topic.last_activity, now)}
+      </td>
+      <td data-label="needs you">
+        <SignalList signals={topic.signals} />
+      </td>
+    </tr>
+  );
+}
+
+function TrendCell({ trend }: { trend: OverviewTopicRead["trend"] }) {
+  const { arrow, text, tone } = trendWords(trend);
+  return (
+    <span class="topic-trend" data-tone={tone}>
+      {arrow === null ? (
+        <Icon name="state:unknown" />
+      ) : (
+        <span aria-hidden="true">{arrow}</span>
+      )}
+      {text}
+    </span>
+  );
+}
+
+type Stamped = readonly [kind: ActivityKind, iso: string];
+
+function newestOf(
+  activity: Extract<OverviewActivity, { status: "read" }>,
+  kinds: readonly ActivityKind[],
+): Stamped | null {
+  const stamped = kinds.flatMap((kind): Stamped[] => {
+    const iso = activity[kind];
+    return iso === null ? [] : [[kind, iso]];
+  });
+  const byNewest = (a: Stamped, b: Stamped) =>
+    Date.parse(b[1]) - Date.parse(a[1]);
+  return stamped.sort(byNewest)[0] ?? null;
+}
+
+function lastActivity(activity: OverviewActivity, now: number): JSX.Element {
+  if (activity.status === "unavailable")
+    return <span data-tone="neutral">history unreadable</span>;
+  const found = newestOf(activity, ACTED) ?? newestOf(activity, OTHERS);
+  if (found === null) return <span data-tone="muted">no commit yet</span>;
+  const [kind, iso] = found;
+  const words = `${ACTIVITY_WORDS[kind]} ${relativeTime(iso, now)}`;
+  return <time dateTime={iso}>{words}</time>;
+}
+
+function SignalList({ signals }: { signals: Signal[] }) {
+  if (signals.length === 0) return <span data-tone="muted">nothing</span>;
+  return (
+    <ul class="topic-signals">
+      {signals.map((signal) => {
+        const { text, icon, tone } = signalWords(signal);
+        return (
+          <li key={signal.kind} data-tone={tone}>
+            <Icon name={icon} />
+            <span class="sr-only">{`${signal.urgency}: `}</span>
+            {text}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

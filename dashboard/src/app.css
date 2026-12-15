@@ -5172,3 +5172,123 @@ button.process-outcome-go:hover {
 .canary-command {
   white-space: nowrap;
 }
+
+/* ── the overview's topic table ──────────────────────────────────────────── */
+/* A table of scores, never a ranking: nothing here sorts, fills or colours by
+   value. Every toned word also says its state in text, so a tone only repeats
+   it; each tone is an existing text token, held to the floor by
+   `themeContrast.test.ts`. */
+.topic-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.topic-table caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.topic-table th,
+.topic-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.topic-table thead th {
+  color: var(--muted);
+  font: 500 var(--fs-micro) / 1.4 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-micro);
+}
+.topic-table tbody th {
+  font-weight: 500;
+}
+.topic-score {
+  color: var(--text);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.topic-hole {
+  color: var(--neutral);
+}
+.topic-trend,
+.topic-signals li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.topic-trend svg,
+.topic-signals svg {
+  align-self: center;
+  flex: none;
+}
+.topic-signals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.topic-table [data-tone="good"] {
+  color: var(--good);
+}
+.topic-table [data-tone="warn"] {
+  color: var(--warn);
+}
+.topic-table [data-tone="bad"] {
+  color: var(--bad);
+}
+.topic-table [data-tone="running"] {
+  color: var(--running);
+}
+.topic-table [data-tone="neutral"] {
+  color: var(--neutral);
+}
+.topic-table [data-tone="muted"] {
+  color: var(--muted);
+}
+/* Below 600px a row is a block and each cell is led by its column's name,
+   drawn here and hidden from a screen reader, which still reads the table's
+   own headers. */
+@media (max-width: 600px) {
+  .topic-table caption {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0 0 var(--space-2);
+    clip: auto;
+    white-space: normal;
+    color: var(--muted);
+    text-align: left;
+  }
+  .topic-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .topic-table tr,
+  .topic-table th,
+  .topic-table td {
+    display: block;
+  }
+  .topic-table td[data-label]::before {
+    content: attr(data-label);
+    display: inline-block;
+    min-width: 7rem;
+    color: var(--muted);
+    font: 500 var(--fs-micro) / 1.4 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-micro);
+  }
+  .topic-table td {
+    border-bottom: 0;
+  }
+  .topic-table tbody tr {
+    border-bottom: 1px solid var(--line);
+  }
+}
