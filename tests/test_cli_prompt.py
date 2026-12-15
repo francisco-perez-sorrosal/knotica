@@ -19,6 +19,7 @@ the argument and prints a version banner.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -135,3 +136,81 @@ def test_unconfigured_prompt_exits_three_and_mirrors_the_setup_remediation(
         f"unconfigured must exit 3 (got {result.returncode}); stderr: {result.stderr!r}"
     )
     assert_names_both_setup_paths(result.stderr)
+
+
+# ---------------------------------------------------------------------------
+# --vault: the prompt of the vault a handoff names, not of whichever is default
+# ---------------------------------------------------------------------------
+
+
+def _marked_prompt(vault: Path, mark: str) -> str:
+    """Append ``mark`` as the last line of the vault's ingest prompt and return the body served."""
+    prompt = vault / ".knotica" / "prompts" / "ingest.md"
+    prompt.write_text(
+        f"{prompt.read_text(encoding='utf-8').rstrip()}\n\n{mark}\n", encoding="utf-8"
+    )
+    return _resolver_body(vault, "ingest")
+
+
+def _two_marked_vaults(
+    vault_config: Path, template_vault: Path, vault_seed: Path
+) -> dict[str, str]:
+    """``main`` (the default) and ``other``, each ingest prompt ending in its own name."""
+    other = template_vault.parent / "other-vault"
+    shutil.copytree(vault_seed, other)
+    vault_config.write_text(
+        "schema_version = 1\n"
+        'default_vault = "main"\n\n'
+        f'[vaults.main]\npath = "{template_vault}"\n\n'
+        f'[vaults.other]\npath = "{other}"\n',
+        encoding="utf-8",
+    )
+    return {
+        "main": _marked_prompt(template_vault, "ends in main"),
+        "other": _marked_prompt(other, "ends in other"),
+    }
+
+
+def test_prompt_given_a_vault_renders_that_vaults_body(
+    vault_config: Path, template_vault: Path, vault_seed: Path
+):
+    bodies = _two_marked_vaults(vault_config, template_vault, vault_seed)
+
+    result = _run("prompt", "ingest", "--vault", "other")
+
+    assert result.returncode == 0, result.stderr
+    assert _matches_body(result.stdout, bodies["other"])
+
+
+def test_prompt_given_no_vault_renders_the_configured_default_vaults_body(
+    vault_config: Path, template_vault: Path, vault_seed: Path
+):
+    bodies = _two_marked_vaults(vault_config, template_vault, vault_seed)
+
+    result = _run("prompt", "ingest")
+
+    assert result.returncode == 0, result.stderr
+    assert _matches_body(result.stdout, bodies["main"])
+
+
+def test_prompt_given_an_unknown_vault_names_it_on_stderr_and_prints_nothing(
+    vault_config: Path, template_vault: Path, vault_seed: Path
+):
+    _two_marked_vaults(vault_config, template_vault, vault_seed)
+
+    result = _run("prompt", "ingest", "--vault", "nowhere")
+
+    assert result.returncode == 3, result.stderr
+    assert result.stdout == ""
+    assert "nowhere" in result.stderr
+
+
+def test_prompt_given_an_empty_vault_renders_the_default_as_a_slash_command_passes_it(
+    vault_config: Path, template_vault: Path, vault_seed: Path
+):
+    bodies = _two_marked_vaults(vault_config, template_vault, vault_seed)
+
+    result = _run("prompt", "ingest", "--vault", "")
+
+    assert result.returncode == 0, result.stderr
+    assert _matches_body(result.stdout, bodies["main"])
