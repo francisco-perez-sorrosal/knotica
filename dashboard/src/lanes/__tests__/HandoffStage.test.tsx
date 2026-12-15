@@ -63,10 +63,10 @@ import type { HostCapabilities, Mount } from "../hostCapabilities";
  *      not inside these two methods -- they are dumb wire calls, guarded by
  *      which one `HandoffStage` chooses to invoke for the resolved tier.
  *   4. The trailing dispatch line is `/knotica:<command> <suggestionId>
- *      <topic>` -- `commands/fill.md`'s own `argument-hint: "<suggestion-id>
- *      [topic]"`, not the bare `/knotica:ingest` `dec-091`'s illustrative
- *      example uses (that example predates a concrete Fill command
- *      existing).
+ *      <topic> <vault>` -- `commands/fill.md`'s own `argument-hint:
+ *      "<suggestion-id> [topic] [vault]"`, with the vault shown always
+ *      named, not the bare `/knotica:ingest` `dec-091`'s illustrative
+ *      example uses (it predates a concrete Fill command existing).
  *   5. Every `next.actor === "you"` state (`not_started`, `client_wrote`,
  *      `refused`, `blocked`, `swept`) invokes `renderYouControl` uniformly --
  *      `HandoffStage` does not special-case any one of them with its own
