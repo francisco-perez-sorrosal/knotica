@@ -30,10 +30,21 @@ from knotica.core.records import (
 )
 from knotica.core.schema import overlay_path
 from knotica.core.status_lanes import is_refused, read_suggestion_records
-from knotica.evals.golden import GoldenSetMissingError, load as load_golden
+from knotica.evals.golden import EVAL_MIN_GOLDEN, GoldenSetMissingError, load as load_golden
 from knotica.store import VaultStore
 
-__all__ = ["gap_block", "golden_count", "page_count", "suggestion_block"]
+__all__ = [
+    "COMPILE_READY_MIN_EXAMPLES",
+    "gap_block",
+    "golden_count",
+    "is_compile_ready",
+    "page_count",
+    "suggestion_block",
+]
+
+#: Query-style curated examples required before a topic can run DSPy compile
+#: (PRE_PLAN Phase 3a floor ~30–50; ingest-style qa lines do not count).
+COMPILE_READY_MIN_EXAMPLES = 30
 
 
 def suggestion_block(store: VaultStore, topic: str) -> dict[str, Any]:
@@ -120,6 +131,11 @@ def golden_count(store: VaultStore, topic: str) -> int:
         return 0
     except Exception:  # noqa: BLE001 — status stays readable on corrupt golden
         return 0
+
+
+def is_compile_ready(trainset_n: int, golden_n: int) -> bool:
+    """Whether a topic clears both floors DSPy compile is gated on."""
+    return trainset_n >= COMPILE_READY_MIN_EXAMPLES and golden_n >= EVAL_MIN_GOLDEN
 
 
 def page_count(store: VaultStore, topic: str) -> int:
