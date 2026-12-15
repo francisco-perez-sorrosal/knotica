@@ -207,8 +207,14 @@ def test_two_evaluations_on_different_golden_sets_are_not_comparable(template_va
 
 @pytest.mark.parametrize(
     "manifest",
-    ["{not json", "[]", json.dumps({"dataset_sha256": 7}), json.dumps({"weights": {}})],
-    ids=["malformed", "not-an-object", "digest-not-text", "no-digest"],
+    [
+        "{not json",
+        "[]",
+        json.dumps({"dataset_sha256": 7}),
+        json.dumps({"weights": {}}),
+        "[" * 200_000,
+    ],
+    ids=["malformed", "not-an-object", "digest-not-text", "no-digest", "nested-past-the-parser"],
 )
 def test_a_manifest_that_names_no_digest_is_not_comparable_and_never_a_hole(
     template_vault: Path, manifest: str
