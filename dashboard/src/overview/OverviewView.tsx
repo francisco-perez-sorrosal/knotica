@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
 import { CopyBlock } from "../CopyBlock";
 import { EmptyState } from "../EmptyState";
@@ -8,17 +8,20 @@ import type { Mount } from "../lanes/hostCapabilities";
 import { startVisibilityPausedPoll } from "../lanes/visibilityPausedPoll";
 import type { ToolClient } from "../toolClient";
 import { ToolRefusal } from "../toolClientCore";
+import { MakeDefaultControl, useMakeDefault } from "./MakeDefaultControl";
 import { nextReadDelay, OVERVIEW_READ_INTERVAL_MS } from "./overviewSchedule";
 import { relativeTime } from "./overviewWords";
 import type { VaultOverview } from "./types";
 import { VaultCard } from "./VaultCard";
 
 // The overview level: one read of every configured vault, kept fresh while it
-// is shown and the page is visible. `vaultOverview` is the only call it can
-// make, and its type says so. This view owns the reads, the words about their
-// age, and what a failed one leaves on screen; the cards only show data.
+// is shown and the page is visible. `vaultOverview` is the only call it makes
+// on its own; `vaultUse` is made only by a person's act on the make-default
+// control, and the type says those two are all it can make. This view owns the
+// reads, the words about their age, and what a failed one leaves on screen;
+// the cards only show data.
 export interface OverviewViewProps {
-  client: Pick<ToolClient, "vaultOverview">;
+  client: Pick<ToolClient, "vaultOverview" | "vaultUse">;
   mount: Mount;
   /** The address the page was opened on; links keep its connection. */
   base: string;
@@ -53,8 +56,11 @@ export function OverviewView({
   base,
   onRead,
 }: OverviewViewProps): JSX.Element {
-  const { state, now } = useOverviewRead(client, onRead);
+  const { state, now, readNow } = useOverviewRead(client, onRead);
+  const { act, make } = useMakeDefault(client, readNow);
   const { answer, failure } = state;
+  const defaultNow =
+    answer?.vaults.find((vault) => vault.default)?.name ?? null;
   return (
     <div class="overview-view">
       <p class="overview-meta">{metaText(mount, state, now)}</p>
@@ -67,7 +73,20 @@ export function OverviewView({
             </p>
           ) : null}
           {answer.vaults.map((vault) => (
-            <VaultCard key={vault.name} vault={vault} now={now} base={base} />
+            <VaultCard
+              key={vault.name}
+              vault={vault}
+              now={now}
+              base={base}
+              makeDefault={
+                <MakeDefaultControl
+                  vault={vault}
+                  defaultNow={defaultNow}
+                  act={act}
+                  onMake={make}
+                />
+              }
+            />
           ))}
         </>
       ) : (
@@ -87,11 +106,12 @@ export function OverviewView({
 function useOverviewRead(
   client: OverviewViewProps["client"],
   onRead: OverviewViewProps["onRead"],
-): { state: ReadState; now: number } {
+): { state: ReadState; now: number; readNow: () => void } {
   const [state, setState] = useState(NOTHING_READ);
   const [now, setNow] = useState(Date.now);
   const clientRef = useRef(client);
   const onReadRef = useRef(onRead);
+  const readNowRef = useRef(() => {});
   clientRef.current = client;
   onReadRef.current = onRead;
 
@@ -141,8 +161,10 @@ function useOverviewRead(
     }
 
     // Forgetting the last settled read makes the next one due at once; one
-    // already in flight is waited for, and its settling forgets too.
+    // already in flight is waited for, and its settling forgets too. An act
+    // that ends after the view is gone asks for nothing.
     const readNow = () => {
+      if (stopped) return;
       settledAt = null;
       forgotten = true;
       arm();
@@ -154,6 +176,7 @@ function useOverviewRead(
       setNow(Date.now());
       if (timer === undefined) arm();
     }, CLOCK_TICK_MS);
+    readNowRef.current = readNow;
     onReadRef.current?.(readNow);
     arm();
     return () => {
@@ -163,7 +186,8 @@ function useOverviewRead(
     };
   }, []);
 
-  return { state, now };
+  const askedNow = useCallback(() => readNowRef.current(), []);
+  return { state, now, readNow: askedNow };
 }
 
 const clock = (at: number): string => {

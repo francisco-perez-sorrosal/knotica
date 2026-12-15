@@ -5362,6 +5362,27 @@ button.process-outcome-go:hover {
 .vault-attention {
   font-family: var(--mono);
 }
+/* The make-default control sits at the right of the heading line; what it
+   says before and after an act wraps under the heading, across the card. */
+.make-default {
+  display: contents;
+}
+.make-default-act {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.make-default-panel,
+.make-default > .process-outcome,
+.make-default > .process-outcome-line {
+  flex-basis: 100%;
+  margin: 0;
+}
+.make-default-panel {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--warn);
+}
 .vault-activity-line [data-tone="neutral"] {
   color: var(--neutral);
 }

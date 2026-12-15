@@ -34,6 +34,8 @@ export function ArmedButton({
   testId,
   cancelTestId,
   title,
+  ariaLabel,
+  describedBy,
 }: {
   armed: boolean;
   busy: boolean;
@@ -48,6 +50,10 @@ export function ArmedButton({
   testId?: string;
   cancelTestId?: string;
   title?: string;
+  /** An accessible name for when the visible label alone is ambiguous. */
+  ariaLabel?: string;
+  /** The id of the element that tells this button's consequence. */
+  describedBy?: string;
 }): JSX.Element {
   function handleClick(): void {
     if (!armed) {
@@ -64,6 +70,8 @@ export function ArmedButton({
         class={className}
         data-testid={testId}
         title={title}
+        aria-label={ariaLabel}
+        aria-describedby={describedBy}
         disabled={disabled || busy}
         aria-busy={busy || undefined}
         onClick={handleClick}

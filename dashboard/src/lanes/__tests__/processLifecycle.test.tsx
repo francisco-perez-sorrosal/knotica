@@ -93,16 +93,23 @@ describe("ProcessOutcome says what was done and where it leads", () => {
     expect(screen.getByText(/Go to Improve → Observe\./)).toBeTruthy();
   });
 
-  it("sends a vault switch to the one surface that re-reads every topic", () => {
-    // Switching the vault replaces every number on screen at once. Home has
-    // no stages, so this also pins that a lane-only anchor reads bare rather
-    // than inventing a stage name for it.
+  it("ends making a vault the default on the overview, which shows the new mark", () => {
+    // The control composes its own sentence from `use`'s answer, so this
+    // component announces nothing; what follows is the overview's next read,
+    // which is no lane to go to.
+    const meta = PROCESS_META["vault.use"];
     const { container } = render(<ProcessOutcome process="vault.use" />);
 
-    expect(screen.getByRole("status").textContent).toBe(
-      PROCESS_META["vault.use"].outcomeFallback,
+    expect(meta.outcomeMode).toBe("result");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(meta.next).toEqual({
+      kind: "terminal",
+      why: "Nothing follows here: the overview shows the new default mark.",
+    });
+    expect(container.textContent).toContain(
+      "Nothing follows here: the overview shows the new default mark.",
     );
-    expect(container.textContent).toContain("Go to Home.");
+    expect(container.textContent).not.toMatch(/Go to/);
   });
 
   it("lets a handoff name its destination without claiming the work happened", () => {

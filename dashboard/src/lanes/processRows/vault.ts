@@ -1,7 +1,8 @@
 import type { ProcessId, ProcessMeta } from "../processContract";
 
 /**
- * The two vault-level processes, both triggered from the app chrome.
+ * The two vault-level processes: creating a vault, from the app chrome, and
+ * making one the configured default, from the overview.
  *
  * Keyed by `Extract<ProcessId, "vault.*">` rather than by a hand-written union:
  * the `Record` is exhaustive over exactly the ids in this namespace, so a new
@@ -44,33 +45,28 @@ export const VAULT_PROCESSES: Record<
 
   "vault.use": {
     // Per-vault and mechanical, which is Tend's half of the lane
-    // discriminator; the switch itself sits in the chrome.
+    // discriminator; `lane` must be a pane and the overview, where the
+    // make-default control sits, is none.
     lane: "tend",
     stage: null,
-    title: "Switch vault",
-    spend: "free",
-    // Rewrites which vault is active in the config; no wiki content changes.
+    title: "Make default",
+    // The act bills nothing; the loop that follows the default may bill on
+    // the vault it now works on.
+    spend: "arms-billing",
+    // Rewrites which vault is the default in the config; no wiki content changes.
     mutates: false,
     dispatch: "client",
     clientMethod: "vaultUse",
-    why: "Every number on screen — the baseline, the queues, the drift count, the flywheel chip — was read from one vault, and switching replaces all of them at once with another vault's without saying so.",
+    why: "The installed loop works on whichever vault is the configured default, and only an act of its own may move it.",
     willDo:
-      "Points the server at the vault you picked and re-reads everything for it. Nothing is billed and no wiki content changes — switching back is the same control.",
-    previewMode: "none",
+      "Writes this vault as the configured default in config.toml. The loop that follows the default works on it from its next cycle and may bill there. Nothing in any vault changes; making another vault the default is the same control.",
+    previewMode: "armed",
     progressMode: "busy",
-    outcomeMode: "refresh",
-    outcomeFallback:
-      "The dashboard is now reading the vault you picked; every number on screen belongs to it.",
+    // The control composes the sentence from `use`'s own answer.
+    outcomeMode: "result",
     next: {
-      kind: "always",
-      go: {
-        lane: "home",
-        // Home is the only lane with no stages, and the only surface that
-        // re-reads every topic at once -- which is exactly what a vault
-        // switch invalidates.
-        stage: null,
-        why: "Everything you knew a moment ago belonged to the other vault, and Home is the one surface that re-reads every topic so you can see what this one is asking for.",
-      },
+      kind: "terminal",
+      why: "Nothing follows here: the overview shows the new default mark.",
     },
   },
 };
