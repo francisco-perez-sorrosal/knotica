@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/preact";
+import { cleanup, fireEvent, render } from "@testing-library/preact";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { resolveLevel } from "../../paneRouting";
@@ -18,7 +18,14 @@ import type {
  * the topic's Observe stage.
  */
 
-afterEach(cleanup);
+/** A hint left open would stay open for the next test, which shares its signal. */
+afterEach(() => {
+  for (const trigger of document.querySelectorAll(
+    '.term-hint-trigger[aria-expanded="true"]',
+  ))
+    fireEvent.click(trigger);
+  cleanup();
+});
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const BASE = "http://localhost:8765/?mcp=http";
@@ -69,6 +76,11 @@ function show(topics: OverviewTopic[], vault = "knotica-memory") {
   return { ...view, rows };
 }
 
+/** The cell's first element: its words, before any second look beside them. */
+const words = (row: Element, column: string): string =>
+  row.querySelector(`td[data-label="${column}"]`)?.firstElementChild
+    ?.textContent ?? "";
+
 /** The cell of a row under one column's name. */
 const cell = (row: Element, column: string): string =>
   row.querySelector(`td[data-label="${column}"]`)?.textContent ?? "";
@@ -103,7 +115,11 @@ describe("the table's frame", () => {
 
   it("holds no bar, no sort control and no colour by value", () => {
     const { container } = show([topic("a"), topic("b")]);
-    expect(container.querySelector("button, progress, meter")).toBeNull();
+    expect(
+      container.querySelector(
+        "button:not(.term-hint-trigger), progress, meter",
+      ),
+    ).toBeNull();
     expect(
       container.querySelector("td[data-label=score][data-tone]"),
     ).toBeNull();
@@ -212,7 +228,7 @@ describe("a trend that is not known", () => {
 
 describe("last activity", () => {
   const read = (last_activity: OverviewActivity) =>
-    cell(show([topic("a", { last_activity })]).rows[0]!, "last activity");
+    words(show([topic("a", { last_activity })]).rows[0]!, "last activity");
 
   it("is the newest by a person or an agent, labelled", () => {
     expect(
@@ -348,5 +364,148 @@ describe("a topic that cannot be read", () => {
   it("is shown beside a topic that reads, which stays real", () => {
     const { rows } = show([hole, topic("fine")]);
     expect(cell(rows[1]!, "score")).toBe("0.9644");
+  });
+});
+
+const hintsOf = (row: Element, column: string) =>
+  Array.from(
+    row.querySelectorAll(`td[data-label="${column}"] .term-hint-trigger`),
+  );
+
+/** Opens the one hint in a cell and returns what it says. */
+function openHint(row: Element, column: string): string {
+  const [trigger] = hintsOf(row, column);
+  fireEvent.click(trigger!);
+  return (
+    row.querySelector(`td[data-label="${column}"] [role="note"]`)
+      ?.textContent ?? ""
+  );
+}
+
+describe("the second look at last activity", () => {
+  const FIVE = activity({
+    human: "2026-12-13T18:02:11Z",
+    agent: "2026-12-15T10:00:00Z",
+    unattributed: "2026-12-09T12:00:00Z",
+  });
+  const rowOf = (last_activity: OverviewActivity) =>
+    show([topic("a", { last_activity })]).rows[0]!;
+
+  it("is a button named by its term, where the history could be read", () => {
+    const row = rowOf(FIVE);
+    const [trigger] = hintsOf(row, "last activity");
+    expect(trigger?.tagName).toBe("BUTTON");
+    expect(trigger?.getAttribute("aria-label")).toBe(
+      "all five kinds — what this means",
+    );
+    expect(trigger?.textContent).toBe("all five kinds");
+  });
+
+  it("is there with no commit yet, and not where the history is unreadable", () => {
+    expect(hintsOf(rowOf(NO_ACTIVITY), "last activity")).toHaveLength(1);
+    cleanup();
+    expect(
+      hintsOf(rowOf({ status: "unavailable" }), "last activity"),
+    ).toHaveLength(0);
+  });
+
+  it("lists the five kinds in one order, `none` for a null, to the second in UTC", () => {
+    const row = rowOf(FIVE);
+    openHint(row, "last activity");
+    const lines = Array.from(row.querySelectorAll(".activity-hint-line"));
+    expect(lines.slice(0, 5).map((line) => line.textContent)).toEqual([
+      "person 2026-12-13 18:02:11 UTC",
+      "agent 2026-12-15 10:00:00 UTC",
+      "gate none",
+      "loop none",
+      "unattributed 2026-12-09 12:00:00 UTC",
+    ]);
+  });
+
+  it("says what is counted", () => {
+    expect(openHint(rowOf(FIVE), "last activity")).toContain(
+      "The newest commit of each kind on the default branch, by its committer date. Unattributed: a commit with no trailer saying who made it, which is all history from before trailers.",
+    );
+  });
+
+  it("shows a time it cannot read as itself", () => {
+    const row = rowOf(activity({ human: "yesterday" }));
+    expect(openHint(row, "last activity")).toContain("person yesterday");
+  });
+});
+
+describe("the second look at a score whose band is stale", () => {
+  const stale: OverviewBand = {
+    state: "stale",
+    reason: "r",
+    spread: 0.5,
+    harness_version: "h",
+  };
+  const rowOf = (over: Partial<OverviewTopicRead>) =>
+    show([topic("a", over)]).rows[0]!;
+
+  it("is a button named by the score, and says the band is not in use", () => {
+    const row = rowOf({ band: stale });
+    const [trigger] = hintsOf(row, "score");
+    expect(trigger?.getAttribute("aria-label")).toBe(
+      "0.9644 — what this means",
+    );
+    expect(openHint(row, "score")).toContain(
+      "A band was measured under another harness or golden set; it is not in use.",
+    );
+  });
+
+  it.each([
+    ["no band", { band: { state: "none" } as OverviewBand }],
+    [
+      "a band in use",
+      {
+        band: {
+          state: "in_use",
+          spread: 0.1,
+          harness_version: "h",
+        } as OverviewBand,
+      },
+    ],
+    ["no score", { band: stale, score: null }],
+  ])("is not there for %s", (_state, over) => {
+    expect(hintsOf(rowOf(over), "score")).toHaveLength(0);
+  });
+});
+
+describe("the second look at a trend that is unknown", () => {
+  const rowOf = (trend: OverviewTopicRead["trend"]) =>
+    show([topic("a", { trend })]).rows[0]!;
+
+  it.each([
+    [
+      "not_comparable",
+      "unknown — last two evaluations not comparable",
+      "The two newest evaluations used different harnesses or golden sets, so their difference says nothing.",
+    ],
+    [
+      "no_band",
+      "unknown — no noise band in use",
+      "A move counts as a trend only beyond the measured noise, and this topic has no band in use.",
+    ],
+  ])(
+    "%s is a button named by its words, holding the sentence",
+    (reason, text, sentence) => {
+      const row = rowOf({ direction: "unknown", reason });
+      const [trigger] = hintsOf(row, "trend");
+      expect(trigger?.getAttribute("aria-label")).toBe(
+        `${text} — what this means`,
+      );
+      expect(openHint(row, "trend")).toContain(sentence);
+    },
+  );
+
+  it.each([
+    [{ direction: "unknown", reason: "no_record" }],
+    [{ direction: "unknown", reason: "one_record" }],
+    [{ direction: "rising" }],
+    [{ direction: "level" }],
+  ])("is not there for %j", (trend) => {
+    expect(hintsOf(rowOf(trend), "trend")).toHaveLength(0);
   });
 });

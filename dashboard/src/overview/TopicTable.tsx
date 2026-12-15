@@ -2,12 +2,16 @@ import type { JSX } from "preact";
 
 import { Icon } from "../icons";
 import { levelAddress } from "../paneRouting";
+import { TermHint } from "../TermHint";
+import { ActivityHint, type ReadActivity } from "./ActivityHint";
 import {
   ACTIVITY_WORDS,
   relativeTime,
+  scoreHint,
   scoreWords,
   signalWords,
   topicReasonWords,
+  trendHint,
   trendWords,
 } from "./overviewWords";
 import type {
@@ -16,6 +20,7 @@ import type {
   OverviewTopic,
   OverviewTopicRead,
   Signal,
+  Trend,
 } from "./types";
 
 // A table of scores, never a ranking: no bar, no sort, no colour by value.
@@ -73,6 +78,7 @@ export function TopicTable({
           topic.status === "read" ? (
             <ReadRow
               key={topic.name}
+              vault={vault}
               topic={topic}
               href={href(topic.name)}
               now={now}
@@ -92,27 +98,33 @@ export function TopicTable({
 }
 
 function ReadRow({
+  vault,
   topic,
   href,
   now,
-}: {
+}: Pick<TopicTableProps, "vault" | "now"> & {
   topic: OverviewTopicRead;
   href: string;
-  now: number;
 }): JSX.Element {
+  const id = (part: string) => `overview:${vault}:${topic.name}:${part}`;
   return (
     <tr>
       <th scope="row">
         <a href={href}>{topic.name}</a>
       </th>
       <td data-label="score" class="topic-score">
-        {scoreWords(topic.score, topic.band)}
+        <Worded
+          id={id("score")}
+          title="Score"
+          words={scoreWords(topic.score, topic.band)}
+          hint={scoreHint(topic.score, topic.band)}
+        />
       </td>
       <td data-label="trend">
-        <TrendCell trend={topic.trend} />
+        <TrendCell id={id("trend")} trend={topic.trend} />
       </td>
       <td data-label="last activity">
-        {lastActivity(topic.last_activity, now)}
+        {lastActivity(id("activity"), topic.last_activity, now)}
       </td>
       <td data-label="needs you">
         <SignalList signals={topic.signals} />
@@ -121,7 +133,23 @@ function ReadRow({
   );
 }
 
-function TrendCell({ trend }: { trend: OverviewTopicRead["trend"] }) {
+/** Words that are their own term when a sentence explains them, plain when not. */
+function Worded({
+  id,
+  title,
+  words,
+  hint,
+}: {
+  id: string;
+  title: string;
+  words: string;
+  hint: string | null;
+}): JSX.Element | string {
+  if (hint === null) return words;
+  return <TermHint id={id} term={words} title={title} body={hint} />;
+}
+
+function TrendCell({ id, trend }: { id: string; trend: Trend }) {
   const { arrow, text, tone } = trendWords(trend);
   return (
     <span class="topic-trend" data-tone={tone}>
@@ -130,7 +158,7 @@ function TrendCell({ trend }: { trend: OverviewTopicRead["trend"] }) {
       ) : (
         <span aria-hidden="true">{arrow}</span>
       )}
-      {text}
+      <Worded id={id} title="Trend" words={text} hint={trendHint(trend)} />
     </span>
   );
 }
@@ -138,21 +166,32 @@ function TrendCell({ trend }: { trend: OverviewTopicRead["trend"] }) {
 type Stamped = readonly [kind: ActivityKind, iso: string];
 
 function newestOf(
-  activity: Extract<OverviewActivity, { status: "read" }>,
+  activity: ReadActivity,
   kinds: readonly ActivityKind[],
 ): Stamped | null {
   const stamped = kinds.flatMap((kind): Stamped[] => {
     const iso = activity[kind];
     return iso === null ? [] : [[kind, iso]];
   });
-  const byNewest = (a: Stamped, b: Stamped) =>
-    Date.parse(b[1]) - Date.parse(a[1]);
-  return stamped.sort(byNewest)[0] ?? null;
+  stamped.sort((a, b) => Date.parse(b[1]) - Date.parse(a[1]));
+  return stamped[0] ?? null;
 }
 
-function lastActivity(activity: OverviewActivity, now: number): JSX.Element {
+function lastActivity(
+  id: string,
+  activity: OverviewActivity,
+  now: number,
+): JSX.Element {
   if (activity.status === "unavailable")
     return <span data-tone="neutral">history unreadable</span>;
+  return (
+    <>
+      {newestCommit(activity, now)} <ActivityHint id={id} activity={activity} />
+    </>
+  );
+}
+
+function newestCommit(activity: ReadActivity, now: number): JSX.Element {
   const found = newestOf(activity, ACTED) ?? newestOf(activity, OTHERS);
   if (found === null) return <span data-tone="muted">no commit yet</span>;
   const [kind, iso] = found;

@@ -62,6 +62,20 @@ export function trendWords({ direction, reason }: Trend): TrendWords {
   return { arrow: null, text: `unknown${why}`, tone: "neutral" };
 }
 
+const TREND_HINTS = new Map([
+  [
+    "not_comparable",
+    "The two newest evaluations used different harnesses or golden sets, so their difference says nothing.",
+  ],
+  [
+    "no_band",
+    "A move counts as a trend only beyond the measured noise, and this topic has no band in use.",
+  ],
+]);
+
+export const trendHint = ({ direction, reason }: Trend): string | null =>
+  direction === "unknown" ? (TREND_HINTS.get(reason ?? "") ?? null) : null;
+
 export interface SignalWords {
   text: string;
   icon: IconName;
@@ -123,6 +137,13 @@ export const topicReasonWords = (reason: string): string =>
 /** How a vault relates to the catalog, as words. */
 export const managedWords = spaced;
 
+const STANDALONE_HINT =
+  "Managed on its own. Connecting a vault to a catalog comes later.";
+
+/** Only a value known has a sentence; any other is shown as itself. */
+export const managedHint = (managed: string): string | null =>
+  managed === "standalone" ? STANDALONE_HINT : null;
+
 /** The policy's commits are the loop's, so a person sees `loop`, not `policy`. */
 export const ACTIVITY_WORDS: Record<ActivityKind, string> = {
   human: "person",
@@ -131,6 +152,12 @@ export const ACTIVITY_WORDS: Record<ActivityKind, string> = {
   policy: "loop",
   unattributed: "unattributed",
 };
+
+/** The order activity is told in, on the card and in its second look: the record's own. */
+export const ACTIVITY_ORDER = Object.keys(ACTIVITY_WORDS) as ActivityKind[];
+
+export const ACTIVITY_HINT_NOTE =
+  "The newest commit of each kind on the default branch, by its committer date. Unattributed: a commit with no trailer saying who made it, which is all history from before trailers.";
 
 /**
  * How long before `now` (ms since the epoch) a commit time was, in whole
@@ -146,6 +173,15 @@ export function relativeTime(iso: string, now: number): string {
     ? `${Math.floor(seconds / unit[0])} ${unit[1]} ago`
     : `${seconds} s ago`;
 }
+
+const STALE_BAND_HINT =
+  "A band was measured under another harness or golden set; it is not in use.";
+
+export const scoreHint = (
+  score: OverviewScore | null,
+  band: OverviewBand,
+): string | null =>
+  score !== null && band.state === "stale" ? STALE_BAND_HINT : null;
 
 /** Four decimals, `±` the spread only where a band is in use; never a zero for none. */
 export function scoreWords(

@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { ActivityKind, OverviewBand, Signal, Trend } from "../types";
 import {
+  ACTIVITY_HINT_NOTE,
+  ACTIVITY_ORDER,
   ACTIVITY_WORDS,
+  managedHint,
   managedWords,
   relativeTime,
+  scoreHint,
   scoreWords,
   signalWords,
   topicReasonWords,
+  trendHint,
   trendWords,
   VAULT_HOLE_FIX,
   vaultReasonWords,
@@ -244,5 +249,75 @@ describe("a score", () => {
 
   it("says no score yet when there is none, never zero", () => {
     expect(scoreWords(null, inUse)).toBe("no score yet");
+  });
+});
+
+describe("the second looks", () => {
+  const bandOf = (state: "none" | "stale"): OverviewBand =>
+    state === "none"
+      ? { state }
+      : { state, reason: "r", spread: 0.1, harness_version: "h" };
+  const score = {
+    scalar: 0.5,
+    generation: 1,
+    timestamp: "t",
+    harness_version: "h",
+  };
+
+  it("tells a standalone vault what that means, and an unknown value nothing", () => {
+    expect(managedHint("standalone")).toBe(
+      "Managed on its own. Connecting a vault to a catalog comes later.",
+    );
+    expect(managedHint("catalogued")).toBeNull();
+  });
+
+  it("says why two evaluations are not compared", () => {
+    expect(trendHint({ direction: "unknown", reason: "not_comparable" })).toBe(
+      "The two newest evaluations used different harnesses or golden sets, so their difference says nothing.",
+    );
+  });
+
+  it("says what a missing band means for a trend", () => {
+    expect(trendHint({ direction: "unknown", reason: "no_band" })).toBe(
+      "A move counts as a trend only beyond the measured noise, and this topic has no band in use.",
+    );
+  });
+
+  it.each([
+    [{ direction: "rising" }],
+    [{ direction: "unknown", reason: "no_record" }],
+    [{ direction: "unknown", reason: "one_record" }],
+    [{ direction: "unknown" }],
+    [{ direction: "unknown", reason: "something_new" }],
+  ])("leaves %j without a sentence, its words being enough", (trend) => {
+    expect(trendHint(trend)).toBeNull();
+  });
+
+  it("says a stale band is not in use, for a score that exists", () => {
+    expect(scoreHint(score, bandOf("stale"))).toBe(
+      "A band was measured under another harness or golden set; it is not in use.",
+    );
+  });
+
+  it("leaves a score with no band, or no score, without one", () => {
+    expect(scoreHint(score, bandOf("none"))).toBeNull();
+    expect(scoreHint(null, bandOf("stale"))).toBeNull();
+  });
+
+  it("lists the five kinds in a fixed order, each worded", () => {
+    expect(ACTIVITY_ORDER.map((kind) => ACTIVITY_WORDS[kind])).toEqual([
+      "person",
+      "agent",
+      "gate",
+      "loop",
+      "unattributed",
+    ]);
+  });
+
+  it("says what the five kinds count", () => {
+    expect(ACTIVITY_HINT_NOTE).toMatch(/^The newest commit of each kind/);
+    expect(ACTIVITY_HINT_NOTE).toMatch(
+      /Unattributed: a commit with no trailer/,
+    );
   });
 });

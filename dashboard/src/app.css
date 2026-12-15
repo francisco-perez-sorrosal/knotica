@@ -5292,3 +5292,85 @@ button.process-outcome-go:hover {
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* ── the overview's vault card ───────────────────────────────────────────── */
+/* `data-tone` sets a 3px left border only and repeats the attention line's
+   words; the configured default's card is told apart by a heavier rule, never
+   by a tone, and a vault that cannot be read has a dashed one: neutral, not
+   a failure. Each tone is an existing text token. */
+.vault-card {
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.vault-card + .vault-card {
+  margin-top: var(--space-4);
+}
+.vault-card[data-tone="bad"] {
+  border-left: 3px solid var(--bad);
+}
+.vault-card[data-tone="warn"] {
+  border-left: 3px solid var(--warn);
+}
+.vault-card[data-tone="running"] {
+  border-left: 3px solid var(--running);
+}
+.vault-card[data-tone="neutral"] {
+  border-style: dashed;
+  border-left: 3px dashed var(--neutral);
+}
+.vault-card[data-default="true"] {
+  border-left-width: 6px;
+}
+.vault-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.vault-card-head h2 {
+  margin: 0;
+  font: 600 var(--fs-md) / 1.3 var(--mono);
+}
+.vault-card-mark {
+  color: var(--muted);
+  font: 500 var(--fs-micro) / 1.4 var(--mono);
+  letter-spacing: var(--tracking-micro);
+  text-transform: uppercase;
+}
+.vault-card-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+}
+.vault-card-body > p,
+.vault-card-hole {
+  margin: 0;
+}
+.vault-card-hole {
+  padding: 0 var(--space-4) var(--space-4);
+  color: var(--neutral);
+}
+.vault-card-fix {
+  display: block;
+  color: var(--muted);
+}
+.vault-card-empty {
+  color: var(--muted);
+}
+.vault-attention {
+  font-family: var(--mono);
+}
+.vault-activity-line [data-tone="neutral"] {
+  color: var(--neutral);
+}
+.vault-activity-line [data-tone="muted"] {
+  color: var(--muted);
+}
+.activity-hint-line {
+  display: block;
+}
+.activity-hint-line:last-child {
+  margin-top: var(--space-2);
+}
