@@ -1,0 +1,219 @@
+"""``knotica overview`` -- every configured vault, with its topics and what needs attention.
+
+The command prints the one answer the ``vault`` tool gives with ``action="overview"``:
+``--json`` prints that object as it is, and the table is read off the same object, so the
+two cannot differ. Nothing here reads a vault, bills, writes or keeps anything.
+
+The table is built by :func:`table_lines`, a pure function of the answer and a clock; the
+clock is read once, in :func:`run`. Colour carries no state: every state is a word, and no
+line passes 80 columns.
+
+Exit ``0`` when it answered (a vault or a topic that could not be read is a line of the
+answer, not a failure), ``3`` when no vault is configured.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import textwrap
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from knotica.cli.common import (
+    EXIT_NOT_CONFIGURED,
+    EXIT_SUCCESS,
+    common_parent,
+    console_from_args,
+    truncate,
+)
+from knotica.core.config import ConfigProblem, config_file_path
+from knotica.core.errors import DEFAULT_FIX, ErrorCode, transport_safe
+from knotica.core.overview import render_overview
+from knotica.core.overview_read import read_overview
+
+__all__ = ["configure", "run", "table_lines"]
+
+_DESCRIPTION = (
+    "Every vault this machine's configuration names: each with its topics, their scores, "
+    "bands and trends, its last activity and what needs attention. Read-only: it changes "
+    "nothing, bills nothing and keeps nothing."
+)
+_EXAMPLES = """\
+examples:
+  knotica overview
+  knotica overview --json | jq '.vaults[] | select(.default) | .name'
+
+exit status: 0 answered, unreadable vaults and topics included; 3 no vault configured.
+"""
+
+TABLE_WIDTH = 80
+#: A name's column leaves one space after the longest name it holds.
+NAME_WIDTH = 18
+DEFAULT_WIDTH = 9
+MANAGED_WIDTH = 12
+COUNT_WIDTH = 7
+SCORE_WIDTH = 16
+TOPIC_INDENT = 2
+#: The ``needs`` lines sit under the score column, deeper than the topic's own line.
+NEEDS_INDENT = TOPIC_INDENT + NAME_WIDTH
+DECIMALS = 4
+
+_COUNTS = ("blocked", "waiting", "running")
+#: The author kinds a vault line names, as the answer spells them and as a reader says them.
+_PEOPLE = (("human", "person"), ("agent", "agent"))
+_DATED_AFTER = timedelta(days=30)
+
+_HEADER = (
+    " " * (NAME_WIDTH + DEFAULT_WIDTH + MANAGED_WIDTH)
+    + " ".join(count.rjust(COUNT_WIDTH) for count in _COUNTS)
+    + " person/agent"
+)
+_FOOTER = (
+    "  Each score is on its topic's own golden set; never compare two.",
+    "  person/agent: the newest commit a person or an agent made (gate, loop and",
+    "  unattributed commits are in --json).",
+)
+
+
+def configure(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> argparse.ArgumentParser:
+    """Register the ``overview`` subcommand and its one flag."""
+    parser = subparsers.add_parser(
+        "overview",
+        parents=[common_parent()],
+        help="every vault, its topics' scores and what needs attention (read-only)",
+        description=_DESCRIPTION,
+        epilog=_EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the answer as one JSON object on standard output (default: off, a table)",
+    )
+    return parser
+
+
+def run(args: argparse.Namespace) -> int:
+    """Read every vault, print the answer as JSON or a table, and return the exit code."""
+    console = console_from_args(args)
+    overview = read_overview()
+    if isinstance(overview, ConfigProblem) or not overview.vaults:
+        console.error(
+            overview.detail
+            if isinstance(overview, ConfigProblem)
+            else f"Config file {config_file_path()} names no vault."
+        )
+        console.error(f"To fix: {DEFAULT_FIX[ErrorCode.NOT_CONFIGURED]}")
+        return EXIT_NOT_CONFIGURED
+
+    answer = transport_safe(render_overview(overview))
+    if args.json:
+        console.data(json.dumps(answer, indent=2, ensure_ascii=False))
+    else:
+        console.data("\n".join(table_lines(answer, datetime.now(UTC))))
+    return EXIT_SUCCESS
+
+
+def table_lines(answer: Mapping[str, Any], now: datetime) -> list[str]:
+    """The table: a title, the header, each vault with its topics, then the footer."""
+    vaults = answer["vaults"]
+    lines = [
+        f"knotica overview    {len(vaults)} {'vault' if len(vaults) == 1 else 'vaults'}",
+        _HEADER,
+    ]
+    for vault in vaults:
+        lines.append(_vault_line(vault, now))
+        if vault["status"] == "read":
+            lines += _topic_lines(vault["topics"]) or [f"{' ' * TOPIC_INDENT}(no topics)"]
+    return [*lines, "", *_FOOTER]
+
+
+def _vault_line(vault: Mapping[str, Any], now: datetime) -> str:
+    identity = (
+        _name_cell(vault["name"])
+        + ("default" if vault["default"] else "").ljust(DEFAULT_WIDTH)
+        + str(vault["managed"]).ljust(MANAGED_WIDTH)
+    )
+    if vault["status"] != "read":
+        return identity + _unavailable(vault["reason"])
+    counts = " ".join(str(vault["attention"][count]).rjust(COUNT_WIDTH) for count in _COUNTS)
+    return f"{identity}{counts} {_newest_by_a_person_or_agent(vault['last_activity'], now)}"
+
+
+def _topic_lines(topics: Sequence[Mapping[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for topic in topics:
+        head = " " * TOPIC_INDENT + _name_cell(topic["name"])
+        if topic["status"] != "read":
+            lines.append(head + _unavailable(topic["reason"]))
+            continue
+        lines.append(head + _score_cell(topic).ljust(SCORE_WIDTH) + _direction(topic["trend"]))
+        if topic["signals"]:
+            lines += _needs_lines([signal["kind"] for signal in topic["signals"]])
+    return lines
+
+
+def _name_cell(name: str) -> str:
+    return truncate(name, NAME_WIDTH - 1).ljust(NAME_WIDTH)
+
+
+def _unavailable(reason: str) -> str:
+    return f"unavailable ({reason})"
+
+
+def _score_cell(topic: Mapping[str, Any]) -> str:
+    score = topic["score"]
+    if score is None:
+        return "-"
+    cell = f"{score['scalar']:.{DECIMALS}f}"
+    band = topic["band"]
+    if band["state"] == "in_use" and band["spread"] is not None:
+        cell += f" ±{band['spread']:.{DECIMALS}f}"
+    return cell
+
+
+def _direction(trend: Mapping[str, Any]) -> str:
+    direction = trend["direction"]
+    return f"{direction} ({trend['reason']})" if direction == "unknown" else direction
+
+
+def _needs_lines(kinds: Sequence[str]) -> list[str]:
+    """The kinds after ``needs:``, wrapped between two kinds at the same indent."""
+    indent = " " * NEEDS_INDENT
+    return textwrap.wrap(
+        " ".join(["needs:", *kinds]),
+        width=TABLE_WIDTH,
+        initial_indent=indent,
+        subsequent_indent=indent,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+
+
+def _newest_by_a_person_or_agent(activity: Mapping[str, Any], now: datetime) -> str:
+    if activity["status"] != "read":
+        return "unreadable"
+    moments = [
+        (datetime.fromisoformat(activity[kind]), label)
+        for kind, label in _PEOPLE
+        if activity.get(kind) is not None
+    ]
+    if not moments:
+        return "none yet"
+    moment, label = max(moments)
+    return f"{label} {_age(moment, now)}"
+
+
+def _age(moment: datetime, now: datetime) -> str:
+    """Minutes, hours or days since ``moment``; its date past thirty days. A future time is 0m."""
+    elapsed = max(now - moment, timedelta(0))
+    if elapsed > _DATED_AFTER:
+        return moment.date().isoformat()
+    for unit, suffix in ((timedelta(days=1), "d"), (timedelta(hours=1), "h")):
+        if elapsed >= unit:
+            return f"{elapsed // unit}{suffix} ago"
+    return f"{elapsed // timedelta(minutes=1)}m ago"

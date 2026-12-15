@@ -174,6 +174,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "desktop status",
         "mcp",
         "status",
+        "overview",
         "prompt",
         "home",
         "learn",

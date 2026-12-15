@@ -635,6 +635,7 @@ selectors:
       - tests/test_cli_loop_adopt_canary.py
       - tests/test_cli_mcp.py
       - tests/test_cli_migrate.py
+      - tests/test_cli_overview.py
       - tests/test_cli_principal_flags.py
       - tests/test_cli_prompt.py
       - tests/test_cli_status.py

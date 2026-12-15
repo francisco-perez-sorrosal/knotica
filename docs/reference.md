@@ -20,11 +20,11 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 
 `knotica --version` prints the package version and exits 0. Bare `knotica` (no subcommand)
 prints help to stderr and exits `2`. `knotica <cmd> --help` prints argparse help on stdout and
-exits 0. The 12 registered **top-level** subcommands, in help-listing order — the six
-process lanes plus the six commands that belong to no lane:
+exits 0. The 13 registered **top-level** subcommands, in help-listing order — the six
+process lanes plus the seven commands that belong to no lane:
 
 ```
-init, desktop, mcp, status, prompt,
+init, desktop, mcp, status, overview, prompt,
 home, learn, answer, improve, fill, tend,
 service
 ```
@@ -76,7 +76,7 @@ knotica is not configured — run `/knotica:setup` (Claude Code) or `knotica ini
 | `--principal-kind KIND` | empty | Who is acting: `human`, `agent`, `gate` or `policy`. Leave empty unless you were told to declare a principal. See [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
 | `--principal-id ID` | empty | The acting principal's id (required with `agent`, `gate` or `policy`). Leave empty unless you were told to declare a principal. |
 
-All 12 top-level parsers take these six, and so does every nested subcommand, at every depth and in
+All 13 top-level parsers take these six, and so does every nested subcommand, at every depth and in
 either position — `knotica tend --quiet okf check`, `knotica tend okf --quiet check` and
 `knotica tend okf check --quiet` all mean the same thing. A lane suppresses its members' own
 defaults on registration, which is what keeps a flag typed *before* a subcommand name from being
@@ -95,6 +95,7 @@ silently discarded.
 | `desktop status` | No | (common only) | Read-only. Prints `command`, `args`, `env` (names only, never values). |
 | `mcp` | Serves | `--vault NAME` none<br>`--http` off<br>`--host HOST` `127.0.0.1`<br>`--port PORT` `8765` | Serves the MCP tool surface. Stdio mode blocks until disconnect; stdout is the JSON-RPC channel — no diagnostic byte reaches it. `--http` needs the server's HTTP extra (`uvicorn`). |
 | `status` | No | `--json` off<br>`--topic NAME` none<br>`--wide` off<br>`--nudge` off | Pure read: pages/curated/unpushed counts per topic, last lint. With `--nudge`: renders the cross-topic attention view using `view="attention"` (cheaper than default: no full-vault lint walk, no note-anchor git subprocess — renders the same signal set the dashboard Home derives: unreachable gate baselines, refused-awaiting-rework, aborted arena races, pending suggestions, open gaps with no discovery run, open gaps the vault already answers, compile-ready topics, live runners — eight signals, the same eight). `--nudge` is used by `knotica home` and kept permanently in the API because the shipped SessionStart hook calls it. Every form also reports the vault's `human_touch` block (table: one `Human touches per merged change` line; `--json`: the `human_touch` key) — see [Who acted](#who-acted-trailers-the-declaration-and-the-human-touch-metric). |
+| `overview` | No | `--json` off (a table) | Pure read, never billed, nothing kept: every vault the configuration names, each with its topics' scores, bands and trends, its last activity and what needs attention, from one call of `read_overview` — the same answer the `vault` tool gives with `action="overview"`. `--json` prints exactly that object (`indent=2`, no other byte) on stdout. The table has a title, a header and one line per vault: its name (cut at 17 characters with `…`), `default` for the configuration's default, `managed`, the `blocked`, `waiting` and `running` counts, and the newest commit a person or an agent made as `person 3d ago` or `agent 2h ago` (its date past 30 days, `none yet` when neither has one, `unreadable` when its history could not be read); then one line per topic: its name, its score to four decimals with `±` and the spread where its band is in use (`-` with no score), and its trend, with the reason in parentheses when it is `unknown`; under a topic with signals one `needs:` line names their kinds as raw identifiers in the answer's order, continued on further lines at the same indent between two kinds. A vault or a topic that could not be read is a line reading `unavailable` and its reason. No colour, and no line passes 80 columns. Exit `0` once it answered, holes included; `3` with no vault configured or none named (the message, then `To fix:`, on stderr, nothing on stdout) |
 | `prompt <operation>` | No | `operation` positional, required (`ingest`\|`query`\|`lint`\|`curate`)<br>`--topic NAME` `""`<br>`--source`, `--question`, `--verdict` parity-only, not consumed by this adapter | Renders the vault-resolved operation prompt body verbatim to stdout — byte-identical with the MCP `prompts/get` handler. |
 | `home` | No | (common only) | The cross-topic inbox: what needs attention right now, as plain text. Exits `0` **unconditionally** — an unconfigured install is an empty inbox, not an error — and signals emptiness with empty stdout. Polls the MCP `wiki_status` tool with `view="attention"` (no full-vault lint, no note-anchor resolution — only per-topic gap queue and runner liveness). Implemented via `status --nudge` to keep the two surfaces aligned. |
 | `learn` | No | (common only) | Guidance only, exits `0`: Learn is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:ingest` and `knotica prompt ingest`. |
@@ -1054,6 +1055,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: improve diagnose` | read |
 | `cli: learn` | read |
 | `cli: mcp` | read |
+| `cli: overview` | read |
 | `cli: prompt` | read |
 | `cli: service` | read |
 | `cli: service status` | read |

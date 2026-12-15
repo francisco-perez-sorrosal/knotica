@@ -1,6 +1,6 @@
 # `cli/` — the `knotica` entry point
 
-A self-registering registry, two levels deep. **`__init__.py::COMMAND_NAMES` is the single declaration of the top-level subcommand set** — 12 of them: `init`, `desktop`, `mcp`, `status`, `prompt`, the six process lanes (spliced in from `core/process_model.py::LANES`), and `service`. Read it there; never trust a copy in a doc or a test.
+A self-registering registry, two levels deep. **`__init__.py::COMMAND_NAMES` is the single declaration of the top-level subcommand set** — 13 of them: `init`, `desktop`, `mcp`, `status`, `overview`, `prompt`, the six process lanes (spliced in from `core/process_model.py::LANES`), and `service`. Read it there; never trust a copy in a doc or a test.
 
 A lane owns no behavior. `common.py::LaneCommand` registers the lane parser, renders that lane's rail from the process model in its help, and re-parents its member command modules one level deeper through the same `configure(subparsers)` contract — so a command module moves under a lane **unedited**. Membership is resolved by observing which parsers each member registers, which is why `compile` can contribute both `compile` and `promote` without declaring anything.
 

@@ -19,7 +19,7 @@ race. Every command module exports the same two callables:
 * ``run(args) -> int`` -- execute and return the process exit code.
 
 **Two levels, six lanes.** The top-level set is the six process lanes plus the
-six commands that belong to no lane. A lane module owns no behavior: it
+seven commands that belong to no lane. A lane module owns no behavior: it
 re-parents its member command modules one level deeper via the same
 ``configure(subparsers)`` contract, which is depth-agnostic. Lane names come
 from ``core.process_model``, so the CLI is a projection of the one declaration
@@ -62,6 +62,7 @@ COMMAND_NAMES: tuple[str, ...] = (
     "desktop",
     "mcp",
     "status",
+    "overview",
     "prompt",
     *process_model.LANES,
     "service",
@@ -299,8 +300,8 @@ def _format_top_level_help(
 ) -> str:
     """Render ``knotica --help``: an EXAMPLES block, then two labelled groups.
 
-    Hick's Law asks for chunking, not a flat 12-item list. The two groups --
-    the six process lanes and the six setup/primitive commands -- are derived
+    Hick's Law asks for chunking, not a flat 13-item list. The two groups --
+    the six process lanes and the seven setup/primitive commands -- are derived
     from ``process_model.LANES`` and ``COMMAND_NAMES``, never hand-listed, so a
     lane renamed at the declaration is renamed here with no edit. Per-command
     one-liners are pulled from each subparser's own ``help=`` text (the same
