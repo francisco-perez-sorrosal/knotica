@@ -314,7 +314,12 @@ def test_the_listing_answers_beside_a_root_it_may_not_search(tmp_path: Path) -> 
         listing = list_vaults(file)
 
     assert listing["vaults"] == [
-        {"name": "locked", "path": "", "ready": False, "detail": VaultProblem.UNREADABLE.detail},
+        {
+            "name": "locked",
+            "path": str(locked),
+            "ready": False,
+            "detail": VaultProblem.UNREADABLE.detail,
+        },
         {"name": "ready", "path": str(ready), "ready": True, "detail": ""},
     ]
 

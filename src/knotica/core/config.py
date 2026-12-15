@@ -238,7 +238,7 @@ def list_vaults(
     """List configured vaults for UI switchers: a projection of :func:`vault_catalog`.
 
     Returns ``{default_vault, vaults: [{name, path, ready, detail}, …]}``, paths
-    expanded (``""`` for no path or an unreadable root). Never raises for an
+    expanded (``""`` for no path). Never raises for an
     unconfigured host (empty listing) or a vault that cannot be read.
     """
     catalog = vault_catalog(config_path)
@@ -306,11 +306,10 @@ def _is_there_as(path: Path, is_expected_kind: Callable[[int], bool]) -> bool:
 
 
 def _listed(entry: CatalogEntry) -> dict[str, Any]:
-    """Project one catalog entry onto the listing's row; an unreadable root shows no path."""
-    shown = entry.root is not None and entry.problem is not VaultProblem.UNREADABLE
+    """Project one catalog entry onto the listing's row, with the path as configured."""
     return {
         "name": entry.name,
-        "path": str(entry.root) if shown else "",
+        "path": "" if entry.root is None else str(entry.root),
         "ready": entry.problem is None,
         "detail": "" if entry.problem is None else entry.problem.detail,
     }
