@@ -1,13 +1,18 @@
 # Dashboard
 
 The dashboard is a Preact web app that drives the self-improvement loop through knotica's MCP
-tools — no parallel REST API, no separate backend. It is structured as six process lanes: one
-cross-topic attention inbox (`home`) and five ordered workflows, each dispatching to lane-specific
-and shared tools.
+tools — no parallel REST API, no separate backend. It has two levels. The level above is the
+[overview](#the-overview), one card per vault on this machine. Below it, one vault is seen through
+six process lanes: one cross-topic attention inbox (`home`) and five ordered workflows, each
+dispatching to lane-specific and shared tools.
 
 ## Contents
 
 - [Open it](#open-it)
+- [The overview](#the-overview)
+  - [Vault cards](#vault-cards)
+  - [Make default](#make-default)
+  - [When no vault is configured](#when-no-vault-is-configured)
 - [Query parameters](#query-parameters)
 - [Chrome](#chrome)
 - [The six lanes](#the-six-lanes)
@@ -27,8 +32,8 @@ One built artifact, two mount points. Use whichever your client supports.
 
 | Mount | Audience | Invocation |
 |-------|----------|------------|
-| MCP App (`ui://knotica/dashboard`) | Claude Desktop Chat, claude.ai | Ask Claude to call the `open_dashboard` tool (args: `topic`, `vault`) |
-| HTTP (`GET /`) | Any browser, Claude Code's Browser pane | `knotica mcp --http --port 8765`, then open `http://127.0.0.1:8765/?topic=agentic-systems` |
+| MCP App (`ui://knotica/dashboard`) | Claude Desktop Chat, claude.ai | Ask Claude to call the `open_dashboard` tool (args: `topic`, `vault`, `lane`, `focus`; given none of them, it opens the [overview](#the-overview)) |
+| HTTP (`GET /`) | Any browser, Claude Code's Browser pane | `knotica mcp --http --port 8765`, then open `http://127.0.0.1:8765/?topic=agentic-systems`; a bare `http://127.0.0.1:8765/` opens the [overview](#the-overview) |
 
 `open_dashboard` returns an MCP-Apps resource (`mime_type: text/html;profile=mcp-app`, SEP-1865)
 that hosts supporting MCP Apps render inline in an iframe, talking to the server over the
@@ -42,6 +47,100 @@ auto-detects which transport to use; `?mount=bridge`/`?mount=http` forces one.
 > call headless MCP tools and need LLM credentials in Desktop's MCP `env` block —
 > see that guide's headless-credentials section.
 
+## The overview
+
+The overview is the level above the vaults. It opens when the address names no vault, topic, lane,
+pane or focus, and it shows one card for each vault the machine's configuration names. Each card is the
+server's read of its vault. A line above the cards gives the mount, the time of the last read and its
+age.
+
+The overview reads when it is shown, then again 10 seconds after each read settles. The read pauses
+while the page is hidden and is asked again when the page comes back. Nothing in the overview changes
+a vault or the configured default except the [make default](#make-default) control.
+
+If a read fails, the last answer stays on screen under an alert that names the failure, the time of
+the answer shown and its age. The next read is 10 seconds away.
+
+### Vault cards
+
+Each card is headed by the vault's name, a `default` mark on the configured default, and a
+`managed` label. A vault that was read links to its own lanes. The label reads `standalone` for a
+vault managed on its own, with the sentence "Managed on its own. Connecting a vault to a catalog
+comes later." Any other value is shown as itself.
+
+A card for a vault that was read shows, in order:
+
+- **The attention line** counts the vault's `blocked` and `waiting` signals and its running loops,
+  as `no runner` or `N runners running`. A signal whose urgency is none of those three reads as
+  `blocked`, in the overview and in Home.
+- **The last activity line** gives the newest commit of each kind of author that has one, newest
+  first, each with its word and its age. The kinds are `person`, `agent`, `gate`, `loop` (the loop
+  policy's commits) and `unattributed` (a commit with no trailer saying who made it). A vault with no
+  commit reads `no commit yet`; a history that cannot be read reads `history unreadable`. Its `ⓘ`
+  is the second look: all five kinds in that fixed order, each with its exact UTC time to the second
+  or `none`, and what is counted. A commit's time is its committer date on the default branch.
+- **The topic table** has one row per topic, with four columns:
+  - *score*: four decimals, with `±` and the band's spread only where a noise band is in use; `no score yet`
+    when there is none.
+  - *trend*: `rising`, `falling` or `level`, or `unknown` with the reason it is unknown.
+  - *last activity*: the newest `person` or `agent` commit, falling back to the newest of `gate`,
+    `loop` and `unattributed` when neither exists.
+  - *needs you*: the topic's signals, each with an icon and its words.
+
+  The table is a table of scores, not a ranking: it has no bar, no sort and no colour by value. A
+  topic that cannot be listed says why in its row.
+
+A vault with no topics says so, and says that opening it creates one. A vault that cannot be read is not a table: its
+card gives the reason (no path is configured, its folder is missing, its folder is not a git
+repository, its folder has no `SCHEMA.md` at its root, or it cannot be read) and the fix, which is to
+run `/knotica:use` with no name.
+
+### Make default
+
+The make default control is offered on a card whose vault was read and is not the configured default.
+It is the dashboard's one way to move the default, and it is a two-phase act: the first click arms
+it, and the panel then says what the act moves. Nothing changes before the second click.
+
+The panel says that this makes the vault the configured default, names the default now (or says that
+no vault is the default), and says that the loop which follows the configured default works on the
+vault from its next cycle, and that its runs there may bill. It also says that nothing in any vault
+changes.
+
+Confirming makes one call to write the default in the configuration. The overview then reads at once,
+and the card's default mark comes from that read, not from the act. The outcome line on the card says:
+
+- **Ready vault made the default**: that the vault is the default now, and the loop works on it from
+  its next cycle. The next step is stated as: nothing follows here, since the overview shows the new
+  default mark.
+- **Vault not ready**: that it is the default now, that the loop has nothing to work on there until
+  the vault is ready, and that its card says why. Nothing follows: no next step is offered until the
+  vault is ready.
+- **Refused**: that the default was not changed, with the server's message. A refusal for access or
+  for the argument comes before the write, so the default is known to be unchanged; any other
+  failure may come after the write.
+- **No answer**: that whether the vault became the default is not known. The overview reads again,
+  and the default mark shows what it finds.
+
+The creation drawer's new knowledge base does not become the default. The make default control is
+the only way the dashboard moves it.
+
+### When no vault is configured
+
+A read that finds no vault configured shows the not-configured state in one of two forms, chosen by
+the cause the server gives for the refusal:
+
+- **No configuration file, or a file that names no vault**: the title "No knowledge base is
+  configured", the sentence that knotica lists the vaults its configuration names and that it names
+  none yet, a copyable `/knotica:setup` command for Claude, and the line "or run `knotica init` in a
+  terminal".
+- **A file that cannot be read or is not valid TOML, or a cause this build does not know**: the same
+  title, then the server's own message and, under it, `To fix:` with the server's fix. What the server
+  said is shown as it said it.
+
+Any other failure shows "The overview could not be read" with the server's message and the next read's
+time. A failure that is not a server refusal also suggests checking that the knotica server is
+running.
+
 ## Query parameters
 
 Read once at load, in `App.tsx`. Pane/topic/vault selection round-trips into the URL as you
@@ -50,7 +149,7 @@ navigate, so a reload preserves your view.
 | Param | Default | Effect |
 |-------|---------|--------|
 | `?topic=` | (vault-wide) | Initial topic. Reconciled against the vault's real topic list on load; falls back to the first real topic if the requested one doesn't exist. When opening a lane, topic narrows the data to that topic only. |
-| `?vault=` | (none) | Initial vault name. It wins on load but does not pin the selection: once the active vault changes from another client (e.g. `/knotica:use`), the picker follows it. |
+| `?vault=` | (none) | Names the vault shown. With no `vault`, `topic`, `lane`, `pane` or `focus` the page opens the [overview](#the-overview) instead. With one of the others and no `vault`, the vault level shows the configured default as the server resolves it at that read, and writes that name into the address, so a reload shows the same vault. The dashboard never follows a default changed elsewhere, and only the [make default](#make-default) control moves it. |
 | `?pane=` | (none) | **Deprecated.** Legacy routing for bookmarks and old links — maps to the lane that absorbed the pane's content. See [Legacy `?pane=` Routing](#legacy-pane-routing) for the full table. Accepts old pane names (`ask`, `sources`, `ingest`, `improve`, `tend`) and deprecated aliases. Anything unrecognized falls back to `home` (the default landing). Use `lane=` instead. |
 | `?lane=` | (none) | Initial process lane. Accepts `home`, `learn`, `answer`, `fill`, `improve`, `tend`. Unrecognized values fall back to `home`. `home` is a flat cross-topic inbox with no stages; other lanes stage their workflows as ordered rails. Use with `focus=` to anchor a stage within a lane. |
 | `?focus=` | (none) | Stage name or object ID within the active lane. Unrecognized values degrade to the lane's default view. Requires `?lane=` to be meaningful. |
@@ -70,10 +169,25 @@ state). Right side is a row of **status chips** — server LLM, gate baseline, a
 `.chrome-chip` wrapper (never merged into one control, to avoid two components fighting over
 hardcoded dimensions), plus the mount/last-updated meta text.
 
+**Vault shown.** The brand block opens with an `‹‹ Overview` link back to the [overview](#the-overview);
+a plain click is followed in place. The vault picker lists the configured vaults, and each option takes
+one of four forms:
+
+- `<name>`: a ready vault that is not the default.
+- `<name> (default)`: a ready vault that is the configured default.
+- `<name> (not ready)`: a vault that is not ready. It is disabled, so it cannot be shown.
+- `<name> (default, not ready)`: the configured default, not ready. It keeps its `default` mark and is
+  disabled too.
+
+Choosing a vault is view only. It changes the vault shown and the address, and nothing else: the
+configured default stays where it is. A `default` chip beside the picker appears only when the vault
+shown is the default.
+
 The `⊕` trigger opens the **creation drawer**, which renders inline below the context row and
 holds the "New knowledge base" and "New topic" forms together in one panel — the two were
 previously separate inline forms, each with its own show/hide toggle. The drawer stays mounted
-(so in-progress field text survives a close/reopen) and simply returns nothing when closed.
+(so in-progress field text survives a close/reopen) and simply returns nothing when closed. A new topic is created in the vault shown. A new knowledge base is
+added to the machine's vaults and shown; it does not become the default.
 
 **Pill nav** (`<nav class="pane-tabs">`, second row) is six icon-plus-label buttons, one per
 lane, in `process_model.py`'s canonical `LANES` order (Home, Learn, Answer, Improve, Fill, Tend).
@@ -119,8 +233,8 @@ the strip as a read-only overview above their (always-visible) rail rows.
 #### Home
 
 **Home** is the cross-topic attention inbox — a flat landing page showing what needs your attention
-right now, across every topic in the active vault, without filtering to a single topic. It is the
-default view when opening the dashboard or navigating to an unrecognized lane.
+right now, across every topic in the vault shown, without filtering to a single topic. It is the
+lane a vault opens on when its address names no lane, and the lane an unrecognized one lands on.
 
 **No stages.** Home is not a rail-based workflow. It displays:
 
@@ -146,7 +260,13 @@ default view when opening the dashboard or navigating to an unrecognized lane.
    [The canary on the trend card](#the-canary-on-the-trend-card-observe)). The row appears for a
    fired alarm only: a quiet or unarmed alarm adds no row, and a topic with no canary adds none.
    Nothing in the dashboard acts on the row: it asks a person to look.
-3. **Drift row** — a fixed statement below the queue ("Note drift — not checked...") with a `ⓘ`
+3. **Human-touch row** — a line between the queue and the drift row, `Human touches per merged change`,
+   with the vault's ratio and its counts: the touches over the attributed changes, and the unattributed
+   changes apart. It reads `no attributed change` when there is no attributed change to divide by, and
+   `unavailable (history could not be read)` when the history cannot be read. Its `ⓘ` defines a touch:
+   a commit a person made as a decision, inside a change the history attributes to someone. A server
+   that predates the metric sends none, and then the row is absent.
+4. **Drift row** — a fixed statement below the queue ("Note drift — not checked...") with a `ⓘ`
    explaining what drift means and offering a copyable `tend action=notes notes_action=drift
    topic=<topic>` call for your Claude client (there is no CLI subcommand for the drift scan).
    There is no button that runs the check from Home — resolving anchors is the one cost the
@@ -401,7 +521,7 @@ makes (`wiki_status` summary and `metrics_read`) and adds none.
 
 The fourth card of Observe answers *why* the topic lost marks, generation by generation, beside the scalar it comes from. It is read-only and free: no button, no `billed` chip. What it shows is explained in [Why a question lost marks](self-improvement.md#why-a-question-lost-marks); every field is in the [reference](reference.md#why-a-question-lost-marks-improve-diagnose-and-diagnostics_read).
 
-**Where its data comes from.** One tool call and no other: `improve` with `action=diagnostics_read`, for the open topic and the active vault, sending no `limit`. The window is therefore the server's default, the newest `100` generations, shown **oldest first**. The card does not say when older generations exist beyond them; read those one at a time with `knotica improve diagnose --topic NAME --generation N`. A caption under the heading says what a row is and that shares are of the questions that lost marks.
+**Where its data comes from.** One tool call and no other: `improve` with `action=diagnostics_read`, for the open topic and the vault shown, sending no `limit`. The window is therefore the server's default, the newest `100` generations, shown **oldest first**. The card does not say when older generations exist beyond them; read those one at a time with `knotica improve diagnose --topic NAME --generation N`. A caption under the heading says what a row is and that shares are of the questions that lost marks.
 
 **One row per generation**, with these columns:
 
@@ -434,7 +554,7 @@ A reading belongs to the topic and vault it was taken on: after a switch the car
 
 **The two moments it reads, and no other.**
 
-1. When Observe opens on a topic, and again when the topic or the active vault changes.
+1. When Observe opens on a topic, and again when the topic or the vault shown changes.
 2. Each time the newest generation of the topic's scalar history **rises from a known value**, such as after a run from EVAL RUN completes and the history gains a generation. An empty loaded history counts as zero, so a topic's first evaluation reads. A history that first loads after the stage opened sets the known value and reads nothing.
 
 **What it never reads on:** a status poll, a change of theme, opening or closing the scalar chart's details, a history that is unchanged, or a newest generation that did not rise. A rise costs one read, so the card costs one call per new evaluation.
@@ -524,6 +644,10 @@ the old VaultPane Checks surface with personal marginalia.
 Two stages carry **Handoff Stages**, where the dashboard pauses and hands work back to your
 client's own LLM via a slash command. When the command completes, you resume the lane.
 
+Every handoff line ends with the vault shown, so the command works in that vault and never falls back
+to the configured default: `/knotica:<command> <suggestion-id> <topic> <vault>`. The prose above the
+line names the same vault.
+
 The Handoff Stage carries:
 1. **Narration** — a plain-English explanation of what just happened and what needs to happen next.
 2. **Dispatch button** — if your host supports it (Claude Desktop Chat with the ext-apps bridge),
@@ -555,7 +679,7 @@ swept after 24 hours — the stage shows the in-lane control for that state (**O
   the 3-second session poll watches for the write. The panel stays open and updates on its own.
 
 Dispatch is always a second, explicit click — opening the panel never sends anything. The command
-is the same for all four states (`/knotica:fill <suggestion-id> <topic>`): it branches on the
+is the same for all four states (`/knotica:fill <suggestion-id> <topic> <vault>`): it branches on the
 session's own state, so one command serves four entry points.
 
 The one exception is **blocked** — a session with no frozen gate baseline — which gets no control
@@ -634,8 +758,10 @@ call leaves the client so no lane can omit it. It leaves `principal_kind` and `p
 (the default for both), so a commit made from a dashboard click is recorded as the owner, a person,
 acting through the `dashboard` surface. Read-only calls carry it too and the server ignores it. The
 declaration is self-declared and not authenticated: see
-[Who acted](reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric). The
-dashboard does not display the human-touch metric; read it with `knotica status`.
+[Who acted](reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric). Because of
+that record, a commit made from a dashboard click counts as a person's when its operation is a
+decision. Home's [human-touch row](#home) shows the vault's metric; `knotica status` prints the same
+metric.
 
 ## Design language
 
