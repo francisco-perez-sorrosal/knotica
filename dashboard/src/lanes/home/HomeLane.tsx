@@ -11,6 +11,7 @@ import type { ToolClient } from "../../toolClient";
 import type { AttentionStatus } from "../../types";
 import { AttentionTable } from "./AttentionTable";
 import { deriveAttentionRows, sortAttentionRows } from "./attentionRows";
+import { HumanTouchLine } from "./HumanTouchLine";
 import { LaneCardGrid } from "./LaneCardGrid";
 
 /**
@@ -23,8 +24,8 @@ import { LaneCardGrid } from "./LaneCardGrid";
  * every tick of its own `startVisibilityPausedPoll` (`dec-092`)
  * at 10s -- independent of `App.tsx`'s 2s `view="summary"` poll every other
  * lane's rail reads from. Home is cross-topic, so it owns its own read. The
- * six `LaneCardGrid` cards and the drift row both read from this same
- * `attention` payload -- no new call, no new poll.
+ * six `LaneCardGrid` cards, the human-touch line and the drift row all read
+ * from this same `attention` payload -- no new call, no new poll.
  *
  * `onOpenAnchor` is `App.tsx`'s single navigation callback -- the same one
  * every other lane now holds. Home's privilege was never that it *had* the
@@ -107,6 +108,7 @@ export function HomeLane({
       ) : (
         <AttentionTable rows={rows} onOpenAnchor={onOpenAnchor} />
       )}
+      <HumanTouchLine touch={attention?.human_touch} />
       <DriftRow />
     </main>
   );

@@ -62,6 +62,19 @@ export interface AttentionTopicRow {
   signals: Signal[];
 }
 
+/** The vault's human-touch metric, as `core/touch_metric.py::touch_metric_payload`
+ * sends it. `reason` is for logs, never for display; `touches_per_change` is
+ * `null` until a change is attributed. */
+export type HumanTouch =
+  | {
+      state: "measured";
+      touches: number;
+      attributed_changes: number;
+      unattributed_changes: number;
+      touches_per_change: number | null;
+    }
+  | { state: "unavailable"; reason: string };
+
 /** The `view="attention"` payload -- every topic's actionable signals plus
  * vault-level `last_lint` staleness and a drift marker (never a count; see
  * `AttentionRow`'s own docblock for why). */
@@ -81,6 +94,8 @@ export interface AttentionStatus {
    * anchor, the exact cost the `attention` view exists to avoid paying
    * unconditionally. */
   drift: { default_collapsed: boolean; count: number | null };
+  /** Absent from a server that predates the metric. */
+  human_touch?: HumanTouch;
 }
 
 export type AttentionUrgency = "blocked" | "waiting" | "running";
