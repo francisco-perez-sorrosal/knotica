@@ -5374,3 +5374,36 @@ button.process-outcome-go:hover {
 .activity-hint-line:last-child {
   margin-top: var(--space-2);
 }
+
+/* ── the overview view ───────────────────────────────────────────────────── */
+/* The meta text sits at the right and is no live region: it changes every
+   second and would chatter. The failed-read line takes the warning tone, not
+   the failure one: the last answer stays on screen, so nothing is lost. */
+.overview-view {
+  display: grid;
+  gap: var(--space-3);
+}
+.overview-meta {
+  margin: 0;
+  color: var(--muted);
+  font: 500 var(--fs-micro) / 1.4 var(--mono);
+  text-align: right;
+}
+.overview-section {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+.overview-section .info-popover {
+  margin-left: auto;
+}
+.overview-alert {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--warn);
+  color: var(--warn);
+}
+.overview-loading {
+  color: var(--muted);
+}
