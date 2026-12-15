@@ -19,7 +19,7 @@ import pytest
 from test_overview_read import write_config
 
 from knotica.cli import COMMAND_NAMES, main
-from knotica.cli.common import EXIT_NOT_CONFIGURED, EXIT_SUCCESS
+from knotica.cli.common import EXIT_NOT_CONFIGURED, EXIT_SUCCESS, UNCONFIGURED_MESSAGE
 from knotica.cli.overview import table_lines
 from knotica.core.overview import render_overview
 from knotica.core.overview_read import read_overview
@@ -309,14 +309,26 @@ def test_the_table_is_what_the_answer_prints_and_exits_0(
 
 
 @pytest.mark.parametrize("flags", [(), ("--json",)], ids=["table", "json"])
-def test_with_no_configuration_the_command_exits_3_with_message_then_fix_on_stderr(
+def test_with_no_configuration_file_the_command_exits_3_with_the_shared_message(
     flags: tuple[str, ...], capsys: pytest.CaptureFixture[str]
 ) -> None:
     code, out, err = run_overview(capsys, *flags)
 
+    assert (code, out, err.strip()) == (EXIT_NOT_CONFIGURED, "", UNCONFIGURED_MESSAGE)
+
+
+def test_a_configuration_that_does_not_parse_exits_3_with_its_problem_then_the_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text("default_vault = ", encoding="utf-8")
+    monkeypatch.setenv("KNOTICA_CONFIG", str(config))
+
+    code, out, err = run_overview(capsys)
+
     assert (code, out) == (EXIT_NOT_CONFIGURED, "")
     message, fix = err.splitlines()[-2:]
-    assert "config" in message.lower() and fix.startswith("To fix: ")
+    assert "not valid TOML" in message and fix.startswith("To fix: ")
 
 
 def test_a_configuration_naming_no_vault_exits_3_the_same_way(

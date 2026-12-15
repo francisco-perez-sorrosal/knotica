@@ -24,13 +24,15 @@ from typing import Any
 from knotica.cli.common import (
     EXIT_NOT_CONFIGURED,
     EXIT_SUCCESS,
+    Console,
     common_parent,
     console_from_args,
     truncate,
+    unconfigured,
 )
 from knotica.core.config import ConfigProblem, config_file_path
 from knotica.core.errors import DEFAULT_FIX, ErrorCode, transport_safe
-from knotica.core.overview import render_overview
+from knotica.core.overview import Overview, render_overview
 from knotica.core.overview_read import read_overview
 
 __all__ = ["configure", "run", "table_lines"]
@@ -97,18 +99,30 @@ def configure(
     return parser
 
 
+def _not_configured(console: Console, overview: Overview | ConfigProblem) -> int:
+    """Exit 3 as every command does, with no vault to read.
+
+    No configuration file at all gets the shared message. A file that cannot be read or
+    parsed, or one that names no vault, gets its own problem and the fix.
+    """
+    file = config_file_path()
+    if isinstance(overview, ConfigProblem) and not file.is_file():
+        return unconfigured(console)
+    console.error(
+        overview.detail
+        if isinstance(overview, ConfigProblem)
+        else f"Config file {file} names no vault."
+    )
+    console.error(f"To fix: {DEFAULT_FIX[ErrorCode.NOT_CONFIGURED]}")
+    return EXIT_NOT_CONFIGURED
+
+
 def run(args: argparse.Namespace) -> int:
     """Read every vault, print the answer as JSON or a table, and return the exit code."""
     console = console_from_args(args)
     overview = read_overview()
     if isinstance(overview, ConfigProblem) or not overview.vaults:
-        console.error(
-            overview.detail
-            if isinstance(overview, ConfigProblem)
-            else f"Config file {config_file_path()} names no vault."
-        )
-        console.error(f"To fix: {DEFAULT_FIX[ErrorCode.NOT_CONFIGURED]}")
-        return EXIT_NOT_CONFIGURED
+        return _not_configured(console, overview)
 
     answer = transport_safe(render_overview(overview))
     if args.json:
