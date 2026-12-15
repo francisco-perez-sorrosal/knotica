@@ -1,0 +1,365 @@
+"""The typed catalog of configured vaults, and the shared listing projected from it.
+
+``vault_catalog`` reads ``config.toml`` once and answers either the file's own
+problem or one entry per configured vault, each with the first reason of a
+closed set that keeps it from being read. ``list_vaults`` is a projection of
+that catalog, so a vault whose root the process may not search or list is
+listed not ready instead of failing the listing. The per-call resolution
+(``diagnose`` and ``resolve``) is deliberately left as it was: it still raises
+the system's error for such a root.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import errno
+import json
+import os
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from knotica.core.config import (
+    CatalogEntry,
+    ConfigProblem,
+    VaultCatalog,
+    VaultProblem,
+    diagnose,
+    list_vaults,
+    resolve,
+    vault_catalog,
+)
+
+#: A root the process may not search: nothing inside it can be reached.
+NOT_SEARCHABLE = 0o600
+#: A root the process may search but not list: what it holds is reached by name only.
+NOT_LISTABLE = 0o300
+
+# ---------------------------------------------------------------------------
+# Fixture builders
+# ---------------------------------------------------------------------------
+
+
+def _vault(parent: Path, name: str) -> Path:
+    """A folder that passes every existence check: a ``.git`` and a root ``SCHEMA.md``."""
+    root = parent / name
+    (root / ".git").mkdir(parents=True)
+    (root / "SCHEMA.md").write_text("schema_version: 1\n", encoding="utf-8")
+    return root
+
+
+def _write_config(file: Path, vaults: Mapping[str, Path | None], default: str = "") -> Path:
+    lines = ["schema_version = 1", f'default_vault = "{default}"', ""]
+    for name, root in vaults.items():
+        lines.append(f"[vaults.{name}]")
+        if root is not None:
+            lines.append(f"path = {json.dumps(str(root))}")
+    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return file
+
+
+def _only_entry(config_file: Path) -> CatalogEntry:
+    catalog = vault_catalog(config_file)
+    assert isinstance(catalog, VaultCatalog), catalog
+    (entry,) = catalog.entries
+    return entry
+
+
+@contextmanager
+def _held_at(path: Path, mode: int) -> Iterator[Path]:
+    """Hold ``path`` at ``mode`` for the test, then give its permissions back."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("permissions do not bind for the superuser")
+    before = path.stat().st_mode & 0o777
+    path.chmod(mode)
+    try:
+        yield path
+    finally:
+        path.chmod(before)
+
+
+def _missing(tmp_path: Path) -> Path:
+    return tmp_path / "no-such-folder"
+
+
+def _a_file(tmp_path: Path) -> Path:
+    file = tmp_path / "a-file"
+    file.write_text("not a folder\n", encoding="utf-8")
+    return file
+
+
+def _no_git(tmp_path: Path) -> Path:
+    root = _vault(tmp_path, "no-git")
+    (root / ".git").rmdir()
+    return root
+
+
+def _neither_git_nor_schema(tmp_path: Path) -> Path:
+    root = tmp_path / "plain"
+    root.mkdir()
+    return root
+
+
+def _no_schema(tmp_path: Path) -> Path:
+    root = _vault(tmp_path, "no-schema")
+    (root / "SCHEMA.md").unlink()
+    return root
+
+
+def _schema_a_folder(tmp_path: Path) -> Path:
+    root = _vault(tmp_path, "schema-folder")
+    (root / "SCHEMA.md").unlink()
+    (root / "SCHEMA.md").mkdir()
+    return root
+
+
+def _a_path_holding_a_nul_byte(tmp_path: Path) -> Path:
+    """TOML accepts ``\\u0000`` in a path, and the system refuses to look such a path up."""
+    return tmp_path / "x\x00y"
+
+
+def _ready(tmp_path: Path) -> Path:
+    return _vault(tmp_path, "ready")
+
+
+# ---------------------------------------------------------------------------
+# The closed set of reasons
+# ---------------------------------------------------------------------------
+
+
+def test_the_reasons_are_declared_in_the_order_the_first_applying_one_wins() -> None:
+    assert [problem.value for problem in VaultProblem] == [
+        "no_path",
+        "missing",
+        "not_git",
+        "not_vault",
+        "unreadable",
+    ]
+
+
+@pytest.mark.parametrize("problem", list(VaultProblem))
+def test_each_reason_carries_a_sentence_holding_no_path_and_no_error_text(
+    problem: VaultProblem,
+) -> None:
+    assert problem.detail and "/" not in problem.detail and "Errno" not in problem.detail, (
+        problem.detail
+    )
+
+
+# ---------------------------------------------------------------------------
+# A catalog entry holds a root exactly when its table names a path
+# ---------------------------------------------------------------------------
+
+
+def test_an_entry_with_no_root_must_be_the_no_path_reason() -> None:
+    with pytest.raises(ValueError, match="root"):
+        CatalogEntry(name="a", root=None, problem=VaultProblem.MISSING)
+
+
+def test_an_entry_of_the_no_path_reason_cannot_hold_a_root(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="root"):
+        CatalogEntry(name="a", root=tmp_path, problem=VaultProblem.NO_PATH)
+
+
+def test_a_ready_entry_holds_its_root_and_no_problem(tmp_path: Path) -> None:
+    entry = CatalogEntry(name="a", root=tmp_path, problem=None)
+
+    assert (entry.root, entry.problem) == (tmp_path, None)
+
+
+def test_an_entry_cannot_be_changed_once_built(tmp_path: Path) -> None:
+    entry = CatalogEntry(name="a", root=tmp_path, problem=None)
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        entry.problem = VaultProblem.MISSING  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------------------
+# The catalog
+# ---------------------------------------------------------------------------
+
+
+def test_no_config_file_is_a_config_problem_not_a_catalog(tmp_path: Path) -> None:
+    assert isinstance(vault_catalog(tmp_path / "absent.toml"), ConfigProblem)
+
+
+def test_a_config_file_that_is_not_toml_is_a_config_problem(tmp_path: Path) -> None:
+    file = tmp_path / "config.toml"
+    file.write_text("this is = = not toml\n", encoding="utf-8")
+
+    assert isinstance(vault_catalog(file), ConfigProblem)
+
+
+def test_the_entries_come_in_name_order_with_the_configured_default(tmp_path: Path) -> None:
+    roots = {name: _vault(tmp_path, name) for name in ("gamma", "alpha", "beta")}
+    file = _write_config(tmp_path / "config.toml", roots, default="beta")
+
+    catalog = vault_catalog(file)
+
+    assert catalog == VaultCatalog(
+        default_name="beta",
+        entries=tuple(CatalogEntry(n, roots[n], None) for n in ("alpha", "beta", "gamma")),
+    )
+
+
+def test_a_table_with_no_path_is_the_no_path_reason_with_no_root(tmp_path: Path) -> None:
+    file = _write_config(tmp_path / "config.toml", {"bare": None})
+
+    assert _only_entry(file) == CatalogEntry("bare", None, VaultProblem.NO_PATH)
+
+
+REASONS = [
+    pytest.param(_missing, VaultProblem.MISSING, id="a-path-that-does-not-exist"),
+    pytest.param(_a_file, VaultProblem.MISSING, id="a-path-that-is-a-file"),
+    pytest.param(_a_path_holding_a_nul_byte, VaultProblem.MISSING, id="a-path-with-a-nul-byte"),
+    pytest.param(_no_git, VaultProblem.NOT_GIT, id="a-folder-with-no-git"),
+    pytest.param(_neither_git_nor_schema, VaultProblem.NOT_GIT, id="no-git-and-no-schema"),
+    pytest.param(_no_schema, VaultProblem.NOT_VAULT, id="no-root-schema"),
+    pytest.param(_schema_a_folder, VaultProblem.NOT_VAULT, id="a-root-schema-that-is-a-folder"),
+    pytest.param(_ready, None, id="a-ready-vault"),
+]
+
+
+@pytest.mark.parametrize(("make", "problem"), REASONS)
+def test_each_root_reads_the_first_reason_that_applies_to_it(
+    make: Callable[[Path], Path], problem: VaultProblem | None, tmp_path: Path
+) -> None:
+    root = make(tmp_path)
+    file = _write_config(tmp_path / "config.toml", {"v": root})
+
+    assert _only_entry(file) == CatalogEntry("v", root, problem)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param(NOT_SEARCHABLE, id="a-root-it-may-not-search"),
+        pytest.param(NOT_LISTABLE, id="a-root-it-may-not-list"),
+    ],
+)
+def test_a_root_the_process_cannot_read_is_unreadable(mode: int, tmp_path: Path) -> None:
+    root = _vault(tmp_path, "locked")
+    file = _write_config(tmp_path / "config.toml", {"v": root})
+
+    with _held_at(root, mode):
+        entry = _only_entry(file)
+
+    assert entry == CatalogEntry("v", root, VaultProblem.UNREADABLE)
+
+
+def test_an_unlistable_root_with_no_schema_reads_not_vault_the_earlier_reason(
+    tmp_path: Path,
+) -> None:
+    root = _no_schema(tmp_path)
+    file = _write_config(tmp_path / "config.toml", {"v": root})
+
+    with _held_at(root, NOT_LISTABLE):
+        entry = _only_entry(file)
+
+    assert entry.problem is VaultProblem.NOT_VAULT
+
+
+def test_any_error_of_the_system_while_listing_the_root_reads_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = _write_config(tmp_path / "config.toml", {"v": _vault(tmp_path, "v")})
+
+    def failing_listing(_: object) -> list[str]:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "listdir", failing_listing)
+
+    assert _only_entry(file).problem is VaultProblem.UNREADABLE
+
+
+# ---------------------------------------------------------------------------
+# The shared listing is a projection of the catalog
+# ---------------------------------------------------------------------------
+
+
+def test_the_listing_keeps_its_shape_for_a_ready_and_a_broken_vault(tmp_path: Path) -> None:
+    ready = _vault(tmp_path, "ready")
+    missing = tmp_path / "gone"
+    file = _write_config(
+        tmp_path / "config.toml", {"ready": ready, "gone": missing, "bare": None}, "ready"
+    )
+
+    assert list_vaults(file) == {
+        "default_vault": "ready",
+        "vaults": [
+            {"name": "bare", "path": "", "ready": False, "detail": VaultProblem.NO_PATH.detail},
+            {
+                "name": "gone",
+                "path": str(missing),
+                "ready": False,
+                "detail": VaultProblem.MISSING.detail,
+            },
+            {"name": "ready", "path": str(ready), "ready": True, "detail": ""},
+        ],
+    }
+
+
+def test_the_listing_of_a_config_problem_is_empty(tmp_path: Path) -> None:
+    assert list_vaults(tmp_path / "absent.toml") == {"default_vault": "", "vaults": []}
+
+
+def test_the_listing_answers_beside_a_root_it_may_not_search(tmp_path: Path) -> None:
+    ready = _vault(tmp_path, "ready")
+    locked = _vault(tmp_path, "locked")
+    file = _write_config(tmp_path / "config.toml", {"ready": ready, "locked": locked}, "ready")
+
+    with _held_at(locked, NOT_SEARCHABLE):
+        listing = list_vaults(file)
+
+    assert listing["vaults"] == [
+        {"name": "locked", "path": "", "ready": False, "detail": VaultProblem.UNREADABLE.detail},
+        {"name": "ready", "path": str(ready), "ready": True, "detail": ""},
+    ]
+
+
+# ---------------------------------------------------------------------------
+# The per-call resolution is left as it was
+# ---------------------------------------------------------------------------
+
+
+def test_diagnose_still_raises_the_systems_error_for_a_root_it_may_not_search(
+    tmp_path: Path,
+) -> None:
+    locked = _vault(tmp_path, "locked")
+    file = _write_config(tmp_path / "config.toml", {"locked": locked}, "locked")
+
+    with _held_at(locked, NOT_SEARCHABLE), pytest.raises(PermissionError):
+        diagnose(config_path=file)
+
+
+def test_resolve_still_raises_the_systems_error_for_a_root_it_may_not_search(
+    tmp_path: Path,
+) -> None:
+    locked = _vault(tmp_path, "locked")
+    file = _write_config(tmp_path / "config.toml", {"locked": locked}, "locked")
+
+    with _held_at(locked, NOT_SEARCHABLE), pytest.raises(PermissionError):
+        resolve(config_path=file)
+
+
+@pytest.mark.parametrize(
+    ("make", "sentence"),
+    [
+        pytest.param(_missing, "that path does not exist or is not a directory", id="missing"),
+        pytest.param(_no_git, "that directory is not a git repository", id="not-git"),
+        pytest.param(
+            _no_schema,
+            "that directory has no root SCHEMA.md (not an initialized knotica vault)",
+            id="not-vault",
+        ),
+    ],
+)
+def test_diagnose_names_each_problem_in_the_words_it_always_used(
+    make: Callable[[Path], Path], sentence: str, tmp_path: Path
+) -> None:
+    root = make(tmp_path)
+    file = _write_config(tmp_path / "config.toml", {"v": root}, "v")
+
+    assert diagnose(config_path=file).detail == f"Vault 'v' points at {root}, but {sentence}."

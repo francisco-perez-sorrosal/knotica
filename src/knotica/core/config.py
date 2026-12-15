@@ -25,14 +25,21 @@ Three internal states collapse to one external contract:
 Externally, anything short of ``READY`` is the single ``NOT_CONFIGURED``
 result with state-specific remediation; :func:`diagnose` preserves the
 three-state distinction for ``knotica doctor``.
+
+:func:`vault_catalog` (which also lists each root) gives every vault one
+:class:`VaultProblem`, an error of the system being ``UNREADABLE``, so one vault
+never fails the listing of the others; :func:`diagnose` still raises it.
 """
 
 import os
+import stat
 import tomllib
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError
 
@@ -74,6 +81,61 @@ class ConfigDiagnosis:
     detail: str
     remediation: str
     vault: ResolvedVault | None = None
+
+
+class VaultProblem(StrEnum):
+    """Why a vault cannot be read, in precedence order; ``detail`` names no path nor error."""
+
+    NO_PATH = "no_path"
+    MISSING = "missing"
+    NOT_GIT = "not_git"
+    NOT_VAULT = "not_vault"
+    UNREADABLE = "unreadable"
+
+    @property
+    def detail(self) -> str:
+        return _PROBLEM_DETAILS[self]
+
+
+_PROBLEM_DETAILS: Final[Mapping[VaultProblem, str]] = MappingProxyType(
+    {
+        VaultProblem.NO_PATH: "no path configured under its [vaults] table",
+        VaultProblem.MISSING: "that path does not exist or is not a directory",
+        VaultProblem.NOT_GIT: "that directory is not a git repository",
+        VaultProblem.NOT_VAULT: (
+            "that directory has no root SCHEMA.md (not an initialized knotica vault)"
+        ),
+        VaultProblem.UNREADABLE: "that path could not be read",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogEntry:
+    """A configured vault and its first problem; no ``root`` exactly when ``NO_PATH``."""
+
+    name: str
+    root: Path | None
+    problem: VaultProblem | None
+
+    def __post_init__(self) -> None:
+        if (self.root is None) != (self.problem is VaultProblem.NO_PATH):
+            raise ValueError(f"vault {self.name!r}: root is absent exactly when no_path")
+
+
+@dataclass(frozen=True, slots=True)
+class VaultCatalog:
+    """Every configured vault, in name order, and the name ``default_vault`` gives."""
+
+    default_name: str
+    entries: tuple[CatalogEntry, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigProblem:
+    """The config file itself could not be read or parsed; ``detail`` says why."""
+
+    detail: str
 
 
 def config_file_path(override: str | os.PathLike[str] | None = None) -> Path:
@@ -173,49 +235,85 @@ def _load_toml(file: Path) -> dict[str, Any] | str:
 def list_vaults(
     config_path: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
-    """List configured vaults for UI switchers (name, path, readiness).
+    """List configured vaults for UI switchers: a projection of :func:`vault_catalog`.
 
-    Returns ``{default_vault, vaults: [{name, path, ready, detail}, …]}``.
-    Paths are expanded absolute strings. Does not raise for unconfigured hosts —
-    returns an empty ``vaults`` list and empty ``default_vault`` instead.
+    Returns ``{default_vault, vaults: [{name, path, ready, detail}, …]}``, paths
+    expanded (``""`` for no path or an unreadable root). Never raises for an
+    unconfigured host (empty listing) or a vault that cannot be read.
     """
-    file = config_file_path(config_path)
-    config = _load_toml(file)
-    if isinstance(config, str):
+    catalog = vault_catalog(config_path)
+    if isinstance(catalog, ConfigProblem):
         return {"default_vault": "", "vaults": []}
+    return {
+        "default_vault": catalog.default_name,
+        "vaults": [_listed(entry) for entry in catalog.entries],
+    }
 
+
+def vault_catalog(
+    config_path: str | os.PathLike[str] | None = None,
+) -> VaultCatalog | ConfigProblem:
+    """Read ``config.toml`` once, fresh per call, and give every vault its first problem."""
+    config = _load_toml(config_file_path(config_path))
+    if isinstance(config, str):
+        return ConfigProblem(detail=config)
     default = config.get("default_vault")
-    default_vault = default if isinstance(default, str) else ""
     vaults_table = config.get("vaults")
-    if not isinstance(vaults_table, dict):
-        return {"default_vault": default_vault, "vaults": []}
+    names = sorted(vaults_table) if isinstance(vaults_table, dict) else []
+    return VaultCatalog(
+        default_name=default if isinstance(default, str) else "",
+        entries=tuple(_catalog_entry(config, name) for name in names if name),
+    )
 
-    rows: list[dict[str, Any]] = []
-    for name in sorted(vaults_table):
-        if not isinstance(name, str) or not name:
-            continue
-        raw_path = _vault_path_entry(config, name)
-        if raw_path is None:
-            rows.append(
-                {
-                    "name": name,
-                    "path": "",
-                    "ready": False,
-                    "detail": f"no path configured under [vaults.{name}]",
-                }
-            )
-            continue
-        root = Path(os.path.expandvars(raw_path)).expanduser()
-        problem = _vault_problem(root)
-        rows.append(
-            {
-                "name": name,
-                "path": str(root),
-                "ready": problem is None,
-                "detail": "" if problem is None else problem,
-            }
-        )
-    return {"default_vault": default_vault, "vaults": rows}
+
+def _catalog_entry(config: dict[str, Any], name: str) -> CatalogEntry:
+    raw_path = _vault_path_entry(config, name)
+    if raw_path is None:
+        return CatalogEntry(name=name, root=None, problem=VaultProblem.NO_PATH)
+    root = Path(os.path.expandvars(raw_path)).expanduser()
+    return CatalogEntry(name=name, root=root, problem=_first_problem(root))
+
+
+def _first_problem(root: Path) -> VaultProblem | None:
+    """Return the first problem of ``root`` in precedence order, or None if it is ready.
+
+    Listing the root comes after the existence checks, so it decides only
+    ``UNREADABLE``. Each check stats explicitly because ``Path.exists`` and its
+    kin swallow different errors on different Python versions.
+    """
+    checks = (
+        (root, stat.S_ISDIR, VaultProblem.MISSING),
+        (root / ".git", lambda _mode: True, VaultProblem.NOT_GIT),
+        (root / "SCHEMA.md", stat.S_ISREG, VaultProblem.NOT_VAULT),
+    )
+    try:
+        for path, is_expected_kind, problem in checks:
+            if not _is_there_as(path, is_expected_kind):
+                return problem
+        os.listdir(root)
+    except OSError:
+        return VaultProblem.UNREADABLE
+    return None
+
+
+def _is_there_as(path: Path, is_expected_kind: Callable[[int], bool]) -> bool:
+    """Whether ``path`` (links followed) exists as the expected kind; other errors raise."""
+    try:
+        return is_expected_kind(os.stat(path).st_mode)
+    # A NUL byte (TOML admits one) raises ValueError: not there, as Path.is_dir answers.
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return False
+
+
+def _listed(entry: CatalogEntry) -> dict[str, Any]:
+    """Project one catalog entry onto the listing's row; an unreadable root shows no path."""
+    shown = entry.root is not None and entry.problem is not VaultProblem.UNREADABLE
+    return {
+        "name": entry.name,
+        "path": str(entry.root) if shown else "",
+        "ready": entry.problem is None,
+        "detail": "" if entry.problem is None else entry.problem.detail,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,14 +398,15 @@ def _vault_problem(root: Path) -> str | None:
     """Return why ``root`` is not an initialized vault, or None if it is.
 
     Existence checks only (no content reads) -- this runs on every tool call.
-    Deep validation of ``SCHEMA.md`` belongs to ``doctor``/``lint``.
+    Deep validation of ``SCHEMA.md`` belongs to ``doctor``/``lint``. Unlike
+    :func:`_first_problem` it lets an error of the system escape, as it always has.
     """
     if not root.is_dir():
-        return "that path does not exist or is not a directory"
+        return VaultProblem.MISSING.detail
     if not (root / ".git").exists():
-        return "that directory is not a git repository"
+        return VaultProblem.NOT_GIT.detail
     if not (root / "SCHEMA.md").is_file():
-        return "that directory has no root SCHEMA.md (not an initialized knotica vault)"
+        return VaultProblem.NOT_VAULT.detail
     return None
 
 
