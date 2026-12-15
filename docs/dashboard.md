@@ -76,8 +76,8 @@ A card for a vault that was read shows, in order:
 - **The last activity line** gives the newest commit of each kind of author that has one, newest
   first, each with its word and its age. The kinds are `person`, `agent`, `gate`, `loop` (the loop
   policy's commits) and `unattributed` (a commit with no trailer saying who made it). A vault with no
-  commit reads `no commit yet`; a history that cannot be read reads `history unreadable`. Its `ⓘ`
-  is the second look: all five kinds in that fixed order, each with its exact UTC time to the second
+  commit reads `no commit yet`; a history that cannot be read reads `history unreadable`. The words
+  `all five kinds` beside it open the second look: all five kinds in that fixed order, each with its exact UTC time to the second
   or `none`, and what is counted. A commit's time is its committer date on the default branch.
 - **The topic table** has one row per topic, with four columns:
   - *score*: four decimals, with `±` and the band's spread only where a noise band is in use; `no score yet`
