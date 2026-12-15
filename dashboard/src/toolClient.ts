@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { resolveLaneFocus } from "./paneRouting";
-import { installToolCallGroups } from "./toolClientCore";
+import { installToolCallGroups, toolFailure } from "./toolClientCore";
 import type { HostCapabilities, Mount } from "./lanes/hostCapabilities";
 import { answerToolCalls, type AnswerToolCalls } from "./lanes/answer/client";
 import { fillToolCalls, type FillToolCalls } from "./lanes/fill/client";
@@ -297,6 +297,8 @@ export class BridgeToolClient extends BaseToolClient {
   }
 }
 
+export { formatToolFailure } from "./toolClientCore";
+
 /** Prefer bridge when framed (ui:// iframe); HTTP when top-level (browser mount). */
 export function preferBridgeMount(): boolean {
   const forced = new URLSearchParams(window.location.search).get("mount");
@@ -309,7 +311,7 @@ export function extractToolPayload<T>(result: unknown, name: string): T {
   const toolResult =
     isRecord(result) && "toolResult" in result ? result.toolResult : result;
   if (isRecord(toolResult) && toolResult.isError) {
-    throw new Error(formatToolFailure(readResultText(toolResult), name));
+    throw toolFailure(readResultText(toolResult), name);
   }
   const payload =
     isRecord(toolResult) &&
@@ -321,25 +323,9 @@ export function extractToolPayload<T>(result: unknown, name: string): T {
     throw new Error(`${name} returned no structured content`);
   }
   if (isRecord(payload) && "error" in payload) {
-    throw new Error(formatToolFailure(payload, name));
+    throw toolFailure(payload, name);
   }
   return payload as T;
-}
-
-/** Turn MCP error envelopes / JSON blobs into a readable message (never "[object Object]"). */
-export function formatToolFailure(payload: unknown, name: string): string {
-  if (typeof payload === "string" && payload.trim()) return payload;
-  if (isRecord(payload)) {
-    const err = isRecord(payload.error) ? payload.error : payload;
-    if (typeof err.message === "string" && err.message.trim()) {
-      const fix =
-        typeof err.fix === "string" && err.fix.trim()
-          ? ` To fix: ${err.fix}`
-          : "";
-      return `${err.message}${fix}`;
-    }
-  }
-  return `${name} failed`;
 }
 
 /** Read topic from an ``open_dashboard`` tool-input payload when the host supplies one. */

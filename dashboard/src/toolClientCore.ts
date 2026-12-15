@@ -58,6 +58,53 @@ export type ToolCallGroup<T> = T & ThisType<ToolCaller>;
 export const LLM_CALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
+ * The server said no, and said why: an error envelope that carries a `code`.
+ * A caller branches on `code`; a transport failure or a timeout is a plain
+ * `Error`, so `instanceof ToolRefusal` is how "refused" is told from "no answer".
+ */
+export class ToolRefusal extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = "ToolRefusal";
+  }
+}
+
+/** Turn MCP error envelopes / JSON blobs into a readable message (never "[object Object]"). */
+export function formatToolFailure(payload: unknown, name: string): string {
+  if (typeof payload === "string" && payload.trim()) return payload;
+  const err = errorBody(payload);
+  if (typeof err?.message === "string" && err.message.trim()) {
+    const fix =
+      typeof err.fix === "string" && err.fix.trim()
+        ? ` To fix: ${err.fix}`
+        : "";
+    return `${err.message}${fix}`;
+  }
+  return `${name} failed`;
+}
+
+/** The error a failed call throws: a `ToolRefusal` when the envelope carries a code, else a plain `Error`. */
+export function toolFailure(payload: unknown, name: string): Error {
+  const message = formatToolFailure(payload, name);
+  const code = errorBody(payload)?.code;
+  return typeof code === "string" && code.trim()
+    ? new ToolRefusal(message, code)
+    : new Error(message);
+}
+
+function errorBody(payload: unknown): Record<string, unknown> | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const body = payload as Record<string, unknown>;
+  const nested = body.error;
+  return typeof nested === "object" && nested !== null
+    ? (nested as Record<string, unknown>)
+    : body;
+}
+
+/**
  * Install method groups onto a class prototype, one flat method set.
  *
  * `Object.defineProperty` rather than `Object.assign`: methods declared in a
