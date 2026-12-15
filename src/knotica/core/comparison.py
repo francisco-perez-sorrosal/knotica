@@ -119,6 +119,7 @@ class Member(StrEnum):
     SCOREBOARD_COMPILE_AGAINST_BEFORE = "scoreboard_compile_against_before"
     CANARY_ALARM_CANARY = "canary_alarm_canary"
     CANARY_ALARM_MAIN = "canary_alarm_main"
+    TOPIC_TREND = "topic_trend"
 
 
 #: The topic's stored multiple a threshold takes: the one-time gates' ``worse``, the
@@ -167,6 +168,7 @@ class MemberRule:
 _NOT_WORSE = frozenset({Verdict.BETTER, Verdict.WITHIN_NOISE})
 _ONLY_BETTER = frozenset({Verdict.BETTER})
 _ONLY_WORSE = frozenset({Verdict.WORSE})
+_ONLY_NOISE = frozenset({Verdict.WITHIN_NOISE})
 
 #: The closed set as data. The comparisons made on every pass (the loop's verdict,
 #: the raise, the status gate) use the alarm multiple; the unreachable finding and
@@ -175,6 +177,8 @@ _ONLY_WORSE = frozenset({Verdict.WORSE})
 #: The alarm's two sides, decided once when a canary reading is scored: the canary's
 #: fires on a fall at the alarm multiple (it names no better one); the main set's holds
 #: unless its answers fell at the alarm multiple, and says ``better`` at the better one.
+#: The topic's trend passes only within noise: a move either way at the alarm multiple is
+#: what it reports.
 MEMBER_RULES: Mapping[Member, MemberRule] = MappingProxyType(
     {
         Member.LOOP_VERDICT: MemberRule(_NOT_WORSE, "alarm", None, "applies"),
@@ -197,6 +201,7 @@ MEMBER_RULES: Mapping[Member, MemberRule] = MappingProxyType(
         Member.CANARY_ALARM_MAIN: MemberRule(
             _NOT_WORSE, "alarm", "better", "applies", "main-answers"
         ),
+        Member.TOPIC_TREND: MemberRule(_ONLY_NOISE, "alarm", "alarm", "applies"),
     }
 )
 

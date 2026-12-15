@@ -211,11 +211,12 @@ def test_each_end_of_the_multiples_range_is_accepted(multiple: float) -> None:
     assert compared.worse_multiple == compared.better_multiple == multiple
 
 
-# --- the closed set of fourteen members -------------------------------------------
+# --- the closed set of fifteen members -------------------------------------------
 
 _NOT_WORSE = frozenset({BETTER, WITHIN_NOISE})
 _ONLY_BETTER = frozenset({BETTER})
 _ONLY_WORSE = frozenset({WORSE})
+_ONLY_NOISE = frozenset({WITHIN_NOISE})
 
 TWELVE_ROWS = {
     Member.LOOP_VERDICT: MemberRule(
@@ -273,11 +274,19 @@ CANARY_ROWS = {
         reads="main-answers",
     ),
 }
-FOURTEEN_ROWS = {**TWELVE_ROWS, **CANARY_ROWS}
+
+# The trend passes only within noise, and both of its thresholds turn the outcome, so both
+# name the alarm multiple.
+TREND_ROWS = {
+    Member.TOPIC_TREND: MemberRule(
+        _ONLY_NOISE, worse_multiple="alarm", better_multiple="alarm", band="applies"
+    ),
+}
+FIFTEEN_ROWS = {**TWELVE_ROWS, **CANARY_ROWS, **TREND_ROWS}
 
 
-def test_the_member_rules_are_exactly_the_fourteen_rows() -> None:
-    assert dict(MEMBER_RULES) == FOURTEEN_ROWS
+def test_the_member_rules_are_exactly_the_fifteen_rows() -> None:
+    assert dict(MEMBER_RULES) == FIFTEEN_ROWS
 
 
 def test_the_twelve_existing_rows_are_as_they_were_and_read_the_main_scalar() -> None:
@@ -298,7 +307,7 @@ def test_only_the_two_alarm_members_read_something_other_than_the_main_scalar() 
 
 
 def test_every_member_has_exactly_one_rule() -> None:
-    assert len(Member) == 14
+    assert len(Member) == 15
     assert set(MEMBER_RULES) == set(Member)
 
 

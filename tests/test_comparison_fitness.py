@@ -63,6 +63,7 @@ MEMBER_MODULES = frozenset(
         "core/arena.py",
         "core/branch_scoreboard.py",
         "core/canary_comparisons.py",
+        "core/topic_trend.py",
     }
 )
 
