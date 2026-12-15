@@ -361,6 +361,16 @@ describe("how an act on the make-default control ends", () => {
     );
   });
 
+  it("tells no next step when the new default is not ready", async () => {
+    const wire = host();
+    wire.answerUse(answered({ active_vault: "knotica-memory", ready: false }));
+    await shown(wire);
+    await makeDefault("knotica-memory");
+    const text = card("knotica-memory").textContent;
+    expect(text).not.toContain("NEXT STEP");
+    expect(text).not.toContain("Nothing follows here");
+  });
+
   it.each(["ACCESS_DENIED", "INVALID_ARGUMENT"])(
     "says the default was not changed, in the refusal's own words, for %s",
     async (code) => {

@@ -161,8 +161,9 @@ function outcomeWords(vault: string, outcome: DefaultOutcome): string {
   }
 }
 
-// Only an act that made the vault the default has the process's next step to
-// tell; a refusal or a missing answer would make it a claim nothing backs.
+// Only an act that made a ready vault the default has the process's next step
+// to tell; a refusal or a missing answer would make it a claim nothing backs,
+// and a default that is not ready leaves nothing to follow until it is.
 function Outcome({
   vault,
   outcome,
@@ -171,7 +172,7 @@ function Outcome({
   outcome: DefaultOutcome;
 }): JSX.Element {
   const words = outcomeWords(vault, outcome);
-  return outcome.kind === "default" || outcome.kind === "not-ready" ? (
+  return outcome.kind === "default" ? (
     <ProcessOutcome process="vault.use" message={words} />
   ) : (
     <span class="process-outcome-line" role="status">

@@ -210,9 +210,9 @@ describe("a signal of a kind, a lane or an urgency this build does not know", ()
       { ...ROW, lane: "elsewhere" },
     ],
     [
-      "an urgency: asks to be looked at, as waiting",
+      "an urgency: reads as blocked",
       { ...COMPILE, urgency: "urgent" },
-      ROW,
+      { ...ROW, urgency: "blocked" },
     ],
     [
       "a running unknown kind: watched, not opened",

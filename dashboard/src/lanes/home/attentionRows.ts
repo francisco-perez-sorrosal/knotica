@@ -41,8 +41,9 @@ function rowOf(topic: AttentionTopicRow, signal: Signal): AttentionRow {
   };
 }
 
-// A person is asked to look at what the server did not rank, never left out.
-const UNRANKED_URGENCY: AttentionUrgency = "waiting";
+// What the server did not rank is read as the most urgent class, never as one
+// that can wait; the overview's words fall back the same way.
+const UNRANKED_URGENCY: AttentionUrgency = "blocked";
 
 function urgencyOf({ urgency }: Signal): AttentionUrgency {
   return Object.hasOwn(URGENCY_RANK, urgency) ? urgency : UNRANKED_URGENCY;

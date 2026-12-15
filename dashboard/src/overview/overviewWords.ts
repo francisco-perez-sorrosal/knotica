@@ -108,7 +108,7 @@ export function signalWords({ kind, urgency, count }: Signal): SignalWords {
   const words = SIGNAL_WORDS.get(kind);
   return {
     text: words ? words(count) : `${spaced(kind)} (${count})`,
-    ...URGENCY_LOOK[urgency],
+    ...(URGENCY_LOOK[urgency] ?? URGENCY_LOOK.blocked),
   };
 }
 

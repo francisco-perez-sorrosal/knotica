@@ -118,6 +118,13 @@ describe("a signal", () => {
     },
   );
 
+  it("draws an urgency it does not know as blocked", () => {
+    const { icon, tone } = signalWords(
+      signal("compile_ready", "urgent" as Signal["urgency"]),
+    );
+    expect({ icon, tone }).toEqual({ icon: "state:blocked", tone: "bad" });
+  });
+
   it("shows a kind it does not know as itself with its count, under its urgency's icon", () => {
     expect(signalWords(signal("disk_nearly_full", "blocked", 3))).toEqual({
       text: "disk nearly full (3)",

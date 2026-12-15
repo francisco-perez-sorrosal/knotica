@@ -80,13 +80,16 @@ function errorRemediationHint(message: string): string | null {
   return "Is the knotica server running? Start it with: knotica mcp --http --port 8765";
 }
 
-/** A not-ready vault keeps its place in the list, disabled, and says why. */
+/** A not-ready vault keeps its place, disabled, and says why; a default keeps its mark. */
 function vaultOptionLabel(
   entry: AvailableVault,
   defaultVault: string | undefined,
 ): string {
-  if (!entry.ready) return `${entry.name} (not ready)`;
-  return entry.name === defaultVault ? `${entry.name} (default)` : entry.name;
+  const marks = [
+    ...(entry.name === defaultVault ? ["default"] : []),
+    ...(entry.ready ? [] : ["not ready"]),
+  ];
+  return marks.length ? `${entry.name} (${marks.join(", ")})` : entry.name;
 }
 
 /** Sets one coordinate of the address in place; a reload lands on it. */

@@ -268,6 +268,23 @@ describe("the switcher's words", () => {
     ]);
   });
 
+  it("keeps the default mark on a default vault that is not ready", async () => {
+    await mountLevel("agentic-systems", {
+      defaultVault: "old-notes",
+      vaults: VAULTS,
+    });
+
+    const options = within(switcher()).getAllByRole(
+      "option",
+    ) as HTMLOptionElement[];
+    expect(options.map((option) => option.textContent)).toEqual([
+      "agentic-systems",
+      "decision-making",
+      "old-notes (default, not ready)",
+    ]);
+    expect(options[2].disabled).toBe(true);
+  });
+
   it("never calls the default active", async () => {
     const { view } = await mountLevel("decision-making", {
       defaultVault: "decision-making",
