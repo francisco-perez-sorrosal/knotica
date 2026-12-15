@@ -60,8 +60,9 @@ def read_runner_liveness(
     """Liveness readout for status surfaces: ``{alive, pid, beat_at, interval_seconds}``.
 
     ``alive`` is False when no heartbeat exists, the file is unreadable, its
-    ``beat_at`` carries no UTC offset, or the last beat is older than :data:`HEARTBEAT_STALE_FACTOR` intervals (a crashed
-    runner leaves a stale file behind; staleness, not existence, is the signal).
+    ``beat_at`` carries no UTC offset, or the last beat is older than
+    :data:`HEARTBEAT_STALE_FACTOR` intervals (a crashed runner leaves a stale file
+    behind; staleness, not existence, is the signal).
     """
     dead: dict[str, Any] = {"alive": False, "pid": None, "beat_at": None, "interval_seconds": None}
     path = _heartbeat_path(vault_root, topic)
