@@ -357,6 +357,7 @@ selectors:
       - tests/test_noise_record_schema.py
       - tests/test_noise_stats.py
       - tests/test_canary_band_stats.py
+      - tests/test_attention_signals.py
       - tests/test_canary_words.py
       - tests/test_op_create_topic.py
       - tests/test_op_curate_example.py
