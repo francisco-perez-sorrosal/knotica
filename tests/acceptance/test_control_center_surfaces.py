@@ -359,7 +359,7 @@ def test_every_principal_kind_is_granted_the_overview_over_mcp(
 def test_every_principal_kind_is_granted_the_overview_command(
     kind: str, two_vaults_one_hole: dict[str, Path]
 ) -> None:
-    run = overview_from_cli("--json", declaration=Declaration(kind))
+    run = overview_from_cli("--json", declaration=Declaration(kind, f"{kind}-1"))
 
     assert run.exit_code == 0, command_text(run)
 

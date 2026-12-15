@@ -229,6 +229,8 @@ def overview_from_cli(
     declared: list[str] = []
     if declaration is not None and declaration.kind is not None:
         declared += ["--principal-kind", declaration.kind]
+    if declaration is not None and declaration.principal_id is not None:
+        declared += ["--principal-id", declaration.principal_id]
     completed = subprocess.run(
         [*knotica_command(), "overview", *flags, *declared],
         capture_output=True,
