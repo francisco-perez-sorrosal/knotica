@@ -22,8 +22,18 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
 from knotica.core import config_write, vault_scaffold
-from knotica.core.config import ConfigState, config_file_path, diagnose, list_vaults
-from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.config import (
+    ConfigProblem,
+    ConfigState,
+    ResolvedVault,
+    VaultProblem,
+    config_file_path,
+    diagnose,
+    list_vaults,
+)
+from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError
+from knotica.core.overview import render_overview
+from knotica.core.overview_read import read_overview
 from knotica.core.principal import Principal
 from knotica.evals.llm import API_KEY_ENV_VAR, OAUTH_TOKEN_ENV_VAR
 from knotica.mcp_server import envelope, tool_params
@@ -35,7 +45,7 @@ __all__ = ["register_dispatch_vault_tools"]
 ToolResult = CallToolResult
 
 _DISPATCHER = "vault"
-_ACTIONS = ("list", "status", "use", "add", "create")
+_ACTIONS = ("list", "overview", "status", "use", "add", "create")
 
 _VaultAction = Annotated[
     str,
@@ -49,7 +59,7 @@ _VaultName = Annotated[
     str,
     tool_params.grounded(
         "Configured vault name to act on. Required by vault_action=use/add/create; "
-        "ignored by 'list' and optional for 'status'.",
+        "ignored by 'list' and 'overview' and optional for 'status'.",
     ),
 ]
 
@@ -76,7 +86,22 @@ _VAULT_DISPATCH_DESCRIPTION = (
     "mode), and a misconfig list — call this to honestly answer 'which KB am I "
     "on, and is anything wrong?'; never assume the active vault, it is resolved "
     "per call and can be switched at any time. action=list returns the "
-    "configured vaults and which is default. action=use switches the active "
+    "configured vaults and which is default. "
+    "action=overview answers, read-only and in one call, every configured vault in "
+    "action=list's order: name, default, managed, and status `read` or `unavailable` "
+    "(then one `reason`: no_path, missing, not_git, not_vault or unreadable, and no "
+    "other field; it never hides the other vaults). A read vault adds last_activity "
+    "(newest commit time in UTC per principal kind human, agent, gate, policy, plus "
+    "unattributed; null means no such commit), attention (its signal rows counted by "
+    "urgency) and topics. Each topic: score (newest evaluation record; null means "
+    "none yet, never zero), band (as improve action=metrics_read answers it), trend "
+    "(direction rising, falling, level or unknown; a reason only when unknown; a "
+    "move inside the band's noise is never a trend) and signals (kind, urgency, "
+    "lane, count: what needs attention, Home's rows). Each score is on its topic's "
+    "own golden set: never compare, rank or total two. It holds no path, changes "
+    "nothing (the default included: that is action=use) and refuses NOT_CONFIGURED "
+    "only when no vault is configured. To act on a vault, pass vault=<name> to the "
+    "lane tools. action=use switches the active "
     "vault by flipping default_vault (name required; effective immediately, no "
     "restart). action=add registers an EXISTING vault path (name + path "
     "required; pass make_default to also switch to it). action=create scaffolds "
@@ -133,6 +158,8 @@ def _dispatch(
     cleaned_action = _validate_action(action)
     if cleaned_action == "list":
         return _list_payload()
+    if cleaned_action == "overview":
+        return _overview_payload()
     if cleaned_action == "status":
         return _status_payload()
     if cleaned_action == "use":
@@ -146,6 +173,23 @@ def _list_payload() -> dict[str, Any]:
     catalog = list_vaults()
     return envelope.read_ok(
         {"default_vault": catalog["default_vault"], "vaults": catalog["vaults"]}
+    )
+
+
+def _overview_payload() -> dict[str, Any]:
+    overview = read_overview()
+    if isinstance(overview, ConfigProblem):
+        raise _no_vault_configured(overview.detail)
+    if not overview.vaults:
+        raise _no_vault_configured(f"Config file {config_file_path()} names no vault.")
+    return envelope.read_ok(render_overview(overview))
+
+
+def _no_vault_configured(detail: str) -> KnoticaError:
+    return KnoticaError(
+        code=ErrorCode.NOT_CONFIGURED,
+        message=detail,
+        fix=DEFAULT_FIX[ErrorCode.NOT_CONFIGURED],
     )
 
 
@@ -180,16 +224,29 @@ def _use_payload(name: str) -> dict[str, Any]:
             fix="Pass name=<configured vault>; call action=list to see them.",
         )
     config_write.set_default_vault(config_file_path(), cleaned)
-    diagnosis = diagnose(vault=cleaned)
+    ready, detail = _readiness_after_use(cleaned)
     return envelope.read_ok(
         {
             "active_vault": cleaned,
-            "path": str(diagnosis.vault.path) if diagnosis.vault else "",
-            "ready": diagnosis.vault is not None,
-            "detail": diagnosis.detail,
+            "path": str(ready.path) if ready else "",
+            "ready": ready is not None,
+            "detail": detail,
             "message": f"active vault switched to '{cleaned}'",
         }
     )
+
+
+def _readiness_after_use(name: str) -> tuple[ResolvedVault | None, str]:
+    """The vault just made default if it resolves, and the sentence that says how it stands.
+
+    ``diagnose`` raises for a root the process may not search; the switch has been written by
+    then, so the vault is the default and is answered as not ready, never as a failed call.
+    """
+    try:
+        diagnosis = diagnose(vault=name)
+    except OSError:
+        return None, VaultProblem.UNREADABLE.detail
+    return diagnosis.vault, diagnosis.detail
 
 
 def _vault_name(action: str, name: str) -> str:

@@ -136,7 +136,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
         "golden": ("load",),
         "notes": ("list", "read", "drift"),
         "vault_health": ("doctor", "okf_check", "lint", "metadata_tree"),
-        "vault": ("list", "status"),
+        "vault": ("list", "overview", "status"),
     },
     "write": {
         "branches": ("promote", "promote_loop", "delete"),

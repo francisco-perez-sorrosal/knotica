@@ -748,7 +748,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 
 | Dispatcher | Actions | `mode=` dry-run/apply? | Params beyond `action`/`topic`/`vault` |
 |---|---|---|---|
-| `vault` | `list`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface |
+| `vault` | `list`, `overview`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface |
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
@@ -1086,6 +1086,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `session_status` | read |
 | `suggestions_read` | read |
 | `vault.list` | read |
+| `vault.overview` | read |
 | `vault.status` | read |
 | `vault_health.doctor` | read |
 | `vault_health.lint` | read |
