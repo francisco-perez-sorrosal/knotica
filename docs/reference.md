@@ -1239,7 +1239,10 @@ With one, they pass `vault=<name>` on every knotica tool call that takes a `vaul
 - **The cost of attention grows with a topic's canary.** Reading what needs attention takes 12 store
   reads for a topic with no canary, 29 for one with a band in use, and one more for each look after
   the first, for every topic of every vault at every call. The answer is not paginated and grows with
-  the vaults and topics; knotica states no time bound for it.
+  the vaults and topics. knotica states no time bound that holds at every size; what was measured is
+  in `.ai-state/measurements/CONTROL_CENTER.md`: on three vaults holding four topics, a call takes
+  about half a second in a server that has read them, and the first call of a session took up to
+  two seconds; on a fixture of 20 vaults of 20 topics, about six seconds.
 - **Text that cannot be encoded as UTF-8** (a folder name holding bytes that are not UTF-8, on Linux)
   is shown as its escape written out, as every tool's answer is. The command prints in standard
   output's own encoding and fails at the print on an output that cannot take a character, as every
