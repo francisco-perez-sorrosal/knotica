@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1, 0.2 and 1.1 to 1.5 landed; step 1.6 holds the working tree from 2026-12-14; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1, 0.2 and 1.1 to 1.6 landed, so stage 1 is complete on the integration branch and its merge into `main` is the owner's; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -80,7 +80,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
 | 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | 5 drafts, numbered on merge |
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | 5 drafts, numbered on merge |
-| 1.6 | Control center: the cross-vault view | — | no | in progress | on the side branch `wip/control-center`; its specification is reviewed, the design is next | |
+| 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | 7 drafts, numbered on merge |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
@@ -187,7 +187,10 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-14 | A billed canary act bounds its own spend from inside and records it: a look stops new requests at the amount confirmed, a preview whose estimate is what the last run cost asks for the estimate and a quarter, and a generation's estimate is one figure whatever seed is drawn. These came from rehearsing every command against real models on a copy of the vault, which the owner asked for before any act on it; the rehearsal found five defects no test had. |
 | 2026-12-14 | The owner had step 1.4's coordinator, an agent, type the canary's acts on `memory-core` in the owner's stead ("run them as me"). The records say `human` / `owner`, which there stands for the owner's word and not the owner's hands; the measurement record says so at its head. The lift holds for the canary's acts of step 1.4 and for nothing else. |
 | 2026-12-14 | `improve eval`, `improve freeze` and `improve bootstrap-train` take `--vault NAME`, and every command they print carries it when the flag chose the vault. The commands that bill were the ones that could not name their vault (td-074, which now covers `improve compile` and `improve promote` only). |
+| 2026-12-14 | Step 1.6's choices, as the owner made them at intake, at the specification's review and at the design's review: the attention rule is one rule on the server, read by every surface; selecting a vault is view only and one "make default" control, in two steps with its consequence shown, is the only act of the dashboard that moves the configured default (the owner added the control; the recommendation was to leave the default to the command line); a vault or a topic that cannot be read, or whose content cannot be parsed, is a listed hole; a trend compares the newest evaluation with the one before it and moves only beyond the noise band; last activity is the newest commit of each kind of author; the human-touch metric is shown in a vault's lanes; the falsifier is read by two fixed questions. The archived specification lists them all under "Key Decisions" |
 | 2026-12-15 | The canary of `memory-core` is in use at 0.9825 ± 0.0015: the mean and the pooled spread of ten repeats in two sessions, at the commit the main baseline stands on. By the rules fixed before the first repeat, one lost question shows, and an unchanged wiki fires the alarm in 3.2% of runs of 10 looks at the multiple 3. The set was frozen as generated, on the owner's word, with no candidate dropped by a person. |
+| 2026-12-15 | Before step 1.6's verification the owner decided four points put as a questionnaire. The overview's `NOT_CONFIGURED` refusal names its cause from a closed set of four (`no_file`, `unreadable_file`, `invalid_file`, `no_vault`), so that a surface chooses its words from the cause: the owner's choice over the recommendation, which was to show the server's message beside the setup text and file the typed cause as debt. Three presentation choices change: a default vault that is not ready keeps its default mark in the switcher, making a vault that is not ready the default ends with no next step, and a signal whose urgency is none of the three reads as blocked. Six items outside the step are filed as debt and none is fixed in it (`td-118` to `td-123`). And step 1.6 lands after step 1.4, on the conditions step 1.4's coordinator named |
+| 2026-12-15 | The overview's time bound on the owner's three vaults is 3 seconds, changed from 2 by the measurement the specification left it to (`.ai-state/measurements/CONTROL_CENTER.md`): all eighteen calls measured were within 2 seconds, but the slowest, the first call of a session with the file cache cold, by 33 milliseconds. The verifier judged the change supported and noted that the record would also have confirmed 2; setting it back is the owner's with a word |
 
 ### Open
 
@@ -695,6 +698,29 @@ No behavior changes.
   that day). Each reading is a dated row of § 4 quoting both questions, the owner's two answers and
   the verdict: fired when the owner answers yes to the first, not fired when no. Once fired, it
   stays fired, and neither reading is skipped because of the other.
+- **Landed.** 2026-12-15. `vault` with `action` `overview` over MCP and `knotica overview` on the
+  command line answer, in one read of class `read` with no model and nothing billed, every vault
+  this machine's configuration names: for each vault whether it is the default, how it is managed
+  (`standalone` today), its last activity by kind of author, how many things are blocked, waiting
+  and running, and its topics; for each topic its score with its noise band, its trend, its last
+  activity and its signals. A vault or a topic that cannot be read is a listed hole with a reason
+  and hides no other; the listing of vaults every surface shares survives one too. What needs
+  attention is decided once, on the server, and read by four surfaces that used to decide it apart:
+  the overview, the status tool's attention view, the Home lane and the command line's nudge. A
+  trend is `rising`, `falling` or `level` only beyond the topic's noise band, and `unknown` with its
+  reason otherwise. The dashboard opens one level above the lanes, on a card per vault; selecting a
+  vault only changes what is shown, topics and knowledge bases are created in the vault shown, a
+  handoff names it, and one control, in two steps with its consequence shown, is the only act that
+  moves the configured default, which the billed loop follows. With no usable configuration the
+  refusal names its cause from a closed set of four, and the command line and the dashboard choose
+  their words from it. Measured on the owner's three vaults
+  (`.ai-state/measurements/CONTROL_CENTER.md`): about half a second a call in a running server, 1.97
+  seconds for the first call of a session at worst, so the bound is 3 seconds; on a fixture of 20
+  vaults of 20 topics, about six. Today every one of the owner's four topics reads `unknown`, each
+  for its own reason. The falsifier is read by its two fixed questions at the merge of stage 1 into
+  `main` and fourteen days after. Specification:
+  `.ai-state/specs/SPEC_control-center_2026-12-15.md`; seven decision drafts; debt rows `td-118` to
+  `td-124`.
 
 ### Stage 2 — Harness
 
