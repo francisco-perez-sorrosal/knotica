@@ -29,9 +29,12 @@ jobs:
   verify:
     name: make verify
     runs-on: ubuntu-latest
-    # The suite alone measures ~6.5 min on a dev machine; the rest of the chain
-    # is seconds. 20 leaves headroom for a slower shared runner.
-    timeout-minutes: 20
+    # Set at 20 when the suite took ~6.5 min. By 2026-12-15 the suite took
+    # 11.5 min on a fast shared runner and ~19 min on a slow one (the same
+    # files, 1.6 times slower), and a run on a slow runner was cut off at 98%.
+    # 30 keeps the limit's purpose, stopping a hung run, with room for a slow
+    # runner. Raise it again with a measurement, or split the suite.
+    timeout-minutes: 30
 
     permissions:
       contents: read
