@@ -18,6 +18,7 @@ affected_files:
   - src/knotica/service/manager.py
   - src/knotica/core/transaction.py
 affected_reqs: [REQ-01, REQ-06, REQ-07, REQ-08, REQ-10, REQ-11, REQ-17, REQ-18, REQ-19, REQ-25]
+dissent: "An in-core check inside every operation would bind every caller, including scripts and future transports, and keep the guardrail beside the write it guards; the chosen edge decision leaves a future entry point unchecked for every class but instrument until it calls decide."
 ---
 
 # Every unit is classified in core; access is decided once at each entry point's edge, and the vault writer refuses an instrument change by a non-person

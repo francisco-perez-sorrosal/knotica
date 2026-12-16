@@ -21,7 +21,7 @@ affected_files:
 affected_reqs: [REQ-04, REQ-08, REQ-18]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "Keeping the rule inside the attention row would read the facts and the rule together everywhere and avoid a new facts type with a single producer; the chosen pure module costs rewriting the Home lane's and the nudge's tests."
 ---
 
 ## Context

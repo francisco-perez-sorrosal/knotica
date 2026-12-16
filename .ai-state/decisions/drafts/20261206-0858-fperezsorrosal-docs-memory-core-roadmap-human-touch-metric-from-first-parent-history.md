@@ -19,6 +19,7 @@ affected_files:
   - src/knotica/core/arena.py
   - src/knotica/cli/status.py
 affected_reqs: [REQ-08, REQ-09, REQ-10, REQ-11, REQ-12, REQ-13, REQ-14, REQ-15, REQ-16, REQ-17]
+dissent: "Title prefixes and branch-namespace rules would keep the trailer block minimal, avoid committing a value vocabulary to history forever, and let old commits be re-derived from text if the operation set is redesigned; the chosen closed value set instead becomes a public contract that is never renamed or removed."
 ---
 
 # Human touches per merged change are computed from first-parent history, classifying each commit by its recorded operation trailer

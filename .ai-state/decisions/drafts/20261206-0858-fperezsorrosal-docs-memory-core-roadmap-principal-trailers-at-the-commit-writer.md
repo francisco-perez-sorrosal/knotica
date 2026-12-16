@@ -20,6 +20,7 @@ affected_files:
   - src/knotica/mcp_server/vault_ctx.py
   - src/knotica/cli/common.py
 affected_reqs: [REQ-01, REQ-02, REQ-03, REQ-04, REQ-06, REQ-17]
+dissent: "Moving merges and init into `VaultTransaction` would give one writer instead of three methods plus a scaffold and put the loop's merges under lock and rollback discipline; direct rendering instead costs a wide mechanical diff and leaves two block writers sharing one renderer."
 ---
 
 # Every vault commit carries a four-trailer block, written directly by the commit writer from an explicit Principal and a closed operation member

@@ -22,7 +22,7 @@ affected_files:
 affected_reqs: [REQ-01, REQ-02, REQ-03, REQ-06, REQ-07, REQ-08, REQ-09, REQ-10, REQ-11, REQ-12, REQ-13]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "A shared parse seam would make drift between the two manifest parsers impossible by construction rather than by test; the chosen own parser leaves two parsers of one file format held together only by an agreement test and the verifier's attempt to break it."
 ---
 
 ## Context

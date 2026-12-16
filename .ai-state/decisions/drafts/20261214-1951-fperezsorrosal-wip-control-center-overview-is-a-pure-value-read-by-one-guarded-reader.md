@@ -21,7 +21,7 @@ affected_files:
 affected_reqs: [REQ-01, REQ-02, REQ-03, REQ-04, REQ-05, REQ-09, REQ-10, REQ-11, REQ-12, REQ-13]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "Catching only operating-system and git failures would let a programming error fail loudly where a guard that also takes `ValueError` can hide a bad slice or a refused name as a hole for a long time."
 ---
 
 ## Context

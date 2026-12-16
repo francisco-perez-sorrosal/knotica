@@ -19,7 +19,7 @@ affected_files:
 affected_reqs: [REQ-06, REQ-20]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "Hosting the member in `core/status_noise.py` would leave `MEMBER_MODULES`, a pinned list, unwidened, since every module added to it widens where the decision may be reached; the chosen new module grows the fitness test's set by one."
 ---
 
 ## Context

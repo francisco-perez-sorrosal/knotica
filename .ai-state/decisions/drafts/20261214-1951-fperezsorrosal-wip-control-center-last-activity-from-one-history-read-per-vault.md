@@ -16,7 +16,7 @@ affected_files:
 affected_reqs: [REQ-07, REQ-13, REQ-20]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "A single `git log -m` would be one process with a parse already shaped like `commit_rows`, and merges are a minority on the owner's vaults; the chosen two-process design costs about 60 lines of parsing, and the cost difference is a hypothesis until measured."
 ---
 
 ## Context

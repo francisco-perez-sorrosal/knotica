@@ -15,6 +15,7 @@ affected_files:
   - scripts/
   - .github/workflows/ci.yml
 affected_reqs: [REQ-20, REQ-21, REQ-22, REQ-23, REQ-24]
+dissent: "A gate script would be a named step in make verify and easier to run alone than a pytest test; the chosen scanner is blind to uses built at run time from text, and the lean install is not checked locally."
 ---
 
 # Rules D2 and D6 become checks — an ast ratchet over knotica's source with committed frozen sets, and a lean-install CI job on Python 3.12 and 3.13

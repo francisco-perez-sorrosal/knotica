@@ -24,7 +24,7 @@ affected_files:
 affected_reqs: [REQ-16, REQ-18, REQ-19, REQ-20, REQ-21, REQ-22]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "Margins added at each site, sharing only a threshold helper, would keep each site's code local and readable, and twelve sites is a small number; the single decision costs eight modules changing in one step, two of them near the 800-line ceiling."
 ---
 
 ## Context

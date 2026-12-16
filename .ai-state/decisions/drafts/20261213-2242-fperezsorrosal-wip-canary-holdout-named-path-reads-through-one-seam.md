@@ -25,6 +25,7 @@ affected_files:
   - src/knotica/core/vcs_history.py
   - src/knotica/mcp_server/tools_dispatch_notes_common.py
 affected_reqs: [REQ-25, REQ-26, REQ-29]
+dissent: "Making every store read refuse a dot location would make the safe behaviour the default for every reader written later, which a list of readers cannot promise; the chosen seam leaves nothing at the type level stopping a ninth reader from calling the store directly."
 ---
 
 ## Context

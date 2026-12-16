@@ -25,6 +25,7 @@ affected_files:
   - src/knotica/cli/eval_canary.py
   - src/knotica/cli/eval_canary_looks.py
 affected_reqs: [REQ-12, REQ-13, REQ-24, REQ-25, REQ-31]
+dissent: "Letting each act commit and print, with per-library filters, would keep the operator's logs during a long billed run; the chosen seal means --verbose shows nothing more inside a canary act, and a failed look is diagnosed from its recorded outcome, not a log."
 ---
 
 ## Context

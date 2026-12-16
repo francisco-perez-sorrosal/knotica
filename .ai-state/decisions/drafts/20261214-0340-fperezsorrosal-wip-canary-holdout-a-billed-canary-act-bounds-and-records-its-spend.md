@@ -20,6 +20,7 @@ affected_files:
   - src/knotica/cli/eval_canary_looks.py
   - src/knotica/evals/harness/accounting.py
 affected_reqs: [REQ-06, REQ-10, REQ-13]
+dissent: "Putting the guard in the harness's accounting client would bound every billed evaluation the same way; keeping it canary-only leaves two money rules in one product, with the main evaluation still checked only after the run."
 ---
 
 ## Context

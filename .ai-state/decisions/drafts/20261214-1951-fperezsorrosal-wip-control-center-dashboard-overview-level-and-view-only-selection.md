@@ -25,7 +25,7 @@ affected_files:
 affected_reqs: [REQ-15, REQ-16, REQ-17, REQ-19, REQ-24]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "Declaring the level in the process model would give one server-side name that step 6.7's hosted catalog app could also project, instead of a later migration; the chosen routing-level Level costs a prerequisite move of about 550 lines and moved census fixtures."
 ---
 
 ## Context

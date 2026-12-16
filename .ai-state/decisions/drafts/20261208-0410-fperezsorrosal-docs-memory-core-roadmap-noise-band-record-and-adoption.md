@@ -22,7 +22,7 @@ affected_files:
 affected_reqs: [REQ-01, REQ-02, REQ-05, REQ-07, REQ-11, REQ-12, REQ-13, REQ-14, REQ-15]
 supersedes: null
 re_affirms: null
-dissent: null
+dissent: "A separate band file written only by band-adopt would keep loop-state.json unchanged and avoid an older knotica dropping the band; storing the band beside the baseline costs three new fields and that drop, accepted so that one locked read cannot disagree with itself."
 ---
 
 ## Context

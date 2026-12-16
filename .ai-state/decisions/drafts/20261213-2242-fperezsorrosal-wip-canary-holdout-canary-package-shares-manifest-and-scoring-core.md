@@ -20,6 +20,7 @@ affected_files:
   - src/knotica/evals/runner.py
   - src/knotica/search/ripgrep.py
 affected_reqs: [REQ-01, REQ-03, REQ-08, REQ-10, REQ-13, REQ-23, REQ-26]
+dissent: "A parallel canary runner would leave the main evaluation untouched in an already large step, with drift held by a test running both on one fixture; sharing the scoring core costs a refactor of run_eval before any canary code and 42 added modules, more than twice the 19 the design counted."
 ---
 
 ## Context

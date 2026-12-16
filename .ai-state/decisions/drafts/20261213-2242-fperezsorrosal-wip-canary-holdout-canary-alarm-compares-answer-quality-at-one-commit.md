@@ -22,6 +22,7 @@ affected_files:
   - scripts/canary_holdout_rates.py
   - tests/test_comparison_fitness.py
 affected_reqs: [REQ-11, REQ-12, REQ-13, REQ-14, REQ-15, REQ-16, REQ-17, REQ-18, REQ-27, REQ-28]
+dissent: "Measuring the main side against a reading recorded at the canary's adoption would keep the alarm armed through every move of the main baseline, at the honest price of a wider threshold; the chosen design leaves the alarm unarmed whenever the main baseline moves, until a person re-measures the canary (10 billed repeats)."
 ---
 
 ## Context
