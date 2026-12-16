@@ -1,6 +1,6 @@
 # The canary holdout: the measurement on `memory-core`
 
-**Status:** rules fixed; nothing run on `knotica-memory`. The canary of `memory-core` does not exist yet. Every command below was rehearsed on a copy of the vault on 2026-12-14 (see "The rehearsal on a copy").
+**Status:** measured. The canary of `memory-core` was frozen on 2026-12-14, measured in two sessions of five repeats on 2026-12-14 and 2026-12-15, and its band put into use on 2026-12-15 (the owner's dates). The size check's verdict is that one lost question shows; the roadmap's falsifier waits for step 3.2. The rules below were not edited after the first billed repeat. Every command was rehearsed on a copy of the vault first (see "The rehearsal on a copy").
 **Date the rules were fixed:** 2026-12-14, in the commit that adds this file, before the first billed canary repeat.
 **Topic and vault:** `memory-core` in `knotica-memory`. Every act on a canary is a person's by its class, and on `memory-core` it is the owner's, as is every billed run.
 **Who types the acts:** on 2026-12-14 the owner, shown each act below with its cost, told the step's coordinator, an agent, to run them in the owner's stead ("I want you to drive so run them as me"). The coordinator types each command, in the order below, from the owner's checkout and under the owner's credential, and decides none of them. The records say `human` / `owner`: that is what a call from the command line with no declaration is recorded as, and it stands here for the owner's word, not for the owner's hands. The owner reads the review sheet and says what is dropped before the freeze; the coordinator opens no file of the canary's set, its sheet or its staging file.
@@ -116,55 +116,172 @@ of act 4 in words that read two ways.
 
 ## Report
 
-Not written: nothing has been run. Each heading is filled from the vault's records and the
-script's output once the acts above are done.
+Written on 2026-12-15 from the script's output (act 7) and the lines the acts printed. Every
+number below is the vault's; none is the rehearsal's.
 
 ### Dates and commits
 
+Every act was typed from the build at `70784f3` under CPython 3.13.1, with the owner's metered
+key. Judge, generator and reviewer `claude-sonnet-5`; worker `claude-haiku-4-5-20251001`. Times
+are UTC, as the records stamp them; the owner's clock (PST) is eight hours behind.
+
+| # | Act | When (UTC) | Wiki read at | Vault commit | Record | Spent |
+|---|---|---|---|---|---|---|
+| 1 | Generation | 2026-12-14, ended 19:00 | `9dc7c25c` | none | two local files, removed by the freeze | $1.2286 |
+| 2 | Freeze | 2026-12-15 04:02 | — | `989be94` | 42 questions, sha256 `0f72e31373556ea9fc3320265606542f198a417b94242ed7b96ecb232fa775b2` | — |
+| 3 | First session, 5 repeats | 2026-12-15 04:02:56 to 04:08:07 | `9dc7c25c` | `c833e8f` | measurement `20261215T040806Z-86991e97` | $4.7537 |
+| 4 | Second session, 5 repeats | 2026-12-16 00:07:29 to 00:13:30 | `9dc7c25c` (`--ref`) | `15f40d3` | measurement `20261216T001329Z-db25711c` | $4.7557 |
+| 5 | Adoption | 2026-12-16 00:13 | — | `6b38192` | band and baseline in the canary's state | — |
+| 6 | First reading | 2026-12-16 00:14:00 to 00:15:17 | `3bef923b` | `40be19c` | reading `20261216T001516Z-f6a0d279` | $0.9515 |
+| 7 | Numbers | 2026-12-16 00:15 | read-only | none | — | — |
+
+The measurement cost $11.69 at list prices. No trial generation was run on the vault. The two
+sessions are twenty hours apart and fall on different days in both calendars: the evening of the
+14th and the afternoon of the 15th in PST, the 15th and the 16th in UTC. Each act's commit records
+`human` / `owner`, the command line and its own operation, and touched only its own files and the
+vault's log. The freeze was typed on the owner's word of 2026-12-14, with no candidate dropped.
+The rehearsal on copies cost about $14.50 more and is no part of these numbers.
+
 ### The generation, by totals only
 
-The commit drawn from; candidates, accepted, drops by reason, flag counts; how many the scrub
-changed; how many documents and in-force records were left out; how many documents read `unknown`
-in their provenance and how many records each kind of principal stored; the spend and why it
-stopped. No seed, no coverage by document, no document's name.
+Drawn from `9dc7c25c`, where the topic holds 148 eligible records in 11 documents. The run made
+60 candidates and accepted 53: the first 42 in the selection order are the set and 11 are spares.
+It dropped 7: overlap 5, answer-in-question 1, unparseable 1, and none for any other reason
+(not-grounded, not-standalone, living-count, trivial, equal-text, person, unreviewed). Flags raised
+for the person: quote-not-found 2, refers-to-document 3, copied-wording 4, answer-in-question 0,
+near-duplicate 0. The scrub changed none. No document and no record of a canary in force was left
+out. All 11 documents read `unknown` in their provenance, and all 148 records were stored by a
+principal of kind `unknown` on 2026-12-05, before stored records carried a principal. It stopped
+at its target of 53 accepted, having spent $1.2286 of the $7.894292 confirmed. The nine flagged
+candidates were not dropped at the freeze; this record does not say how many of them are among
+the 42.
 
 ### The canary's first scalar, its pairing, and golden's scalar there
 
-With the note that a gap between the two levels is not evidence of anything.
+The first reading with the band in use, look 11, is **0.9824 ± 0.0015** (0.982381) at `3bef923b`,
+paired with main generation 2, whose golden scalar is 0.9644. The alarm recorded quiet: the canary
+is within its noise of its baseline. The canary's baseline (0.9825) stands 0.018 above golden's
+(0.9641 ± 0.0029). A gap between the two levels is not evidence of anything: the two sets ask
+different questions, written from different material.
 
 ### The band: pooled spread, spread of runs, the independence check, the degrees of freedom
 
-The pooled spread with its question-cluster bootstrap 95% interval; the spread of runs with its
-chi-square interval; the independence check; the effective degrees of freedom; each session's
-mean, their difference against 2 × spread × √(2 ÷ 5), and the between-session component.
+| Quantity | Value |
+|---|---|
+| Repeats kept | 5 + 5 of 10 asked; 42 questions |
+| Pooled spread | 0.001480; bootstrap 95% interval 0.000000 to 0.002304 (2,000 resamples of the questions) |
+| Its one-sided 95% bounds | L 0.000527, U 0.002173 |
+| Spread of runs | 0.001459; chi-square 95% interval 0.001004 to 0.002664; one-sided bounds L 0.001064, U 0.002401 |
+| Independence check | passed: the spread of runs is 0.986 times the pooled spread, against a limit of 1.371 |
+| Effective degrees of freedom | 20.59 |
+| Session means | 0.983048 and 0.982048 |
+| Their difference | +0.001000, within 2 × spread × √(2 ÷ 5) = 0.001872 |
+| Between-session component | 0.000248 |
+
+The bootstrap's seed is the adoption's, as the stopping rule says:
+`53386534032651559179744263745795795965115219992354208535182474165938532284339`. The interval's
+lower end is zero and is reported as it falls. The ten repeats took three values, 0.001667 apart,
+so the variation rests on few questions, and a resample that draws none of them has no spread at
+all.
 
 ### The band and baseline put into use
 
-With the upper bound stored and the commit both baselines were taken at.
+The adoption (`6b38192`) put into use the pooled spread, the independence check having passed:
+band **± 0.0015** (0.001480) over 10 kept repeats of 42 questions, with the upper bound 0.002173
+stored beside it, and the baseline **0.9825** (0.982548), the mean of the 10 repeats. Both were
+taken at `9dc7c25c979a3d604fa12c83a3955e1cc0552426`, the commit the main baseline of `memory-core`
+(0.9641 ± 0.0029, ten repeats) was also taken at, so the alarm's two sides stand on one commit.
+Multiples: better 2, worse 2, alarm 3. The alarm read "unarmed (no-reading)" after the adoption
+and "quiet" after the first reading.
 
 ### The loss a one-run reading can show against the mean baseline
 
-Both figures, in scalar and in questions; the conservative one is the one shown by the product.
+| Figure | Scalar | Questions |
+|---|---|---|
+| Central, at the band | 0.005964 | 0.251 |
+| Conservative, at the band's upper bound | 0.008756 | 0.368 |
+
+The product shows the conservative one: "0.0088, about 0.4 questions", the fall the alarm catches
+four times in five with one look against a baseline of ten runs at the alarm multiple 3.
 
 ### The size check and its verdict
 
+U is 0.002173 and L is 0.000527, against the line 0.005909. U is below the line: **one lost
+question shows.** The independence check passed, so the pooled spread and its bootstrap bounds are
+the ones used, as the rule says.
+
 ### The false-alarm rate of the canary's side, by both methods
 
-Over 40,000 worlds of an unchanged wiki each, with the seeds recorded, as the share of worlds with
-at least one fire, for 1, 10 and 50 looks; the figure stated as the honest one by the rule above;
-the Gaussian 0.13% a look stated beside them as the exact-band figure only; that the rule also
-fires, with no noise, on a shared shift that moves the canary past its threshold while the main
-scalar stays within its own; the share of damage confined to one record that a canary question
-reaches (42 ÷ 148).
+Over 40,000 worlds of an unchanged wiki per method, as the share of worlds with at least one fire.
+The alarm fires when a one-run reading falls below the baseline by more than 3 × the band ×
+√(1 + 1 ÷ 10); the band has 20.59 degrees of freedom. Intervals are 95% (Wilson) and carry the
+draws' sampling error only; the records are taken as given.
+
+| Method | Seed | 1 look | 10 looks | 50 looks |
+|---|---|---|---|---|
+| Simulation | `10204412129235393160` | 0.36% (0.30% to 0.42%) | 3.23% (3.06% to 3.41%) | 12.60% (12.27% to 12.92%) |
+| Resampling | `17179800897071502724` | 0.47% (0.41% to 0.54%) | 3.88% (3.70% to 4.08%) | 13.31% (12.98% to 13.65%) |
+
+**The honest figure is the simulated one: 3.23% at 10 looks**, with the resampled 3.88% beside it.
+The two differ by 1.20 times at 10 looks, within 1.5 times. A resampling cannot produce a flip
+never seen in the recorded repeats, so a resampled figure below the simulated one never replaces
+it. None of the 40,000 resampled worlds was left without a band.
+
+- The simulation assumes Gaussian readings of one spread, a band measured with the degrees of
+  freedom above, and no shift between sessions.
+- The resampling assumes the recorded repeats are the truth, questions independent of each other,
+  and a shift between sessions of 0.000248, the measured component, at every look.
+- The exact-band figure, Gaussian readings with the band taken as known, is 0.13% a look. It is
+  stated as that figure only: the band is measured, not known.
+- The rule also fires, with no noise, on a shared shift that moves the canary past its threshold
+  while the main scalar stays within its own.
+- Damage confined to one record is reached by a canary question in 28.38% of cases (42 ÷ 148).
+- The draws were made on CPython 3.13.1 with `gauss`, `gammavariate` and `choices`, which the
+  standard library does not promise equal across versions: a figure reproduces on that interpreter
+  under the seeds above.
 
 ### Every look so far
 
-Each reading and each repeat of a canary measurement, every attempt included: its date, commit,
-the kind of principal that took it, its outcome, its scalar when scored, and, for a reading, its
-paired generation, the alarm state and reason it recorded and the conservative loss figure.
+Eleven looks at this canary set: two measurements of five repeats and one reading. All were taken
+by a principal of kind `human`, and all were scored.
+
+| Look | Recorded (UTC) | Kind | Commit | Outcome | Scalar |
+|---|---|---|---|---|---|
+| 1 | 2026-12-15 04:08:06 | measurement | `9dc7c25c` | scored | 0.984048 |
+| 2 | 2026-12-15 04:08:06 | measurement | `9dc7c25c` | scored | 0.980714 |
+| 3 | 2026-12-15 04:08:06 | measurement | `9dc7c25c` | scored | 0.982381 |
+| 4 | 2026-12-15 04:08:06 | measurement | `9dc7c25c` | scored | 0.984048 |
+| 5 | 2026-12-15 04:08:06 | measurement | `9dc7c25c` | scored | 0.984048 |
+| 6 | 2026-12-16 00:13:29 | measurement | `9dc7c25c` | scored | 0.982381 |
+| 7 | 2026-12-16 00:13:29 | measurement | `9dc7c25c` | scored | 0.984048 |
+| 8 | 2026-12-16 00:13:29 | measurement | `9dc7c25c` | scored | 0.980714 |
+| 9 | 2026-12-16 00:13:29 | measurement | `9dc7c25c` | scored | 0.982381 |
+| 10 | 2026-12-16 00:13:29 | measurement | `9dc7c25c` | scored | 0.980714 |
+| 11 | 2026-12-16 00:15:16 | reading | `3bef923b` | scored | 0.982381 |
+
+Look 11 is paired with main generation 2, recorded the alarm as quiet, and carries the
+conservative loss figure 0.008756 (0.368 questions). A measurement stamps its repeats with the
+time it was recorded, so the five looks of a session share one time.
 
 ### What this does and does not show
 
-The roadmap's falsifier cannot be evaluated before the arena runs of a later step; what this step
-records so that it can be then (each look with the loss it could have seen); and that the canary
-must first be shown catching a planted overfit before its silence counts.
+- **The roadmap's falsifier cannot be evaluated yet.** It asks whether canary and golden ever
+  diverge across the arena runs of step 3.2, and no arena has run. What this step records so that
+  it can be evaluated then: every look, with its commit, its pairing, the alarm state it recorded
+  and the loss it could have seen.
+- **The canary's silence does not count yet.** It must first be shown catching a planted overfit.
+  The first reading is quiet, and nothing has yet been selected by golden's score, so the reading
+  says only that the canary at `3bef923b` is within its noise of its baseline.
+- **The size check's verdict holds for one lost question and for this band.** The band holds the
+  spread within a session and the small component between two sessions twenty hours apart. A
+  shift shared by a whole later session is not in it.
+- **The canary reads near its ceiling**, and its ten repeats took three values. Its spread is
+  about half the main scalar's (0.0015 against 0.0029), and the bootstrap interval reaches zero.
+- **The set was frozen as generated.** No candidate was dropped by a person, the nine flagged ones
+  included, and the generator, the reviewer and the judge are one model.
+- **Who took the looks.** Every record says `human` / `owner`. The commands were typed by the
+  step's coordinator, an agent, on the owner's word, as the head of this file says.
+- **Every look is counted, and 11 are spent.** At the alarm multiple 3 an unchanged wiki fires in
+  about 3% of runs of 10 looks and 13% of runs of 50. Step 3.2 sets the look budget and the
+  multiple from these figures before anything automatic reads the alarm.
+- **The acts showed no defect.** The build did not change between the first act and the last.
