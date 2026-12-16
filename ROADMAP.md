@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1, 0.2, 1.1, 1.2, 1.3 and 1.5 landed; step 1.4's code is on the branch and its measurement on `memory-core` is under way, its landing follows the second session of repeats; step 1.6 holds the working tree from 2026-12-14; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1, 0.2 and 1.1 to 1.5 landed; step 1.6 holds the working tree from 2026-12-14; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -78,7 +78,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
 | 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
 | 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
-| 1.4 | Canary holdout | PR 2 | yes | planned | | |
+| 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | 5 drafts, numbered on merge |
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | 5 drafts, numbered on merge |
 | 1.6 | Control center: the cross-vault view | — | no | planned | | |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
@@ -177,8 +177,17 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-10 | A step adds no new minimum version of an external tool unless it buys something important. A fix in step 1.5 read names NUL-delimited, which needs git 2.38; the owner chose to avoid it, and the read went back to a form any git serves. |
 | 2026-12-10 | Step 1.5's falsifier reads **not fired**, by the rule fixed before the product measured (the ceiling is exactly 1.0, at the newest generation of every topic of every configured vault): recall is 1.0000 on `agentic-systems`, 0.8810 on `decision-making` and 0.9762 on `memory-core`. The roadmap's sentence runs one way: recall at the ceiling everywhere would have meant the diagnostic could wait for step 3.6; recall below it on two topics does not by itself show that it could not have. The record takes no decision ([measurement](.ai-state/measurements/RETRIEVAL_FALSIFIER.md)). |
 | 2026-12-10 | Steps of stage 1 run in parallel sessions that share the one worktree. Step 1.4's intake, research and specification started in a fresh session while step 1.5 was finishing, writing only under its own working folder until the tree is handed over; step 1.6's front half starts the same way in the session that landed step 1.5. One working tree serves one branch and one set of running tests at a time, so each hand-over goes through the owner. |
+| 2026-12-12 | A topic's canary is a second frozen set written from its stored sources, screened inside its generation and signed by a person from a summary. The screen is the criteria, deterministic flags and a model reviewer; no person reads every candidate. The person who freezes sees the totals, the flags, and who stored each document and when, with a sheet to spot-check, and generation draws as of a commit that person names. This is step 1.4's answer to O-4 for the canary. |
+| 2026-12-12 | The canary's alarm is "the canary is worse and the main scalar is not", wider than step 1.4's sentence, decided and recorded at each look with both bands in use. The canary has its own measured band, put into use by a person, and is evaluated on request only, at commits on the default branch's line. The merge guard protects the canary's folder and golden's reviewed file (td-092 closed). No unit of knotica returns canary text: a report carries the canary's scalar, its band, its looks and the alarm, and nothing for a single question, no seed and no coverage. |
 | 2026-12-13 | Hostile vault data is closed by construction, not by a list of cases. Step 1.5's third verification found seven checks at six sites, each named for the case that broke it, and six new breaks each just outside one of them; over MCP's real stdio transport a record holding a lone surrogate closed the session. The owner chose to close all four places the verifier named, the two in shared code at the shared point: every tool answer is made safe for the transport where a result is built, git's text is UTF-8 whatever the locale, a generation is read in guarded steps, and a cited page exists when one listing of the commit's tree holds its path. The owner also fixed the stop rule before the next look: one bounded verification of the rework, and anything new outside it goes to the ledger unless it is a wrong answer on well-formed data or a regression. |
+| 2026-12-13 | Every act on a canary is a person's, of class `instrument`: its generation, its freeze, an evaluation, a measurement and putting its band into use. This reverses "any principal, counted" of 2026-12-12: a canary an improver can read stops measuring what the improver has not seen. Every look is counted and recorded whatever its outcome, nothing of a score is shown before its record exists, and only a person's look clears a fired alarm. |
+| 2026-12-13 | After the statistician's consult on step 1.4: the alarm's main side compares answer quality, and the alarm is armed only when both baselines were taken at one commit; a look records a central and a conservative figure of the loss it could have seen, and reports show the conservative one; the measurement record states the false-alarm rate by two methods and names the honest one by a rule fixed beforehand. |
+| 2026-12-13 | The other choices of step 1.4's specification stand as the owner decided them on 2026-12-12 and 2026-12-13; the archived specification gives them under its key decisions (`.ai-state/specs/SPEC_canary-holdout_2026-12-15.md`). |
 | 2026-12-14 | Step 1.4's code is complete, verified and on the branch, and every one of its commands was rehearsed against real models on a copy of the vault before any act on it. Its measurement needs a second session of repeats on a later day, so the owner decided that the working tree is handed to step 1.6 before step 1.4 lands. Step 1.4 finishes from copies of its own: its acts on `memory-core` are typed from the build they were rehearsed at, and from here it adds to the branch its measurement record, its roadmap rows and its state files, and source code only if an act shows a defect. Step 1.6 builds on the branch as it stands and rebases onto what step 1.4 adds; whichever of the two lands second rebases, and step 1.4's commit range may then be in two parts. |
+| 2026-12-14 | A billed canary act bounds its own spend from inside and records it: a look stops new requests at the amount confirmed, a preview whose estimate is what the last run cost asks for the estimate and a quarter, and a generation's estimate is one figure whatever seed is drawn. These came from rehearsing every command against real models on a copy of the vault, which the owner asked for before any act on it; the rehearsal found five defects no test had. |
+| 2026-12-14 | The owner had step 1.4's coordinator, an agent, type the canary's acts on `memory-core` in the owner's stead ("run them as me"). The records say `human` / `owner`, which there stands for the owner's word and not the owner's hands; the measurement record says so at its head. The lift holds for the canary's acts of step 1.4 and for nothing else. |
+| 2026-12-14 | `improve eval`, `improve freeze` and `improve bootstrap-train` take `--vault NAME`, and every command they print carries it when the flag chose the vault. The commands that bill were the ones that could not name their vault (td-074, which now covers `improve compile` and `improve promote` only). |
+| 2026-12-15 | The canary of `memory-core` is in use at 0.9825 ± 0.0015: the mean and the pooled spread of ten repeats in two sessions, at the commit the main baseline stands on. By the rules fixed before the first repeat, one lost question shows, and an unchanged wiki fires the alarm in 3.2% of runs of 10 looks at the multiple 3. The set was frozen as generated, on the owner's word, with no candidate dropped by a person. |
 
 ### Open
 
@@ -186,14 +195,15 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 |---|---|---|---|
 | O-1 | Install Praxion on the second machine, and by which route? The laptop already has it | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | the first ADR written on that machine |
 | O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
-| O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach | 4.3 |
+| O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach. Step 1.4 answered it for the canary: a model reviewer pre-sorts inside generation and a person signs the freeze | 4.3 |
 | O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
 | O-6 | Are episodes captured on every `query`, or only on an explicit call? | Explicit — `query` commits nothing today and should stay a read. Batched where episodes are files in the vault, unbatched where they are rows in the database tier | 5.1 |
 | O-7 | Where does claim status live: page frontmatter or inline markup? | Decide with a spike on the guillotine's passage model | 5.3 |
 | O-8 | Edge version-control adapter: forge HTTP API or a pure-Python git? | Decide from the measurements of step 6.2 | 6.3 |
 | O-9 | Which authorization server? | A hosted one that supports both client-ID metadata documents and dynamic registration | 6.5 |
 | O-14 | How does the endpoint validate tokens on Wasmer Edge, where `cryptography` has failed to import (ledger entry F-006)? | Decide in the spike: opaque tokens checked by hash, or signatures the standard library can verify | 6.5 |
-| O-18 | Five billed actions bill in a single call while two guides call billed actions two-phase (td-084). Make them two-phase, or correct the guides? | Decide with the budgets: a preview for the four that start long work, and `query` described as the billed single call it is by nature. No billed unit added before then ships without a preview | 3.3 |
+| O-18 | Five billed actions bill in a single call while two guides call billed actions two-phase (td-084). Make them two-phase, or correct the guides? | Decide with the budgets: a preview for the four that start long work, and `query` described as the billed single call it is by nature. No billed unit added before then ships without a preview (step 1.4's three billed canary acts preview) | 3.3 |
+| O-19 | Every act on a canary is a person's. May the arena's gate take canary looks, under which principal and class, and with what look budget? How many looks does a canary support before it is replaced? How is a winner confirmed when only commits on the default branch's line are evaluated: after its merge, or by changing that rule? | Decide before the arena can confirm a winner on the canary, from the false-alarm rate measured in step 1.4 (3.2% over 10 looks at the multiple 3 on `memory-core`). Every look stays counted and recorded | 3.2 |
 
 ## 5. Where knotica stands
 
@@ -323,7 +333,7 @@ measured until its step lands.
 |---|---|---|---|---|
 | Human touches per merged change | The headline goal | down | 1.1 (hand count at 0.2) | 9 owner messages to land step 0.2, counted by hand |
 | Main scalar, with its noise band | Answer quality on the golden set | up | 0.2, band at 1.3 | 0.9644 on 42 questions: answers 0.985, citations 0.944, 4 lint findings on 48 pages |
-| Canary scalar | Improvement that is not overfitting | flat or up | 1.4 | — |
+| Canary scalar | Improvement that is not overfitting | flat or up | 1.4 | 0.9825 ± 0.0015 on the 42 canary questions of `memory-core`: the mean of ten repeats at the main baseline's commit, put into use on 2026-12-15. The first reading with the band in use is 0.9824, alarm quiet |
 | Retrieval recall at k | Whether the right pages are found as the vault grows | flat or up | 1.5 | 0.9762 on `memory-core` at generation 2, the baseline's evaluation, over 42 questions (the trace holds 3 pages); mean reciprocal rank 0.913; of the 9 questions that lost marks, 8 are `synthesis_wrong` and 1 `not_retrieved` |
 | Goal pass rate | Coverage of the charter | up | 2.1 | — |
 | Catalog routing accuracy | Whether an agent is sent to the vault that holds the answer | up | 2.3 | — |
@@ -541,6 +551,58 @@ No behavior changes.
 - **See.** Two lines on the chart and an attention row when they diverge.
 - **Falsifier.** If canary and golden never diverge across the arena runs of step 3.2, the canary is
   not buying anything and its eval cost should be cut.
+- **Landed.** 2026-12-15. A topic has a canary: a second frozen set of questions written from the
+  topic's stored sources as of a commit a person names, kept under `<topic>/.knotica/canary/` with
+  its own manifest (`split: canary`), disjoint by exact text from golden and from the trainset, and
+  loadable only by the canary's own evaluation (a fitness test fails the build on any other
+  reader). `improve eval --canary --bootstrap` generates candidates and screens them inside the run
+  by the criteria, deterministic flags and a model reviewer; `improve freeze --canary` previews
+  what a person would sign, with its digest and the exact command, and freezes it; `improve eval
+  --canary` takes one look and `--repeats K` a measurement; `improve loop --adopt-band … --canary`
+  puts a canary band and baseline into use. Each is an `instrument` act, refused to an agent, and
+  each billed one previews for free and runs only against an amount the caller confirms, which
+  also stops it from inside. Every look is counted and recorded whatever its outcome, and nothing
+  of a score is shown before its record exists. The alarm is decided and recorded at each look:
+  fired when the canary is worse than its baseline beyond its noise while the main scalar is not,
+  armed only when both baselines stand on one commit, and cleared only by a person's later look.
+  No unit returns canary text: reports carry the canary's scalar, band, looks and alarm, the
+  dashboard draws the canary in a second panel under the main scalar, and Home shows an attention
+  row when the alarm has fired. The census has 122 units, 16 of them `instrument`. The step also
+  moved every reader of a path that something else names onto one seam that refuses a dot
+  location (`core/named_paths.py`), had the merge guard protect the canary's folder and golden's
+  reviewed file (td-092 closed), and gave `improve eval`, `improve freeze` and `improve
+  bootstrap-train` a `--vault NAME` flag (td-074 in part). Built in four parts, each with its own
+  plan and verification, from a spec of 31 requirements and 27 criteria, with 218 outer-loop tests
+  written before the design, in about 140 agent runs; 12,002 tests pass in CI on the code's last
+  commit. The final walk passed 24 of the 27 criteria, failed two that were closed the same day (a
+  purity rule of the alarm's decision module, and three limits missing from the reference) and
+  left the measurement to the acts. **A rehearsal of every command against real models on a copy
+  of the vault**, which the owner asked for, found five defects no test had: the generation's
+  estimate changed with every seed, so a confirmed amount was refused about half the time; three
+  candidates in ten were dropped as unparseable, because the reviewer's output ceiling left no
+  room for the model's thinking; a measurement confirmed at the printed amount ended a repeat
+  short about half the time; the numbers script listed no look; and the command sheet named a
+  commit in words that read two ways. All five were fixed before the first act on the vault.
+  **The measurement** ([record](.ai-state/measurements/CANARY_HOLDOUT.md)): the canary of
+  `memory-core` is 42 questions, frozen as generated on the owner's word with no candidate dropped
+  by a person. Ten repeats in two sessions twenty hours apart give a pooled spread of 0.001480 at
+  42 questions (95% interval 0.000000 to 0.002304, 20.59 effective degrees of freedom). The band
+  is in use with the baseline at the mean of the ten: the canary reads 0.9825 ± 0.0015, and the
+  first reading with the band in use is 0.9824, alarm quiet. By the rules fixed before the first
+  repeat, **one lost question shows** (the spread's upper bound 0.002173 is under the line
+  0.005909), and an unchanged wiki fires the alarm in 0.36% of looks, 3.23% of runs of 10 looks
+  and 12.60% of runs of 50 at the multiple 3. **The falsifier cannot be evaluated before the arena
+  runs of step 3.2**: every look is recorded with the loss it could have seen so that it can be
+  then, and the canary's silence counts only after it has caught a planted overfit. Limits, stated
+  in the docs: the disjointness is by exact text and its refusal is an oracle to whoever may
+  append to the trainset (td-101); a canary act killed outright leaves files and records no look
+  (td-102); looks are counted but neither capped nor corrected for their number (td-103);
+  provenance is self-declared and a record's text can steer the generator and the reviewer
+  (td-104); the generator, the reviewer and the judge are one model (td-105). Still open: td-106
+  to td-117. The owner had the step's coordinator type the acts on the vault in the owner's
+  stead, so the records' `human` / `owner` stands for the owner's word. The billed runs cost
+  $11.69 on the vault and about $14.50 on the copies, and the step took 21 owner messages and 9
+  question dialogs.
 
 #### 1.5 Retrieval diagnostics
 
@@ -705,6 +767,17 @@ Still client-driven. No invariant changes.
   configuration switch that also covers the daemon, which today has none (td-050).
 - **See.** A regression planted in the evidence base's `query.md` heals without a human, with the
   diff and its rationale in the arena history.
+- **Before the canary's silence counts.** The canary's silence counts only after it has caught a
+  planted overfit: a prompt fitted to the golden set's questions on a branch, which the canary must
+  flag before any race's silence is read as the falsifier's evidence. Every act on the canary is a
+  person's (step 1.4): before the arena can confirm a winner on the canary, this step decides
+  whether the gate may take canary looks, under which principal and class, and with what look
+  budget, and how a winner is confirmed when only commits on the default branch's line are
+  evaluated; every look stays counted and recorded (O-19). The canary's alarm multiple is set from
+  the false-alarm rate measured in step 1.4's record before anything automatic reads the alarm.
+- **Proposed, not decided.** Beside the planted overfit, a negative control: a change to the wiki
+  that should move neither set, so that a firing is not read as fitting when its cause is a change
+  that moves questions written from sources and questions written from pages differently.
 - **Falsifier.** If model-written variants do not beat the fixed tweak over ten planted regressions,
   the mutator is not worth its cost.
 
