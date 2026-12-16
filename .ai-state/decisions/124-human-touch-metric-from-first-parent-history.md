@@ -1,7 +1,8 @@
 ---
-id: dec-draft-3104dfba
+id: dec-124
+draft_id: dec-draft-3104dfba
 title: Human touches per merged change are computed from first-parent history, classifying each commit by its recorded operation trailer
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-06
 summary: "Two new stdlib-only core modules. One declares closed operation types whose members carry the Knotica-Operation value and a decision-or-record class, and from which the subject op is derived, so a wrong pairing is unrepresentable. The other computes Measured or Unavailable from one git log read of the default branch, each first-parent commit a change and each merge holding the commits it brought in. No title or branch-name matching. History reads leave vcs.py for a sibling mixin module. metrics.py is untouched"

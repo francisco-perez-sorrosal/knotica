@@ -1,7 +1,8 @@
 ---
-id: dec-draft-b2207629
+id: dec-132
+draft_id: dec-draft-b2207629
 title: One pure decision for every scalar-level comparison with a baseline
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-08
 summary: A new pure module, core/comparison.py, holds the three-way decision (better, worse, within noise) and the closed set of twelve members as data; the twelve sites that compared a scalar with a baseline (or a compile's score with its score before) inline now ask it, each stating which verdicts pass and which multiple it uses, and a fitness test fails the build on a comparison outside it.

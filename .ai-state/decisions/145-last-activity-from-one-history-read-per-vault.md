@@ -1,7 +1,8 @@
 ---
-id: dec-draft-0a53086c
+id: dec-145
+draft_id: dec-draft-0a53086c
 title: "Last activity by kind of author comes from one history read per vault: a name-only log and one batched diff-tree for merges"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-14
 summary: "core/last_activity.py folds one history read per vault into the newest committer date of each author kind (human, agent, gate, policy, unattributed) for the vault and each topic folder. The read is a new VaultVcs query, activity_rows: git log --name-only over the default branch, and one git diff-tree --stdin for each merge against its first parent: at most two history processes plus the default branch's resolution, whatever the number of topics, on any git version. Trailers are read with read_trailer_block, as the human-touch metric reads them; names are matched as bytes."

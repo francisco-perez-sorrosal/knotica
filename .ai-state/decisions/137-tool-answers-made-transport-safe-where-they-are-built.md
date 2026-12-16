@@ -1,7 +1,8 @@
 ---
-id: dec-draft-0151c844
+id: dec-137
+draft_id: dec-draft-0151c844
 title: Every tool answer is made safe for the transport at the two places a result is built
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-13
 summary: Text parsed from a vault's JSON records can hold a lone surrogate, which the mcp library cannot serialize; over stdio the call never answers and the session closes. Every tool result is now built from an envelope whose text has each character that cannot be encoded as UTF-8 written out as its escape, applied once in the envelope's two result builders, so no tool can return an answer the transport cannot carry. The diagnose command applies the same function before it prints, so the two surfaces show the same text.

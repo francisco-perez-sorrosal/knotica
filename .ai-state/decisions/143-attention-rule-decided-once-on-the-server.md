@@ -1,7 +1,8 @@
 ---
-id: dec-draft-36bef6e4
+id: dec-143
+draft_id: dec-draft-36bef6e4
 title: "What needs attention is decided once, by a pure core module the attention view and the overview answer and the Home lane and the nudge read"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-14
 summary: "The rule turning a topic's attention fields into signals moves out of the dashboard's attentionRows.ts and the CLI's render_nudge into core/attention_signals.py (closed kinds in order, each kind's urgency and lane as data, Signal with count >= 1). The attention view, moved out of core/status.py into core/status_attention.py first, answers each row's signals; the overview answers the same; Home builds one row per server signal with its own narration, and the nudge sums the counts per kind in its own words. The canary signal is the fired alarm of the one canary_report object."

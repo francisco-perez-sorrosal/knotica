@@ -1,7 +1,8 @@
 ---
-id: dec-draft-a608c9d7
+id: dec-126
+draft_id: dec-draft-a608c9d7
 title: Every vault commit carries a four-trailer block, written directly by the commit writer from an explicit Principal and a closed operation member
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-06
 summary: "A new stdlib-only principal module defines an immutable Principal parsed once at each adapter edge and passed as a required argument down to VaultVcs; every commit-creating method, plus the vault-initialization commit, appends a final paragraph of four Key-value lines (kind, id, surface, exact operation) rendered by a pure function, with merges appending it to git's own prepared merge message; no git trailer feature or configuration is relied on to write"

@@ -1,7 +1,8 @@
 ---
-id: dec-draft-9383c1a4
+id: dec-147
+draft_id: dec-draft-9383c1a4
 title: "A topic's trend is decided by a new comparison member, topic_trend, at the alarm multiple, in its own member module"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-14
 summary: "The trend compares the newest evaluation record with the one before it, same harness version and same golden set, under the band in use. It is the fifteenth member of the closed comparison set (Member.TOPIC_TREND, row: passes within_noise, worse and better at the alarm multiple, band applies), decided in a new pure member module core/topic_trend.py through band.comparison_for with one run each side. Unknown with a closed reason precedes any comparison. The fitness test's MEMBER_MODULES gains the module."

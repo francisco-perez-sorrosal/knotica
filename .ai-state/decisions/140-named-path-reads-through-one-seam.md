@@ -1,7 +1,8 @@
 ---
-id: dec-draft-eb25a632
+id: dec-140
+draft_id: dec-draft-eb25a632
 title: Every reader of a path a caller, a link, an anchor or a staging row names reads through one seam that refuses a dot location
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-13
 summary: A new module core/named_paths.py, over a new read-only store query VaultStore.location and the pure predicates vault_layout.is_dot_location and is_canary_location, is the one way eight existing units ask about a named path (its existence, its text, its text at a commit, its history), live or at a commit; a file at a commit is read as a blob, never through a revision expression; a probe tuple, a coverage test and a parameter census hold a ninth reader to it.

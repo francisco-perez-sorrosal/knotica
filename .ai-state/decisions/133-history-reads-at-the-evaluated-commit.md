@@ -1,7 +1,8 @@
 ---
-id: dec-draft-8cf31fd8
+id: dec-133
+draft_id: dec-draft-8cf31fd8
 title: A generation's golden set and page existence are read at its commit through VaultVcs, as one text read and one listing of the topic's tree, in UTF-8 whatever the locale
-status: proposed
+status: accepted
 category: implementation
 date: 2026-12-09
 summary: The diagnostic reads a generation's golden set with the existing read_file_at, and verifies it with body_sha256 of the text read, the definition the harness used to write dataset_sha256. It decides whether each cited page existed by membership in one listing of the topic's tree at the commit (git ls-tree -r -t, names quoted by git and unquoted on reading), through a new read-only method on VaultVcs's history mixin, so no cited name is a special case. That is at most three git processes per generation, none started outside core/vcs.py, and git's text is read and written as UTF-8 whatever the process's locale.
@@ -16,7 +17,7 @@ affected_files:
   - src/knotica/core/retrieval_diagnostics_read.py
 affected_reqs: [REQ-04, REQ-05, REQ-08, REQ-12]
 supersedes: null
-re_affirms: dec-draft-fbef957c
+re_affirms: dec-134
 dissent: null
 ---
 

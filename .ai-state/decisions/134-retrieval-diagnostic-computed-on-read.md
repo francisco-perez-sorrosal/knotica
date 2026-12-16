@@ -1,7 +1,8 @@
 ---
-id: dec-draft-fbef957c
+id: dec-134
+draft_id: dec-draft-fbef957c
 title: The retrieval diagnostic is computed on read by a pure core and a reader, with its own manifest parser, behind a lane-only verb and an improve leaf
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-09
 summary: Two new core modules diagnose a topic's recorded evaluations when they are read. retrieval_diagnostics is pure (manifest parser, outcome rule, summary, rendering). retrieval_diagnostics_read lists generations and reads manifests through the store, and reads golden sets and page existence at the evaluated commit through VaultVcs. They are served by improve action=diagnostics_read (registered lane-only beside metrics_read) and by knotica improve diagnose. The fault classifier keeps its own reader and is not touched; the diagnostic maps onto its classes one way.
@@ -23,6 +24,8 @@ affected_reqs: [REQ-01, REQ-02, REQ-03, REQ-06, REQ-07, REQ-08, REQ-09, REQ-10, 
 supersedes: null
 re_affirms: null
 dissent: "A shared parse seam would make drift between the two manifest parsers impossible by construction rather than by test; the chosen own parser leaves two parsers of one file format held together only by an agreement test and the verifier's attempt to break it."
+re_affirmed_by:
+  - dec-133
 ---
 
 ## Context

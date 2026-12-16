@@ -1,7 +1,8 @@
 ---
-id: dec-draft-ce245ebb
+id: dec-142
+draft_id: dec-draft-ce245ebb
 title: A billed canary act calls the model only through a guard it owns, checked before every call, and records everything it paid for
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-14
 summary: Generation calls its model only through evals/canary/spend.py's Session, which starts no call whose worst case would pass the amount confirmed; a look and a measurement call theirs only through the accounting client evals/canary/scored.py builds around a CallGuard the act owns, which refuses every call once the act is stopped (an interrupt or SIGTERM or SIGHUP) or its recorded spend has reached the lesser of the amount confirmed and --max-usd, and waits a bounded time for the calls in flight; every reply the API billed is counted, and what was paid for is kept and recorded.
@@ -36,7 +37,7 @@ A canary act's model calls pass through one guard the act owns, checked before e
 - **The amount confirmed for a look is a hard stop inside it.** This goes beyond the specification on purpose: a person who confirms an amount reads it as a cap, and the command's help said so.
 - **The harness's accounting client is not changed** beyond two public names; the main evaluation keeps its after-the-run ceilings, `--max-total-tokens` among them.
 
-The act's process then ends as `dec-draft-cf69f840` states, inside its sealed span when a worker thread outlives it; its records go through that draft's one writer.
+The act's process then ends as `dec-141` states, inside its sealed span when a worker thread outlives it; its records go through that draft's one writer.
 
 **Activation:** fired (every billed act of the canary, and the first a later step will call without a person at the terminal).
 

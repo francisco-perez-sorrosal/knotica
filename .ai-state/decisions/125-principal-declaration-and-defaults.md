@@ -1,7 +1,8 @@
 ---
-id: dec-draft-e7eec6f8
+id: dec-125
+draft_id: dec-draft-e7eec6f8
 title: Callers declare a principal per call; undeclared calls default to the owner, a scheduled loop to the loop policy
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-06
 summary: MCP mutating tools take principal_kind, principal_id and principal_surface (empty means not given) and the CLI takes --principal-kind and --principal-id; an undeclared call on cli, mcp or dashboard records human/owner, a scheduled loop pass records policy/loop, gates declare themselves; locally the principal is self-declared, including the dashboard's surface

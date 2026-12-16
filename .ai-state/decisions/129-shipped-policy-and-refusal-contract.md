@@ -1,7 +1,8 @@
 ---
-id: dec-draft-db6e1077
+id: dec-129
+draft_id: dec-draft-db6e1077
 title: The shipped policy grants a person every class and no other kind the instrument; a refusal is ACCESS_DENIED, exit 6, outcome denied
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-06
 summary: One shipped policy, keyed by principal kind (human all five classes; agent, gate and policy all but instrument), is the only policy production code names; the access decision refuses instrument to any non-human kind before it reads the policy, so no policy value can grant it; a refusal is error code ACCESS_DENIED (not retryable) over MCP with telemetry outcome denied, and exit status 6 with one stderr line on the command line; every published tool but home publishes the principal declaration
@@ -23,7 +24,7 @@ affected_reqs: [REQ-09, REQ-10, REQ-12, REQ-13, REQ-14, REQ-15, REQ-16]
 
 ## Context
 
-The roadmap says principals of kind `agent` or `policy` are never granted `instrument`, and its remote-target section says an agent can never hold the instrument capability. The owner answered (2026-12-06): every non-human kind gets every class but `instrument` (Q2 A); the "never" is structural and covers `gate` (Q3 A); only the shipped policy exists and nothing selects another (Q7 A); every published tool but `home` publishes the declaration (Q1 B), extending `dec-draft-e7eec6f8`, which gave it to mutating tools only. Locally the principal is self-declared, so the check guards an honest agent against mistakes and is not a security boundary.
+The roadmap says principals of kind `agent` or `policy` are never granted `instrument`, and its remote-target section says an agent can never hold the instrument capability. The owner answered (2026-12-06): every non-human kind gets every class but `instrument` (Q2 A); the "never" is structural and covers `gate` (Q3 A); only the shipped policy exists and nothing selects another (Q7 A); every published tool but `home` publishes the declaration (Q1 B), extending `dec-125`, which gave it to mutating tools only. Locally the principal is self-declared, so the check guards an honest agent against mistakes and is not a security boundary.
 
 ## Decision
 

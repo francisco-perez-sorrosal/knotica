@@ -1,7 +1,8 @@
 ---
-id: dec-draft-5d9a1fad
+id: dec-128
+draft_id: dec-draft-5d9a1fad
 title: Rules D2 and D6 become checks — an ast ratchet over knotica's source with committed frozen sets, and a lean-install CI job on Python 3.12 and 3.13
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-06
 summary: A pure ast scanner in tests/support finds each module's own uses of five couplings (starting a program, a file lock, the home directory, the OS temp directory, the runtime lock directory) and holds them to frozen sets committed beside it, failing on a new use and on a stale entry; pytest runs it, so make verify and CI do; a new CI job installs knotica without the evals extra or dev tools on 3.12 and 3.13 and runs one script that imports and builds the server, gets NOT_CONFIGURED unconfigured, and checks every loaded third-party distribution is in the closure of mcp and pydantic

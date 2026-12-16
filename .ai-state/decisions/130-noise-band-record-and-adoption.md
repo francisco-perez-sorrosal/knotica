@@ -1,7 +1,8 @@
 ---
-id: dec-draft-d6f3a7ba
+id: dec-130
+draft_id: dec-draft-d6f3a7ba
 title: The noise band's record and its adoption as an instrument act
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-08
 summary: A repeat measurement (an operate act any principal may run) commits one immutable record under the topic's .knotica/noise folder; only a person's band-adopt act, an instrument operation refused to agent, gate and policy at each edge and by the vault writer, puts one or more measurements into use as the topic's band, stored in loop-state.json beside the baseline, optionally setting the baseline to the mean of the pooled repeats with its run count.

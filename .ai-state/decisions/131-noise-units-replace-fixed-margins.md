@@ -1,7 +1,8 @@
 ---
-id: dec-draft-cdf3ce8d
+id: dec-131
+draft_id: dec-draft-cdf3ce8d
 title: Noise units replace the proposal's fixed margins
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-08
 summary: Every scalar-level comparison states its margin as a multiple of the standard error of that comparison (the measured band times the square root of one over each side's run count, summed), with per-topic multiples defaulting to 2 for better, 2 for worse and 3 for the recurring alarm, instead of the proposal's fixed 0.01 and 0.02.

@@ -1,7 +1,8 @@
 ---
-id: dec-draft-25380dde
+id: dec-127
+draft_id: dec-draft-25380dde
 title: Every unit is classified in core; access is decided once at each entry point's edge, and the vault writer refuses an instrument change by a non-person
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-06
 summary: Two new core modules hold the capability classification (a closed class type, a three-variant unit key, one mapping) and the access decision (a pure function over a request value and a policy); the MCP server's call_tool, the command line's main and the two scheduled-loop ticks each call it once before anything else; behind them the single vault-transaction writer refuses an instrument operation recorded for a principal that is not a person; no core operation gains a parameter
@@ -25,7 +26,7 @@ dissent: "An in-core check inside every operation would bind every caller, inclu
 
 ## Context
 
-Roadmap rule D3 asks that every verb be born with a capability class and that access be denied by default. The owner chose (2026-12-06) that the check bind every entry point: an MCP tool call (stdio, HTTP, the dashboard), a command of the command line, and a loop pass on its schedule. The roadmap's named seam, `vault_ctx.with_resolved_vault`, does not carry every call: four tool modules resolve the vault themselves and `home`, `read_protocol`, `open_dashboard` and `vault` never reach it. The one method every MCP call passes is `RecordingServer.call_tool`. Five billed units bill in a single call and build their model client in the adapter, so a refusal has to come before the adapter runs. Step 1.1 already parses the principal at the adapter edge (`dec-draft-e7eec6f8`).
+Roadmap rule D3 asks that every verb be born with a capability class and that access be denied by default. The owner chose (2026-12-06) that the check bind every entry point: an MCP tool call (stdio, HTTP, the dashboard), a command of the command line, and a loop pass on its schedule. The roadmap's named seam, `vault_ctx.with_resolved_vault`, does not carry every call: four tool modules resolve the vault themselves and `home`, `read_protocol`, `open_dashboard` and `vault` never reach it. The one method every MCP call passes is `RecordingServer.call_tool`. Five billed units bill in a single call and build their model client in the adapter, so a refusal has to come before the adapter runs. Step 1.1 already parses the principal at the adapter edge (`dec-125`).
 
 ## Decision
 

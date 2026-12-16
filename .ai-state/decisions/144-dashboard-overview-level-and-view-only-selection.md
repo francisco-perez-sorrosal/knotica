@@ -1,7 +1,8 @@
 ---
-id: dec-draft-f65cde7b
+id: dec-144
+draft_id: dec-draft-f65cde7b
 title: "The dashboard gains an overview level declared in its routing module, the vault level is split out of App.tsx, and only the make-default control calls use"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-14
 summary: "A Level sum (overview | vault) is parsed once from the address in paneRouting.ts; core/process_model.py and processModel.ts are untouched. App.tsx becomes the shell (client, theme, address, level switch); VaultLevel.tsx, split out first, keeps the chrome, the 2-second poll and the lanes; dashboard/src/overview/ holds the view, its read schedule (at most once per 10 s, never in flight, paused when hidden), its words, the make-default control and its client group, to which vaultUse and vaultCreate move (make_default always false); createTopic moves to the learn group with vault required. The default-follow effect and the switcher's use call are removed."

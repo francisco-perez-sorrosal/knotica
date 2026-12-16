@@ -1,7 +1,8 @@
 ---
-id: dec-draft-4498bf47
+id: dec-136
+draft_id: dec-draft-4498bf47
 title: The view of lost marks by cause is a table with an inline bar scaled to all questions, not a canvas chart
-status: proposed
+status: accepted
 category: implementation
 date: 2026-12-09
 summary: The dashboard view Lost marks by cause is a real HTML table in a fourth card of the Observe stage, one row per generation, oldest first. Each row carries recall, the costless misses as a muted count, lost marks out of questions, a bar whose track is all of the generation's questions, and each cause's share as text; the four cause headers are the legend. No canvas, no theme bridge, no hidden duplicate table.
@@ -19,6 +20,8 @@ affected_reqs: [REQ-14]
 supersedes: null
 re_affirms: null
 dissent: null
+re_affirmed_by:
+  - dec-135
 ---
 
 ## Context

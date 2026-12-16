@@ -1,7 +1,8 @@
 ---
-id: dec-draft-6d213491
+id: dec-148
+draft_id: dec-draft-6d213491
 title: "The shared vault listing survives an unreadable vault through a typed catalog, and the per-call resolution is left untouched"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-14
 summary: "core/config.py gains VaultProblem (no_path, missing, not_git, not_vault, unreadable, in precedence order, each with a pathless detail sentence), CatalogEntry, VaultCatalog and vault_catalog. list_vaults becomes a projection of the catalog with an OSError of its existence checks read as unreadable, so vault list and status and wiki_status summary survive an unreadable vault. diagnose and resolve, which every tool and the loop daemon use, call the same checks bare and still raise."

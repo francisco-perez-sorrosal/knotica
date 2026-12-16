@@ -1,7 +1,8 @@
 ---
-id: dec-draft-bcef201a
+id: dec-135
+draft_id: dec-draft-bcef201a
 title: The four causes take fill-only categorical colour tokens, held to 3:1 non-text contrast on both themes and never used as text
-status: proposed
+status: accepted
 category: implementation
 date: 2026-12-09
 summary: Four new tokens in theme.css colour the bar segments and legend swatches of Lost marks by cause, violet for knowledge absent, teal for not retrieved, orange for synthesis wrong, and a hatched neutral for unclassified. They are fills only. A new case of themeContrast.test.ts holds each at 3:1 against every surface and the track on both themes, and a guard refuses any color declaration drawn from them, so every text in the view stays on the tones the existing 4.5:1 gate already covers.
@@ -16,7 +17,7 @@ affected_files:
   - dashboard/src/app.css
 affected_reqs: [REQ-14]
 supersedes: null
-re_affirms: dec-draft-4498bf47
+re_affirms: dec-136
 dissent: null
 ---
 

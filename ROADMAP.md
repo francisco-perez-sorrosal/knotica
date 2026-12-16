@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Plan of record. Steps 0.1, 0.2 and 1.1 to 1.6 landed, so stage 1 is complete on the integration branch and its merge into `main` is the owner's; step 0.3 waits for the second machine |
+| **Status** | Plan of record. Steps 0.1, 0.2 and 1.1 to 1.6 landed, and stage 1 merged into `main` on 2026-12-15; step 0.3 waits for the second machine |
 | **Created** | 2026-11-22 |
 | **Refined** | 2026-12-05 — sharing, the storage rule, the sync protocol, the vault catalog, first-hand Wasmer evidence ([§ 4](#4-decisions)) |
 | **Baseline** | knotica 0.4.0 at `d93b1b3` — 21 MCP tools, 123 finalized ADRs, 3,589 tests |
@@ -75,12 +75,12 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 0.1 | Timing-independent baseline | — | no | landed | `54fdb4b` | |
 | 0.2 | Knotica project vault, version 0 | — | first scalar only | landed | `knotica-memory@b0c964d` | |
 | 0.3 | Second-machine baseline | — | no | planned | | |
-| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | 3 drafts, numbered on merge |
-| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | 3 drafts, numbered on merge |
-| 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | 3 drafts, numbered on merge |
-| 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | 5 drafts, numbered on merge |
-| 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | 5 drafts, numbered on merge |
-| 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | 7 drafts, numbered on merge |
+| 1.1 | Principals, audit trail, human-touch metric | PR 1 | no | landed | `3a609d8`..`f21d7c4` | `dec-124`..`dec-126` |
+| 1.2 | Capabilities, access seam, portability ratchet | — | no | landed | `b635f4a`..`b54a4db` | `dec-127`..`dec-129` |
+| 1.3 | Noise floor of the scalar | — | yes | landed | `97cc438`..`5bd9230` | `dec-130`..`dec-132` |
+| 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | `dec-138`..`dec-142` |
+| 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | `dec-133`..`dec-137` |
+| 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | `dec-143`..`dec-149` |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
@@ -191,6 +191,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-15 | The canary of `memory-core` is in use at 0.9825 ± 0.0015: the mean and the pooled spread of ten repeats in two sessions, at the commit the main baseline stands on. By the rules fixed before the first repeat, one lost question shows, and an unchanged wiki fires the alarm in 3.2% of runs of 10 looks at the multiple 3. The set was frozen as generated, on the owner's word, with no candidate dropped by a person. |
 | 2026-12-15 | Before step 1.6's verification the owner decided four points put as a questionnaire. The overview's `NOT_CONFIGURED` refusal names its cause from a closed set of four (`no_file`, `unreadable_file`, `invalid_file`, `no_vault`), so that a surface chooses its words from the cause: the owner's choice over the recommendation, which was to show the server's message beside the setup text and file the typed cause as debt. Three presentation choices change: a default vault that is not ready keeps its default mark in the switcher, making a vault that is not ready the default ends with no next step, and a signal whose urgency is none of the three reads as blocked. Six items outside the step are filed as debt and none is fixed in it (`td-118` to `td-123`). And step 1.6 lands after step 1.4, on the conditions step 1.4's coordinator named |
 | 2026-12-15 | The overview's time bound on the owner's three vaults is 3 seconds, changed from 2 by the measurement the specification left it to (`.ai-state/measurements/CONTROL_CENTER.md`): all eighteen calls measured were within 2 seconds, but the slowest, the first call of a session with the file cache cold, by 33 milliseconds. The verifier judged the change supported and noted that the record would also have confirmed 2. The owner kept it at 3 seconds the same day |
+| 2026-12-15 | Stage 1 merges into `main`, at the owner's word, as a fast-forward of `main` to the integration branch; the finalize hook on `main` numbers its 26 decision drafts `dec-124` to `dec-149`. Seventeen architectural drafts were first given the dissent a numbered record must carry, each from its own considered options, since a draft is not checked for it and the health check refuses a numbered record without one. The tracker's ADR column names each step's records |
 
 ### Open
 

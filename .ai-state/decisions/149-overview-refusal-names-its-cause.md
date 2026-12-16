@@ -1,7 +1,8 @@
 ---
-id: dec-draft-bab56c3d
+id: dec-149
+draft_id: dec-draft-bab56c3d
 title: "The overview's NOT_CONFIGURED refusal names its cause from a closed set"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-15
 summary: "The error envelope gains one optional field, cause, carried only by the NOT_CONFIGURED refusal of the vault overview: no_file, unreadable_file, invalid_file or no_vault. The configuration's problem is typed where the file is read, and the command line and the dashboard choose their words from the cause, never from the message's wording. Every other envelope stays the four fields exactly."

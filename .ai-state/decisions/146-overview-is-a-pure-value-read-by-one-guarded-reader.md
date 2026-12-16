@@ -1,7 +1,8 @@
 ---
-id: dec-draft-ec14193c
+id: dec-146
+draft_id: dec-draft-ec14193c
 title: "The cross-vault overview is a pure value module and one reader whose guard turns a failure of the operating system, of git or of a reader on the content into a hole"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-14
 summary: "Two new core modules answer vault action=overview and knotica overview. core/overview.py is pure (entries as sums of read and hole, Managed, Score, the evaluation-record filter, attention counts, the one renderer). core/overview_read.py gathers with one guarded read per vault and per topic, catching OSError, GitError, ValueError and a git timeout around the gathering (the owner's choice of 2026-12-14); a line a reader already skips stays skipped, the pure computation is outside the guard, and any other exception fails the call. Nothing goes into core/status.py."
