@@ -46,9 +46,21 @@ def _call(
 
 
 def _answer(verb: str, action: str, **arguments: Any) -> dict[str, Any]:
+    """The verb's own answer, without the lane's ``next_stage`` block (pinned below)."""
     failed, payload = _call(verb, action, **arguments)
     assert not failed, payload
+    payload.pop("next_stage", None)
     return payload
+
+
+@pytest.mark.parametrize("verb", ["hot", "progress"])
+def test_a_session_verbs_success_names_where_the_lane_goes_next(
+    verb: str, vault_config: Path, template_vault: Path
+) -> None:
+    failed, payload = _call(verb, "read")
+
+    assert not failed, payload
+    assert payload["next_stage"]["lane"] == "improve"
 
 
 def _refusal(verb: str, action: str, **arguments: Any) -> dict[str, Any]:
