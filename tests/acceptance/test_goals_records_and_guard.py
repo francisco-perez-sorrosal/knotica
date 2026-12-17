@@ -126,7 +126,11 @@ def _every_read_answer(goal_id: str) -> str:
     previewed = preview(goal_id).payload
     with model_replaced(FakeLLMClient([citing("nothing2000here")])):
         confirmed = check(goal_id)
-        queried = client.call("query", {"topic": "agentic-systems", "question": MARKER})
+        # Ask something other than the sibling: query echoes its question, and the point is that no
+        # unit reveals the sibling, not that query forgets what its caller typed.
+        queried = client.call(
+            "query", {"topic": "agentic-systems", "question": "What does this topic cover?"}
+        )
     answers = [
         read_goals(),
         previewed,

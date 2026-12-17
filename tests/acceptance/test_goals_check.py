@@ -9,13 +9,14 @@ goal's sibling in the same commit. A check that cannot decide records nothing.
 
 from __future__ import annotations
 
+import dataclasses
 import random
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from drivers.control_center import footprint
+from drivers.control_center import Footprint, footprint
 from drivers.entry_points import McpClient, _data
 from drivers.goals_world import (
     A_GATE,
@@ -55,6 +56,19 @@ from knotica.evals.llm import FakeLLMClient
 OTHER_SOURCE = "other2023paper"
 
 
+def _footprint_beside_nonces(vault: Path) -> Footprint:
+    """The vault's footprint apart from ``.knotica/locks/``, the gitignored folder where a two-phase
+    action keeps its single-use confirm token: the criteria hold a preview and a refused confirm to
+    no commit and no tracked file changed, not to the token's coming and going."""
+    taken = footprint(vault)
+    kept = {
+        path: digest
+        for path, digest in taken.files.items()
+        if not path.startswith(".knotica/locks/")
+    }
+    return dataclasses.replace(taken, files=kept)
+
+
 def _one_goal(must_cite: tuple[str, ...] = (STORED_SOURCE,)) -> tuple[str, dict[str, Any]]:
     drafted = a_goal(1, must_cite=must_cite)
     approve([drafted], charter=a_charter())
@@ -69,7 +83,7 @@ def test_a_preview_prices_the_check_and_writes_nothing(
     vault_config: Path, template_vault: Path
 ) -> None:
     goal_id, drafted = _one_goal()
-    before = footprint(template_vault)
+    before = _footprint_beside_nonces(template_vault)
 
     with model_replaced(FailingModel()) as model:
         shown = answer(preview(goal_id))
@@ -81,7 +95,7 @@ def test_a_preview_prices_the_check_and_writes_nothing(
     assert shown["confirm_result"] == "absent" and shown["confirm_nonce"]
     assert drafted["sibling"] not in str(shown)
     assert model.requests == 0
-    assert footprint(template_vault) == before
+    assert _footprint_beside_nonces(template_vault) == before
 
 
 def test_a_closed_goal_previews_one_query(vault_config: Path, template_vault: Path) -> None:
@@ -451,14 +465,14 @@ def test_a_check_whose_model_request_fails_records_nothing_and_answers_no_verdic
 ) -> None:
     goal_id, _ = _one_goal()
     nonce = answer(preview(goal_id))["confirm_nonce"]
-    before = footprint(template_vault)
+    before = _footprint_beside_nonces(template_vault)
 
     with model_replaced(FailsAt(FakeLLMClient([citing(STORED_SOURCE)]), at=1, error=failure)):
         result = confirm(goal_id, nonce)
 
     assert refusal(result).get("code") == "LLM_API_ERROR"
     assert "verdict" not in str(result.payload)
-    assert footprint(template_vault) == before
+    assert _footprint_beside_nonces(template_vault) == before
 
 
 def test_a_check_with_no_credential_answers_what_query_answers_and_records_nothing(
@@ -470,7 +484,7 @@ def test_a_check_with_no_credential_answers_what_query_answers_and_records_nothi
     nonce = answer(preview(goal_id))["confirm_nonce"]
     for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    before = footprint(template_vault)
+    before = _footprint_beside_nonces(template_vault)
 
     with _network_refused():
         by_query = McpClient().call(
@@ -479,7 +493,7 @@ def test_a_check_with_no_credential_answers_what_query_answers_and_records_nothi
         result = confirm(goal_id, nonce)
 
     assert refusal(result).get("code") == refusal(by_query).get("code") is not None
-    assert footprint(template_vault) == before
+    assert _footprint_beside_nonces(template_vault) == before
 
 
 def test_a_check_whose_record_cannot_be_read_answers_its_error_and_records_nothing(
@@ -490,11 +504,11 @@ def test_a_check_whose_record_cannot_be_read_answers_its_error_and_records_nothi
     goal_id, _ = _one_goal()
     nonce = answer(preview(goal_id))["confirm_nonce"]
     commit_file_by_hand(template_vault, GOALS_RECORD, b"{ not json")
-    before = footprint(template_vault)
+    before = _footprint_beside_nonces(template_vault)
 
     with model_replaced(FakeLLMClient([citing(STORED_SOURCE)])) as fake:
         result = confirm(goal_id, nonce)
 
     assert result.is_error and "verdict" not in _data(result.payload)
     assert fake.call_count == 0
-    assert footprint(template_vault) == before
+    assert _footprint_beside_nonces(template_vault) == before
