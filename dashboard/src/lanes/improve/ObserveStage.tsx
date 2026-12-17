@@ -19,6 +19,7 @@ import {
   useThemeVersion,
   valueAxis,
 } from "./chartTheme";
+import { GoalsCard } from "./GoalsCard";
 import { LostMarksByCause } from "./LostMarksByCause";
 import { Icon } from "../../icons";
 import { goalsWords } from "../../overview/overviewWords";
@@ -118,7 +119,11 @@ const NO_READINGS: readonly CanaryReading[] = [];
  */
 type ObserveToolClient = Pick<
   ToolClient,
-  "loopCadenceRead" | "loopCadence" | "loopRunEval" | "diagnosticsRead"
+  | "loopCadenceRead"
+  | "loopCadence"
+  | "loopRunEval"
+  | "diagnosticsRead"
+  | "goalsRead"
 >;
 
 const DEFAULT_EVAL_THREADS = "1";
@@ -328,6 +333,8 @@ export function ObserveStage({
           ) : null}
         </>
       </SectionCard>
+
+      <GoalsCard client={client} topic={topic} vault={vault} />
 
       <SectionCard
         title="EVAL RUN"

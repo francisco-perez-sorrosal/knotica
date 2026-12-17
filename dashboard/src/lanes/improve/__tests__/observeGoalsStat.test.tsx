@@ -43,6 +43,7 @@ function clientDouble() {
       generations: [],
       has_more: false,
     })),
+    goalsRead: vi.fn(() => new Promise<never>(() => {})),
   };
 }
 
