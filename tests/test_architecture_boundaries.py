@@ -156,9 +156,20 @@ SHELL_OUT_EXEMPT = frozenset({"cli/init.py", "cli/service.py"})
 #: Store methods that mutate the filesystem -- forbidden to the adapters.
 MUTATING_STORE_METHODS = frozenset({"write_text_atomic", "delete"})
 
-#: ``VaultVcs`` methods that mutate git history -- adapters must not call them,
-#: and only ``core.transaction`` may across the whole codebase.
-MUTATING_VCS_METHODS = frozenset({"commit_paths", "rollback_paths"})
+#: ``VaultVcs`` methods that mutate git history -- adapters must not call them, and across the
+#: whole codebase only the module :data:`SOLE_CALLER` names for each may.
+MUTATING_VCS_METHODS = frozenset({"commit_paths", "rollback_paths", "move_branch", "create_bundle"})
+
+#: The module that moves the default branch back and keeps the bundle of what the move leaves.
+REPAIR_MODULE = SRC_ROOT / "core" / "operations" / "unattended_repair.py"
+
+#: The one module allowed to call each mutating method.
+SOLE_CALLER = {
+    "commit_paths": SOLE_WRITER,
+    "rollback_paths": SOLE_WRITER,
+    "move_branch": REPAIR_MODULE,
+    "create_bundle": REPAIR_MODULE,
+}
 
 #: ``VaultVcs`` methods that only *read* git state -- explicitly permitted in
 #: the adapters (``doctor``/``status`` surface branch/dirty/unpushed info).
@@ -689,16 +700,23 @@ def test_raw_write_scanner_detects_the_allowlisted_golden_staging_write() -> Non
     )
 
 
-def test_core_transaction_is_the_only_caller_of_mutating_vcs_methods() -> None:
-    callers: set[str] = set()
+def test_each_mutating_vcs_method_is_called_only_by_its_one_module() -> None:
+    callers: dict[str, set[str]] = {name: set() for name in MUTATING_VCS_METHODS}
     for path in _all_source_files():
         for name, _line in _called_method_names(_parse(path)):
             if name in MUTATING_VCS_METHODS:
-                callers.add(_module_label(path))
-    assert callers == {_module_label(SOLE_WRITER)}, (
-        "commit_paths/rollback_paths must be called only by core/transaction.py; "
-        f"found callers: {sorted(callers)}"
+                callers[name].add(_module_label(path))
+    strays = {
+        name: sorted(found - {_module_label(SOLE_CALLER[name])}) for name, found in callers.items()
+    }
+    assert not any(strays.values()), (
+        "commit_paths/rollback_paths are called only by core/transaction.py, and move_branch/"
+        f"create_bundle only by core/operations/unattended_repair.py; found strays: {strays}"
     )
+    assert set().union(*callers.values()) == {
+        _module_label(SOLE_WRITER),
+        _module_label(REPAIR_MODULE),
+    }
 
 
 def test_adapters_may_read_git_state() -> None:

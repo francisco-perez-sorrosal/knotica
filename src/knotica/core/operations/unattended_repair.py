@@ -1,6 +1,7 @@
 """The repair of unattended writes: a preview for anyone, an apply for a person.
 
-:func:`preview` reads one vault into :class:`~knotica.core.repair_plan.RepairFacts`, takes the
+:func:`preview` reads one vault (``unattended_repair_read``) into
+:class:`~knotica.core.repair_plan.RepairFacts`, takes the
 plan :func:`~knotica.core.repair_plan.plan_of` gives them and answers it rendered. It writes
 nothing and takes no lock, so it answers a caller of any principal kind.
 
@@ -10,80 +11,64 @@ the confirm to the plan that was shown, so a vault that moved since is refused w
 done. The actions are made in the plan's order, each its own act recorded as the person's and
 each all or nothing; the first that fails stops the apply, leaving those made as made.
 
-The module opens no transaction of its own: every write is one of the existing person-only
-operations (the switch, the band's adoption, the baseline policy), so the band, the baseline
-and the policy come back only by the acts that set them.
+Every write is a person-only operation: the switch, the band's adoption and the baseline
+policy are the existing ones, so the band, the baseline and the policy come back only by the
+acts that made them; the revert is the one transaction this module opens, under its own
+operation, and it never writes the instrument, the log or a record only a person's own act
+sets. Undoing the tip run is no commit: a bundle of the run is written inside the vault's git
+directory and read back with git, and only then is the default branch moved to the run's base.
 """
 
 from __future__ import annotations
 
-import json
-import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import Any, cast
+from typing import Any, assert_never, cast
 
-from knotica.core.autonomy import Acting, On, read_switches
-from knotica.core.band import Band
+from knotica.core.autonomy import Acting
 from knotica.core.errors import ErrorCode, KnoticaError, ok
-from knotica.core.loop_heartbeat import read_runner_liveness
-from knotica.core.loop_state import (
-    LoopState,
-    empty_loop_state,
-    loop_state_path,
-    write_baseline_policy,
-)
+from knotica.core.loop_state import write_baseline_policy
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.adopt_band import adopt_band
 from knotica.core.operations.switch_autonomy import switch_autonomy
+from knotica.core.operations.unattended_repair_read import (
+    blobs_at,
+    changes,
+    history_of,
+    is_never_restored,
+    read_facts,
+)
 from knotica.core.principal import Principal
-from knotica.core.records import NoiseMeasurement
 from knotica.core.repair_plan import (
     Action,
     Bundle,
+    MoveBranch,
     Plan,
-    ReferenceBand,
-    ReferenceInstrument,
-    RepairFacts,
     RestoreBand,
     RestorePolicy,
-    Scenario,
-    Standing,
+    Revert,
     SwitchOff,
-    TopicRepair,
-    WorkTree,
     plan_of,
     render_plan,
 )
-from knotica.core.topics import topic_directories
-from knotica.core.transaction import vault_mutation_span
-from knotica.core.unattended_facts import (
-    Reference,
-    VaultHistoryFacts,
-    instrument_drift,
-    tip_run,
-)
-from knotica.core.unattended_read import HistoryUnavailable, read_vault_history
-from knotica.core.vault_layout import NOISE_RECORDS_FOLDER
+from knotica.core.transaction import VaultTransaction, vault_mutation_span
+from knotica.core.unattended_facts import Attended
 from knotica.core.vcs import GitError, VaultVcs
-from knotica.evals.golden import golden_manifest_path
+from knotica.core.vcs_history import HistoryRow
 from knotica.store import VaultStore
 
-__all__ = ["apply", "preview"]
-
-#: What a git read turns into a refusal to plan: a record git or the system could not give.
-_READ_FAILURES: tuple[type[BaseException], ...] = (
-    OSError,
-    GitError,
-    UnicodeError,
-    ValueError,
-    subprocess.TimeoutExpired,
-)
+__all__ = ["apply", "preview", "revert"]
 
 #: Where a bundle goes, under the vault's git directory (never its work tree).
 _BUNDLES_FOLDER = "knotica/bundles"
 #: Stands in for the bundle's time in a preview: the name is made when the apply makes it.
 _TIME_PENDING = "<UTC time>"
+#: The time in a bundle's name; it sorts as it reads.
+_STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
+#: The topic slot of the revert's commit: it spans every topic a flagged commit touched.
+_VAULT_SLOT = "vault"
 
 
 # --- the preview ------------------------------------------------------------------------------
@@ -101,7 +86,7 @@ def preview(store: VaultStore, vault_root: str | PurePath) -> dict[str, Any]:
             ``RECORD_UNREADABLE`` when a topic's loop state cannot be.
     """
     root = Path(vault_root)
-    plan = plan_of(_read_facts(store, root))
+    plan = plan_of(read_facts(store, root))
     answer = render_plan(plan)
     bundle = next((action for action in plan.actions if isinstance(action, Bundle)), None)
     if bundle is not None:
@@ -134,37 +119,53 @@ def apply(
         now: When a restored band is put into use (the wall clock when not given).
 
     Returns:
-        ``{scenario, plan_id, done}``: ``done`` the actions made, in order. When an action fails
-        the answer is that error's envelope with the same three fields beside it.
+        ``{scenario, plan_id, done}``: ``done`` the actions made, in order, and ``bundle`` the
+        place of the tip run's bundle once it is written. When an action fails the answer is that
+        error's envelope with the same fields beside it.
 
     Raises:
         KnoticaError: ``ACCESS_DENIED`` for a principal that is not a person;
-            ``INVALID_ARGUMENT`` when the vault no longer gives ``plan_id`` (nothing was done)
-            or the plan's actions are not applied by this build.
+            ``INVALID_ARGUMENT`` when the vault no longer gives ``plan_id``; nothing was done.
     """
     _require_a_person(principal)
     root = Path(vault_root)
     stamp = now if now is not None else datetime.now(UTC)
     with vault_mutation_span(root, acting=Acting(principal, "")):
-        plan = plan_of(_read_facts(store, root))
+        plan = plan_of(read_facts(store, root))
         if plan.plan_id != plan_id:
             raise _vault_moved(plan_id)
-        if plan.scenario in _NOT_APPLIED:
-            raise _not_applied(plan.scenario)
-        return _make_in_order(plan, store, root, principal, stamp)
+        unattended = frozenset(
+            each.commit.sha for each in plan.commits if not isinstance(each.commit.author, Attended)
+        )
+        apply_ = _Apply(store, root, principal, stamp, unattended)
+        made: list[Action] = []
+        left_behind: dict[str, str] = {}
+        for action in plan.actions:
+            try:
+                if isinstance(action, MoveBranch):
+                    # The one act that moves the default branch with no commit: it is made here,
+                    # beside the span that holds the lock, once its range is checked.
+                    branch = _branch_to_move(action, apply_)
+                    VaultVcs(root).move_branch(
+                        branch, expected_head=action.from_sha, to=action.to_sha, principal=principal
+                    )
+                else:
+                    left_behind |= _make(action, apply_)
+            except KnoticaError as failure:
+                return {**failure.envelope(), **_answer(plan, made), **left_behind}
+            made.append(action)
+        return ok({**_answer(plan, made), **left_behind})
 
 
-def _make_in_order(
-    plan: Plan, store: VaultStore, root: Path, principal: Principal, now: datetime
-) -> dict[str, Any]:
-    made: list[Action] = []
-    for action in plan.actions:
-        try:
-            _make(action, store, root, principal, now)
-        except KnoticaError as failure:
-            return {**failure.envelope(), **_answer(plan, made)}
-        made.append(action)
-    return ok(_answer(plan, made))
+@dataclass(frozen=True, slots=True)
+class _Apply:
+    """What one apply holds: who confirms, when, and the shas of the plan's commits no person made."""
+
+    store: VaultStore
+    root: Path
+    principal: Principal
+    now: datetime
+    unattended: frozenset[str]
 
 
 def _answer(plan: Plan, made: Sequence[Action]) -> dict[str, Any]:
@@ -173,18 +174,152 @@ def _answer(plan: Plan, made: Sequence[Action]) -> dict[str, Any]:
     return {"scenario": plan.scenario.value, "plan_id": plan.plan_id, "done": actions[: len(made)]}
 
 
-def _make(
-    action: Action, store: VaultStore, root: Path, principal: Principal, now: datetime
-) -> None:
+def _make(action: Action, apply_: _Apply) -> dict[str, str]:
+    """Make one action but the branch's move; what it leaves for the answer (the bundle's place) is returned."""
+    store, root, principal = apply_.store, apply_.root, apply_.principal
     match action:
         case SwitchOff(topic=topic):
             switch_autonomy(store, root, topic=topic, state="off", principal=principal)
+        case Bundle():
+            return {"bundle": _bundle(action, apply_)}
+        case MoveBranch():
+            raise AssertionError("apply moves the branch itself, inside its span")
+        case Revert():
+            _revert(action, apply_)
         case RestoreBand():
-            _restore_band(action, store, root, principal, now)
+            _restore_band(action, store, root, principal, apply_.now)
         case RestorePolicy(topic=topic, policy=policy):
             write_baseline_policy(store, root, topic, policy, principal)
-        case _:
-            raise AssertionError(f"{action.kind.value} has no handler in this build")
+        case unhandled:
+            assert_never(unhandled)
+    return {}
+
+
+# --- the undo: a bundle that verifies, then the branch back to its base ---------------------------
+
+
+def _bundle(action: Bundle, apply_: _Apply) -> str:
+    """Write the tip run's bundle inside the git directory and read it back with git."""
+    vcs = VaultVcs(apply_.root)
+    place = _bundle_place(vcs.git_dir(), action, apply_.now.strftime(_STAMP_FORMAT))
+    try:
+        vcs.create_bundle(place, vcs.default_branch(), action.base)
+        vcs.verify_bundle(place)
+    except GitError as failure:
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            "Keeping the tip run's bundle failed because git could not write it and read it back"
+            f" ({failure}); nothing moved.",
+            fix="Look at the vault's git directory and its free space, then preview again.",
+        ) from failure
+    return str(place)
+
+
+def _branch_to_move(action: MoveBranch, apply_: _Apply) -> str:
+    """The default branch, once every commit the move leaves is one the plan showed as unattended."""
+    vcs = VaultVcs(apply_.root)
+    branch = vcs.default_branch()
+    leaving = _commits_between(history_of(vcs, branch), action.from_sha, action.to_sha)
+    if strangers := sorted(leaving - apply_.unattended):
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT,
+            "Moving the branch was refused because commits it would leave are attended or pushed"
+            f" ({', '.join(each[:12] for each in strangers)}); nothing moved.",
+            fix="Preview the plan again; no repair removes a commit a person made or a push kept.",
+        )
+    return branch
+
+
+def _commits_between(rows: Sequence[HistoryRow], head: str, base: str) -> frozenset[str]:
+    """The commits reachable from ``head`` and not from ``base``."""
+    parents = {row.sha: row.parents for row in rows}
+
+    def reachable(start: str) -> set[str]:
+        seen: set[str] = set()
+        pending = [start]
+        while pending:
+            sha = pending.pop()
+            if sha not in seen and sha in parents:
+                seen.add(sha)
+                pending.extend(parents[sha])
+        return seen
+
+    return frozenset(reachable(head) - reachable(base))
+
+
+# --- the revert: what the flagged commits changed, put back forward --------------------------------
+
+
+def revert(
+    store: VaultStore,
+    vault_root: str | PurePath,
+    *,
+    restore: Mapping[str, str | None],
+    base: str | None,
+    principal: Principal,
+) -> dict[str, Any]:
+    """Put each path of ``restore`` back to the text it maps to, in one ``unattended-revert`` commit.
+
+    Args:
+        store: The vault storage backend.
+        vault_root: The already-resolved vault root.
+        restore: Each path and its text at ``base``; ``None`` when it did not exist there, so
+            the path is removed.
+        base: The commit the texts are from, named in the commit's title (none: there was none).
+        principal: Who acts; the transaction refuses anyone but a person before anything else.
+
+    Returns:
+        ``{changed, commit_sha, paths}``; ``commit_sha`` is ``None`` when every path already read
+        as asked, and then no commit is made.
+
+    Raises:
+        KnoticaError: ``ACCESS_DENIED`` for a principal that is not a person, and
+            ``INVALID_ARGUMENT`` for a path only a person's own act writes; in each case
+            nothing was written.
+    """
+    title = f"restore {len(restore)} path(s) to {base[:12] if base else 'before the first commit'}"
+    with VaultTransaction(
+        store,
+        vault_root,
+        TransactionOperation.UNATTENDED_REVERT,
+        _VAULT_SLOT,
+        title,
+        principal=principal,
+    ) as txn:
+        if kept_apart := sorted(path for path in restore if is_never_restored(path)):
+            raise KnoticaError(
+                ErrorCode.INVALID_ARGUMENT,
+                f"The revert was refused because {', '.join(kept_apart)} is set only by a person's"
+                " own act; nothing was written.",
+                fix="Leave it out: the plan lists it under left, with the act that remedies it.",
+            )
+        for path, text in sorted(restore.items()):
+            if text is None:
+                txn.delete(path)
+            else:
+                txn.write(path, text)
+    result = txn.result
+    return ok(
+        {
+            "changed": result.changed,
+            "commit_sha": result.commit_sha if result.changed else None,
+            "paths": sorted(restore),
+        }
+    )
+
+
+def _revert(action: Revert, apply_: _Apply) -> None:
+    """Read each path a flagged commit changed at the parent of the oldest one, and put it back."""
+    vcs = VaultVcs(apply_.root)
+    paths = changes(history_of(vcs, vcs.default_branch()), action.sources).restored
+    texts = blobs_at(vcs, action.restore_to, paths)
+    revert(
+        apply_.store,
+        apply_.root,
+        restore=dict(zip(paths, texts, strict=True)),
+        base=action.restore_to,
+        principal=apply_.principal,
+    )
 
 
 def _restore_band(
@@ -217,19 +352,6 @@ def _require_a_person(principal: Principal) -> None:
         )
 
 
-#: The scenarios whose actions this build does not make yet; the one line that lists them.
-_NOT_APPLIED = frozenset({Scenario.UNDO, Scenario.REVERT})
-
-
-def _not_applied(scenario: Scenario) -> KnoticaError:
-    return KnoticaError(
-        ErrorCode.INVALID_ARGUMENT,
-        f"Applying the repair was refused because a plan of scenario {scenario.value} is applied"
-        " from the next step of the repair's build; nothing was done.",
-        fix="Preview the plan and keep it: this build applies the other scenarios.",
-    )
-
-
 def _vault_moved(plan_id: str) -> KnoticaError:
     return KnoticaError(
         ErrorCode.INVALID_ARGUMENT,
@@ -237,157 +359,3 @@ def _vault_moved(plan_id: str) -> KnoticaError:
         " (it moved since the preview); nothing was done.",
         fix="Preview the plan again, read it, and apply the plan it now gives.",
     )
-
-
-# --- the facts ------------------------------------------------------------------------------------
-
-
-def _read_facts(store: VaultStore, root: Path) -> RepairFacts:
-    """Everything the plan reads, from the default branch and the work tree; nothing is written.
-
-    The instrument is read from the branch's blobs (the tip and the tip run's base), not from the
-    work tree, so a checked-out work branch cannot change what the plan sees.
-    """
-    vcs = VaultVcs(root)
-    names = topic_directories(store)
-    try:
-        default = vcs.default_branch()
-        head = vcs.ref_sha(default)
-        history = read_vault_history(vcs, names)
-        if isinstance(history, HistoryUnavailable):
-            raise _unreadable(history.reason)
-        run = tip_run(history)
-        switches = read_switches(vcs, default, names)
-        at_head = _standings(vcs, default, history, names)
-        at_base = _standings(vcs, run.base, history, names) if run else {}
-        work_tree = _work_tree(vcs)
-    except _READ_FAILURES as failure:
-        raise _unreadable(f"{type(failure).__name__}: {failure}") from failure
-    topics = {
-        name: TopicRepair(
-            switched_on=isinstance(switches[name], On),
-            runner_alive=bool(read_runner_liveness(root, name)["alive"]),
-            at_head=at_head[name],
-            at_base=at_base.get(name),
-            reference=_reference(history, name),
-        )
-        for name in names
-    }
-    return RepairFacts(head, history, work_tree, topics)
-
-
-def _unreadable(reason: str) -> KnoticaError:
-    return KnoticaError(
-        ErrorCode.GIT_ERROR,
-        f"Preparing the repair failed because the vault's history could not be read ({reason});"
-        " nothing was written.",
-    )
-
-
-def _work_tree(vcs: VaultVcs) -> WorkTree:
-    if vcs.is_merge_in_progress():
-        return WorkTree.MERGING
-    if any(entry["tracked"] for entry in vcs.list_dirty_entries()):
-        return WorkTree.DIRTY_TRACKED
-    return WorkTree.CLEAN
-
-
-def _reference(history: VaultHistoryFacts, topic: str) -> ReferenceInstrument | None:
-    """What the topic's reference loop state holds of the instrument; none without a reference."""
-    reading = history.topic(topic).reference
-    if not isinstance(reading, Reference):
-        return None
-    state = reading.state or empty_loop_state(topic)
-    band = state.band
-    return ReferenceInstrument(
-        None
-        if band is None
-        else ReferenceBand(
-            band.measurement_ids, band.multiples.better, band.multiples.worse, band.multiples.alarm
-        ),
-        state.baseline_runs,
-        state.baseline_policy,
-    )
-
-
-def _reference_band(history: VaultHistoryFacts, topic: str) -> Band | None:
-    reading = history.topic(topic).reference
-    return reading.state.band if isinstance(reading, Reference) and reading.state else None
-
-
-def _standings(
-    vcs: VaultVcs, ref: str, history: VaultHistoryFacts, topics: Sequence[str]
-) -> dict[str, Standing]:
-    """Each topic's instrument at ``ref``, from one batched read of the blobs it needs."""
-    bands = {topic: _reference_band(history, topic) for topic in topics}
-    wanted = {topic: _paths_read(topic, bands[topic]) for topic in topics}
-    answers = iter(vcs.read_blobs_at([(ref, path) for paths in wanted.values() for path in paths]))
-    return {
-        topic: _standing(history, topic, bands[topic], [next(answers) for _ in wanted[topic]])
-        for topic in topics
-    }
-
-
-def _paths_read(topic: str, band: Band | None) -> list[str]:
-    """The loop state, and for a topic whose reference holds a band the golden set's manifest
-    and each measurement record the band names."""
-    paths = [loop_state_path(topic)]
-    if band is not None:
-        paths += [golden_manifest_path(topic)]
-        paths += [f"{topic}/{NOISE_RECORDS_FOLDER}/{each}.json" for each in band.measurement_ids]
-    return paths
-
-
-def _standing(
-    history: VaultHistoryFacts, topic: str, band: Band | None, texts: Sequence[str | None]
-) -> Standing:
-    drift = instrument_drift(history, topic, _loop_state(topic, texts[0]))
-    if band is None:
-        return Standing(drift)
-    manifest, *records = texts[1:]
-    return Standing(
-        drift,
-        records_present=all(
-            _is_record(topic, each, text)
-            for each, text in zip(band.measurement_ids, records, strict=True)
-        ),
-        golden_matches=_manifest_sha(manifest) == band.golden_manifest_sha,
-    )
-
-
-def _loop_state(topic: str, text: str | None) -> LoopState | None:
-    if text is None:
-        return None
-    try:
-        return LoopState.model_validate_json(text)
-    except ValueError as invalid:
-        path = loop_state_path(topic)
-        raise KnoticaError(
-            ErrorCode.RECORD_UNREADABLE,
-            f"Preparing the repair failed because {path} cannot be read ({invalid}); nothing was"
-            " written.",
-            fix=f"Restore {path} from the vault's history, or remove it by hand, then preview again.",
-        ) from invalid
-
-
-def _is_record(topic: str, measurement_id: str, text: str | None) -> bool:
-    """Whether ``text`` is the measurement ``measurement_id`` of ``topic``, as the band's adoption reads it."""
-    if text is None:
-        return False
-    try:
-        record = NoiseMeasurement.from_json(text)
-    except ValueError:
-        return False
-    return (record.measurement_id, record.topic) == (measurement_id, topic)
-
-
-def _manifest_sha(text: str | None) -> str | None:
-    """The golden set's digest a manifest's text gives; none for an absent or malformed one."""
-    if text is None:
-        return None
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    sha = data.get("sha256") if isinstance(data, dict) else None
-    return sha if isinstance(sha, str) else None

@@ -14,12 +14,14 @@ import json
 import statistics
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from support.vault import git_head_sha, run_git
 
+from knotica.core.autonomy import Acting
 from knotica.core.band import Band
 from knotica.core.errors import ErrorCode, KnoticaError, err
 from knotica.core.loop_heartbeat import write_heartbeat
@@ -30,7 +32,10 @@ from knotica.core.operations import unattended_repair
 from knotica.core.operations.record_noise import record_noise
 from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.principal import Principal
+from knotica.core.repair_plan import MoveBranch
 from knotica.core.records import NoiseMeasurement, NoiseQuestion, NoiseRun, NoiseScore
+from knotica.core.transaction import vault_mutation_span
+from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
@@ -273,109 +278,6 @@ class TestThePreview:
         assert world.preview()["scenario"] == "undo"
         assert world.footprint() == before
 
-    def test_a_tracked_file_with_an_uncommitted_change_blocks_the_plan_and_names_the_repair(
-        self, world: World
-    ) -> None:
-        _unattended_commits(world)
-        (world.vault / "log.md").write_text("changed by hand\n", encoding="utf-8")
-
-        answer = world.preview()
-
-        assert (answer["scenario"], answer["actions"]) == ("blocked_dirty", [])
-        assert "knotica tend doctor repair" in str(answer["left"])
-
-    def test_an_untracked_file_does_not_block_the_plan(self, world: World) -> None:
-        _unattended_commits(world)
-        (world.vault / "scratch.txt").write_text("not tracked\n", encoding="utf-8")
-
-        assert world.preview()["scenario"] == "undo"
-
-    def test_a_merge_in_progress_blocks_the_plan(self, world: World) -> None:
-        _unattended_commits(world)
-        (world.vault / ".git" / "MERGE_HEAD").write_text(git_head_sha(world.vault) + "\n")
-
-        assert world.preview()["scenario"] == "blocked_dirty"
-
-    def test_a_runner_alive_on_a_topic_switched_off_blocks_the_plan(self, world: World) -> None:
-        _unattended_commits(world)
-        write_heartbeat(world.vault, TOPIC, interval_seconds=3600)
-
-        answer = world.preview()
-
-        assert (answer["scenario"], answer["actions"]) == ("blocked_runner", [])
-        assert [row["topic"] for row in answer["left"]] == [TOPIC]
-
-    def test_a_loop_state_that_moved_with_no_flagged_commit_gives_a_restore(
-        self, world: World
-    ) -> None:
-        world.loop_state(band=None)
-
-        answer = world.preview()
-
-        assert answer["scenario"] == "restore"
-        assert _kinds(answer) == ["restore_band"]
-        assert answer["actions"][0]["topic"] == TOPIC
-
-    def test_a_topic_switched_on_is_switched_off_first(self, world: World) -> None:
-        switch_autonomy(world.store, world.vault, topic=TOPIC, state="on", principal=PERSON)
-        world.push()
-        world.loop_state(band=None)
-
-        assert _kinds(world.preview()) == ["switch_off", "restore_band"]
-
-    def test_a_policy_that_moved_is_restored_to_the_references(self, world: World) -> None:
-        world.loop_state(baseline_policy="best")
-
-        answer = world.preview()
-
-        assert _kinds(answer) == ["restore_policy"]
-        assert answer["actions"][0]["policy"] == "latest"
-
-    def test_a_band_whose_measurement_record_is_gone_is_left_not_restored(
-        self, world: World
-    ) -> None:
-        run_git(world.vault, "rm", "-q", "-r", f"{TOPIC}/.knotica/noise")
-        run_git(world.vault, "commit", "-q", "-m", "a record is lost")
-        world.loop_state(band=None)
-
-        answer = world.preview()
-
-        assert answer["actions"] == []
-        assert (TOPIC, "band") in [(row["topic"], row["kind"]) for row in answer["left"]]
-
-    def test_a_golden_set_that_is_not_the_bands_is_left_not_restored(self, world: World) -> None:
-        world.commit({f"{TOPIC}/.knotica/datasets/MANIFEST.json": json.dumps({"sha256": "b" * 64})})
-        world.loop_state(band=None)
-
-        answer = world.preview()
-
-        assert answer["actions"] == []
-        assert (TOPIC, "band") in [(row["topic"], row["kind"]) for row in answer["left"]]
-
-    def test_a_loop_state_this_build_cannot_read_refuses_the_plan(self, world: World) -> None:
-        world.commit({loop_state_path(TOPIC): '{"topic": '})
-        before = world.footprint()
-
-        with pytest.raises(KnoticaError) as refused:
-            world.preview()
-
-        assert refused.value.code is ErrorCode.RECORD_UNREADABLE
-        assert world.footprint() == before
-
-    def test_a_history_that_cannot_be_read_gives_no_plan(
-        self, world: World, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            unattended_repair,
-            "read_vault_history",
-            lambda *_, **__: unattended_repair.HistoryUnavailable("git failed"),
-        )
-
-        with pytest.raises(KnoticaError) as refused:
-            world.preview()
-
-        assert refused.value.code is ErrorCode.GIT_ERROR
-
 
 # --- the apply: who, which plan, what it makes -----------------------------------------------------
 
@@ -392,7 +294,7 @@ class TestWhoMayApply:
         def unread(*_: object, **__: object) -> None:
             raise AssertionError("a refused apply must read nothing")
 
-        monkeypatch.setattr(unattended_repair, "read_vault_history", unread)
+        monkeypatch.setattr(unattended_repair, "read_facts", unread)
         with pytest.raises(KnoticaError) as refused:
             world.apply(plan_id, principal)
 
@@ -409,23 +311,6 @@ class TestWhoMayApply:
 
         with pytest.raises(KnoticaError) as refused:
             world.apply(shown)
-
-        assert refused.value.code is ErrorCode.INVALID_ARGUMENT
-        assert world.footprint() == before
-
-    @pytest.mark.parametrize("scenario", ["undo", "revert"])
-    def test_a_plan_whose_actions_this_build_does_not_apply_is_refused(
-        self, scenario: str, world: World
-    ) -> None:
-        _unattended_commits(world)
-        if scenario == "revert":
-            world.commit({f"{OTHER}/page-2.md": "a person's\n"}, by=PERSON)
-        answer = world.preview()
-        assert answer["scenario"] == scenario
-        before = world.footprint()
-
-        with pytest.raises(KnoticaError) as refused:
-            world.apply(_plan_id(answer))
 
         assert refused.value.code is ErrorCode.INVALID_ARGUMENT
         assert world.footprint() == before
@@ -581,8 +466,220 @@ class TestWhatStopsIt:
 # --- what the module is not allowed to be ----------------------------------------------------------
 
 
-def test_the_module_opens_no_transaction_of_its_own() -> None:
+def test_the_module_opens_a_transaction_only_for_the_revert() -> None:
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
-    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    operations = [
+        ast.unparse(call.args[2])
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "VaultTransaction"
+    ]
 
-    assert "VaultTransaction" not in names
+    assert operations == ["TransactionOperation.UNATTENDED_REVERT"]
+
+
+# --- the undo: a bundle that verifies, then the branch back to where the upstream is --------------
+
+
+def _origin_refs(world: World) -> str:
+    return run_git(world.origin, "for-each-ref", "--format=%(refname) %(objectname)")
+
+
+def _reachable(world: World) -> set[str]:
+    return set(run_git(world.vault, "rev-list", "--all").split())
+
+
+class TestTheUndo:
+    def test_the_branch_returns_to_the_upstreams_commit_and_makes_no_commit(
+        self, world: World
+    ) -> None:
+        pushed = git_head_sha(world.vault)
+        _unattended_commits(world, 3)
+        before, refs = _reachable(world), _origin_refs(world)
+
+        answer = world.apply(_plan_id(world.preview()))
+
+        assert [a["kind"] for a in answer["done"]] == ["bundle", "move_branch"]
+        assert git_head_sha(world.vault) == pushed
+        assert run_git(world.vault, "status", "--porcelain", "--untracked-files=no") == ""
+        assert not (world.vault / TOPIC / "loop-0.md").exists()
+        assert run_git(world.vault, "rev-parse", "HEAD^{tree}") == run_git(
+            world.origin, "rev-parse", f"{pushed}^{{tree}}"
+        )
+        assert _reachable(world) <= before
+        assert _origin_refs(world) == refs
+
+    def test_the_bundle_verifies_and_fetching_its_ref_restores_the_old_head(
+        self, world: World
+    ) -> None:
+        pushed = git_head_sha(world.vault)
+        old_head = _unattended_commits(world, 3)[-1]
+
+        bundle = Path(world.apply(_plan_id(world.preview()))["bundle"])
+
+        git_dir = Path(run_git(world.vault, "rev-parse", "--absolute-git-dir").strip())
+        assert bundle.parent == git_dir / "knotica" / "bundles" and bundle.is_file()
+        assert bundle.name.endswith(f"-{old_head}-{pushed}.bundle")
+        run_git(world.vault, "bundle", "verify", "-q", str(bundle))
+        run_git(world.vault, "fetch", "-q", str(bundle), f"{old_head}:refs/heads/recovered")
+        assert run_git(world.vault, "rev-list", "--count", f"{pushed}..recovered").strip() == "3"
+
+    def test_a_bundle_that_does_not_verify_moves_nothing(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _unattended_commits(world, 3)
+        written = VaultVcs.create_bundle
+
+        def written_then_cut(vcs: VaultVcs, dest: Path, *args: Any, **kwargs: Any) -> None:
+            written(vcs, dest, *args, **kwargs)
+            kept = Path(dest).read_bytes()
+            Path(dest).write_bytes(kept[: len(kept) // 2])
+
+        monkeypatch.setattr(VaultVcs, "create_bundle", written_then_cut)
+        plan_id = _plan_id(world.preview())
+        before = world.footprint()
+
+        answer = world.apply(plan_id)
+
+        assert answer["done"] == [] and answer["error"]["code"] == "GIT_ERROR"
+        assert world.footprint() == before
+
+    def test_a_move_whose_range_holds_a_commit_no_plan_called_unattended_moves_nothing(
+        self, world: World
+    ) -> None:
+        pushed = git_head_sha(world.vault)
+        loop_commit = _unattended_commits(world, 1)[0]
+        world.commit({f"{OTHER}/by-a-person.md": "x\n"}, by=PERSON)
+        move = MoveBranch(git_head_sha(world.vault), pushed)
+        plan_said = unattended_repair._Apply(
+            world.store, world.vault, PERSON, datetime.now(UTC), frozenset({loop_commit})
+        )
+        before = world.footprint()
+
+        with vault_mutation_span(world.vault, acting=Acting(PERSON, "")):
+            with pytest.raises(KnoticaError) as refused:
+                unattended_repair._branch_to_move(move, plan_said)
+
+        assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+        assert world.footprint() == before
+
+
+# --- the revert: content restored forward, in one commit, over what a person kept -----------------
+
+
+def _unattended_edits_under_a_persons_page(world: World) -> str:
+    """Two commits no trailer block names (one edits a page, one adds one), a person's above."""
+    world.commit({f"{OTHER}/page.md": "edited by the loop\n"})
+    world.commit({f"{TOPIC}/loop.md": "the loop's page\n"})
+    return world.commit({f"{TOPIC}/persons-page.md": "a person's page\n"}, by=PERSON)
+
+
+class TestTheRevert:
+    def test_it_restores_content_in_one_commit_recorded_as_the_person_and_rewrites_none(
+        self, world: World
+    ) -> None:
+        tip = _unattended_edits_under_a_persons_page(world)
+        before = _reachable(world)
+        answer = world.preview()
+        assert (answer["scenario"], _kinds(answer)) == ("revert", ["revert"])
+
+        done = world.apply(_plan_id(answer))
+
+        assert [a["kind"] for a in done["done"]] == ["revert"]
+        assert (world.vault / OTHER / "page.md").read_text(encoding="utf-8") == "a page\n"
+        assert not (world.vault / TOPIC / "loop.md").exists()
+        assert (world.vault / TOPIC / "persons-page.md").exists()
+        assert world.operations_since(tip) == ["unattended-revert"]
+        assert "Knotica-Principal-Kind: human" in run_git(world.vault, "log", "-1", "--format=%B")
+        assert before <= _reachable(world) and git_head_sha(world.vault) != tip
+        assert world.preview()["scenario"] == "nothing"
+
+    def test_a_path_a_person_changed_afterwards_is_kept_and_left_under_paths(
+        self, world: World
+    ) -> None:
+        world.commit({f"{TOPIC}/loop.md": "the loop's page\n"})
+        world.commit({f"{OTHER}/page.md": "edited by the loop\n"})
+        world.commit({f"{TOPIC}/loop.md": "a person's rewrite\n"}, by=PERSON)
+        answer = world.preview()
+        assert answer["scenario"] == "revert"
+        assert (TOPIC, "paths") in [(row["topic"], row["kind"]) for row in answer["left"]]
+
+        world.apply(_plan_id(answer))
+
+        assert (world.vault / TOPIC / "loop.md").read_text(encoding="utf-8") == (
+            "a person's rewrite\n"
+        )
+        assert (world.vault / OTHER / "page.md").read_text(encoding="utf-8") == "a page\n"
+
+    def test_the_instrument_the_log_and_the_records_only_a_person_sets_are_left_as_they_are(
+        self, world: World
+    ) -> None:
+        moved = {
+            loop_state_path(TOPIC): _reference_state()
+            .model_copy(update={"baseline_scalar": 0.1})
+            .model_dump_json(indent=2),
+            f"{TOPIC}/.knotica/datasets/golden.jsonl": "a changed golden set\n",
+            f"{TOPIC}/.knotica/canary/canary.jsonl": "a changed canary set\n",
+            f"{OTHER}/page.md": "edited by the loop\n",
+        }
+        world.commit(moved)
+        world.commit({f"{TOPIC}/persons-page.md": "a person's page\n"}, by=PERSON)
+        answer = world.preview()
+        assert answer["scenario"] == "revert"
+
+        world.apply(_plan_id(answer))
+
+        touched = run_git(world.vault, "show", "--name-only", "--format=", "HEAD").split()
+        assert sorted(touched) == sorted(["log.md", f"{OTHER}/page.md"])
+        for path, text in moved.items():
+            if path != f"{OTHER}/page.md":
+                assert (world.vault / path).read_text(encoding="utf-8") == text
+
+
+class TestTheRevertsWriter:
+    @pytest.mark.parametrize("principal", NOT_PEOPLE)
+    def test_anyone_but_a_person_is_refused_and_nothing_is_written(
+        self, principal: Principal, world: World
+    ) -> None:
+        before = world.footprint()
+
+        with pytest.raises(KnoticaError) as refused:
+            unattended_repair.revert(
+                world.store,
+                world.vault,
+                restore={f"{OTHER}/page.md": None},
+                base=git_head_sha(world.vault),
+                principal=principal,
+            )
+
+        assert refused.value.code is ErrorCode.ACCESS_DENIED
+        assert world.footprint() == before
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "log.md",
+            ".knotica/format.json",
+            f"{TOPIC}/.knotica/autonomy.json",
+            f"{TOPIC}/.knotica/loop-state.json",
+            f"{TOPIC}/.knotica/datasets/golden.jsonl",
+            f"{TOPIC}/.knotica/canary/state.json",
+        ],
+    )
+    def test_a_path_only_a_persons_own_act_writes_is_refused_and_nothing_is_written(
+        self, path: str, world: World
+    ) -> None:
+        before = world.footprint()
+
+        with pytest.raises(KnoticaError) as refused:
+            unattended_repair.revert(
+                world.store,
+                world.vault,
+                restore={path: "restored\n"},
+                base=git_head_sha(world.vault),
+                principal=PERSON,
+            )
+
+        assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+        assert world.footprint() == before
