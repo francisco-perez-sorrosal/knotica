@@ -142,7 +142,9 @@ def split_stamp(text: str) -> tuple[HotStamp | None, str]:
     parts = text.split("\n", _STAMP_LINES)
     if len(parts) <= _STAMP_LINES:
         return None, text
-    fence, at_line, by_line, closing, body = parts
+    # An editor that saved the file with CRLF leaves a carriage return on each stamp line.
+    fence, at_line, by_line, closing = (line.removesuffix("\r") for line in parts[:_STAMP_LINES])
+    body = parts[_STAMP_LINES]
     if fence != _STAMP_FENCE or closing != _STAMP_FENCE:
         return None, text
     stamp = _parse_stamp(at_line, by_line)
@@ -157,7 +159,8 @@ def read_hot(store: VaultStore, topic: str) -> HotRead:
     propagates to a caller that guards it.
     """
     try:
-        text = store.read_text(hot_path(topic))
+        # As stored: the writer compares this body with the text it is given, byte for byte.
+        text = store.read_text_as_stored(hot_path(topic))
     except FileNotFoundError:
         return Absent()
     except UnicodeDecodeError:

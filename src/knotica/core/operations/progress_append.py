@@ -121,9 +121,13 @@ def _refuse_a_bad_entry(title: str, body: str, work_item: str) -> None:
 
 
 def _stored_journal(store: VaultStore, path: str) -> str:
-    """The journal's stored text; an absent file is an empty journal, bytes that are not text a refusal."""
+    """The journal's stored text; an absent file is an empty journal, bytes that are not text a refusal.
+
+    Read with its line endings as stored: the append writes this text back whole, so every byte of
+    it must be the byte that was stored.
+    """
     try:
-        return store.read_text(path)
+        return store.read_text_as_stored(path)
     except FileNotFoundError:
         return ""
     except UnicodeDecodeError:

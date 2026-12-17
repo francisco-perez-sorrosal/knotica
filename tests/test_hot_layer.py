@@ -234,9 +234,18 @@ def test_a_layer_that_cannot_be_read_reads_unreadable_read_failed(tmp_path: Path
     assert read_hot(LocalFSStore(tmp_path), "topic") == Unreadable("read_failed")
 
 
+def test_a_layer_an_editor_saved_with_crlf_keeps_its_stamp_and_its_bytes(tmp_path: Path) -> None:
+    text = render_stamped("A note.\nSecond line.\n", AT, AN_AGENT).replace("\n", "\r\n")
+
+    read = read_hot(_store_with(tmp_path, text.encode()), "topic")
+
+    assert isinstance(read, Present)
+    assert (read.body, read.written) == ("A note.\r\nSecond line.\r\n", HotStamp(AT, AN_AGENT))
+
+
 def test_a_failure_that_is_not_the_layers_own_is_not_swallowed() -> None:
     class Exploding:
-        def read_text(self, path: str | PurePath) -> str:
+        def read_text_as_stored(self, path: str | PurePath) -> str:
             raise RuntimeError("the store itself broke")
 
     with pytest.raises(RuntimeError):

@@ -57,8 +57,17 @@ class VaultStore(Protocol):
     def read_text(self, path: str | PurePath) -> str:
         """Return the full content of the file at ``path``, decoded as UTF-8.
 
-        Raises ``FileNotFoundError`` if the file does not exist and
-        ``IsADirectoryError`` if ``path`` names a directory.
+        Line endings are read as Python's text mode reads them: ``\\r\\n`` and
+        ``\\r`` come back as ``\\n``. Raises ``FileNotFoundError`` if the file does
+        not exist and ``IsADirectoryError`` if ``path`` names a directory.
+        """
+        ...
+
+    def read_text_as_stored(self, path: str | PurePath) -> str:
+        """Return the content of the file at ``path``, decoded as UTF-8, line endings as stored.
+
+        A writer that reads a file and writes it back whole reads it this way, so the
+        part it keeps is the bytes that were stored. Raises what ``read_text`` raises.
         """
         ...
 

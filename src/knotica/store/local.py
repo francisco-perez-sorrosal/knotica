@@ -58,7 +58,7 @@ class LocalFSStore:
         return self._root
 
     def read_text(self, path: str | PurePath) -> str:
-        """Return the UTF-8 content of the vault file at ``path``.
+        """Return the UTF-8 content of the vault file at ``path``, every line ending as ``\\n``.
 
         Anything that exists and is neither a regular file nor a folder (a named pipe, a
         socket, a device, or a link to one) raises ``OSError`` without being opened:
@@ -66,15 +66,25 @@ class LocalFSStore:
         folder raise what reading them raises; a link that loops raises ``OSError``
         (``ELOOP``) naming only ``path``.
         """
+        return self._read(path, newline=None)
+
+    def read_text_as_stored(self, path: str | PurePath) -> str:
+        """Return the UTF-8 content of the vault file at ``path``, line endings as stored.
+
+        Raises what :meth:`read_text` raises, for the same paths.
+        """
+        return self._read(path, newline="")
+
+    def _read(self, path: str | PurePath, *, newline: str | None) -> str:
         target = self._resolve(path)
         with _loop_named_by(path):
             try:
                 mode = target.stat().st_mode
             except OSError:
-                return target.read_text(encoding="utf-8")  # raises what a missing path raises
+                return _decoded(target, newline)  # raises what a missing path raises
             if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 raise OSError(f"not a regular file: {PurePath(path).as_posix()}")
-            return target.read_text(encoding="utf-8")
+            return _decoded(target, newline)
 
     def write_text_atomic(self, path: str | PurePath, content: str) -> None:
         """Write ``content`` to ``path`` via a same-directory temp file + ``os.replace``.
@@ -253,3 +263,9 @@ def _loop_named_by(path: str | PurePath) -> Iterator[None]:
 
 def _loop_error(path: str | PurePath) -> OSError:
     return OSError(errno.ELOOP, os.strerror(errno.ELOOP), PurePath(path).as_posix())
+
+
+def _decoded(target: Path, newline: str | None) -> str:
+    """The file's text decoded as UTF-8; ``newline=""`` keeps its line endings as stored."""
+    with target.open(encoding="utf-8", newline=newline) as handle:
+        return handle.read()

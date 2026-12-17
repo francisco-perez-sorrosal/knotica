@@ -388,3 +388,22 @@ class TestTheRefusals:
 
         assert refused.code is ErrorCode.INVALID_ARGUMENT
         assert "dry-run" in (refused.fix or "") and "apply" in (refused.fix or "")
+
+
+class TestLineEndings:
+    def test_the_same_text_holding_carriage_returns_commits_nothing_the_second_time(
+        self, template_vault: Path
+    ) -> None:
+        _write(template_vault, "first\r\nsecond\rthird\n")
+        commits = git_commit_count(template_vault)
+
+        answered = _write(template_vault, "first\r\nsecond\rthird\n", at=NOON + timedelta(hours=1))
+
+        assert (answered["committed"], git_commit_count(template_vault)) == (False, commits)
+
+    def test_the_stored_layer_keeps_the_carriage_returns_it_was_given(
+        self, template_vault: Path
+    ) -> None:
+        _write(template_vault, "first\r\nsecond\rthird\n")
+
+        assert (template_vault / LAYER).read_bytes().endswith(b"first\r\nsecond\rthird\n")

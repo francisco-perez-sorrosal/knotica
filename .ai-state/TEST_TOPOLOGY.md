@@ -297,6 +297,7 @@ selectors:
       - tests/test_search_in_process.py
       - tests/test_store.py
       - tests/test_store_links.py
+      - tests/test_store_read_as_stored.py
       - tests/test_vault_layout.py
       - tests/test_vcs_refs.py
       - tests/test_writer_floor.py

@@ -172,9 +172,10 @@ def parse_journal(text: str) -> tuple[tuple[ProgressEntry, ...], int]:
     """The entries in file order and the count of text that is not an entry.
 
     A block that starts like a heading and does not parse, and any text before the first heading,
-    count once each. Never raises for the text's content.
+    count once each. Never raises for the text's content. Every line ending (``\\r\\n``, ``\\r``)
+    ends a line, so a journal an editor saved with other endings parses as the same entries.
     """
-    lines = text.split("\n")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     starts = [n for n, line in enumerate(lines) if _HEADING_SHAPE.match(line)]
     skipped = 1 if "\n".join(lines[: starts[0] if starts else len(lines)]).strip() else 0
     entries: list[ProgressEntry] = []

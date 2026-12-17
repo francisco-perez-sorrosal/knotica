@@ -312,3 +312,31 @@ class TestSecrets:
         (warning,) = answer["warnings"]
         assert warning["code"] == "SECRET_SCRUBBED"
         assert "AKIAABCDEFGHIJKLMNOP" not in warning["message"]
+
+
+class TestLineEndings:
+    """The journal is append-only to the byte, whatever line endings it already holds."""
+
+    def test_an_append_keeps_the_carriage_returns_of_an_earlier_body(
+        self, template_vault: Path
+    ) -> None:
+        _append(template_vault, body="line one\rline two\r\nline three\n")
+        before = (template_vault / JOURNAL).read_bytes()
+
+        _append(template_vault, title="Next", body="plain\n", at=NOON + timedelta(minutes=1))
+
+        assert (template_vault / JOURNAL).read_bytes().startswith(before)
+
+    def test_an_append_to_a_journal_saved_with_crlf_keeps_its_bytes_and_takes_a_new_id(
+        self, template_vault: Path
+    ) -> None:
+        _append(template_vault)
+        journal = template_vault / JOURNAL
+        journal.write_bytes(journal.read_bytes().replace(b"\n", b"\r\n"))
+        run_git(template_vault, "commit", "-q", "-am", "an editor saved the journal with CRLF")
+        before = journal.read_bytes()
+
+        answered = _append(template_vault, title="Again")
+
+        assert journal.read_bytes().startswith(before)
+        assert answered["entry"]["id"] != NOON_ID
