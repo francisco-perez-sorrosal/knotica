@@ -46,6 +46,8 @@ HUMAN_DECISIONS = frozenset(
         "suggestion-review",
         "autonomy",
         "unattended-revert",
+        "goals-approve",
+        "hot-write",
     }
 )
 RECORDS = frozenset(
@@ -70,6 +72,8 @@ RECORDS = frozenset(
         "migrate",
         "repair",
         "vault-init",
+        "goal-verdict",
+        "progress-append",
     }
 )
 ALL_OPERATIONS: tuple[CommitOperation, ...] = (
@@ -100,9 +104,26 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_forty_two_values():
+def test_the_closed_set_equals_the_frozen_set_of_forty_six_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 42
+    assert len(OPERATION_BY_TRAILER) == 46
+
+
+def test_the_goals_and_session_operations_carry_their_tables():
+    assert [
+        (member.trailer, member.subject_op, member.cls)
+        for member in (
+            TransactionOperation.GOALS_APPROVE,
+            TransactionOperation.HOT_WRITE,
+            TransactionOperation.GOAL_VERDICT,
+            TransactionOperation.PROGRESS_APPEND,
+        )
+    ] == [
+        ("goals-approve", "goals_approve", "decision"),
+        ("hot-write", "hot_write", "decision"),
+        ("goal-verdict", "goal_verdict", "record"),
+        ("progress-append", "progress_append", "record"),
+    ]
 
 
 def test_the_autonomy_and_unattended_revert_operations_carry_their_tables():

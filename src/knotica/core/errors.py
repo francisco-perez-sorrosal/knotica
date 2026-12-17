@@ -49,6 +49,7 @@ class ErrorCode(StrEnum):
     ACCESS_DENIED = "ACCESS_DENIED"
     WRITER_FLOOR = "WRITER_FLOOR"
     RECORD_UNREADABLE = "RECORD_UNREADABLE"
+    GOAL_NOT_FOUND = "GOAL_NOT_FOUND"
 
 
 class NotConfiguredCause(StrEnum):
@@ -119,6 +120,9 @@ DEFAULT_FIX: Mapping[ErrorCode, str] = MappingProxyType(
         ),
         ErrorCode.RECORD_UNREADABLE: (
             "Restore the record from the vault's history, or remove it by hand, then call again."
+        ),
+        ErrorCode.GOAL_NOT_FOUND: (
+            "Call `improve action=goals goals_action=read` for this topic to see current goal ids."
         ),
     }
 )

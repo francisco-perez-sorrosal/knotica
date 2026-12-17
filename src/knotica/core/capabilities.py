@@ -96,6 +96,7 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
         TransactionOperation.CANARY_NOISE_RECORD,
         TransactionOperation.AUTONOMY,
         TransactionOperation.UNATTENDED_REVERT,
+        TransactionOperation.GOALS_APPROVE,
     }
 )
 

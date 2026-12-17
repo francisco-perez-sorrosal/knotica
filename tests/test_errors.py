@@ -79,6 +79,9 @@ RETRYABLE_BY_CODE = {
     # A machine record stored in the vault cannot be read by this build, so a rewrite
     # is refused rather than built fresh over it -- final, a person repairs the record.
     "RECORD_UNREADABLE": False,
+    # Goals: a call named a goal id the topic does not hold, or the topic has no goals --
+    # final, the caller must read the topic's goals to find a real id.
+    "GOAL_NOT_FOUND": False,
 }
 
 ERROR_CODE_NAMES = frozenset(RETRYABLE_BY_CODE)
@@ -382,6 +385,15 @@ def test_the_record_unreadable_fix_says_to_restore_the_record_or_remove_it_by_ha
     err = _make_error(errors, "RECORD_UNREADABLE", "loop state failed because it is not JSON.")
     assert "history" in err.fix
     assert "remove" in err.fix
+    assert err.retryable is False
+
+
+def test_the_goal_not_found_fix_names_the_call_that_lists_the_goal_ids():
+    errors = _errors_module()
+    err = _make_error(errors, "GOAL_NOT_FOUND", "memory-core has no goal g-009.")
+    assert err.fix == (
+        "Call `improve action=goals goals_action=read` for this topic to see current goal ids."
+    )
     assert err.retryable is False
 
 

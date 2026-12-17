@@ -258,7 +258,7 @@ def test_census_name_spells_each_variant_as_the_reference_reader_does(unit: Unit
 # --- the instrument operations --------------------------------------------------
 
 
-def test_the_instrument_operations_are_exactly_the_ten_hand_set_commits():
+def test_the_instrument_operations_are_exactly_the_eleven_hand_set_commits():
     assert INSTRUMENT_OPERATIONS == frozenset(
         {
             TransactionOperation.REBASELINE,
@@ -271,6 +271,7 @@ def test_the_instrument_operations_are_exactly_the_ten_hand_set_commits():
             TransactionOperation.CANARY_NOISE_RECORD,
             TransactionOperation.AUTONOMY,
             TransactionOperation.UNATTENDED_REVERT,
+            TransactionOperation.GOALS_APPROVE,
         }
     )
 

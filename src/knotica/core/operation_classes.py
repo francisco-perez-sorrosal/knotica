@@ -76,6 +76,8 @@ class TransactionOperation(Enum):
     SUGGESTION_REVIEW = ("suggestion-review", "suggestion_review", "decision")
     AUTONOMY = ("autonomy", "autonomy", "decision")
     UNATTENDED_REVERT = ("unattended-revert", "unattended_revert", "decision")
+    GOALS_APPROVE = ("goals-approve", "goals_approve", "decision")
+    HOT_WRITE = ("hot-write", "hot_write", "decision")
 
     # Records of what a run produced or where it stands, and vault upkeep.
     LOOP_STATE = ("loop-state", "loop", "record")
@@ -95,6 +97,8 @@ class TransactionOperation(Enum):
     SEED_TRAIN = ("seed-train", "seed_train", "record")
     MIGRATE = ("migrate", "migrate", "record")
     REPAIR = ("repair", "repair", "record")
+    GOAL_VERDICT = ("goal-verdict", "goal_verdict", "record")
+    PROGRESS_APPEND = ("progress-append", "progress_append", "record")
 
 
 class MergeOperation(Enum):
