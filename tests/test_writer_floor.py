@@ -6,6 +6,7 @@ record, is told the level to raise the floor to. The record is rewritten whole b
 ``floor_document``, which keeps every field it does not know and never lowers the floor.
 """
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,10 @@ import pytest
 from knotica.core import format_level, writer_floor
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.kept_whole import Absent, Parsed, Unreadable, read_for_rewrite
+from knotica.core.loop_promote import loop_promote
+from knotica.core.transaction import vault_mutation_span
 from knotica.core.vault_layout import machine_record_kind
+from knotica.core.vcs import VaultVcs
 from knotica.core.writer_floor import (
     FLOOR_PATH,
     Admit,
@@ -29,6 +33,8 @@ from knotica.core.writer_floor import (
     read_floor,
 )
 from knotica.store import LocalFSStore
+from support.bound import TEST_PRINCIPAL, VaultTransaction
+from support.vault import git_commit_count, git_head_sha, git_status_porcelain, run_git
 
 NEWER = {"a_newer_field": {"kept": [1, 2]}, "another": "kept"}
 
@@ -295,3 +301,283 @@ def test_the_text_written_reads_back_as_the_floor_it_states(tmp_path: Path) -> N
 def test_the_floors_path_is_the_one_the_merge_guard_protects() -> None:
     assert machine_record_kind(FLOOR_PATH) == "format"
     assert writer_floor.FLOOR_PATH == ".knotica/format.json"
+
+
+# ---------------------------------------------------------------------------
+# Admission at the two lock entries: a transaction's and a mutation span's
+# ---------------------------------------------------------------------------
+
+PAGE = "agentic-systems/reflexion.md"
+TOPIC = "agentic-systems"
+NO_WAIT = 0.0
+
+
+def _commit_floor(vault: Path, text: str) -> None:
+    (vault / FLOOR_PATH).parent.mkdir(parents=True, exist_ok=True)
+    (vault / FLOOR_PATH).write_text(text, encoding="utf-8")
+    run_git(vault, "add", FLOOR_PATH)
+    run_git(vault, "commit", "-m", "test: the vault's format record")
+
+
+def _write_page(vault: Path, *, clone: bool = False, work_dir: Path | None = None) -> None:
+    root = work_dir if work_dir is not None else vault
+    with VaultTransaction(
+        LocalFSStore(root),
+        vault,
+        "write_page",
+        TOPIC,
+        "a write",
+        lock_timeout=NO_WAIT,
+        clone=clone,
+        work_dir=work_dir,
+    ) as txn:
+        txn.write(PAGE, "# Reflexion\n")
+
+
+def _refused_write_changes_nothing(vault: Path) -> KnoticaError:
+    head, commits = git_head_sha(vault), git_commit_count(vault)
+    with pytest.raises(KnoticaError) as refused:
+        _write_page(vault)
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    assert not (vault / PAGE).exists()
+    assert git_head_sha(vault) == head and git_commit_count(vault) == commits
+    assert git_status_porcelain(vault) == ""
+    return refused.value
+
+
+def test_a_transaction_below_the_floor_is_refused_naming_both_levels_and_writes_nothing(
+    template_vault: Path, build_at
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+
+    refusal = _refused_write_changes_nothing(template_vault)
+
+    assert "level 2" in refusal.message and "floor of 3" in refusal.message
+
+
+def test_a_refused_transaction_releases_the_lock_so_a_build_at_the_floor_writes_right_after(
+    template_vault: Path, build_at
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    _refused_write_changes_nothing(template_vault)
+
+    build_at(3)
+    _write_page(template_vault)
+
+    assert (template_vault / PAGE).exists()
+
+
+@pytest.mark.parametrize("text", ["{ not json", '{"writer_floor": "3"}', "[]", ""])
+def test_a_transaction_over_a_format_record_it_cannot_read_is_refused(
+    template_vault: Path, text: str
+) -> None:
+    _commit_floor(template_vault, text)
+
+    _refused_write_changes_nothing(template_vault)
+
+
+def test_a_transaction_over_a_format_record_reached_through_a_link_is_refused(
+    template_vault: Path,
+) -> None:
+    target = template_vault / "elsewhere.json"
+    target.write_text('{"writer_floor": 1}', encoding="utf-8")
+    (template_vault / FLOOR_PATH).parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(target, template_vault / FLOOR_PATH)
+    run_git(template_vault, "add", "-A")
+    run_git(template_vault, "commit", "-m", "test: a linked format record")
+
+    _refused_write_changes_nothing(template_vault)
+
+
+@pytest.mark.parametrize(("floor", "level"), [(None, 2), (2, 2), (2, 3)])
+def test_a_transaction_with_no_record_at_the_floor_or_above_it_is_admitted(
+    template_vault: Path, build_at, floor: int | None, level: int
+) -> None:
+    if floor is not None:
+        _commit_floor(template_vault, json.dumps({"writer_floor": floor}))
+    build_at(level)
+
+    _write_page(template_vault)
+
+    assert (template_vault / PAGE).exists()
+
+
+LOCK_FILE = ".knotica/locks/vault.lock"
+
+
+def _first_look_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the early look pass, as if the floor were raised after it: the read under the lock decides."""
+    real = writer_floor.admit
+    calls: list[Path] = []
+
+    def _admit(root: Path) -> int | None:
+        calls.append(root)
+        return None if len(calls) == 1 else real(root)
+
+    monkeypatch.setattr(writer_floor, "admit", _admit)
+
+
+def test_a_refusal_leaves_no_lock_file_behind_in_a_vault_that_had_none(
+    template_vault: Path, build_at
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    assert not (template_vault / LOCK_FILE).exists()
+
+    with pytest.raises(KnoticaError):
+        _write_page(template_vault)
+    with pytest.raises(KnoticaError):
+        with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+            pass
+
+    assert not (template_vault / LOCK_FILE).exists()
+
+
+def test_a_floor_raised_after_the_early_look_is_refused_under_the_lock_which_is_released(
+    template_vault: Path, build_at, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    _first_look_passes(monkeypatch)
+
+    refusal = _refused_write_changes_nothing(template_vault)
+
+    assert "floor of 3" in refusal.message
+    monkeypatch.undo()
+    build_at(3)
+    _write_page(template_vault)
+    assert (template_vault / PAGE).exists()
+
+
+def test_a_floor_raised_after_the_early_look_refuses_the_span_which_is_released(
+    template_vault: Path, build_at, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    _first_look_passes(monkeypatch)
+
+    with pytest.raises(KnoticaError) as refused:
+        with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+            pytest.fail("the span's body must not run")
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    monkeypatch.undo()
+    build_at(3)
+    with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+        _write_page(template_vault)
+
+
+def test_a_transaction_in_a_worktree_is_admitted_against_the_canonical_vaults_floor(
+    template_vault: Path, tmp_path: Path, build_at
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    work_dir = tmp_path / "wip" / "session"
+    VaultVcs(template_vault).add_worktree(work_dir, branch="loop/wip/session", start_ref="HEAD")
+    # The worktree holds a copy at the floor; only the canonical record is raised.
+    _commit_floor(template_vault, '{"writer_floor": 5}')
+    build_at(4)
+
+    with pytest.raises(KnoticaError) as refused:
+        _write_page(template_vault, work_dir=work_dir)
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR and "floor of 5" in refused.value.message
+    assert not (work_dir / PAGE).exists()
+
+
+def test_a_transaction_in_a_clone_is_admitted_against_the_clones_own_floor(
+    template_vault: Path, tmp_path: Path, build_at
+) -> None:
+    clone = VaultVcs(template_vault).clone_to(tmp_path / "clone")
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+
+    _write_page(clone.root, clone=True)
+    with pytest.raises(KnoticaError):
+        _write_page(template_vault)
+
+    assert (clone.root / PAGE).exists() and not (template_vault / PAGE).exists()
+
+
+def test_a_span_below_the_floor_is_refused_at_entry_before_it_heals_and_releases_the_lock(
+    template_vault: Path, build_at, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    healed: list[Path] = []
+    monkeypatch.setattr(VaultVcs, "heal_git_mutation_state", lambda self: healed.append(self.root))
+    reached: list[str] = []
+
+    with pytest.raises(KnoticaError) as refused:
+        with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+            reached.append("body")
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    assert reached == [] and healed == []
+    build_at(3)
+    with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+        reached.append("body")
+    assert reached == ["body"] and healed == [VaultVcs(template_vault).root]
+
+
+def test_a_span_at_the_floor_admits_the_transaction_opened_inside_it(
+    template_vault: Path, build_at
+) -> None:
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(3)
+
+    with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+        _write_page(template_vault)
+
+    assert (template_vault / PAGE).exists()
+
+
+def test_a_loop_promote_below_the_floor_returns_the_refusal_and_merges_nothing(
+    template_vault: Path, build_at
+) -> None:
+    vcs = VaultVcs(template_vault)
+    run_git(template_vault, "branch", "loop/r/abc123")
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    refs = run_git(template_vault, "for-each-ref")
+
+    envelope = loop_promote(
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        "loop/r/abc123",
+        apply=True,
+        lock_timeout=NO_WAIT,
+        principal=TEST_PRINCIPAL,
+    )
+
+    assert envelope["error"]["code"] == "WRITER_FLOOR", envelope
+    assert run_git(template_vault, "for-each-ref") == refs
+    assert vcs.current_branch() == vcs.default_branch()
+
+
+# ---------------------------------------------------------------------------
+# The two modules that work in a clone say so
+# ---------------------------------------------------------------------------
+
+SRC = Path(__file__).resolve().parent.parent / "src" / "knotica"
+CLONE_WRITERS = ("core/compile_run.py", "evals/harness/artifacts.py")
+
+
+@pytest.mark.parametrize("module", CLONE_WRITERS)
+def test_a_transaction_the_runner_opens_in_a_clone_passes_clone_true(module: str) -> None:
+    calls = [
+        node
+        for node in ast.walk(ast.parse((SRC / module).read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "VaultTransaction"
+    ]
+
+    assert calls, f"{module} opens no VaultTransaction: this pin is vacuous"
+    for call in calls:
+        flags = {keyword.arg: keyword.value for keyword in call.keywords}
+        assert isinstance(flags.get("clone"), ast.Constant) and flags["clone"].value is True, (
+            f"{module}:{call.lineno} opens a transaction in a clone without clone=True"
+        )

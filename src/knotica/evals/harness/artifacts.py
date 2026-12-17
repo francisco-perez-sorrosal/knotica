@@ -280,6 +280,7 @@ def _persist(
         topic,
         f"generation {generation}",
         principal=principal,
+        clone=True,
     ) as txn:
         txn.write(metrics_path, new_metrics)
         txn.write(_manifest_path(topic, generation), manifest)

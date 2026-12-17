@@ -308,6 +308,7 @@ def run_compile(
             cleaned,
             "compiled query artifact",
             principal=principal,
+            clone=True,
         ) as txn:
             txn.write(compiled_artifact_path(cleaned), art_body)
             txn.write(compiled_manifest_path(cleaned), man_body)

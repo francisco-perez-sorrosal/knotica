@@ -16,6 +16,16 @@ Invariants (each is load-bearing; the module structure makes them evident):
   network, and LLM work *before* entering; the transaction offers no hook
   through which slow work could run under the lock, so a concurrent session
   never starves waiting on someone else's download.
+* **No write is made below the vault's writer floor.** Right after the lock is
+  held, and before anything is healed or written, the vault's format record is
+  read (:func:`~knotica.core.writer_floor.admit`); a build below the floor, or
+  that cannot read the record, is refused ``WRITER_FLOOR`` and the lock is
+  released. :func:`vault_mutation_span`'s outermost entry makes the same
+  admission, so the two lock entries are the only places a write begins. The
+  same read is also made once before the lock is asked for: the lock file is
+  created by the first acquisition, and a write the floor already forbids must
+  leave nothing behind. The read under the lock is the one that decides: a floor
+  raised, or a record spoiled, between the two is met there.
 * **Writes are buffered, then applied at exit.** :meth:`VaultTransaction.write`
   only records intent (scrubbing the content as it does). Nothing touches the
   filesystem until the block exits cleanly, which keeps the window between the
@@ -75,6 +85,7 @@ from pathlib import PurePath
 from types import TracebackType
 from typing import Literal, NoReturn
 
+from knotica.core import writer_floor
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.lock import (
@@ -250,6 +261,9 @@ class VaultTransaction:
             (the canonical vault), never ``work_dir``. ``None`` (the default)
             is the existing default-branch path: identical to omitting this
             argument entirely.
+        clone: ``True`` when ``vault_root`` is a throwaway clone the loop works
+            in, not the live vault. Its floor is the clone's own record, which
+            is what ``vault_root`` names for any transaction without ``work_dir``.
 
     Raises:
         KnoticaError: With code ``ACCESS_DENIED`` at construction, when an
@@ -258,7 +272,9 @@ class VaultTransaction:
         ValueError: At construction, when ``op``/``topic``/``title`` violate
             the frozen commit-subject grammar (fail fast, before any lock).
         KnoticaError: With code ``LOCK_BUSY`` when the lock is contended past
-            the timeout, or ``GIT_ERROR`` when a git step fails at exit.
+            the timeout, ``WRITER_FLOOR`` at ``__enter__`` when the vault's
+            writer floor is above this build or unreadable, or ``GIT_ERROR``
+            when a git step fails at exit.
     """
 
     def __init__(
@@ -272,6 +288,7 @@ class VaultTransaction:
         principal: Principal,
         lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
         work_dir: str | PurePath | None = None,
+        clone: bool = False,
     ) -> None:
         _refuse_instrument_to_a_non_person(operation, principal)
         self._store = store
@@ -297,6 +314,7 @@ class VaultTransaction:
         self._principal = principal
         self._operation = operation
         self._topic = topic
+        self._clone = clone
         self._lock_timeout = lock_timeout
         self._writes: dict[str, str] = {}
         self._deletes: set[str] = set()
@@ -309,11 +327,18 @@ class VaultTransaction:
     def __enter__(self) -> "VaultTransaction":
         if self._active or self._result is not None:
             raise RuntimeError("VaultTransaction is single-use; create a new one per operation")
+        writer_floor.admit(self._lock_root)  # the early look: see the module docstring
         lock = vault_lock(self._lock_root, timeout=self._lock_timeout)
         try:
             lock.__enter__()
         except LockBusyError as error:
             raise KnoticaError(ErrorCode.LOCK_BUSY, str(error)) from error
+        try:
+            writer_floor.admit(self._lock_root)
+        except KnoticaError:
+            # ``__exit__`` never runs when ``__enter__`` raises: release here.
+            lock.__exit__(None, None, None)
+            raise
         # A mutator that died mid-merge leaves MERGE_HEAD/index.lock behind
         # (the flock auto-releases on death), and every later scoped commit
         # then fails with "cannot do a partial commit during a merge". Heal
@@ -578,12 +603,17 @@ def vault_mutation_span(
     clean. Only fast git work belongs inside the span; eval and the arena race run
     on a throwaway clone and must stay outside it.
 
+    The same entry admits the build against the vault's writer floor before it
+    heals anything, so a merge made inside the span is never made by a build below it.
+
     Raises:
         KnoticaError: ``LOCK_BUSY`` (retryable) when the span flock is contended
             past ``lock_timeout`` -- a synchronous gate degrades to a retryable
-            error rather than hanging.
+            error rather than hanging; ``WRITER_FLOOR`` when the build is below
+            the vault's floor or cannot read it (the span is released).
     """
     vcs = VaultVcs(vault_root)
+    writer_floor.admit(vcs.root)  # the early look: see the module docstring
     span = vault_span_lock(vcs.root, timeout=lock_timeout)
     try:
         is_outermost = span.__enter__()
@@ -591,6 +621,7 @@ def vault_mutation_span(
         raise KnoticaError(ErrorCode.LOCK_BUSY, str(error)) from error
     try:
         if is_outermost:
+            writer_floor.admit(vcs.root)
             vcs.heal_git_mutation_state()
         yield
     finally:
