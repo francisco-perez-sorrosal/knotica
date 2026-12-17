@@ -804,9 +804,15 @@ Still client-driven. No invariant changes.
 - **See.** The incident of 2026-12-16, replayed on a scratch vault, raises both signals and is
   repaired to the state before it with one confirm; making a vault the default starts no loop work.
 - **Falsifier.** If, in the 14 days after the owner switches on the topic of `decision-making`, the
-  loop works on a topic of the owner's vaults that no person switched on, or one of the step's two
+  loop works on a topic of the owner's vaults that no person switched on, or one of this step's two
   signals names a commit on the owner's vaults that no unattended writer made, then the switch or the
   signals' predicates are wrong.
+- **How the falsifier is read.** By two questions to the owner, fixed here: "Since step 2.4 landed,
+  did the loop work on any topic you had not switched on?" and "Did `instrument_changed` or
+  `unattended_commits` name a commit that no unattended writer made?" The coordinator asks both, in
+  this wording, 14 days after the migration act (or at the owner's first session after that day), with
+  the overview's answer for the owner's vaults at hand. The reading is a dated row of § 4 quoting both
+  questions, the owner's answers and the verdict: fired when either answer is yes.
 
 ### Stage 3 — Generate and evaluate
 
