@@ -118,8 +118,11 @@ def _block(layer: HotLayer, vault: str, cap: int) -> list[str]:
     read = layer.read
     if isinstance(read, Unreadable):
         words = _UNREADABLE_WORDS[read.reason]
-        rewrite = WRITE_CALL.format(topic=layer.topic, vault=vault)
-        return [f"[{layer.topic}] hot layer unreadable ({words}); rewrite it with {rewrite}"]
+        # The writer refuses a new text over a layer it cannot read, so the removal comes first.
+        remove = WRITE_CALL.format(topic=layer.topic, vault=vault) + ' hot_text=""'
+        return [
+            f"[{layer.topic}] hot layer unreadable ({words}); remove it with {remove}, then write it again"
+        ]
     lines = _clean_lines(read.body)
     quoted = [_QUOTE + line for line in lines]
     source_bytes = list(accumulate((_line_size(line) for line in lines), initial=0))

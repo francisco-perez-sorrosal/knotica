@@ -146,7 +146,7 @@ def test_layers_print_in_the_order_given() -> None:
 @pytest.mark.parametrize(
     ("reason", "words"), [("not_utf8", "not UTF-8"), ("read_failed", "read failed")]
 )
-def test_an_unreadable_layer_prints_one_line_naming_the_call_that_rewrites_it(
+def test_an_unreadable_layer_prints_one_line_naming_the_removal_that_frees_it(
     reason: str, words: str
 ) -> None:
     layers = [HotLayer("agentic-systems", Unreadable(reason))]  # type: ignore[arg-type]
@@ -154,8 +154,9 @@ def test_an_unreadable_layer_prints_one_line_naming_the_call_that_rewrites_it(
     lines = render_hot_section(VAULT, layers, PRINT_BUDGET_BYTES)
 
     assert (
-        f"[agentic-systems] hot layer unreadable ({words}); rewrite it with "
-        f"improve action=hot hot_action=write topic=agentic-systems vault={VAULT}"
+        f"[agentic-systems] hot layer unreadable ({words}); remove it with "
+        f'improve action=hot hot_action=write topic=agentic-systems vault={VAULT} hot_text="", '
+        "then write it again"
     ) in lines
     assert len(lines) == 3
 
