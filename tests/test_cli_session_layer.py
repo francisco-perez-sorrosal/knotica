@@ -9,11 +9,16 @@ apply leaves.
 
 from __future__ import annotations
 
+import io
+import json
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
+from support.dispatch import build_full_server, call_tool, payload_of
 from support.vault import git_commit_count, git_head_sha
 
 import knotica.cli as cli_mod
@@ -371,3 +376,169 @@ def test_a_policy_that_withholds_writes_refuses_the_write_and_lets_both_reads_th
 
 def test_the_command_module_reads_the_time_from_one_seam() -> None:
     assert callable(session_layer._clock)  # noqa: SLF001 -- the seam a test replaces
+
+
+# --- improve hot write --from - ------------------------------------------------------------
+
+
+@pytest.fixture
+def stdin(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes], None]:
+    """Replace standard input with these bytes; the command reads its ``buffer``, as it reads a file."""
+
+    def _feed(data: bytes) -> None:
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding="utf-8"))
+
+    return _feed
+
+
+def test_a_hot_write_from_standard_input_previews_and_commits_nothing(
+    vault_config: Path, template_vault: Path, run: RunCommand, stdin: Callable[[bytes], None]
+) -> None:
+    before = git_head_sha(template_vault)
+    stdin(b"Piped.\n")
+
+    ran = run("hot", "write", "--topic", TOPIC, "--from", "-")
+
+    assert ran.code == 0 and git_head_sha(template_vault) == before
+    assert not (template_vault / hot_path(TOPIC)).exists()
+    assert "nothing written" in ran.out.lower() and "--apply" in ran.out
+
+
+def test_a_hot_write_from_standard_input_with_apply_writes_the_text_as_it_came(
+    vault_config: Path, template_vault: Path, run: RunCommand, stdin: Callable[[bytes], None]
+) -> None:
+    commits = git_commit_count(template_vault)
+    stdin("Café\r\nsecond line\n".encode())
+
+    ran = run("hot", "write", "--topic", TOPIC, "--from", "-", "--apply")
+
+    assert ran.code == 0 and git_commit_count(template_vault) == commits + 1
+    assert b"Caf\xc3\xa9\r\nsecond line\n" in (template_vault / hot_path(TOPIC)).read_bytes()
+
+
+def test_standard_input_that_is_not_text_is_misuse_and_writes_nothing(
+    vault_config: Path, template_vault: Path, run: RunCommand, stdin: Callable[[bytes], None]
+) -> None:
+    before = git_head_sha(template_vault)
+    stdin(b"\xff\xfe\x00")
+
+    ran = run("hot", "write", "--topic", TOPIC, "--from", "-", "--apply")
+
+    assert (ran.code, ran.out) == (2, "")
+    assert "--from -" in ran.err and "UTF-8" in ran.err
+    assert git_head_sha(template_vault) == before
+
+
+# --- --json --------------------------------------------------------------------------------
+
+
+def _mcp_answer(verb: str, action: str, **arguments: Any) -> dict[str, Any]:
+    """What ``improve action=<verb>`` answers for the scratch vault, ``next_stage`` included."""
+    request = {
+        "action": verb,
+        f"{verb}_action": action,
+        "topic": TOPIC,
+        "vault": "main",
+        **arguments,
+    }
+    result = call_tool(build_full_server(), "improve", request)
+    assert not result.isError, payload_of(result)
+    return dict(payload_of(result))
+
+
+def test_the_json_of_hot_is_the_answer_of_the_hot_read_before_and_after_a_write(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    absent = run("hot", "--topic", TOPIC, "--json")
+    _hot(template_vault, "Read the charter first.\n")
+    present = run("hot", "--topic", TOPIC, "--json")
+
+    assert (absent.code, present.code) == (0, 0)
+    assert json.loads(present.out) == _mcp_answer("hot", "read")
+    assert json.loads(present.out)["state"] == "present"
+    assert json.loads(absent.out) == {
+        "topic": TOPIC,
+        "state": "absent",
+        "next_stage": json.loads(present.out)["next_stage"],
+    }
+
+
+def test_the_json_of_a_hot_layer_prints_nothing_else_on_standard_output(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    _hot(template_vault, "Read the charter first.\n")
+
+    ran = run("hot", "--topic", TOPIC, "--json")
+
+    assert json.loads(ran.out)["hot_text"] == "Read the charter first.\n"
+    assert ran.out.count("\n") > 1 and ran.out.endswith("}\n")  # one document, no text before it
+    assert f"of {HARD_LIMIT_BYTES:,}" in ran.err
+
+
+def test_the_json_of_a_hot_write_preview_is_the_answer_of_the_write_in_dry_run(
+    vault_config: Path, template_vault: Path, tmp_path: Path, run: RunCommand
+) -> None:
+    source = str(_source(tmp_path, "New.\n"))
+
+    ran = run("hot", "write", "--topic", TOPIC, "--from", source, "--json")
+
+    assert ran.code == 0
+    assert json.loads(ran.out) == _mcp_answer("hot", "write", hot_text="New.\n", mode="dry-run")
+    assert not (template_vault / hot_path(TOPIC)).exists()
+
+
+def test_the_json_of_a_hot_write_with_apply_names_the_commit_it_made(
+    vault_config: Path, template_vault: Path, tmp_path: Path, run: RunCommand
+) -> None:
+    source = str(_source(tmp_path, "New.\n"))
+
+    ran = run("hot", "write", "--topic", TOPIC, "--from", source, "--apply", "--json")
+
+    shown = json.loads(ran.out)
+    assert ran.code == 0 and shown["mode"] == "apply" and shown["committed"] is True
+    assert shown["commit"] == git_head_sha(template_vault)
+    assert "next_stage" in shown
+
+
+def test_the_json_flag_may_come_before_the_write_word(
+    vault_config: Path, template_vault: Path, tmp_path: Path, run: RunCommand
+) -> None:
+    source = str(_source(tmp_path, "Order.\n"))
+
+    ran = run("hot", "--json", "write", "--topic", TOPIC, "--from", source)
+
+    assert json.loads(ran.out)["mode"] == "dry-run"
+
+
+def test_the_json_of_progress_is_the_answer_of_the_progress_read(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    for number in range(3):
+        _entry(template_vault, f"Entry {number}", "body", work_item="w/1")
+
+    ran = run("progress", "--topic", TOPIC, "--limit", "2", "--json")
+
+    assert ran.code == 0
+    assert json.loads(ran.out) == _mcp_answer("progress", "read", limit=2)
+    assert len(json.loads(ran.out)["entries"]) == 2
+
+
+def test_the_json_of_a_refusal_is_no_document_and_the_message_on_standard_error(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    ran = run("hot", "--topic", "no-such-topic", "--json")
+
+    assert (ran.code, ran.out) == (1, "")
+    assert "no-such-topic" in ran.err
+
+
+def test_the_json_of_a_layer_that_is_not_text_is_the_answer_and_still_exit_one(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    (template_vault / hot_path(TOPIC)).write_bytes(b"\xff\xfe\x00")
+
+    ran = run("hot", "--topic", TOPIC, "--json")
+
+    assert ran.code == 1
+    assert json.loads(ran.out)["reason"] == "not_utf8"
+    assert "not UTF-8" in ran.err

@@ -1,24 +1,30 @@
 """``knotica improve hot`` and ``knotica improve progress``: the session layer on the command line.
 
 ``hot`` prints a topic's hot layer, the text to standard output and its size to standard error, so
-the text pipes cleanly. ``hot write --from FILE`` previews a rewrite of the layer and writes it
-only with ``--apply``; an empty file removes the layer. ``progress`` prints the journal's newest
-entries. The commands print what ``improve action=hot`` and ``improve action=progress`` answer for
-the same topic, and the write goes through the same writer, so the two surfaces cannot disagree.
+the text pipes cleanly. ``hot write --from PATH`` previews a rewrite of the layer and writes it
+only with ``--apply``; an empty file removes the layer, and ``--from -`` reads standard input as a
+file is read. ``progress`` prints the journal's newest entries. The commands print what
+``improve action=hot`` and ``improve action=progress`` answer for the same topic, and the write
+goes through the same writer, so the two surfaces cannot disagree. With ``--json`` each prints that
+answer, with the lane's ``next_stage`` block, as one document and nothing else on standard output.
 
 Exit statuses: ``0`` answered or written (a preview and a layer or journal that does not exist
 included), ``1`` a topic the vault does not hold, a layer or journal that is not text, or a write
-the writer refuses, ``2`` misuse (no topic, a ``--from`` file that cannot be read as text, a
+the writer refuses, ``2`` misuse (no topic, a ``--from`` source that cannot be read as text, a
 ``--limit`` outside its range), ``3`` no vault configured, ``6`` the declared principal is not
 granted the command's class (the edge answers that, before this module is entered).
 
 Text a person or an agent wrote reaches a terminal only with its control characters written out
-as escapes, so a layer or an entry cannot move the cursor or redraw the screen.
+as escapes, so a layer or an entry cannot move the cursor or redraw the screen; a JSON document
+escapes them itself. A refusal prints its message on standard error and no document, under
+``--json`` too.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +43,7 @@ __all__ = ["configure", "run"]
 _HOT = "hot"
 _PROGRESS = "progress"
 _WRITE = "write"
+_STDIN = "-"
 
 _KEPT_CONTROLS = frozenset("\n\t")
 _UNREADABLE_WORDS = {"not_utf8": "it is not UTF-8 text", "read_failed": "it cannot be read"}
@@ -47,8 +54,8 @@ _UNREADABLE_FIX = (
 
 _HOT_DESCRIPTION = """\
 Print a topic's hot layer: the short note every session reads. The text goes to standard output
-and its size to standard error. With `write --from FILE` the file becomes the layer, previewed
-unless --apply is given; an empty file removes it."""
+and its size to standard error. With `write --from PATH` the file (or standard input, for `-`)
+becomes the layer, previewed unless --apply is given; an empty file removes it."""
 _PROGRESS_DESCRIPTION = """\
 Print a topic's progress journal, newest entry first: when, who, the title, the work item and the
 body. Read-only: nothing is written and no model is called."""
@@ -69,24 +76,24 @@ def configure(
         help="print a topic's hot layer, or rewrite it (see `hot write`)",
         description=_HOT_DESCRIPTION,
     )
-    _add_topic_and_vault(hot)
+    _add_shared_flags(hot)
     write = hot.add_subparsers(dest="hot_command", metavar="<subcommand>").add_parser(
         _WRITE,
         parents=[common.common_parent(nested=True)],
-        help="rewrite a topic's hot layer from a file (a preview unless --apply)",
+        help="rewrite a topic's hot layer from a file or standard input (a preview unless --apply)",
         description=(
-            "Replace the topic's hot layer with the text of FILE, secret-scrubbed and measured "
-            f"against the {HARD_LIMIT_BYTES:,}-byte cap. Without --apply nothing is written. "
-            "An empty FILE removes the layer."
+            "Replace the topic's hot layer with the text of the file at PATH (`-` reads standard input), "
+            f"secret-scrubbed and measured against the {HARD_LIMIT_BYTES:,}-byte cap. Without "
+            "--apply nothing is written. An empty file removes the layer."
         ),
     )
-    _add_topic_and_vault(write, default=argparse.SUPPRESS)
+    _add_shared_flags(write, default=argparse.SUPPRESS)
     write.add_argument(
         "--from",
         dest="source",
-        metavar="FILE",
+        metavar="PATH",
         required=True,
-        help="the UTF-8 text file that becomes the layer",
+        help=f"the UTF-8 text file that becomes the layer; {_STDIN} reads standard input",
     )
     write.add_argument(
         "--apply",
@@ -99,7 +106,7 @@ def configure(
         help="print a topic's progress journal, newest entry first",
         description=_PROGRESS_DESCRIPTION,
     )
-    _add_topic_and_vault(progress)
+    _add_shared_flags(progress)
     progress.add_argument(
         "--limit",
         type=int,
@@ -111,14 +118,20 @@ def configure(
     return hot
 
 
-def _add_topic_and_vault(parser: argparse.ArgumentParser, *, default: Any = None) -> None:
-    """``--topic`` and ``--vault``; ``write`` suppresses their defaults so a flag typed before it survives."""
+def _add_shared_flags(parser: argparse.ArgumentParser, *, default: Any = None) -> None:
+    """``--topic``, ``--vault`` and ``--json``; ``write`` suppresses their defaults so a flag typed before it survives."""
     parser.add_argument("--topic", metavar="NAME", default=default, help="the topic (required)")
     parser.add_argument(
         "--vault",
         metavar="NAME",
         default=default,
         help="a configured vault's name (default: the configured default vault)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=False if default is None else default,
+        help="print one JSON document on standard output (default: off, the text)",
     )
 
 
@@ -154,6 +167,8 @@ def _print_hot(console: common.Console, args: argparse.Namespace, path: Path) ->
 
     answer = hot_read_answer(LocalFSStore(path), args.topic)
     topic = answer["topic"]
+    if args.json:
+        console.data(_document(answer, _HOT))
     match answer["state"]:
         case "absent":
             console.info(f"{topic} has no hot layer.")
@@ -163,6 +178,8 @@ def _print_hot(console: common.Console, args: argparse.Namespace, path: Path) ->
             )
             console.error(f"To fix: {_UNREADABLE_FIX.format(topic=topic)}")
             return common.EXIT_ERROR
+        case _ if args.json:
+            console.info(_size_line(answer))
         case _:
             console.out.write(_visible(answer["hot_text"]))
             console.info(_size_line(answer))
@@ -184,7 +201,7 @@ def _size_line(answer: dict[str, Any]) -> str:
 
 def _write_hot(console: common.Console, args: argparse.Namespace, path: Path) -> int:
     try:
-        text = Path(args.source).read_bytes().decode("utf-8")
+        text = _read_source(args.source)
     except (OSError, UnicodeDecodeError) as unreadable:
         return _misuse(console, f"--from {args.source} cannot be read as UTF-8 text ({unreadable})")
     answer = write_hot(
@@ -198,8 +215,14 @@ def _write_hot(console: common.Console, args: argparse.Namespace, path: Path) ->
     )
     for warning in answer.get("warnings", ()):
         console.warn(warning["message"])
-    console.data(_write_line(answer))
+    console.data(_document(answer, _HOT) if args.json else _write_line(answer))
     return common.EXIT_SUCCESS
+
+
+def _read_source(source: str) -> str:
+    """The text of ``source``, a file or (for ``-``) standard input: its bytes, decoded as UTF-8."""
+    raw = sys.stdin.buffer.read() if source == _STDIN else Path(source).read_bytes()
+    return raw.decode("utf-8")
 
 
 def _write_line(answer: dict[str, Any]) -> str:
@@ -236,6 +259,8 @@ def _print_progress(console: common.Console, args: argparse.Namespace, path: Pat
 
     answer = progress_read_answer(LocalFSStore(path), args.topic, args.limit, "")
     topic = answer["topic"]
+    if args.json:
+        console.data(_document(answer, _PROGRESS))
     match answer["state"]:
         case "absent":
             console.info(f"{topic} has no progress journal.")
@@ -245,7 +270,8 @@ def _print_progress(console: common.Console, args: argparse.Namespace, path: Pat
             )
             return common.EXIT_ERROR
         case _:
-            console.data("\n\n".join(_entry_block(entry) for entry in answer["entries"]))
+            if not args.json:
+                console.data("\n\n".join(_entry_block(entry) for entry in answer["entries"]))
             _say_what_is_left_out(console, answer)
     return common.EXIT_SUCCESS
 
@@ -275,6 +301,15 @@ def _say_what_is_left_out(console: common.Console, answer: dict[str, Any]) -> No
 # ---------------------------------------------------------------------------
 # shared
 # ---------------------------------------------------------------------------
+
+
+def _document(answer: dict[str, Any], verb: str) -> str:
+    """``answer`` as the tool gives it: the verb's answer plus the lane's ``next_stage`` block."""
+    from knotica.mcp_server.lane_next import next_stage
+
+    block = next_stage("improve", verb)
+    shown = answer if block is None else {**answer, "next_stage": block}
+    return json.dumps(shown, ensure_ascii=False, indent=2)
 
 
 def _visible(text: str) -> str:
