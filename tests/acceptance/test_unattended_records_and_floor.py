@@ -222,7 +222,8 @@ def test_a_scheduled_pass_on_a_topic_whose_loop_state_cannot_be_read_makes_no_co
 def test_the_overview_lists_a_topic_whose_loop_state_cannot_be_read_as_unreadable(
     unreadable_loop_state: Path,
 ) -> None:
-    assert topic_row("main", TOPIC).get("status") == "unreadable"
+    row = topic_row("main", TOPIC)
+    assert (row.get("status"), row.get("reason")) == ("unavailable", "unreadable"), row
 
 
 @pytest.mark.parametrize(
