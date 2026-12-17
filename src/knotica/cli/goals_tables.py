@@ -16,7 +16,7 @@ from typing import Any
 
 from knotica.cli.common import truncate
 from knotica.core.goals.check import CheckQuote
-from knotica.evals.canary.tables import money
+from knotica.evals.usd_text import money
 
 __all__ = [
     "check_line",

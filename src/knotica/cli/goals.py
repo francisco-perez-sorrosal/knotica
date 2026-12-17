@@ -39,7 +39,7 @@ from knotica.core.models_config import resolve_models_config
 from knotica.core.operations.goals_record import Recorded
 from knotica.core.page import TopicNotFoundError
 from knotica.core.vcs import VaultVcs
-from knotica.evals.canary.tables import confirmable_usd, money, typed_usd
+from knotica.evals.usd_text import confirmable_usd, money, typed_usd
 from knotica.store import LocalFSStore, VaultStore
 
 __all__ = ["configure", "run"]
