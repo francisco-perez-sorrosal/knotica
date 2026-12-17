@@ -57,6 +57,7 @@ from pydantic import Field
 
 from knotica.core.band import Multiples
 from knotica.core.comparison import MAX_MULTIPLE, MIN_MULTIPLE
+from knotica.core.goals.read import WHICH_VALUES as GOALS_WHICH_VALUES
 from knotica.core.hot_layer import HARD_LIMIT_BYTES as HOT_LIMIT_BYTES
 from knotica.core.operations.adopt_band import OUT_OF_USE
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
@@ -71,12 +72,16 @@ __all__ = [
     "BetterMultiple",
     "Branch",
     "Candidate",
+    "CharterDraft",
     "CitationKey",
     "Confirm",
     "Content",
     "Cursor",
     "EntryBody",
     "EntryTitle",
+    "GoalId",
+    "GoalList",
+    "GoalsWhich",
     "HotText",
     "Intent",
     "Limit",
@@ -91,6 +96,7 @@ __all__ = [
     "Question",
     "Quote",
     "Reason",
+    "RetireIds",
     "RunId",
     "SuggestionId",
     "Title",
@@ -405,5 +411,45 @@ WorkItem = Annotated[
     grounded(
         f"The work item this entry belongs to, up to {WORK_ITEM_MAX_CHARS} characters of letters, "
         "digits and . _ / -; empty (the default) names none."
+    ),
+]
+
+# ---------------------------------------------------------------------------
+# The parameters of the goals verb. The last three are structured on purpose: the lane's
+# generated call shape has to carry an object and two arrays to the handler as such.
+# ---------------------------------------------------------------------------
+
+GoalsWhich = Annotated[
+    str,
+    grounded(
+        "Which of the topic's current goals to list: 'all' (the default), 'failing' (not yet "
+        "passing) or 'passing'.",
+        GOALS_WHICH_VALUES,
+    ),
+]
+
+GoalId = Annotated[str, grounded("A goal's id in the topic, such as g-001.")]
+
+CharterDraft = Annotated[
+    dict[str, Any],
+    grounded(
+        "The topic's charter as an object with 'summary', 'covers', 'leaves_out' and "
+        "'owner_words'; omitted keeps the stored charter."
+    ),
+]
+
+GoalList = Annotated[
+    list[dict[str, Any]],
+    grounded(
+        "The full ordered list of the topic's current goals, highest priority first; each item "
+        "is an object with 'question', 'must_cite' and 'sibling', plus the 'id' of a goal kept "
+        "unchanged; omitted keeps the stored goals."
+    ),
+]
+
+RetireIds = Annotated[
+    list[str],
+    grounded(
+        'Ids of current goals to retire, such as ["g-004"]; empty (the default) retires none.'
     ),
 ]

@@ -69,6 +69,7 @@ LANE_ADVANCING_VERBS: frozenset[str] = frozenset(
         "datasets",
         "gap_report",
         "gapfill_discover",
+        "goals",
         "golden",
         "hot",
         "ingest_progress",

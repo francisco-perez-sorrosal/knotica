@@ -79,6 +79,7 @@ from knotica.mcp_server.tools_dispatch_arena import register_dispatch_arena_tool
 from knotica.mcp_server.tools_dispatch_branches import register_dispatch_branches_tools
 from knotica.mcp_server.tools_dispatch_compile import register_dispatch_compile_tools
 from knotica.mcp_server.tools_dispatch_datasets import register_dispatch_datasets_tools
+from knotica.mcp_server.tools_dispatch_goals import register_dispatch_goals_tools
 from knotica.mcp_server.tools_dispatch_golden import register_dispatch_golden_tools
 from knotica.mcp_server.tools_dispatch_loop import register_dispatch_loop_tools
 from knotica.mcp_server.tools_dispatch_notes import register_dispatch_notes_tools
@@ -146,6 +147,7 @@ _FLAT_REGISTRARS: tuple[Callable[[FastMCP], None], ...] = (
     register_dispatch_vault_health_tools,
     register_dispatch_hot_tools,
     register_dispatch_progress_tools,
+    register_dispatch_goals_tools,
 )
 
 

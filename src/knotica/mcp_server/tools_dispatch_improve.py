@@ -55,7 +55,8 @@ _PURPOSE_DESCRIPTION = (
     "datasets_action=bootstrap`, and `improve action=datasets "
     "datasets_action=bootstrap_train` -- call these only after the user has "
     "explicitly confirmed the spend in the conversation. `improve "
-    "action=query` also calls a model.\n"
+    "action=query` also calls a model. `improve action=goals goals_action=read` "
+    "reads a topic's approved goals and their pass rate.\n"
     "Returns: each action's own payload, unchanged from calling that verb "
     "directly."
 )

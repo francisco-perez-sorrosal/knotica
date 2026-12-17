@@ -144,6 +144,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
         "branches": ("scoreboard",),
         "compile": ("status",),
         "datasets": ("inventory", "records"),
+        "goals": ("read",),
         "golden": ("load",),
         "hot": ("read",),
         "notes": ("list", "read", "drift"),
