@@ -478,23 +478,34 @@ def tip_run(facts: VaultHistoryFacts) -> TipRun | None:
 
 
 def _can_be_undone(commit: UnpushedCommit, by_sha: Mapping[str, UnpushedCommit]) -> bool:
-    """Whether the commit, and every commit it merges in, is unattended."""
+    """Whether the commit, and every commit it merges in, is unattended and unpushed.
+
+    A side that reaches a pushed commit the first parent's side does not (another machine's work,
+    fetched and merged by hand) is no run to undo: moving the branch back would drop it.
+    """
     if isinstance(commit.author, Attended):
         return False
     if len(commit.parents) < 2:
         return True
-    brought = _reachable(commit.parents[1:], by_sha) - _reachable(commit.parents[:1], by_sha)
-    return not any(isinstance(by_sha[sha].author, Attended) for sha in brought)
+    first, first_exits = _reachable(commit.parents[:1], by_sha)
+    side, side_exits = _reachable(commit.parents[1:], by_sha)
+    if side_exits - first_exits:
+        return False
+    return not any(isinstance(by_sha[sha].author, Attended) for sha in side - first)
 
 
-def _reachable(starts: tuple[str, ...], by_sha: Mapping[str, UnpushedCommit]) -> set[str]:
-    """The unpushed commits reachable from ``starts``, themselves included."""
+def _reachable(
+    starts: tuple[str, ...], by_sha: Mapping[str, UnpushedCommit]
+) -> tuple[set[str], set[str]]:
+    """The unpushed commits reachable from ``starts``, and the pushed commits the walk leaves at."""
     seen: set[str] = set()
-    pending = [sha for sha in starts if sha in by_sha]
+    exits: set[str] = set()
+    pending = list(starts)
     while pending:
         sha = pending.pop()
-        if sha in seen:
-            continue
-        seen.add(sha)
-        pending.extend(parent for parent in by_sha[sha].parents if parent in by_sha)
-    return seen
+        if sha not in by_sha:
+            exits.add(sha)
+        elif sha not in seen:
+            seen.add(sha)
+            pending.extend(by_sha[sha].parents)
+    return seen, exits

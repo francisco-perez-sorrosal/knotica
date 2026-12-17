@@ -660,3 +660,33 @@ def test_an_attended_commit_both_sides_share_is_not_brought_by_the_merge() -> No
 def test_a_tip_that_is_itself_a_merge_bringing_an_attended_commit_has_no_run() -> None:
     commits = merge_bringing(AGENT)[1:]
     assert tip_run(facts(*commits)) is None
+
+
+def test_a_tip_merge_whose_side_reaches_a_pushed_commit_the_first_parent_does_not_has_no_run() -> (
+    None
+):
+    fetched = [
+        commit("m", 1, Unattributed(), parents=("first", "elsewhere")),
+        commit("first", 2, LOOP, parents=("pushed",)),
+    ]
+    assert tip_run(facts(*fetched)) is None
+
+
+def test_such_a_merge_below_the_tip_is_the_base_of_the_run_above_it() -> None:
+    fetched = [
+        commit("top", 1, LOOP, parents=("m",)),
+        commit("m", 2, Unattributed(), parents=("first", "elsewhere")),
+        commit("first", 3, LOOP, parents=("pushed",)),
+    ]
+    run = tip_run(facts(*fetched))
+    assert run is not None and run.base == "m"
+
+
+def test_a_merge_whose_side_forked_from_the_pushed_commit_it_shares_stays_inside_the_run() -> None:
+    forked = [
+        commit("m", 1, Unattributed(), parents=("first", "side")),
+        commit("first", 2, LOOP, parents=("pushed",)),
+        commit("side", 3, Unattributed(), parents=("pushed",)),
+    ]
+    run = tip_run(facts(*forked))
+    assert run is not None and run.base == "pushed"

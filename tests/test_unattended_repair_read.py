@@ -266,3 +266,32 @@ class TestARevertNeverRewindsAPerson:
 
         assert _text(world, f"{OTHER}/side-page.md") == "a person's page\n"
         assert not (world.vault / TOPIC / "loop.md").exists()
+
+
+class TestAnUndoNeverDropsAnotherMachinesPushedWork:
+    def test_a_hand_merge_of_fetched_upstream_commits_previews_revert_and_its_apply_succeeds(
+        self, world: World
+    ) -> None:
+        branch = run_git(world.vault, "branch", "--show-current").strip()
+        other = world.origin.parent / "other-machine"
+        run_git(world.origin.parent, "clone", "-q", str(world.origin), str(other))
+        run_git(other, "config", "user.name", "another machine")
+        run_git(other, "config", "user.email", "other@example.invalid")
+        (other / OTHER).mkdir(exist_ok=True)
+        (other / OTHER / "elsewhere.md").write_text("another machine's page\n", encoding="utf-8")
+        run_git(other, "add", "--", OTHER)
+        run_git(other, "commit", "-q", "-m", "work on another machine", "-m", PERSONS)
+        run_git(other, "push", "-q", "origin", f"HEAD:{branch}")
+        world.commit({f"{TOPIC}/loop.md": "the loop's page\n"})
+        run_git(world.vault, "fetch", "-q", "origin")
+        run_git(world.vault, "merge", "-q", "--no-ff", "-m", "merge by hand", f"origin/{branch}")
+        pushed = run_git(world.vault, "rev-parse", f"origin/{branch}").strip()
+
+        answer = world.preview()
+        assert (answer["scenario"], _kinds(answer)) == ("revert", ["revert"])
+        done = world.apply(_plan_id(answer))
+
+        assert [a["kind"] for a in done["done"]] == ["revert"]
+        assert _text(world, f"{OTHER}/elsewhere.md") == "another machine's page\n"
+        assert not (world.vault / TOPIC / "loop.md").exists()
+        assert pushed in run_git(world.vault, "rev-list", "HEAD").split()
