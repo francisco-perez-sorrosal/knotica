@@ -509,6 +509,12 @@ NEW_UNITS = {
 }
 #: The census at the step's base, as the specification records it.
 BASE_TOTALS = {"admin": 8, "instrument": 16, "operate": 16, "read": 52, "write": 32}
+#: What later steps added, kept apart so this step's own growth stays readable: step 2.1's twelve
+#: units (goals, the hot layer, progress) and its four operations.
+LATER_UNITS = {"read": 6, "write": 3, "operate": 2, "instrument": 1}
+LATER_OPERATIONS = 4
+AFTER_THIS_STEP = {**BASE_TOTALS, "instrument": 20, "read": 54}
+NOW = {cls: count + LATER_UNITS.get(cls, 0) for cls, count in AFTER_THIS_STEP.items()}
 BASE_COMMAND_NAMES = ("init", "desktop", "mcp", "status", "overview", "prompt", "home", "learn",
                       "answer", "improve", "fill", "tend", "service")  # fmt: skip
 
@@ -522,14 +528,14 @@ def test_the_census_lists_the_six_new_units_with_their_classes() -> None:
 def test_the_census_totals_move_from_the_bases_by_exactly_the_six_units() -> None:
     totals = Counter(cls for _, cls in census_entries())
 
-    assert sum(totals.values()) == 130
-    assert dict(totals) == {**BASE_TOTALS, "instrument": 20, "read": 54}
+    assert sum(totals.values()) == 130 + sum(LATER_UNITS.values())
+    assert dict(totals) == NOW
 
 
 def test_the_operations_grow_by_autonomy_and_unattended_revert_each_a_persons_decision() -> None:
     from knotica.core.operation_classes import OPERATION_BY_TRAILER
 
-    assert len(OPERATION_BY_TRAILER) == 42
+    assert len(OPERATION_BY_TRAILER) == 42 + LATER_OPERATIONS
     assert {name: OPERATION_BY_TRAILER[name].cls for name in ("autonomy", "unattended-revert")} == {
         "autonomy": "decision", "unattended-revert": "decision",
     }  # fmt: skip
