@@ -48,6 +48,7 @@ REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "reference.md"
 
 INSTRUMENT_UNITS = {
     "datasets.freeze",
+    "goals.charter",
     "golden.save",
     "loop.set_baseline",
     "loop.rebaseline",

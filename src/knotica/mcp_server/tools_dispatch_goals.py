@@ -2,29 +2,36 @@
 
 A topic's goals are the questions its wiki should answer, approved by its owner, each checked
 against the wiki's own citations. This module is pure routing over what ``core.goals`` already
-decides: its one action, ``read``, answers a topic's pass rate, charter and a page of its current
-goals through :func:`~knotica.core.goals.read.read_goals`, which is also the only place a goal is
-rendered for a client. What the edge adds is the call shape.
+decides. ``read`` answers a topic's pass rate, charter and a page of its current goals through
+:func:`~knotica.core.goals.read.read_goals`, which is also the only place a goal is rendered for
+a client. ``charter`` is the owner's act: it drafts, and with ``mode=apply`` commits, the charter
+and the goal list through :func:`~knotica.core.operations.goals_record.approve_goals`. What the
+edge adds is the call shape and the caller.
 
-The call shape already carries the three structured parameters the owner's approval takes (a
-charter object, a goal list and a list of ids to retire), though ``read`` takes none of them: the
-lane generates its parameters from the handler's signature, and an object and two arrays must be
-seen to arrive as such before any action relies on them. No parameter sets a goal's check state;
-only the gate that checks a goal does.
+The three structured parameters of an approval (a charter object, a goal list and a list of ids
+to retire) are forwarded as the caller sent them and parsed once, by the writer; a field the
+writer does not name is refused there, so no parameter reaches a goal's check state, which only
+the gate that checks a goal moves.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any, cast, get_args
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.goals.approval import Mode
 from knotica.core.goals.read import LIMIT_MAX, read_goals
+from knotica.core.operations.goals_record import approve_goals
+from knotica.core.principal import Principal
 from knotica.mcp_server import tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
-from knotica.mcp_server.vault_ctx import with_resolved_vault
+from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
 __all__ = ["register_dispatch_goals_tools"]
@@ -32,14 +39,27 @@ __all__ = ["register_dispatch_goals_tools"]
 ToolResult = CallToolResult
 
 _GOALS = "goals"
-_GOALS_ACTIONS = ("read",)
+_GOALS_ACTIONS = ("read", "charter")
 _LIMIT_DEFAULT = 20
+_MODES: tuple[str, ...] = get_args(Mode)
 
 _GoalsAction = Annotated[
     str,
     tool_params.grounded(
-        "'read' answers the topic's pass rate, its charter and a page of its current goals.",
+        "'read' answers the topic's pass rate, its charter and a page of its current goals; "
+        "'charter' drafts the owner's approval of the charter and goal list, and with "
+        "mode=apply commits it.",
         _GOALS_ACTIONS,
+    ),
+]
+
+_ApprovalMode = Annotated[
+    str,
+    tool_params.grounded(
+        "For charter: 'dry-run' (the default) answers the draft, its problems and the drafting "
+        "rules and writes nothing; 'apply' commits the draft once, or is refused while any "
+        "problem stands.",
+        _MODES,
     ),
 ]
 
@@ -47,12 +67,15 @@ _GOALS_DESCRIPTION = (
     "Read one topic's goals: the questions its owner approved for the wiki to answer, each "
     "failing until a check shows the wiki answering it with the sources it must cite. On the "
     "published surface this is reached as `improve action=goals` with `goals_action` "
-    "selecting `read`. A read answers the pass rate, the charter and one page of the current "
-    "goals in priority order, filtered by `which`. "
-    "Does NOT: set a goal's state (only a check does) or show a goal's sibling question "
-    "before the goal first closes. "
-    "Requires: an explicit topic. "
-    f"Returns: the pass rate, the charter and up to {LIMIT_MAX} goals a page."
+    "selecting `read` or `charter`. A read answers the pass rate, the charter and one page of "
+    "the current goals in priority order, filtered by `which`. A charter call is the owner's "
+    "act: it takes the topic's charter, the full ordered goal list and the ids to retire; "
+    "mode=dry-run (the default) answers the draft, what is wrong with it and the drafting "
+    "rules and writes nothing, and mode=apply commits it once. "
+    "Does NOT: set a goal's state (only a check does), change a goal's question once approved, "
+    "or show a goal's sibling question before the goal first closes. "
+    "Requires: an explicit topic; for charter, a person as the caller. "
+    f"Returns: the pass rate, the charter and up to {LIMIT_MAX} goals a page, or the draft."
 )
 
 
@@ -66,6 +89,7 @@ def register_dispatch_goals_tools(mcp: FastMCP) -> None:
         which: tool_params.GoalsWhich = "all",
         limit: tool_params.Limit = _LIMIT_DEFAULT,
         cursor: tool_params.Cursor = "",
+        mode: _ApprovalMode = "dry-run",
         # None is "not passed": the lane forwards only what is set, and an empty list is a
         # statement ("keep no goal"), not an omission.
         charter: tool_params.CharterDraft = None,  # type: ignore[assignment]
@@ -78,15 +102,52 @@ def register_dispatch_goals_tools(mcp: FastMCP) -> None:
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
-            lambda store, _resolved: _answer(store, action, topic, which, limit, cursor),
+            lambda store, resolved: (
+                _approve(
+                    store,
+                    resolved.path,
+                    topic,
+                    mode,
+                    _request(charter, goal_list, retire),
+                    resolve_principal(principal_kind, principal_id, principal_surface),
+                )
+                if _validated(action) == "charter"
+                else read_goals(store, topic, which=which, limit=limit, cursor=cursor)
+            ),
         )
 
 
-def _answer(
-    store: VaultStore, action: str, topic: str, which: str, limit: int, cursor: str
+def _request(
+    charter: dict[str, Any] | None, goal_list: list[dict[str, Any]] | None, retire: list[str] | None
+) -> dict[str, object]:
+    """What the caller drafted, leaving out what it did not pass (the writer keeps the stored)."""
+    drafted: dict[str, object] = {"charter": charter, "goal_list": goal_list, "retire": retire}
+    return {name: value for name, value in drafted.items() if value is not None}
+
+
+def _approve(  # noqa: PLR0913 -- the writer's input as the edge holds it
+    store: VaultStore,
+    vault_root: Path,
+    topic: str,
+    mode: str,
+    request: Mapping[str, object],
+    principal: Principal,
 ) -> dict[str, Any]:
-    _validated(action)
-    return read_goals(store, topic, which=which, limit=limit, cursor=cursor)
+    return approve_goals(
+        store,
+        vault_root,
+        topic,
+        request,
+        # The writer's one parse refuses any value outside the two modes before anything is read.
+        mode=cast(Mode, mode),
+        clock=_clock,
+        principal=principal,
+    )
+
+
+def _clock() -> datetime:
+    """The time of the call; a seam the tests replace, the one clock this edge reads."""
+    return datetime.now(UTC)
 
 
 def _validated(action: str) -> str:

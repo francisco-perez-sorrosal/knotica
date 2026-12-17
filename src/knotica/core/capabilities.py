@@ -169,6 +169,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
     "admin": {"vault": ("use", "add", "create")},
     "instrument": {
         "datasets": ("freeze",),
+        "goals": ("charter",),
         "golden": ("save",),
         "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band", "autonomy"),
     },

@@ -56,7 +56,9 @@ _PURPOSE_DESCRIPTION = (
     "datasets_action=bootstrap_train` -- call these only after the user has "
     "explicitly confirmed the spend in the conversation. `improve "
     "action=query` also calls a model. `improve action=goals goals_action=read` "
-    "reads a topic's approved goals and their pass rate.\n"
+    "reads a topic's approved goals and their pass rate; `improve action=goals "
+    "goals_action=charter` is the owner's act: it drafts, and with mode=apply commits, the "
+    "topic's charter and goals, and is refused to anything but a person.\n"
     "Returns: each action's own payload, unchanged from calling that verb "
     "directly."
 )

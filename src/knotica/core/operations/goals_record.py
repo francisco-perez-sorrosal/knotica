@@ -179,6 +179,8 @@ def approve_goals(  # noqa: PLR0913 -- the writer's whole input: where, which, w
     draft = _draft(stored, vcs, name, request, now, principal)
     if request.mode == "dry-run":
         return ok(_answer(name, "dry-run", stored, draft))
+    # Refused here before the lock, and again under it: a refused apply leaves no lock file.
+    _refuse_problems(draft)
     return _apply(store, vault_root, name, request, now, principal, _count(draft, stored))
 
 

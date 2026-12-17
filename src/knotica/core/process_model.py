@@ -323,10 +323,16 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
                 {
                     (
                         "improve",
+                        "instrument",
+                        "draft and approve, with the owner, the topic's charter and the goals "
+                        "its bar is held to",
+                    ),
+                    (
+                        "improve",
                         "observe",
                         "read the topic's goals: its pass rate, its charter and the questions "
                         "its owner approved",
-                    )
+                    ),
                 }
             ),
             ("hot", None): frozenset(

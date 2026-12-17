@@ -6,6 +6,7 @@ import ast
 import warnings
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
 
@@ -30,6 +31,7 @@ from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.loop import LoopRunner
 from knotica.core.loop_state import LoopState, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
+from knotica.core.operations.goals_record import approve_goals
 from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.operations.unattended_repair import revert
 from knotica.core.principal import Principal, PrincipalKind
@@ -461,6 +463,34 @@ def _switch_autonomy(vault: Path) -> None:
     switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state="on", principal=OWNER)
 
 
+def _approve_the_goals(vault: Path) -> None:
+    # The act's own writer: the one commit it makes is what the class stands for.
+    approval = {
+        "charter": {
+            "summary": "What agents keep between sessions.",
+            "covers": ["workflow memory"],
+            "leaves_out": [],
+            "owner_words": "I want this topic to say what an agent should remember.",
+        },
+        "goal_list": [
+            {
+                "question": "What does the workflow memory paper store?",
+                "must_cite": ["wang2024awm"],
+                "sibling": "Which part of a session does the paper keep?",
+            }
+        ],
+    }
+    approve_goals(
+        LocalFSStore(vault),
+        vault,
+        TOPIC,
+        approval,
+        mode="apply",
+        clock=lambda: datetime(2026, 12, 17, tzinfo=UTC),
+        principal=OWNER,
+    )
+
+
 def _apply_the_unattended_repair(vault: Path) -> None:
     # The apply's one commit is its revert; the other acts it makes are the band's and the switch's.
     head = git_head_sha(vault)
@@ -473,6 +503,7 @@ def _mark_observed(vault: Path) -> None:
 
 INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("datasets", "freeze"): _freeze_golden,
+    McpUnit("goals", "charter"): _approve_the_goals,
     McpUnit("golden", "save"): _review_golden,
     McpUnit("loop", "set_baseline"): _set_baseline,
     McpUnit("loop", "rebaseline"): _rebaseline,
