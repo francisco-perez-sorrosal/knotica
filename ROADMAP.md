@@ -81,9 +81,10 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | `dec-138`..`dec-142` |
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | `dec-133`..`dec-137` |
 | 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | `dec-143`..`dec-149` |
-| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
+| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | in progress | | |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
+| 2.4 | Unattended writers | — | no | in progress | | |
 | 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | planned | | |
 | 3.2 | Real arena | PR 5 | yes | planned | | |
 | 3.3 | Budgets and adaptive depth | — | no | planned | | |
@@ -193,13 +194,16 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-15 | The overview's time bound on the owner's three vaults is 3 seconds, changed from 2 by the measurement the specification left it to (`.ai-state/measurements/CONTROL_CENTER.md`): all eighteen calls measured were within 2 seconds, but the slowest, the first call of a session with the file cache cold, by 33 milliseconds. The verifier judged the change supported and noted that the record would also have confirmed 2. The owner kept it at 3 seconds the same day |
 | 2026-12-15 | Stage 1 merges into `main`, at the owner's word, as a fast-forward of `main` to the integration branch; the finalize hook on `main` numbers its 26 decision drafts `dec-124` to `dec-149`. Seventeen architectural drafts were first given the dissent a numbered record must carry, each from its own considered options, since a draft is not checked for it and the health check refuses a numbered record without one. The tracker's ADR column names each step's records |
 | 2026-12-15 | Step 1.6's falsifier, first reading, on the day stage 1 merged into `main` and the overview landed: to "Since the overview landed, did you open vaults in turn to learn their state?" the owner answered "No"; to "What was missing?", "Nothing was missing". Not fired. The second reading is due fourteen days after this one, on 2026-12-29, or at the owner's first session after that day |
+| 2026-12-16 | Step 2.1's intake. O-3 is closed: `HOT.md` is not scored. It serves sessions only, printed at session start and returned by step 2.2's `begin`, never read by `query`'s answer path, refused above a hard cap at write, and its edits pass no gate. A goal closes only by its check: no unit sets `passes`; the check's own verdict does, recorded as the gate in the same commit as the check's evidence, and requesting a check is an `operate` act, previewed and confirmed. This replaces the block's "one operation that only the gate principal may call": principal kinds are self-declared, so any caller that declared `gate` could have closed a goal with no check behind it. The step is built at the Full tier in two parts, goals and the session layer, from one specification and one design |
+| 2026-12-16 | At 00:18 PST the owner made `knotica-memory` the default from the dashboard. The loop daemon works on every topic of the default vault, and its process had loaded its code before stage 1 reached `main`; it followed within seconds. In eight minutes it made 16 commits on `knotica-memory`, none pushed: an evaluation of `memory-core` at 0.9633 that it called a regression below 0.9641, though the band in use put it inside noise; a billed arena race of four prompts that promoted one as the topic's own `query.md`; and a rewrite of the loop state that dropped the band, the baseline's run count and its measurements. About $12 to $15 at list prices, $2.98 of it recorded. The canary was not touched. The owner unloaded the daemon, put the default back on `decision-making`, reloaded the daemon on the current build, and chose to reset `knotica-memory` by hand to its pushed state, keeping the 16 commits in a bundle |
+| 2026-12-16 | Step 2.4, "Unattended writers", is added to stage 2 from the incident of the same day. The owner asked whether reset and repair could be automated. The answer, accepted: prevent and detect automatically, and repair by a plan prepared per scenario that a person applies with one confirm. Fully automatic repair was set aside because every change to the instrument is a person's act (the decisions of 2026-12-07 and 2026-12-13). The step bills nothing and runs as a lane beside step 2.1; the files both steps touch are edited in sequence |
+| 2026-12-16 | Choices at the review of the specifications of steps 2.1 and 2.4, each as recommended. Step 2.1's falsifier is read by the sibling gap: each goal carries a held-out sibling question drafted with the charter and sealed until the goal first closes; the reading fires when at least half the siblings of closed goals fail, reads not fired when at most a fifth fail, and cannot tell below five closures or in between; one paired look of the canary serves as a harm alarm. The canary as the primary test was set aside: at 0.9825 on 42 questions one question is worth 0.024 and the headroom is 0.0175, so it can show harm but not gain. The rule is fixed in `.ai-state/measurements/GOALS_FALSIFIER.md` before the first billed look and read after the step lands, once five goals have closed, and the session that drafts the siblings does no goal work. Revealed siblings are offered to the golden review; only a person's freeze adds them. Approving a goal list and switching a topic's autonomy are both `instrument` acts, a person's alone. Autonomy is on or off per topic, off when no record says on, and the loop daemon works on every topic switched on in every configured vault instead of following the configured default |
 
 ### Open
 
 | Id | Question | Recommendation | Needed by |
 |---|---|---|---|
 | O-1 | Install Praxion on the second machine, and by which route? The laptop already has it | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | the first ADR written on that machine |
-| O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
 | O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach. Step 1.4 answered it for the canary: a model reviewer pre-sorts inside generation and a person signs the freeze | 4.3 |
 | O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
 | O-6 | Are episodes captured on every `query`, or only on an explicit call? | Explicit — `query` commits nothing today and should stay a read. Batched where episodes are files in the vault, unbatched where they are rows in the database tier | 5.1 |
@@ -733,17 +737,18 @@ Still client-driven. No invariant changes.
 - **Why.** A goal list turns the loop from defending a baseline into closing named goals; a handoff
   file lets a fresh session get its bearings; a small injected layer carries what every session
   must know.
-- **Lands.** `<topic>/.knotica/goals.json` as a versioned record family, with one operation that
-  flips `passes` and that only the gate principal may call. `progress.md`, one entry per session.
-  `HOT.md` with a hard cap (open decision O-3). A charter step, client-driven: the owner writes a few
+- **Lands.** `<topic>/.knotica/goals.json` as a versioned record family, whose `passes` only the
+  goal check's own verdict sets, recorded as the gate. `progress.md`, one entry per session.
+  `HOT.md` with a hard cap, not scored (O-3, closed on 2026-12-16). A charter step, client-driven: the owner writes a few
   sentences, the client drafts goals and coverage areas, the owner approves the list. The charter is
   also the topic's self-description — what it covers and what it leaves out — which step 2.3 reads.
   The goal check defined by an ADR: answered through the real `query` path, citing a source that matches
-  `must_cite`, with full citation validity. A rule that a closed goal proposes a sibling held-out
-  question into the instrument's staging area.
+  `must_cite`, with full citation validity. Each goal carries a sibling held-out question, sealed
+  until the goal first closes and then offered to the golden review.
 - **See.** A goal pass rate starting at 0 of N; the hot layer printed at session start.
 - **Falsifier.** If goals close while the canary does not move, goals are being answered by rote and
-  the check is too weak.
+  the check is too weak. Read by the sibling gap, with the canary as a harm alarm (decision of
+  2026-12-16).
 
 #### 2.2 Session protocol
 
@@ -778,6 +783,30 @@ Still client-driven. No invariant changes.
 - **Falsifier.** If routing through the catalog is no more accurate than searching every vault
   directly at the sizes of step 3.6, the catalog is overhead and only the shared list of vaults
   should be kept.
+
+#### 2.4 Unattended writers
+
+- **Why.** On 2026-12-16 the loop daemon followed a change of the default vault onto the evidence
+  base, ran code older than the vault's records, dropped `memory-core`'s band from its loop state and
+  promoted a prompt on a reading inside noise. Three causes, each in the code: the scheduled loop
+  works on every topic of whichever vault is the default; a whole-file rewrite drops the fields its
+  writer does not know; a long-running daemon keeps the code it loaded at start.
+- **Lands.** Prevent: a per-topic autonomy record, off when absent and switched only by a person,
+  read by every unattended pass and again where its commits are made, with the daemon working on the
+  topics switched on in every configured vault instead of following the default; whole-file
+  rewriters that keep unknown fields and never replace a record they cannot read; a writer floor per
+  vault, raised by a newer build's first write, refusing an older build at every commit and ref move;
+  a daemon that restarts when its code on disk changes. Detect: two signals in the one attention
+  rule, an instrument changed by something other than a person's act and unattended commits on a
+  topic switched off. Repair: a plan prepared per scenario from a closed table and applied by one
+  person's confirm; unpushed unattended commits at the tip are undone with a verified bundle kept,
+  anything else is reverted forward, and the instrument comes back only by its own person's acts.
+- **See.** The incident of 2026-12-16, replayed on a scratch vault, raises both signals and is
+  repaired to the state before it with one confirm; making a vault the default starts no loop work.
+- **Falsifier.** If, in the 14 days after the owner switches on the topic of `decision-making`, the
+  loop works on a topic of the owner's vaults that no person switched on, or one of the step's two
+  signals names a commit on the owner's vaults that no unattended writer made, then the switch or the
+  signals' predicates are wrong.
 
 ### Stage 3 — Generate and evaluate
 
