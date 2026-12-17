@@ -21,6 +21,7 @@ Exit codes are the deterministic branch — never signal failure by printing:
 | `EXIT_MIGRATION_AVAILABLE` (4) | `tend migrate --check` only; up-to-date is `EXIT_SUCCESS` |
 | `EXIT_NO_GOLDEN_SET` (5) | `improve eval` only; the topic has no golden set |
 | `EXIT_ACCESS_DENIED` (6) | The principal's kind is not granted the command's capability class; nothing ran |
+| `75` (no `EXIT_*` constant) | The loop daemon's exit (`python -m knotica.service`, not a `knotica` command): the code on disk changed under it, and the supervisor restarts it |
 
 ## Adding a subcommand
 

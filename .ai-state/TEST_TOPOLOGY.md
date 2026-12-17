@@ -290,12 +290,17 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_file_size_ratchet.py
+      - tests/test_format_level.py
+      - tests/test_kept_whole.py
       - tests/test_query_retrieval.py
       - tests/test_search.py
       - tests/test_search_in_process.py
       - tests/test_store.py
       - tests/test_store_links.py
       - tests/test_vault_layout.py
+      - tests/test_vcs_refs.py
+      - tests/test_writer_floor.py
+      - tests/test_writer_floor_census.py
 file_dependencies:
   - "src/knotica/store/**"
   - "src/knotica/search/**"
@@ -667,6 +672,7 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_architecture_boundaries.py
+      - tests/test_canary_state_kept_whole.py
       - tests/test_evals_cache.py
       - tests/test_evals_citations.py
       - tests/test_evals_config.py
@@ -802,10 +808,12 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_arena.py
+      - tests/test_arena_compile_kept_whole.py
       - tests/test_arena_eval_scorer.py
       - tests/test_arena_race_characterization.py
       - tests/test_arena_leaves_no_clone.py
       - tests/test_arena_scorer_provenance.py
+      - tests/test_autonomy.py
       - tests/test_best_effort_characterization.py
       - tests/test_branch_namespaces_characterization.py
       - tests/test_branch_scoreboard.py
@@ -863,6 +871,7 @@ selectors:
       - tests/test_loop_state_additive_fields.py
       - tests/test_loop_state_band_fields.py
       - tests/test_loop_state_locked_read.py
+      - tests/test_repair_plan.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
       - tests/test_status_canary.py
@@ -870,7 +879,12 @@ selectors:
       - tests/test_canary_main_history.py
       - tests/test_canary_report_contract.py
       - tests/test_metrics_read_band.py
+      - tests/test_switch_autonomy.py
       - tests/test_td011_eval_rearm.py
+      - tests/test_unattended_facts.py
+      - tests/test_unattended_read.py
+      - tests/test_unattended_repair.py
+      - tests/test_unattended_repair_read.py
 file_dependencies:
   - "src/knotica/core/loop.py"
   - "src/knotica/core/loop_observe.py"
@@ -1074,6 +1088,7 @@ selectors:
     arg:
       - tests/test_access_edges_scheduled.py
       - tests/test_cli_service.py
+      - tests/test_code_freshness.py
       - tests/test_file_size_ratchet.py
       - tests/test_service_daemon_env.py
       - tests/test_service_manager.py
