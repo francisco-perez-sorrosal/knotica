@@ -910,6 +910,7 @@ README omitted despite it being a full, shipped alias.
 | `/knotica:migrate` | `[topic]` | Preview a schema migration, then apply on confirmation. |
 | `/knotica:loop` | `<topic>` | Run one self-improvement loop tick (observe → gate → heal). |
 | `/knotica:guillotine` | `<claim>` | Put a wiki claim on trial: find mentions, audit evidence, generate a dry-run retraction patch. |
+| `/knotica:charter` | `[topic] [vault]` | Write a topic's charter and goal list with its owner: the client drafts, shows the dry-run, and applies only after the owner approves. Every principal field stays empty (the owner acts). `[vault]` as for `/knotica:ingest`: none by default, the configured default vault. |
 
 ## Who acted: trailers, the declaration and the human-touch metric
 
