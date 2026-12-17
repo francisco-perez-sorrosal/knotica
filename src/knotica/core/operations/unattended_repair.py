@@ -21,6 +21,7 @@ directory and read back with git, and only then is the default branch moved to t
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -90,12 +91,17 @@ def preview(store: VaultStore, vault_root: str | PurePath) -> dict[str, Any]:
     answer = render_plan(plan)
     bundle = next((action for action in plan.actions if isinstance(action, Bundle)), None)
     if bundle is not None:
-        answer["bundle"] = str(_bundle_place(VaultVcs(root).git_dir(), bundle, _TIME_PENDING))
+        answer["bundle"] = _relative(root, _bundle_place(VaultVcs(root), bundle, _TIME_PENDING))
     return ok(answer)
 
 
-def _bundle_place(git_dir: Path, bundle: Bundle, stamp: str) -> Path:
-    return git_dir / _BUNDLES_FOLDER / f"{stamp}-{bundle.head}-{bundle.base}.bundle"
+def _bundle_place(vcs: VaultVcs, bundle: Bundle, stamp: str) -> Path:
+    return vcs.git_dir() / _BUNDLES_FOLDER / f"{stamp}-{bundle.head}-{bundle.base}.bundle"
+
+
+def _relative(root: Path, place: Path) -> str:
+    """``place`` relative to the vault's root: the answer never carries the machine's own path."""
+    return os.path.relpath(place, root.resolve())
 
 
 # --- the apply ----------------------------------------------------------------------------------
@@ -153,8 +159,21 @@ def apply(
                     left_behind |= _make(action, apply_)
             except KnoticaError as failure:
                 return {**failure.envelope(), **_answer(plan, made), **left_behind}
+            except (GitError, OSError) as failure:
+                stopped = _stopped(action, failure).envelope()
+                return {**stopped, **_answer(plan, made), **left_behind}
             made.append(action)
         return ok({**_answer(plan, made), **left_behind})
+
+
+def _stopped(action: Action, failure: GitError | OSError) -> KnoticaError:
+    """What git or the disk refused while ``action`` was made, as an error the apply answers with."""
+    return KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"Applying the repair stopped at {action.kind.value} because git or the disk refused"
+        f" ({type(failure).__name__}: {failure}); the actions before it stay made.",
+        fix="Fix what the message names, then preview the plan again and apply the plan it gives.",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +220,7 @@ def _make(action: Action, apply_: _Apply) -> dict[str, str]:
 def _bundle(action: Bundle, apply_: _Apply) -> str:
     """Write the tip run's bundle inside the git directory and read it back with git."""
     vcs = VaultVcs(apply_.root)
-    place = _bundle_place(vcs.git_dir(), action, apply_.now.strftime(_STAMP_FORMAT))
+    place = _bundle_place(vcs, action, apply_.now.strftime(_STAMP_FORMAT))
     try:
         vcs.create_bundle(place, vcs.default_branch(), action.base)
         vcs.verify_bundle(place)
@@ -212,7 +231,7 @@ def _bundle(action: Bundle, apply_: _Apply) -> str:
             f" ({failure}); nothing moved.",
             fix="Look at the vault's git directory and its free space, then preview again.",
         ) from failure
-    return str(place)
+    return _relative(apply_.root, place)
 
 
 def _branch_to_move(action: MoveBranch, apply_: _Apply) -> str:
@@ -309,14 +328,13 @@ def revert(
 
 
 def _revert(action: Revert, apply_: _Apply) -> None:
-    """Read each path a flagged commit changed at the parent of the oldest one, and put it back."""
+    """Put each path a flagged commit changed back to its text before the oldest one that changed it."""
     vcs = VaultVcs(apply_.root)
-    paths = changes(history_of(vcs, vcs.default_branch()), action.sources).restored
-    texts = blobs_at(vcs, action.restore_to, paths)
+    restored = changes(history_of(vcs, vcs.default_branch()), action.sources).restored
     revert(
         apply_.store,
         apply_.root,
-        restore=dict(zip(paths, texts, strict=True)),
+        restore=blobs_at(vcs, restored),
         base=action.restore_to,
         principal=apply_.principal,
     )

@@ -10,6 +10,7 @@ the golden set are named here, to be read at a ref.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
@@ -130,14 +131,14 @@ def history_of(vcs: VaultVcs, branch: str) -> list[HistoryRow]:
         raise _unreadable(f"{type(failure).__name__}: {failure}") from failure
 
 
-def blobs_at(vcs: VaultVcs, ref: str | None, paths: Sequence[str]) -> list[str | None]:
-    """Each path's text at ``ref``, none where it did not exist; no ``ref`` means none anywhere."""
-    if ref is None:
-        return [None] * len(paths)
+def blobs_at(vcs: VaultVcs, at: Mapping[str, str | None]) -> dict[str, str | None]:
+    """Each path's text at the commit it maps to; none where it did not exist there or no commit was."""
+    wanted = [(ref, path) for path, ref in at.items() if ref is not None]
     try:
-        return vcs.read_blobs_at([(ref, path) for path in paths])
+        found = iter(vcs.read_blobs_at(wanted))
     except _READ_FAILURES as failure:
         raise _unreadable(f"{type(failure).__name__}: {failure}") from failure
+    return {path: None if ref is None else next(found) for path, ref in at.items()}
 
 
 def _unreadable(reason: str) -> KnoticaError:
@@ -163,35 +164,58 @@ def _work_tree(vcs: VaultVcs) -> WorkTree:
 class Changes:
     """What the flagged commits changed: the paths to put back, and the ones a person kept.
 
-    ``kept`` maps each path a person changed after a flagged commit to the oldest flagged
-    commit that changed it; those paths are not put back.
+    ``restored`` maps each path to put back to the commit whose text it returns to: the parent
+    of the oldest flagged commit that changed it (none: that commit had no parent, so the path
+    did not exist). ``kept`` maps each path a person's change would be lost by that to the same
+    flagged commit; those paths are not put back.
     """
 
-    restored: tuple[str, ...]
+    restored: Mapping[str, str | None]
     kept: Mapping[str, str]
 
 
 def changes(rows: Sequence[HistoryRow], sources: Collection[str]) -> Changes:
     """The paths ``sources`` changed (the records no revert writes apart), and which a person kept.
 
-    ``rows`` are newest first, so a smaller index is newer. A path is kept when an attended
-    commit that is not itself a source changed it after the oldest source that did.
+    A path goes back to its text at the parent of the oldest source that changed it. It is kept
+    instead when an attended commit that is not itself a source changed it and is not in that
+    parent's history: a later commit, or one a merge brought in, which putting the path back
+    would undo. ``rows`` are every commit of the branch, newest first.
     """
-    oldest: dict[str, tuple[int, str]] = {}
-    for index, row in enumerate(rows):
+    parents = {row.sha: row.parents for row in rows}
+    oldest: dict[str, HistoryRow] = {}
+    persons: dict[str, list[str]] = {}
+    for row in rows:
         if row.sha in sources:
+            oldest |= dict.fromkeys(_paths_of(row), row)
+        elif isinstance(author_of(row.trailers), Attended):
             for path in _paths_of(row):
-                oldest[path] = (index, row.sha)
-    afterwards: set[str] = set()
-    for index, row in enumerate(rows):
-        if row.sha not in sources and isinstance(author_of(row.trailers), Attended):
-            afterwards.update(
-                path for path in _paths_of(row) if path in oldest and index < oldest[path][0]
-            )
-    return Changes(
-        tuple(sorted(set(oldest) - afterwards)),
-        {path: oldest[path][1] for path in sorted(afterwards)},
-    )
+                persons.setdefault(path, []).append(row.sha)
+
+    @functools.cache
+    def before(source: str) -> frozenset[str]:
+        return _history_of(parents, parents[source][:1])
+
+    restored: dict[str, str | None] = {}
+    kept: dict[str, str] = {}
+    for path, source in sorted(oldest.items()):
+        if any(sha not in before(source.sha) for sha in persons.get(path, ())):
+            kept[path] = source.sha
+        else:
+            restored[path] = source.parents[0] if source.parents else None
+    return Changes(restored, kept)
+
+
+def _history_of(parents: Mapping[str, tuple[str, ...]], starts: Sequence[str]) -> frozenset[str]:
+    """The commits reachable from ``starts``, themselves included."""
+    seen: set[str] = set()
+    pending = list(starts)
+    while pending:
+        sha = pending.pop()
+        if sha not in seen:
+            seen.add(sha)
+            pending.extend(parents.get(sha, ()))
+    return frozenset(seen)
 
 
 def _paths_of(row: HistoryRow) -> list[str]:

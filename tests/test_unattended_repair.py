@@ -252,8 +252,8 @@ class TestThePreview:
 
         place = Path(world.preview()["bundle"])
 
-        git_dir = Path(run_git(world.vault, "rev-parse", "--absolute-git-dir").strip())
-        assert place.parent == git_dir / "knotica" / "bundles"
+        assert not place.is_absolute()
+        assert place.parent == Path(".git") / "knotica" / "bundles"
         assert place.suffix == ".bundle"
 
     def test_the_plan_id_changes_when_the_vault_moves(self, world: World) -> None:
@@ -516,10 +516,11 @@ class TestTheUndo:
         pushed = git_head_sha(world.vault)
         old_head = _unattended_commits(world, 3)[-1]
 
-        bundle = Path(world.apply(_plan_id(world.preview()))["bundle"])
+        shown = Path(world.apply(_plan_id(world.preview()))["bundle"])
 
-        git_dir = Path(run_git(world.vault, "rev-parse", "--absolute-git-dir").strip())
-        assert bundle.parent == git_dir / "knotica" / "bundles" and bundle.is_file()
+        assert not shown.is_absolute()
+        bundle = world.vault / shown
+        assert shown.parent == Path(".git") / "knotica" / "bundles" and bundle.is_file()
         assert bundle.name.endswith(f"-{old_head}-{pushed}.bundle")
         run_git(world.vault, "bundle", "verify", "-q", str(bundle))
         run_git(world.vault, "fetch", "-q", str(bundle), f"{old_head}:refs/heads/recovered")
@@ -682,4 +683,92 @@ class TestTheRevertsWriter:
             )
 
         assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+        assert world.footprint() == before
+
+
+def _text(world: World, path: str) -> str:
+    return (world.vault / path).read_text(encoding="utf-8")
+
+
+# --- the order of what an apply makes, and what an apply does when git or the disk refuses ----------
+
+
+class TestTheOrderOfWhatItMakes:
+    def test_a_revert_switches_off_then_reverts_then_restores_the_band_and_keeps_the_persons_page(
+        self, world: World
+    ) -> None:
+        switch_autonomy(world.store, world.vault, topic=TOPIC, state="on", principal=PERSON)
+        world.push()
+        world.commit({f"{TOPIC}/loop.md": "the loop's page\n"})
+        world.commit(
+            {
+                loop_state_path(TOPIC): _reference_state()
+                .model_copy(update={"band": None})
+                .model_dump_json(indent=2)
+            }
+        )
+        tip = world.commit({f"{TOPIC}/persons-page.md": "a person's page\n"}, by=PERSON)
+        answer = world.preview()
+        assert (answer["scenario"], _kinds(answer)) == (
+            "revert",
+            ["switch_off", "revert", "restore_band"],
+        )
+
+        world.apply(_plan_id(answer))
+
+        assert world.operations_since(tip) == ["autonomy", "unattended-revert", "band-adopt"]
+        assert _text(world, f"{TOPIC}/persons-page.md") == "a person's page\n"
+        assert not (world.vault / TOPIC / "loop.md").exists()
+
+    def test_an_undo_switches_the_topic_off_after_the_branch_has_moved(self, world: World) -> None:
+        switch_autonomy(world.store, world.vault, topic=TOPIC, state="on", principal=PERSON)
+        world.push()
+        pushed = git_head_sha(world.vault)
+        _unattended_commits(world, 3)
+
+        answer = world.apply(_plan_id(world.preview()))
+
+        assert [a["kind"] for a in answer["done"]] == ["bundle", "move_branch", "switch_off"]
+        assert world.operations_since(pushed) == ["autonomy"]
+        assert run_git(world.vault, "rev-parse", "HEAD~1").strip() == pushed
+
+
+class TestWhenGitOrTheDiskRefuses:
+    def test_a_move_git_refuses_ends_the_apply_with_its_error_and_the_bundle_it_kept(
+        self, world: World
+    ) -> None:
+        kept = f"{TOPIC}/keep.md"
+        world.commit({kept: "kept\n"}, by=PERSON)
+        world.push()
+        run_git(world.vault, "rm", "-q", kept)
+        run_git(world.vault, "commit", "-q", "-m", "the loop removes it")
+        (world.vault / kept).write_text("a person's untracked draft\n", encoding="utf-8")
+        answer = world.preview()
+        assert answer["scenario"] == "undo"
+        before = world.footprint()
+
+        done = world.apply(_plan_id(answer))
+
+        assert [a["kind"] for a in done["done"]] == ["bundle"]
+        assert done["error"]["code"] == "GIT_ERROR"
+        assert (world.vault / done["bundle"]).is_file()
+        assert world.footprint() == before
+        assert _text(world, kept) == "a person's untracked draft\n"
+
+    def test_a_bundle_folder_the_disk_refuses_ends_the_apply_with_the_error_and_moves_nothing(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _unattended_commits(world, 2)
+        plan_id = _plan_id(world.preview())
+        before = world.footprint()
+
+        def full(*_: object, **__: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(VaultVcs, "create_bundle", full)
+
+        done = world.apply(plan_id)
+
+        assert done["done"] == [] and "bundle" not in done
+        assert done["error"]["code"] == "GIT_ERROR"
         assert world.footprint() == before
