@@ -80,6 +80,24 @@ class GapEvidence:
     pages_added: tuple[str, ...]
     pages_removed: tuple[str, ...]
     prior_generation: int
+    #: Evidence fields this version does not model, carried verbatim so a
+    #: rewrite of the gap re-emits them, as :attr:`GapRecord.extra` does for
+    #: the top level. Never contains a known evidence field name.
+    extra: Mapping[str, object] = field(default_factory=dict)
+
+    def to_payload(self) -> dict[str, object]:
+        """The evidence object as emitted: known fields in schema order, unknown ones after."""
+        payload: dict[str, object] = {
+            "quality_delta": self.quality_delta,
+            "qa_accuracy_delta": self.qa_accuracy_delta,
+            "citation_validity_delta": self.citation_validity_delta,
+            "retrieval_trace": list(self.retrieval_trace),
+            "pages_added": list(self.pages_added),
+            "pages_removed": list(self.pages_removed),
+            "prior_generation": self.prior_generation,
+        }
+        payload.update({key: value for key, value in self.extra.items() if key not in payload})
+        return payload
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -170,15 +188,7 @@ class GapRecord:
             "question": self.question,
             "reference_pages": list(self.reference_pages),
             "reference_pages_exist": self.reference_pages_exist,
-            "evidence": {
-                "quality_delta": self.evidence.quality_delta,
-                "qa_accuracy_delta": self.evidence.qa_accuracy_delta,
-                "citation_validity_delta": self.evidence.citation_validity_delta,
-                "retrieval_trace": list(self.evidence.retrieval_trace),
-                "pages_added": list(self.evidence.pages_added),
-                "pages_removed": list(self.evidence.pages_removed),
-                "prior_generation": self.evidence.prior_generation,
-            },
+            "evidence": self.evidence.to_payload(),
             "manifest_ref": self.manifest_ref,
             "origin": self.origin,
             "reported_reason": self.reported_reason,
@@ -230,6 +240,11 @@ class GapRecord:
                 pages_added=_required_str_tuple(evidence, "pages_added", record="gaps.jsonl"),
                 pages_removed=_required_str_tuple(evidence, "pages_removed", record="gaps.jsonl"),
                 prior_generation=_required_int(evidence, "prior_generation", record="gaps.jsonl"),
+                extra={
+                    key: value
+                    for key, value in evidence.items()
+                    if key not in _EVIDENCE_KNOWN_FIELDS
+                },
             ),
             manifest_ref=_required_str(data, "manifest_ref", record="gaps.jsonl"),
             origin=_optional_str_or_default(
@@ -243,6 +258,11 @@ class GapRecord:
             extra={key: value for key, value in data.items() if key not in _GAP_KNOWN_FIELDS},
         )
 
+
+#: The evidence keys this version models, derived like :data:`_GAP_KNOWN_FIELDS`.
+_EVIDENCE_KNOWN_FIELDS: frozenset[str] = frozenset(
+    spec.name for spec in dataclass_fields(GapEvidence)
+) - {"extra"}
 
 #: The top-level keys this version models, derived from the dataclass itself so
 #: adding a field can never leave it double-counted as an "unknown" extra.

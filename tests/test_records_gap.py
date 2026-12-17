@@ -365,6 +365,50 @@ def test_an_unknown_gap_field_survives_a_full_rewrite_of_the_record():
     assert record.extra == {"novel_field": "added by a future classifier_version bump"}
 
 
+def test_an_unknown_evidence_field_survives_a_full_rewrite_of_the_record():
+    """The evidence object is a nested record a newer writer may extend; a
+    rewrite that rebuilt it from the fields this build knows would erase the
+    extension with no decision taken and no error raised."""
+    payload = json.loads(_gap_record().to_json_line())
+    payload["evidence"]["novel_signal"] = {"weight": 0.25}
+    payload["novel_field"] = "top level"
+
+    record = _records_module().GapRecord.from_json_line(json.dumps(payload))
+    round_tripped = json.loads(record.to_json_line())
+
+    assert round_tripped["evidence"]["novel_signal"] == {"weight": 0.25}
+    assert round_tripped["novel_field"] == "top level"
+    assert record.evidence.extra == {"novel_signal": {"weight": 0.25}}
+
+
+def test_evidence_extra_never_holds_a_known_evidence_field():
+    payload = json.loads(_gap_record().to_json_line())
+    payload["evidence"]["novel_signal"] = 1
+
+    record = _records_module().GapRecord.from_json_line(json.dumps(payload))
+
+    assert GAP_EVIDENCE_FIELDS.isdisjoint(record.evidence.extra)
+
+
+def test_a_record_with_no_unknown_field_emits_the_same_line_as_before():
+    record = _gap_record()
+    line = record.to_json_line()
+
+    assert _records_module().GapRecord.from_json_line(line).to_json_line() == line
+    assert set(json.loads(line)["evidence"]) == GAP_EVIDENCE_FIELDS
+
+
+def test_an_unknown_evidence_field_cannot_displace_a_known_one():
+    mod = _records_module()
+    record = _gap_record(evidence=_evidence(extra={"quality_delta": 99.0, "novel": 1}))
+
+    emitted = json.loads(record.to_json_line())["evidence"]
+
+    assert emitted["quality_delta"] == -0.5
+    assert emitted["novel"] == 1
+    assert mod.GapRecord.from_json_line(record.to_json_line()).evidence.extra == {"novel": 1}
+
+
 # ---------------------------------------------------------------------------
 # parse_gaps_jsonl -- whole-file parse (mirrors parse_qa_jsonl)
 # ---------------------------------------------------------------------------
