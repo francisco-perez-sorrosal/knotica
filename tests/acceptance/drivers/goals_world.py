@@ -23,6 +23,8 @@ from __future__ import annotations
 import io
 import json
 import re
+import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
@@ -30,7 +32,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from drivers import UnboundDriverError
 from drivers.control_center import knotica_from_cli
 from drivers.entry_points import Declaration, McpClient, McpResult, _data
 from drivers.evaluations import CliRun
@@ -428,16 +429,25 @@ class Membership:
 def pre_canary_membership(
     vault: Path, topic: str, cut: str, goals: dict[str, list[str]]
 ) -> Membership:
-    """UNBOUND: the one place a later step binds the pre-canary command the design names.
+    """Run the pre-canary command on ``vault``, ``topic``, the ``cut`` commit and ``goals``.
 
-    Bind it by running that command (in a child, with the test's home and configuration) on
-    ``vault``, ``topic``, the ``cut`` commit and the topic's ``goals`` (goal id to its
-    ``must_cite`` keys), and reading its output into a ``Membership``. No scenario names the
-    command; they all reach it through here.
+    The command is ``scripts/goals_pre_canary.py`` with ``--json``, run in a child that
+    inherits the test's home and configuration. ``goals`` maps a goal id to its ``must_cite``
+    keys. A key with no commit on the default branch's history is left out of
+    ``first_commit``. No scenario names the command; they all reach it through here.
     """
-    raise UnboundDriverError(
-        "The pre-canary command takes a vault, a topic, the cut commit the owner names and "
-        "the topic's goals, and answers each must_cite key's first commit on the default "
-        "branch's history and whether each goal is pre-canary; its name and output are not "
-        "bound yet."
+    script = Path(__file__).resolve().parents[3] / "scripts" / "goals_pre_canary.py"
+    argv = [sys.executable, str(script), "--vault-path", str(vault), "--topic", topic]
+    argv += ["--cut", cut, "--json"]
+    for goal_id, keys in goals.items():
+        argv += ["--goal", f"{goal_id}={','.join(keys)}"]
+    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise AssertionError(
+            f"the pre-canary command exited {done.returncode}: {done.stderr.strip()}"
+        )
+    answer = json.loads(done.stdout)
+    return Membership(
+        first_commit={key: sha for key, sha in answer["keys"].items() if sha is not None},
+        pre_canary=dict(answer["goals"]),
     )
