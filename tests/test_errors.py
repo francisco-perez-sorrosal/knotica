@@ -73,6 +73,12 @@ RETRYABLE_BY_CODE = {
     # Capability seam: the call's principal lacks the class the operation needs --
     # final, retrying the same call as the same principal can never succeed.
     "ACCESS_DENIED": False,
+    # Writer floor: this build's format level is below the vault's recorded floor
+    # (or the floor record cannot be read) -- final, only a newer build clears it.
+    "WRITER_FLOOR": False,
+    # A machine record stored in the vault cannot be read by this build, so a rewrite
+    # is refused rather than built fresh over it -- final, a person repairs the record.
+    "RECORD_UNREADABLE": False,
 }
 
 ERROR_CODE_NAMES = frozenset(RETRYABLE_BY_CODE)
@@ -361,6 +367,22 @@ def test_the_documented_access_denied_fix_cell_is_the_default_fix_of_the_code():
         if cells[0] == "`ACCESS_DENIED`" and len(cells) >= 3:
             documented = cells[2]
     assert documented == errors.DEFAULT_FIX[_code(errors, "ACCESS_DENIED")]
+
+
+def test_the_writer_floor_fix_says_to_run_a_build_at_or_above_the_floor():
+    errors = _errors_module()
+    err = _make_error(errors, "WRITER_FLOOR", "write_page failed because the build is below.")
+    assert "build" in err.fix
+    assert "floor" in err.fix
+    assert err.retryable is False
+
+
+def test_the_record_unreadable_fix_says_to_restore_the_record_or_remove_it_by_hand():
+    errors = _errors_module()
+    err = _make_error(errors, "RECORD_UNREADABLE", "loop state failed because it is not JSON.")
+    assert "history" in err.fix
+    assert "remove" in err.fix
+    assert err.retryable is False
 
 
 # ---------------------------------------------------------------------------
