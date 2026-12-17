@@ -171,8 +171,8 @@ EXEMPT: dict[tuple[str, str], Exempt] = {
         "the transaction's own commit, made after its entry admitted the build"
     ),
     ("core/vault_scaffold.py", "_git_bootstrap"): Exempt(
-        "the bootstrap commit of a vault with files already in it: a known gap, "
-        "not yet admitted against the vault's floor"
+        "the bootstrap commit of a vault with files already in it: its one caller, "
+        "``scaffold_vault``, admits the build against the vault's floor before it runs"
     ),
     ("core/repair_plan.py", "<module>"): Exempt(
         "``ActionKind.MOVE_BRANCH``'s value: the label of a planned act, never a call; the call "
