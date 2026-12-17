@@ -79,7 +79,8 @@ A card for a vault that was read shows, in order:
   commit reads `no commit yet`; a history that cannot be read reads `history unreadable`. The words
   `all five kinds` beside it open the second look: all five kinds in that fixed order, each with its exact UTC time to the second
   or `none`, and what is counted. A commit's time is its committer date on the default branch.
-- **The topic table** has one row per topic, with four columns:
+- **The topic table** has one row per topic, with five columns:
+  - *autonomy*: `on` or `off`, with the sentence beside it. `on` says that the loop works on the topic from its next cycle and its passes may bill; `off` says that the loop leaves the topic alone. An absent or unreadable switch reads `off`.
   - *score*: four decimals, with `±` and the band's spread only where a noise band is in use; `no score yet`
     when there is none.
   - *trend*: `rising`, `falling` or `level`, or `unknown` with the reason it is unknown.
@@ -102,16 +103,16 @@ It is the dashboard's one way to move the default, and it is a two-phase act: th
 it, and the panel then says what the act moves. Nothing changes before the second click.
 
 The panel says that this makes the vault the configured default, names the default now (or says that
-no vault is the default), and says that the loop which follows the configured default works on the
-vault from its next cycle, and that its runs there may bill. It also says that nothing in any vault
-changes.
+no vault is the default), and says what the default chooses: the vault an act acts on when it names
+none. It says that the loop works only on topics switched on, in whichever vault is the default, so
+the act starts no loop work, and that nothing in any vault changes.
 
 Confirming makes one call to write the default in the configuration. The overview then reads at once,
 and the card's default mark comes from that read, not from the act. The outcome line on the card says:
 
-- **Ready vault made the default**: that the vault is the default now, and the loop works on it from
-  its next cycle. The next step is stated as: nothing follows here, since the overview shows the new
-  default mark.
+- **Ready vault made the default**: that the vault is the default now, that an act which names no
+  vault acts on it, and that the loop works only on topics switched on, in any vault. The next step is
+  stated as: nothing follows here, since the overview shows the new default mark.
 - **Vault not ready**: that it is the default now, that the loop has nothing to work on there until
   the vault is ready, and that its card says why. Nothing follows: no next step is offered until the
   vault is ready.
@@ -247,7 +248,7 @@ lane a vault opens on when its address names no lane, and the lane an unrecogniz
    row per signal rather than one per topic (a topic can appear more than once). Each row shows an
    urgency icon plus its word (`blocked`, `waiting`, or `running` — never colour alone), the topic,
    what needs attention, and an `[Open]` (or `[Watch]` for a running loop) button that jumps to that
-   lane. When there is nothing to show, the queue is replaced by an empty state ("Nothing needs
+   lane. The two unattended kinds, `instrument_changed` (`blocked`, the `improve` lane's Instrument stage) and `unattended_commits` (`waiting`, the `tend` lane's doctor stage), open those stages. When there is nothing to show, the queue is replaced by an empty state ("Nothing needs
    you") with a button into `Improve`.
    A topic whose canary alarm has fired adds a `waiting` row in the `improve` lane: its text is the
    server's own sentence about the fall (for example "The canary fell 3.4 standard errors below its
@@ -315,6 +316,8 @@ these four rail positions.
 
 **Improve** is the topic-scoped iterative loop, and the one **cycle**-shaped lane: **Instrument →
 Observe → Gate → Heal → Promote → Prove**, with Prove looping back to Instrument.
+
+The lane's topic header names the topic's autonomy in words, `Autonomy: on.` or `Autonomy: off.`, with the sentence the topic table uses. The dashboard shows the switch and sets nothing; the command line sets it.
 
 Every stage body below is built from one shared **stage-body grammar** — a small set of
 presentation primitives (`SectionCard`, `Stat`/`StatGrid`, `StateList`, `TermHint`) reused across

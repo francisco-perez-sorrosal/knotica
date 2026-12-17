@@ -12,6 +12,7 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [MCP resources and prompts](#mcp-resources-and-prompts)
 - [Plugin aliases](#plugin-aliases)
 - [Who acted: trailers, the declaration and the human-touch metric](#who-acted-trailers-the-declaration-and-the-human-touch-metric)
+- [Unattended writes: the switch, the writer floor and the repair](#unattended-writes-the-switch-the-writer-floor-and-the-repair)
 - [The overview: every configured vault in one read](#the-overview-every-configured-vault-in-one-read)
 - [Capability classes](#capability-classes)
 - [Vault layout](#vault-layout)
@@ -56,6 +57,7 @@ pipe and the SessionStart hook's `2>&1` capture both stay clean. The old names a
 | 5 | `EXIT_NO_GOLDEN_SET` | `improve eval` only: topic has no golden set — run `improve eval --bootstrap` first. |
 | 6 | `EXIT_ACCESS_DENIED` | The call's principal lacks the capability class it needs; nothing ran. |
 | 7 | `EXIT_NO_CANARY` | `improve eval --canary` (an evaluation or a measurement) only: the topic has no frozen canary — generate and freeze one first. |
+| 75 | `CODE_CHANGED_EXIT_STATUS` | A loop daemon or a watcher ended because the code on disk changed under it. Not a failure: the service manager starts a daemon again, and a person starts a watcher again. |
 
 `tend guillotine` reuses the small integers as **command-local** labels: `EXIT_CLAIM_NOT_FOUND = 1`,
 `EXIT_PATCH_FAILED = 3`, `EXIT_APPLY_FAILED = 4` — same values, guillotine-specific meaning.
@@ -102,7 +104,7 @@ silently discarded.
 | `learn` | No | (common only) | Guidance only, exits `0`: Learn is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:ingest` and `knotica prompt ingest`. |
 | `answer` | No | (common only) | Guidance only, exits `0`: Answer is a conversational protocol, so it carries no deterministic CLI verb. Points at `/knotica:query` and `knotica prompt query`. |
 | `improve eval` | Yes (clone's `metrics.jsonl` only; with `--repeats` and `--confirm-usd`, one record on the live vault; with `--canary --bootstrap` and `--confirm-usd`, two local files in the topic's canary folder and no commit; with `--canary` and `--confirm-usd`, one record per look on the live vault, committed before anything of the look is shown, and no `metrics.jsonl` line, manifest or cache anywhere) | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--ref COMMIT` source vault's HEAD (with `--canary`: the commit of the topic's newest main reading on the current instrument, else the head, and it must be on the default branch's first-parent line; with `--canary --repeats`: the commit the stored main baseline records, else as with `--canary`)<br>`--bootstrap` off (stages golden candidates and bills their generation in one call with no preview, does not freeze; with `--canary` it generates the canary's candidates instead: a free preview without `--confirm-usd`, billed up to the amount confirmed with it)<br>`--canary` off (acts on the topic's canary, not its golden set: alone it is one look, with `--repeats K` a measurement of its noise, with `--bootstrap` its generation)<br>`--seed HEX` drawn at random when generation runs, as 32 hexadecimal digits (with `--canary --bootstrap`; a seed passed by hand chooses which records are examined; a preview says whether one was passed, never its value)<br>`--size N` `42` (with `--canary --bootstrap`; at least 1)<br>`--exclude-document KEY [KEY ...]` none (with `--canary --bootstrap`; one or more document keys)<br>`--json` off<br>`--max-total-tokens N` packaged ceiling (`5,000,000`; with `--canary` it bounds each look)<br>`--max-usd USD` packaged ceiling (`$10.00`; with `--canary` it bounds each look)<br>`--judge-snapshot MODEL` pinned default<br>`--worker-snapshot MODEL` pinned default<br>`--n-judge-samples N` harness default, must be odd<br>`--num-threads N` `4` (from 1 to `8`; with `--canary` it is used by a look)<br>`--repeats K` none = one evaluation (with `--canary`, K looks at the canary; at least `2`)<br>`--confirm-usd USD` none = preview only (the most a `--repeats` run, a `--canary --bootstrap` generation or a `--canary --repeats` measurement may spend, and with `--canary` alone the amount that must cover a look's estimate) | Headless per-topic eval harness. Clones the source vault at a pinned SHA — **never touches the live vault** (the one exception is a confirmed `--repeats` run, which commits one measurement record; see [Measuring the noise](#measuring-the-noise-improve-eval---repeats)). Credential: `CLAUDE_CODE_OAUTH_TOKEN` preferred, falls back to `ANTHROPIC_API_KEY` (warns on fallback). `--canary` is read before every other flag, so a run that carries it never reaches the golden bootstrap or the repeat measurement: `--canary --bootstrap` is the canary's generation, a unit of class `instrument` of its own: it plans from the sources as they stood at `--ref` (default: the vault's head, on the default branch's first-parent line) and, without `--confirm-usd`, prints a free preview and exits `0`, making no request and writing nothing; with `--confirm-usd` at or above the estimate it asks the model about the records in order, never spends past the amount, writes two local files and commits nothing (exit `0` at its target, `1` when it stopped short). `--canary` alone is one **look** at the frozen canary and `--canary --repeats K` a **measurement** of its noise, each a unit of class `instrument` of its own and each previewed free: a look scores the canary's questions against the wiki as it stood at one commit and commits one reading, a measurement looks up to K times at one commit and commits one record, and both commit before anything of a score is shown. Their flags, what they print and every exit status with the sentence shown are in [The canary](#the-canary-a-second-frozen-exam), with the generation's five ways of stopping. A misused combination of the canary's flags exits `2` naming the flag, before any configuration is read. A `--vault` that names a vault the configuration does not hold, or one whose folder is no vault, exits `3` naming it, before any request to a model and before anything is written. `--max-usd`, `--max-total-tokens` and `--num-threads` are honoured by a look and a measurement (each bounds one look) and refused with `--canary --bootstrap`, whose one ceiling is `--confirm-usd`; `--judge-snapshot`, `--worker-snapshot` and `--n-judge-samples` are refused with every canary act. |
-| `improve loop` | Yes | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--once` off<br>`--set-baseline SCALAR`<br>`--baseline-policy {latest,best}`<br>`--rebaseline {best,latest}`<br>`--mark-observed` off<br>`--adopt-band ID [ID ...]` off<br>`--autonomy {on,off}` off (the switch; see below)<br>`--canary` off (with `--adopt-band` only: the ids are canary measurements and the act sets the canary's band, not the main band; alone it is exit `2`)<br>`--baseline-from {keep,mean}` `keep`<br>`--better-multiple M` `2`<br>`--worse-multiple M` `2`<br>`--alarm-multiple M` `3`<br>`--interval SECONDS` `5.0`<br>`--eval-threads N` `4`<br>`--observe-quiet SECONDS` `20.0`<br>`--push REMOTE` none<br>`--no-arena` off<br>`--no-observe` off<br>`--branch-prefix` `DEFAULT_BRANCH_PREFIX`<br>`--arena-variants JSON` none = generated variants | The self-improvement watcher (observe → gate → heal). No mode flag ⇒ watch forever (the default; there is no `--watch` flag); the seven mode flags above (`--once`, `--set-baseline`, `--baseline-policy`, `--rebaseline`, `--mark-observed`, `--adopt-band`, `--autonomy`) are mutually exclusive with each other. `--adopt-band` puts measurements into use as the topic's band and exits without an evaluation; the five flags after it (`--canary`, `--baseline-from` and the three multiples) belong to it and are refused without it (see [Putting the measurements into use](#putting-the-measurements-into-use-improve-loop---adopt-band)). `--autonomy on` or `off` is a person's act (class `instrument`: refused at the edge to an agent, a gate or a policy, exit `6`): it makes one `autonomy` commit, none when the topic already reads as asked, prints the topic's autonomy in words (for `on`: that the loop daemon works on the topic from its next cycle and that its passes may bill) and exits `0`; exit `1` with `RECORD_UNREADABLE` when the stored record cannot be read, `TOPIC_NOT_FOUND` for a topic the vault does not hold, or `WRITER_FLOOR` when the vault needs a newer build. The watcher works only on a topic that reads `on`: it ends at once with exit `1` and one line naming `knotica improve loop --topic T --vault V --autonomy on` when the topic reads `off` (before any heartbeat, clone or commit), and again at the top of any tick that finds it switched off; and it ends with exit `75`, one line saying a person starts it again, when the same changed fingerprint of its code is read at the top of two ticks in a row. `--once` and the other one-call modes are never held to the switch. A refusal by the vault at the entry of a one-call mode or the switch is one line, `knotica loop: <CODE>: <what was wrong> <fix>`, on standard error, exit `6` for `ACCESS_DENIED` and `1` otherwise. **Never writes to stdout** — no `--json` exists here. |
+| `improve loop` | Yes | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--once` off<br>`--set-baseline SCALAR`<br>`--baseline-policy {latest,best}`<br>`--rebaseline {best,latest}`<br>`--mark-observed` off<br>`--adopt-band ID [ID ...]` off<br>`--autonomy {on,off}` off (the switch; see [unattended writes](#unattended-writes-the-switch-the-writer-floor-and-the-repair))<br>`--canary` off (with `--adopt-band` only: the ids are canary measurements and the act sets the canary's band, not the main band; alone it is exit `2`)<br>`--baseline-from {keep,mean}` `keep`<br>`--better-multiple M` `2`<br>`--worse-multiple M` `2`<br>`--alarm-multiple M` `3`<br>`--interval SECONDS` `5.0`<br>`--eval-threads N` `4`<br>`--observe-quiet SECONDS` `20.0`<br>`--push REMOTE` none<br>`--no-arena` off<br>`--no-observe` off<br>`--branch-prefix` `DEFAULT_BRANCH_PREFIX`<br>`--arena-variants JSON` none = generated variants | The self-improvement watcher (observe → gate → heal). No mode flag ⇒ watch forever (the default; there is no `--watch` flag); the seven mode flags above (`--once`, `--set-baseline`, `--baseline-policy`, `--rebaseline`, `--mark-observed`, `--adopt-band`, `--autonomy`) are mutually exclusive with each other. `--adopt-band` puts measurements into use as the topic's band and exits without an evaluation; the five flags after it (`--canary`, `--baseline-from` and the three multiples) belong to it and are refused without it (see [Putting the measurements into use](#putting-the-measurements-into-use-improve-loop---adopt-band)). `--autonomy on` or `off` is a person's act (class `instrument`: refused at the edge to an agent, a gate or a policy, exit `6`): it makes one `autonomy` commit, none when the topic already reads as asked, prints the topic's autonomy in words (for `on`: that the loop daemon works on the topic from its next cycle and that its passes may bill) and exits `0`; exit `1` with `RECORD_UNREADABLE` when the stored record cannot be read, `TOPIC_NOT_FOUND` for a topic the vault does not hold, or `WRITER_FLOOR` when the vault needs a newer build. The watcher works only on a topic that reads `on`: it ends at once with exit `1` and one line naming `knotica improve loop --topic T --vault V --autonomy on` when the topic reads `off` (before any heartbeat, clone or commit), and again at the top of any tick that finds it switched off; and it ends with exit `75`, one line saying a person starts it again, when the same changed fingerprint of its code is read at the top of two ticks in a row. `--once` and the other one-call modes are never held to the switch. A refusal by the vault at the entry of a one-call mode or the switch is one line, `knotica loop: <CODE>: <what was wrong> <fix>`, on standard error, exit `6` for `ACCESS_DENIED` and `1` otherwise. **Never writes to stdout** — no `--json` exists here. |
 | `improve compile` | Yes | `--topic NAME` required for the top-level run (checked manually)<br>`--json` off<br>`--no-mipro` off — skip MIPROv2, write a bootstrap artifact instead | Clone → gate on ≥30 query-train examples + a held-out golden set → MIPROv2 optimize → write `<topic>/.knotica/compiled/` → return a branch for human review. No auto-merge. |
 | `improve promote` | Yes on `--apply` | `--topic NAME` required<br>`--branch NAME` required<br>`--json` off<br>`--dry-run` / `--apply` mutually exclusive, required | Human gate: merges `compile/<topic>/<sha>` into the default branch with `--no-ff`, vault-lock guarded. Refuses arbitrary branch names and dirty trees. |
 | `improve bootstrap-train` | Yes | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--target N` `30`<br>`--json` off | LLM-synthesizes seeded QA pairs from the topic's own pages, appends to `qa.jsonl`. A candidate whose question equals one of the topic's canary up to case and punctuation is skipped, and the result's `skipped_canary` counts them (`0` when none); the key is present only for a topic that has a canary, and a topic with none gets the result without it. |
@@ -111,6 +113,7 @@ silently discarded.
 | `fill discover` | Yes (clean no-op without a search provider) | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--max-gaps N` none = all | Drains open `genuine_gap` records through the configured search provider + OpenAlex, stages ranked candidates in `suggestions.jsonl`. When no `KNOTICA_YOUCOM_API_KEY` resolves — process environment first, then `./.env`, then `~/.config/knotica/.env` — prints a no-op notice and exits `0`. |
 | `tend doctor` | No | `--quick` off<br>`--json` off<br>`--fix` off (read-only guidance) | Deterministic mechanical checks — never invokes an LLM. Exit `1` on any FAIL row. |
 | `tend doctor repair` | Yes | `--dry-run` / `--apply` mutually exclusive, required<br>`--paths PATH...` required with `--apply` unless `--all-tracked`<br>`--all-tracked` off<br>`--delete-untracked` off<br>`--json` off | Path-scoped restore to HEAD, vault-lock guarded. Never `git restore .`. |
+| `tend doctor unattended` | Yes on `--apply` | `--vault NAME` the configured default vault<br>`--json` off<br>`--apply PLAN_ID` none = print the plan | Prints the plan that repairs unattended writes, and reads and writes nothing without `--apply`. With `--apply`, a person makes the plan with that id (class `instrument`). A refusal is one line on standard error. See [the repair](#unattended-writes-the-switch-the-writer-floor-and-the-repair). |
 | `tend okf check` | No | `--strict` off<br>`--export-ready` off | OKF compatibility check; all output via stderr (payload-on-stderr, like `guillotine`). |
 | `tend okf export` | Yes | `--output PATH` / `-o` required<br>`--pure` off<br>`--link-style {bundle-relative,relative}` `bundle-relative`<br>`--lossy-embeds` off<br>`--force` off<br>`--export-ready` off | Writes a portable OKF bundle to `--output`. |
 | `tend okf repair` | Yes | `--dry-run` / `--apply` mutually exclusive, required<br>`--force` off | One git commit on `--apply`; relocates old reports, skips dirty/uncommitted files. |
@@ -835,7 +838,7 @@ sub-action. There is no alias layer — the old flat names return an unknown-too
 | `golden` | `improve action=golden` + `golden_action=` | `accepted_json=""` | Actions: `load`, `save`. No. |
 | `loop` | `improve action=loop` + `loop_action=` | `scalar`, `policy=""`, `mode="best"`, `eval_min_interval_hours`, `eval_window`, `eval_num_threads`, `arena_scorer`, `confirm=""`, `num_threads`, `measurements`, `baseline_from="keep"`, `better_multiple`, `worse_multiple`, `alarm_multiple`, `state` | Actions: `run_once`, `set_baseline`, `baseline_policy`, `rebaseline`, `cadence`, `run_eval`, `adopt_band`, `autonomy`. **Both** `rebaseline mode=best` and `set_baseline` refuse to freeze a bar above the newest measurement on the same instrument (an unreachable bar; the refusal names `mode=latest` as the exit). `set_baseline` defaults `harness_version` to the *current* instrument rather than null, so the freeze records what measured it. `cadence` with no params reads; with any of the four keys it validates **all** of them before writing one, refusing a bad value as `INVALID_ARGUMENT` (a bad argument, not a broken install). `cadence arena_scorer=eval` is **two-phase**: a bare call returns a preview (`requested_arena_scorer`, `estimated_cost`, a single-use `confirm_nonce`, `ttl=300`) and writes nothing; pass that nonce as `confirm` to apply. `arena_scorer=heuristic` is free and applies in one call. `adopt_band` puts the noise measurements named by `measurements` (ids separated by commas) into use as the topic's band, or takes it out of use when `measurements` is `none`; `baseline_from` is `keep` or `mean` and each multiple is a number from `0` to `10`, omitted to keep the topic's, else the default (`2`, `2`, `3`). It applies in one call and is a person's act (class `instrument`); see [Putting the measurements into use](#putting-the-measurements-into-use-improve-loop---adopt-band). `autonomy` switches the topic's unattended work to `state`, `on` or `off`: the loop daemon and the watcher act on a topic only while its `.knotica/autonomy.json` reads `on`, and a topic with no record reads `off`. It makes one `autonomy` commit, none when the topic already reads as asked, keeps fields a newer build stored, and is refused `RECORD_UNREADABLE` when the stored record cannot be read and `TOPIC_NOT_FOUND` for a topic the vault does not hold. Switching on answers `{topic, autonomy, changed, commit_sha, message}`, the message saying the daemon works on the topic from its next cycle and that its passes may bill. A person's act (class `instrument`): refused `ACCESS_DENIED` to an agent, a gate or a policy. No (nonce-confirmed instead — see below). |
 | `notes` | `tend action=notes` + `notes_action=` | `note_id=""`, `intent="all"`, `status="all"`, `cursor=""`, `limit=20`, `anchor=0`, `page=""`, `quote=""`, `target="trainset"`, `question=""`, `answer=""`, `verdict="good"`, `mode="dry-run"` | Actions: `list`, `read`, `drift`, `reanchor`, `detach`, `promote`, `archive`. Yes, on the 4 mutating actions. |
-| `vault_health` | `tend action=vault_health` + `vault_health_action=` | `quick=False`, `fix=False`, `paths_json="[]"`, `all_tracked=False`, `delete_untracked=False`, `strict=False`, `force=False`, `mode="dry-run"` | Actions: `doctor`, `repair`, `okf_check`, `okf_repair`, `lint`, `metadata_tree`. Yes, on `repair`/`okf_repair`. |
+| `vault_health` | `tend action=vault_health` + `vault_health_action=` | `quick=False`, `fix=False`, `paths_json="[]"`, `all_tracked=False`, `delete_untracked=False`, `strict=False`, `force=False`, `mode="dry-run"`, `plan_id=""` | Actions: `doctor`, `repair`, `okf_check`, `okf_repair`, `lint`, `metadata_tree`, `unattended`. Yes, on `repair`/`okf_repair`. `unattended` without `plan_id` is the repair's plan and writes nothing; with `plan_id` it makes that plan, a person's act (class `instrument`), and is refused to every other principal. See [unattended writes](#unattended-writes-the-switch-the-writer-floor-and-the-repair). |
 
 **`loop`'s `run_once` and `run_eval` are two-phase billed** (as `improve action=loop loop_action=run_once`). Call once with no `confirm` to
 mint a single-use nonce and see a cost preview (`ttl=300` seconds) — nothing is billed. Call again
@@ -1014,6 +1017,94 @@ Human touches per merged change: unavailable (history could not be read)
 > declarations, not people: an agent that declares itself `human` is counted as one (see the
 > warning above).
 
+## Unattended writes: the switch, the writer floor and the repair
+
+An unattended write is a commit whose trailer block names the surface `loop`, or a commit with no complete trailer block: a commit made by hand, or by a build older than the trailers. Three mechanisms bound them: a switch per topic that only a person sets, a writer floor per vault below which no build writes, and two attention kinds with a repair for what got through. Nothing switches a topic off by itself. A signal never changes a topic's switch, and only a person's act does.
+
+### The switch
+
+Each topic's switch is `.knotica/autonomy.json` inside the topic's folder: `{"schema_version": 1, "state": "on"}` or `"off"`. A topic reads `on` only when that record exists, parses, holds `schema_version` 1 and holds `state` `on`. Every other reading is `off`, including an absent record, an unreadable one and a `state` this build does not know. The switch is read at the default branch's tip. Who switched a topic and when are the commit's own trailers and date; the record repeats neither.
+
+Set it with either of these:
+
+- `knotica improve loop --topic NAME --vault PATH --autonomy {on,off}`. `--vault` defaults to the configured default vault. The flag has no default state: without it no switch is made. It makes one `autonomy` commit recorded `human`, makes none when the topic already reads as asked, prints the topic's state in words and exits `0`.
+- `loop` over MCP with `action=autonomy`, `topic`, `state` (`on` or `off`) and `vault`. It answers `{topic, autonomy, changed, commit_sha, message}`.
+
+Both are of class `instrument`: a principal that is not a person (`agent`, `gate` or `policy`) is refused with `ACCESS_DENIED`, which is exit `6` on the command line. A stored record this build cannot read is refused with `RECORD_UNREADABLE`, a topic the vault does not hold with `TOPIC_NOT_FOUND`, and a vault whose writer floor is above this build with `WRITER_FLOOR`. A switch keeps the fields a newer build stored.
+
+The switch governs three things:
+
+- The loop daemon works, on each cycle, on every topic that reads `on` in every configured vault. The configured default vault chooses nothing, and a topic that reads `off` gets no tick.
+- The watcher (`knotica improve loop --topic NAME` with no mode flag) ends at once with exit `1` when its topic reads `off`, before any heartbeat, clone or commit. It ends the same way at the top of any tick that finds the topic switched off.
+- An unattended commit to a topic that reads `off` is refused where it is made, under the vault's lock, with `ACCESS_DENIED`. The refusal names the command that switches the topic on.
+
+The one-call modes (`--once`, `--set-baseline`, `--rebaseline`, `--baseline-policy`, `--mark-observed` and `--adopt-band`) and a person's own writes are not held to the switch.
+
+### The writer floor and the format level
+
+Each vault records its writer floor in `.knotica/format.json` at its root: `{"writer_floor": n}`, committed. A build's format level is `FORMAT_LEVEL` in `src/knotica/core/format_level.py`, which is `1` in this release. A build below the floor refuses every write with `WRITER_FLOOR`, before it takes the lock or changes a byte, and still reads the vault and reports on it. A build at or above the floor is admitted, and a newer build's first write raises the floor to its own level in the same commit. A build that cannot read the format record refuses every write with `WRITER_FLOOR`.
+
+The floor only rises, and no act of knotica lowers it. To run an older build on a vault, a person edits the record by hand, which leaves an unattributed commit.
+
+A whole-file rewrite of a machine record keeps each field its writer does not know. A record that cannot be read is refused with `RECORD_UNREADABLE` and kept as it is.
+
+### The two attention kinds
+
+`instrument_changed` and `unattended_commits` join the attention rule of [signals](#signals) and show wherever attention does: the overview, Home and the command line's nudge. Both read only the vault's history. A vault whose history cannot be read raises neither.
+
+- **`instrument_changed`** (`blocked`, lane `improve`) counts the parts of a topic's instrument that moved without a person's act. Its loop state's baseline, band or policy is compared with the reference loop state: the topic's `loop-state.json` at the newer of its newest person's instrument act and the oldest attributed commit of the default branch. A topic with no reference state raises no loop-state part. Its golden set and its canary folder each count when their newest change is not a person's instrument act on them.
+- **`unattended_commits`** (`waiting`, lane `tend`) counts a topic's flagged commits. A flagged commit is an unpushed commit of the topic that either has no trailer block while an older commit of the default branch carries a valid one, or names the surface `loop` while the topic read `off` at that commit. A person's `unattended-revert` newer than the commit clears it for the whole vault.
+
+### Restart on a code change
+
+The loop daemon and the watcher take a fingerprint of the installed package when they start: the path, size and modification time of each source file, never its contents. Between cycles, never inside a pass, they read it again. When the same changed fingerprint is read at two cycles in a row, the process ends with status `75` (`CODE_CHANGED_EXIT_STATUS`), so that no pass runs on code the vault may no longer accept. The service manager starts a daemon again; a person starts a watcher again.
+
+### The repair
+
+`knotica tend doctor unattended` prints the repair's plan for a vault. Its flags are `--vault NAME` (default: the configured default vault), `--json` (default off, a table) and `--apply PLAN_ID` (default none: the plan is printed). Over MCP, `vault_health` with `action=unattended` answers the plan when `plan_id` is absent (its default, `""`). The preview reads the vault, writes nothing, takes no lock, and any caller may read it.
+
+The apply is a person's act (class `instrument`) and is refused to every other principal. It takes the vault's lock, computes the plan again, and refuses with nothing done when the plan's id differs from the one shown. Its actions run in the plan's order, each recorded as the person's and each all or nothing. The first action that fails stops the apply, and the actions already made stay made.
+
+The plan's answer holds `scenario`, `plan_id`, `commits` (each with `sha`, `author`, `topics` and `flagged`), `actions` (each with its `kind` and arguments), `left` (each with `topic`, `kind` and `fix`), `bundle` when an undo would write one (its path relative to the vault's root) and `done` on an apply (the actions completed). The `plan_id` is a digest of the plan's head, its upstream, its scenario and its actions.
+
+The first scenario whose condition holds is the plan:
+
+| `scenario` | Holds when | Actions |
+|---|---|---|
+| `blocked_dirty` | the work tree has uncommitted changes | none: nothing is done |
+| `blocked_runner` | a loop runner reads alive on a topic that reads `off` | none: nothing is done |
+| `undo` | every flagged commit lies in the tip run | `bundle`, `move_branch`, `switch_off`, `restore_band`, `restore_policy` |
+| `revert` | a flagged commit lies outside the tip run | `switch_off`, `revert`, `restore_band`, `restore_policy` |
+| `restore` | a topic's loop state at the head differs from its reference in a field the repair restores | `switch_off`, `restore_band`, `restore_policy` |
+| `nothing` | none of the above | none |
+
+The tip run is the unattended, unpushed commits at the tip of the default branch, read along first parents down to the newest attended commit or the upstream's commit.
+
+The actions:
+
+- `switch_off`: a person's `autonomy` commit that switches the topic off.
+- `bundle`: writes a git bundle of the tip run into the vault's git directory, reads it back with git, and stops with nothing moved when it does not verify.
+- `move_branch`: moves the default branch back to the base of the tip run. It makes no commit and pushes nothing, and it runs only when every commit of the range is unattended and unpushed. It is the one write that makes no commit; fetching the bundle restores the old head.
+- `revert`: makes one `unattended-revert` commit that restores each path the flagged commits changed to its content before the oldest of them, and removes a path that did not exist then. A path an attended commit changed after that is kept and listed in `left`. A revert never touches an attended commit.
+- `restore_band`: puts the topic's band back from its own records, as the person's `band-adopt` does.
+- `restore_policy`: puts back the baseline policy the reference state records, as the person's `baseline-policy` does.
+
+The `left` kinds say what the plan does not do: `golden_set` and `canary` (only a person's freeze sets them again, and `fix` names the command), `band` (it cannot be restored from its own records), `paths` (an attended commit changed the path after the flagged commit), and `work_tree` and `runner` (the two blocked scenarios).
+
+### Limits
+
+- The switch has two states. Only a person's act moves a topic between them.
+- Detection reads unpushed commits only. A commit a person pushes, or a watcher pushes with `--push`, is no longer counted. `instrument_changed` reads the head and has no such limit.
+- A commit made by hand has no trailer block. It is flagged while unpushed, and an undo lists it among the commits it removes. Push it first to keep it.
+- A commit that touches only files at the vault's root is counted on no topic.
+- A baseline that an unattended commit changes together with its run count, on a topic with no band in use, raises no row. The record cannot tell that change from a legitimate one, such as a first observation, a raise under `best` or a re-freeze.
+- The repair never undoes or reverts an attended commit, never undoes a pushed commit, and never restores a golden set or a canary from history. A merge whose second parent reaches a commit outside the unpushed set is not undone; the plan reverts instead.
+- A revert never restores the autonomy record, the format record or the golden review. The band and the baseline come back only through the person's acts that set them.
+- Builds older than this release read neither the switch, the floor nor the fingerprint, so a process running one is not stopped by any of this. Against it the remedies are the detection, the repair, and a person's reload of the daemon.
+- The MCP server's and the dashboard server's own processes keep the code they started with.
+- A fingerprint change that leaves the package unable to import makes the service manager restart the daemon at its own pace (about every 10 seconds under launchd). Each restart makes no commit, and its runners read as not alive. Touching a source file without changing it restarts the daemon once.
+- A principal is self-declared, as for every act on this page.
+
 ## The overview: every configured vault in one read
 
 `vault` with `action="overview"` (MCP) and `knotica overview` (command line) give one answer: every
@@ -1080,12 +1171,13 @@ set, and the failure itself goes to the server's log.
 **A topic row.** Topics are listed as every status view lists them (a folder at the vault's root
 that is not hidden and not a [reserved name](#reserved-top-level-names)), in that list's order and
 spelled as the vault's filesystem returns them. A row that was read holds `name`, `status` `read`,
-`score`, `band`, `trend`, `last_activity` and `signals`, and nothing of the topic's canary but its
+`autonomy`, `score`, `band`, `trend`, `last_activity` and `signals`, and nothing of the topic's canary but its
 `canary_alarm` row among `signals`. A topic that could not be read holds `name`, `status`
 `unavailable` and `reason` `unreadable`, and no other field.
 
 | Field | Value |
 |---|---|
+| `autonomy` | `on` or `off`: the topic's switch as its `autonomy.json` reads at the default branch's tip. Every reading that is not `on` is `off`: an absent record, an unreadable one, and a `state` this build does not know. See [unattended writes](#unattended-writes-the-switch-the-writer-floor-and-the-repair). |
 | `score` | `{scalar, generation, timestamp, harness_version}` of the newest evaluation record, or `null` when the topic has none. `null` is never `0`. |
 | `band` | The [`band` object](#the-scalar-with-its-band) `improve action=metrics_read` answers for the same topic, field for field; its `state` is `in_use` exactly when a band is in use. |
 | `trend` | `{direction}` with `rising`, `falling` or `level`; or `{direction: "unknown", reason}` with one of four reasons. |
@@ -1162,6 +1254,8 @@ urgency and one lane, and the rows a topic raises come in this order:
 | `canary_alarm` | `waiting` | `improve` | the `alarm` of its `canary` object is `fired` | `1` |
 | `compile_ready` | `waiting` | `improve` | it is compile-ready | `1` |
 | `runner_active` | `running` | `improve` | its runner is `alive`, read from the runner's heartbeat | `1` |
+| `instrument_changed` | `blocked` | `improve` | a baseline, band or policy field of the topic's loop state differs from its reference state, or its golden set or canary folder changed in a commit that is not a person's instrument act on it | the number of drifted parts |
+| `unattended_commits` | `waiting` | `tend` | the topic has a flagged commit: an unpushed commit with no trailer block after an attributed history, or an unpushed `loop` commit made while the topic read `off` at that commit | the flagged commits |
 
 This is the rule the Home lane applies, moved unchanged, so `home`, `knotica home` and the overview
 cannot disagree, with its known false negative: open gaps beside one old suggestion raise no
@@ -1265,7 +1359,7 @@ The five classes, from the weakest effect to the strongest:
 - `write` is any other change to a vault.
 - `operate` spends money or runs a loop pass.
 - `admin` decides which vaults knotica knows and how it is set up on the machine.
-- `instrument` sets what knowledge is measured against: a baseline set by hand, a reading the caller supplies in place of a measured one, the golden set, or a topic's canary, every act on which (generating, freezing, evaluating and measuring it, and putting its band into use) is a person's.
+- `instrument` sets what knowledge is measured against, and whether the loop may act on a topic unattended: a baseline set by hand, a reading the caller supplies in place of a measured one, the golden set, a topic's canary, or a topic's switch. Every act on which (generating, freezing, evaluating and measuring it, putting its band into use, and switching the loop on it) is a person's.
 
 **Classing a new unit.** Pick the class of its strongest effect and add it to the tables of `src/knotica/core/capabilities.py`, the one place a class is declared. A unit the server or the parser offers with no class is refused to every principal at each entry point (the tool call, the command line), and the verification chain fails naming it until it has one, in both directions: a class kept for a unit that is gone fails the same way. The two tables below are then checked against that declaration; the drift test prints the expected tables on a mismatch, so updating this document is a paste.
 
@@ -1565,11 +1659,11 @@ The limits of the rule:
 A merge into the default branch that knotica makes (`improve promote`, the branches promote, `compile promote`,
 the loop's own gate and the loop's merge of an observation's result) is refused when it would do any of these:
 
-- **Add, change or delete a topic's loop state, a measurement record, its frozen golden set, its canary folder or the golden review's reviewed file**:
-  `<topic>/.knotica/loop-state.json`, anything under `<topic>/.knotica/noise/`, anything at or under
+- **Add, change or delete a topic's loop state, its autonomy record, a measurement record, its frozen golden set, its canary folder, the golden review's reviewed file or the vault's writer floor**:
+  `<topic>/.knotica/loop-state.json`, `<topic>/.knotica/autonomy.json`, `.knotica/format.json` at the vault's root, anything under `<topic>/.knotica/noise/`, anything at or under
   `<topic>/.knotica/canary/`, and `golden.jsonl`, `MANIFEST.json` and `golden.staging.reviewed.jsonl` in
   `<topic>/.knotica/datasets/`. Each has its own writer on the default branch (the golden set and the canary's
-  frozen files, a person's freeze; the reviewed file, the golden review's own save). The review's other
+  frozen files, a person's freeze; the reviewed file, the golden review's own save; the switch, a person's `autonomy` commit; the floor, the write that raises it). The review's other
   staging file and the training set are not protected.
 - **Leave a link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
   `.knotica` folder, or at or under the vault's own `.knotica` folder.
@@ -1592,7 +1686,7 @@ hand can.
 
 ## Error envelope
 
-`ErrorCode` — 18 codes. 16 can appear as a hard `error` (`isError=True`); two ride on a
+`ErrorCode` — 20 codes. 18 can appear as a hard `error` (`isError=True`); two ride on a
 success envelope as warnings only.
 
 A failure is `{"error": {code, message, fix, retryable}}`: `code` is one of the codes below,
@@ -1620,6 +1714,8 @@ so a surface chooses its words from the cause, never from the message. No other 
 | `SUGGESTION_NOT_APPROVED` | Action requires `approved` status. | Approve first: `fill action=suggestions_review suggestions_review_action=approve mode=apply`. |
 | `NOTE_NOT_FOUND` | `note_id` not in topic. | Call `tend action=notes notes_action=list`. |
 | `ACCESS_DENIED` | The call's principal has not been granted the capability class the operation needs; nothing ran. | The call needs a principal that has been granted this capability class; ask a principal that holds it to make the call. |
+| `WRITER_FLOOR` | The vault's writer floor, in its `.knotica/format.json`, is above this build's format level, or this build cannot read that record. Nothing was written. | Run a build at or above the vault's writer floor; this build may read the vault and may not change it. |
+| `RECORD_UNREADABLE` | A stored record a write would replace cannot be read, so it is kept as it is. Nothing was written. | Restore the record from the vault's history, or remove it by hand, then call again. |
 | `SECRET_SCRUBBED` | **Warning only** — write succeeded, a secret was redacted. | Review the redacted spans. |
 | `ANCHOR_DEGRADED` | **Warning only** — note saved, anchor pin weak/unprovable. | Call `tend action=notes notes_action=read`; re-capture naming a more specific page. |
 

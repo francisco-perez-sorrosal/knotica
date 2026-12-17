@@ -717,7 +717,7 @@ No behavior changes.
   reason otherwise. The dashboard opens one level above the lanes, on a card per vault; selecting a
   vault only changes what is shown, topics and knowledge bases are created in the vault shown, a
   handoff names it, and one control, in two steps with its consequence shown, is the only act that
-  moves the configured default, which the billed loop follows. With no usable configuration the
+  moves the configured default, which the loop does not follow (step 2.4 switches the loop per topic). With no usable configuration the
   refusal names its cause from a closed set of four, and the command line and the dashboard choose
   their words from it. Measured on the owner's three vaults
   (`.ai-state/measurements/CONTROL_CENTER.md`): about half a second a call in a running server, 1.97
@@ -813,6 +813,7 @@ Still client-driven. No invariant changes.
   this wording, 14 days after the migration act (or at the owner's first session after that day), with
   the overview's answer for the owner's vaults at hand. The reading is a dated row of § 4 quoting both
   questions, the owner's answers and the verdict: fired when either answer is yes.
+- **Landed.** Built on the stage branch on 2026-12-17 and not yet merged to `main`: the switch and its record, the writer floor and the format level, the daemon and the watcher held to the switch and ending on a code change, the two signal kinds, the repair's plan with its preview and its apply on the command line and over MCP, and the make-default control's words, which now say that the loop works only on topics switched on. Not done: the migration act on `decision-making` (the owner's, with the daemon's unload and reload, recorded in § 4); the falsifier's reading, 14 days after that act. Until the owner's act the daemon on this build idles and the overview shows the topic `off`. A daemon running a build before this one is stopped by the owner's unload, since this build cannot stop it, and `unattended_commits` names its commits on any `off` topic until then.
 
 ### Stage 3 — Generate and evaluate
 

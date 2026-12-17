@@ -568,18 +568,23 @@ knotica improve loop --topic quantum          # watch forever; Ctrl-C exits clea
 knotica improve loop --topic quantum --once   # one tick; exit code 1 if an acted step failed its gate
 ```
 
-`--topic` is required; everything else has a default. `--once`, `--set-baseline SCALAR`,
-`--baseline-policy`, `--rebaseline`, and `--mark-observed` are mutually exclusive modes, and the last
-four run and exit without evaluating anything. Tuning knobs: `--interval` (`5.0` s, floored at 0.2),
+`--topic` is required; everything else has a default. `--once`, `--set-baseline SCALAR`, `--baseline-policy`, `--rebaseline`, `--mark-observed`, `--adopt-band` and `--autonomy` are mutually exclusive modes. Every one except `--once` runs and exits without evaluating anything. Tuning knobs: `--interval` (`5.0` s, floored at 0.2),
 `--observe-quiet` (`20.0` s), `--eval-threads` (`4`, range 1–8), `--push REMOTE`, `--no-arena`,
 `--no-observe`, `--branch-prefix` (`loop/c/`), and `--arena-variants`. The MCP `loop` dispatcher
 exposes `run_once`, `set_baseline`, `baseline_policy`, `rebaseline`, `cadence`, and `run_eval`;
 `branches`, `arena`, and `compile` cover the rest. Full parameter lists: [reference](reference.md).
 
 `knotica service install` registers the loop with launchd (macOS) or systemd `--user` (Linux),
-supervising every 30 seconds and re-resolving the topic set fresh each cycle, so a topic added after
-install needs no reinstall. Each cycle is the same observe-then-gate tick the foreground watcher
+supervising every 30 seconds. Each cycle it works on every topic switched on in every configured vault, read fresh, so a topic switched on after install needs no reinstall. The configured default vault chooses nothing, and a topic that reads `off` gets no tick. The daemon ends with status `75` when the code on disk changes, and its service manager starts it again. A topic is switched on by a person's act, `knotica improve loop --topic T --vault V --autonomy on`, which makes one commit and bills nothing itself; the passes that follow may bill. The switch, the writer floor and the repair are in [unattended writes](reference.md#unattended-writes-the-switch-the-writer-floor-and-the-repair). Each cycle is the same observe-then-gate tick the foreground watcher
 runs, arena included; the one difference is the debounce, which the daemon does not apply.
+
+Unattended writes are bounded three ways. The writer floor, in the vault's `.knotica/format.json`, refuses
+every write from a build below it; a newer build raises it on its first write. Two attention kinds
+surface what got through: `instrument_changed` (`blocked`) counts instrument parts that moved without a
+person's act, and `unattended_commits` (`waiting`) counts unpushed commits that name the loop while their
+topic read `off`, or that lack a trailer block where a valid one is expected. `knotica tend doctor
+unattended` prints the repair plan for a vault, and `--apply PLAN_ID` makes that plan as a person's act.
+The rules, flags and limits are in [unattended writes](reference.md#unattended-writes-the-switch-the-writer-floor-and-the-repair).
 
 Runtime liveness lives in gitignored files under `<vault>/.knotica/locks/`: a per-topic heartbeat, an
 eval progress file, and the attempt clock the retry floors read. A runner counts as dead once its
