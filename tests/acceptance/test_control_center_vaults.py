@@ -80,6 +80,7 @@ ALLOWED_KEYS = {
             "trend",
             "last_activity",
             "signals",
+            "autonomy",
         )
     ),
     *(
@@ -438,7 +439,16 @@ def test_a_read_vaults_topics_are_knoticas_own_list_of_its_topics_in_that_order(
 def test_a_topic_row_that_was_read_carries_every_field_of_a_read_topic(three_topics: Path) -> None:
     row = topic_rows("main")["omega-topic"]
 
-    assert set(row) == {"name", "status", "score", "band", "trend", "last_activity", "signals"}
+    assert set(row) == {
+        "name",
+        "status",
+        "score",
+        "band",
+        "trend",
+        "last_activity",
+        "signals",
+        "autonomy",
+    }
     assert row["status"] == "read"
 
 
