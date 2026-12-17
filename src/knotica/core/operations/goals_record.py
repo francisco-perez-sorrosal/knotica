@@ -7,13 +7,16 @@ Two acts change these records and this module is where both are made:
   writes nothing; an apply is one ``goals-approve`` commit, a decision only a person may make
   (the transaction refuses any other principal whoever calls here).
 * ``record_goal_verdict`` writes what one check found. It is the only route by which a goal's
-  ``passes``, ``closed_at``, counters or ``last_check`` ever move: the rule (``goals.verdict``)
-  decides the move, this module applies it, and no parameter of either function can set one of
-  those fields. The commit is a record made by the ``goal-check`` gate whoever asked.
+  ``passes``, ``closed_at``, counters or ``last_check`` ever move: the caller hands over what an
+  answer cited, this module reaches the verdict itself through the rule (``goals.verdict``)
+  against the stored goal's ``must_cite`` and the sources stored at the commit the answer read,
+  and no parameter of either function can set a verdict or any of those fields. The commit is a
+  record made by the ``goal-check`` gate whoever asked.
 
 Both writers read the records again inside the transaction's lock, refuse one that is
 unreadable or written by a newer build (``INVALID_FRONTMATTER``) and refuse a vault that does
 not have its default branch checked out, so a record lands on the default branch or nowhere.
+The verdict writer reads ``goals.json`` alone: a charter it never writes cannot lose a check.
 A commit's title is a count or an id, never a goal's text: the title lands in ``log.md``.
 """
 
@@ -50,17 +53,18 @@ from knotica.core.goals.record import (
     goal_number,
     goals_path,
     parse_goal_id,
+    parse_goals,
     render_charter,
     render_goals,
 )
 from knotica.core.goals.source_names import stored_names_at
-from knotica.core.goals.verdict import Decision, Effect, advance, cap_answer
+from knotica.core.goals.verdict import Decision, Effect, advance, cap_answer, decide
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
 from knotica.core.topics import require_topic
 from knotica.core.transaction import VaultTransaction
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
 __all__ = [
@@ -90,7 +94,7 @@ _NEW_MARK = " (new)"
 
 @dataclass(frozen=True)
 class AnswerGiven:
-    """One model answer and what the verdict rule made of it; the writer dates and caps it."""
+    """One model answer and what it cited; the writer reaches its verdict, dates it and caps it."""
 
     asked_at_commit: CommitId
     model: str
@@ -98,7 +102,6 @@ class AnswerGiven:
     answer: str
     cited: tuple[str, ...]
     pages_used: tuple[str, ...]
-    decision: Decision
 
 
 @dataclass(frozen=True)
@@ -233,6 +236,11 @@ def _stored(store: VaultStore, topic: str) -> _Stored:
     )
 
 
+def _stored_goals(store: VaultStore, topic: str) -> GoalsRecord | None:
+    """The goals record alone; a charter a verdict never writes is none of its business."""
+    return _writable(read_goals_files(store, topic).goals, "goals", topic)
+
+
 def _writable[R: (GoalsRecord, Charter)](
     read: R | Absent | Unreadable, what: str, topic: str
 ) -> R | None:
@@ -362,50 +370,89 @@ def record_goal_verdict(  # noqa: PLR0913 -- the writer's whole input: where, wh
 ) -> Recorded | NotRecorded:
     """Record one check's verdict on a goal, as the ``goal-check`` gate, in one commit.
 
-    The record is read again under the lock: the verdict is written only when the goal is
-    still current and has been checked ``expected_checks_run`` times, the count the check saw
-    when it asked. Otherwise nothing is committed and the evidence comes back as ``NotRecorded``.
+    The verdict is not the caller's: it is decided here from what the answer cited, the stored
+    goal's ``must_cite`` and the sources stored at the commit the answer read. The record is
+    read again under the lock and the verdict is written only when the goal is still current and
+    has been checked ``expected_checks_run`` times, the count the check saw when it asked.
+    Otherwise nothing is committed and the evidence comes back as ``NotRecorded``.
 
     Raises:
-        KnoticaError: ``INVALID_ARGUMENT`` for a goal id of no goal's shape or a vault off its
-            default branch (the answer was made and nothing was recorded), ``TOPIC_NOT_FOUND``,
-            ``INVALID_FRONTMATTER`` for a record that is unreadable or from a newer build.
+        KnoticaError: ``INVALID_ARGUMENT`` for a goal id of no goal's shape, one the topic holds
+            no goal of, or a vault off its default branch (the answer was made and nothing was
+            recorded), ``TOPIC_NOT_FOUND``, ``INVALID_FRONTMATTER`` for a goals record that is
+            unreadable or from a newer build.
         ValueError: A sibling is given at any check but a goal's first pass, or missing there;
-            or the clock gave a time with no zone.
+            the clock gave a time with no zone; an answer names a commit the vault cannot read;
+            or the answer would make a record that does not read back as written.
     """
     name = _existing_topic(store, topic)
     wanted = _goal_id(goal_id)
     at = _utc_second(clock())
-    evidence = _evidence(outcome.goal, at, requested_by)
-    sibling = _sibling(outcome.sibling, at, requested_by)
     vcs = VaultVcs(vault_root)
     gate = Principal("gate", GATE_ID, requested_by.surface)
+    # The commit's title carries the verdict and a title is fixed before the lock is taken: it is
+    # read here and judged again under the lock, where a different verdict records nothing.
+    titled = _ruling(outcome.goal, _held_goal(store, name, wanted)[1], vcs, name)
     with VaultTransaction(
         store,
         vault_root,
         TransactionOperation.GOAL_VERDICT,
         name,
-        f"verdict {wanted} {evidence.verdict}",
+        f"verdict {wanted} {titled.verdict}",
         principal=gate,
     ) as txn:
-        record = _stored(store, name).goals
+        record, goal = _held_goal(store, name, wanted)
         _refuse_off_default_branch(vcs, vault_root, consequence=_ANSWER_LOST)
-        goal = _goal_still_awaiting(record, wanted, expected_checks_run)
-        if record is None or goal is None:
+        ruling = _ruling(outcome.goal, goal, vcs, name)
+        evidence = _evidence(outcome.goal, ruling, at, requested_by)
+        if not _awaiting(goal, expected_checks_run) or ruling.verdict != titled.verdict:
             return NotRecorded(evidence)
+        sibling = _sibling(outcome.sibling, goal, vcs, name, at, requested_by)
         state, effect = advance(goal.check, evidence, sibling)
         after = _with_goal(record, replace(goal, check=state))
-        txn.write(goals_path(name), render_goals(after))
+        rendered = render_goals(after)
+        _require_reads_back(rendered, after)
+        txn.write(goals_path(name), rendered)
     summary = goals_summary(GoalsFiles(goals=after, charter=Absent()))
     return Recorded(evidence, effect, isinstance(sibling, Answered), summary, txn.result.commit_sha)
 
 
-def _goal_still_awaiting(record: GoalsRecord | None, goal_id: GoalId, checked: int) -> Goal | None:
-    """The current goal ``goal_id`` if it has been checked ``checked`` times, else ``None``."""
-    for goal in _current(record):
-        if goal.id == goal_id and goal.check.checks_run == checked:
-            return goal
-    return None
+def _held_goal(store: VaultStore, topic: str, goal_id: GoalId) -> tuple[GoalsRecord, Goal]:
+    """The goals record as stored and its goal ``goal_id``, current or retired; none refuses."""
+    record = _stored_goals(store, topic)
+    if record is not None:
+        for goal in record.goals:
+            if goal.id == goal_id:
+                return record, goal
+    raise KnoticaError(
+        ErrorCode.INVALID_ARGUMENT,
+        f"record_goal_verdict failed because {topic} holds no goal {goal_id}.",
+        fix="Pass the id of a goal the topic holds, such as g-001.",
+    )
+
+
+def _awaiting(goal: Goal, checked: int) -> bool:
+    """Whether the goal is current and has been checked ``checked`` times."""
+    return isinstance(goal.life, Current) and goal.check.checks_run == checked
+
+
+def _ruling(given: AnswerGiven, goal: Goal, vcs: VaultVcs, topic: str) -> Decision:
+    """The verdict rule applied to what the answer cited, against the goal as stored."""
+    try:
+        names = stored_names_at(vcs, given.asked_at_commit, topic)
+    except GitError as unreadable:
+        raise ValueError(
+            f"the sources of {topic} cannot be read at {given.asked_at_commit!r}"
+        ) from unreadable
+    return decide(given.cited, goal.must_cite, names)
+
+
+def _require_reads_back(rendered: str, expected: GoalsRecord) -> None:
+    """Refuse to write a goals file that parses to anything but the record it was made from."""
+    read = parse_goals(rendered)
+    if read != expected:
+        why = read.detail if isinstance(read, Unreadable) else "it reads back as another record"
+        raise ValueError(f"the check would write a goals record that does not read back: {why}")
 
 
 def _with_goal(record: GoalsRecord, changed: Goal) -> GoalsRecord:
@@ -413,7 +460,9 @@ def _with_goal(record: GoalsRecord, changed: Goal) -> GoalsRecord:
     return replace(record, goals=goals)
 
 
-def _evidence(given: AnswerGiven, at: UtcSecond, requested_by: Principal) -> Evidence:
+def _evidence(
+    given: AnswerGiven, ruling: Decision, at: UtcSecond, requested_by: Principal
+) -> Evidence:
     text, truncated = cap_answer(given.answer)
     return Evidence(
         at=at,
@@ -425,19 +474,24 @@ def _evidence(given: AnswerGiven, at: UtcSecond, requested_by: Principal) -> Evi
         answer_truncated=truncated,
         cited=given.cited,
         pages_used=given.pages_used,
-        unresolved=given.decision.unresolved,
-        matched=given.decision.matched,
-        verdict=given.decision.verdict,
-        reasons=given.decision.reasons,
+        unresolved=ruling.unresolved,
+        matched=ruling.matched,
+        verdict=ruling.verdict,
+        reasons=ruling.reasons,
     )
 
 
-def _sibling(
-    given: AnswerGiven | NotAnswered | None, at: UtcSecond, requested_by: Principal
+def _sibling(  # noqa: PLR0913 -- the sibling's answer, the goal it asks after, and where it is dated
+    given: AnswerGiven | NotAnswered | None,
+    goal: Goal,
+    vcs: VaultVcs,
+    topic: str,
+    at: UtcSecond,
+    requested_by: Principal,
 ) -> Answered | NotAnswered | None:
     if given is None or isinstance(given, NotAnswered):
         return given
-    return Answered(_evidence(given, at, requested_by))
+    return Answered(_evidence(given, _ruling(given, goal, vcs, topic), at, requested_by))
 
 
 def _goal_id(raw: str) -> GoalId:

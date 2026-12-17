@@ -13,6 +13,7 @@ import json
 import random
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,13 +27,14 @@ from knotica.core.goals.record import (
     Answered,
     Closed,
     GoalsRecord,
+    NeverClosed,
     NotAnswered,
     charter_path,
     goals_path,
     parse_charter,
     parse_goals,
 )
-from knotica.core.goals.verdict import ANSWER_CAP, decide
+from knotica.core.goals.verdict import ANSWER_CAP
 from knotica.core.lock import vault_lock
 from knotica.core.operation_classes import TransactionOperation, read_trailer_block
 from knotica.core.operations import goals_record
@@ -103,12 +105,13 @@ def approve(
     mode: str = "apply",
     principal: Principal = OWNER,
     when: datetime = START,
+    topic: str = TOPIC,
     **raw: Any,
 ) -> dict[str, Any]:
     return approve_goals(
         LocalFSStore(vault),
         vault,
-        TOPIC,
+        topic,
         raw,
         mode=mode,  # type: ignore[arg-type]
         clock=lambda: when,
@@ -148,16 +151,12 @@ def edit_by_hand(vault: Path, relative: str, edit: Callable[[dict[str, Any]], No
     (vault / relative).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def given(vault: Path, cited: Sequence[str], must_cite: Sequence[str], answer: str) -> AnswerGiven:
-    return AnswerGiven(
-        asked_at_commit=git_head_sha(vault),
-        model="model-under-test",
-        runner="baseline",
-        answer=answer,
-        cited=tuple(cited),
-        pages_used=(f"{TOPIC}/some-page.md",),
-        decision=decide(cited, must_cite, STORED),
+def given(vault: Path, cited: Sequence[str], answer: str, **wrong: Any) -> AnswerGiven:
+    pages = (f"{TOPIC}/some-page.md",)
+    read = AnswerGiven(
+        git_head_sha(vault), "model-under-test", "baseline", answer, tuple(cited), pages
     )
+    return replace(read, **wrong)
 
 
 def outcome_of(
@@ -166,12 +165,12 @@ def outcome_of(
     """What a check hands over for this goal as it stands: a sibling exactly at a first pass."""
     goal = goal_of(vault, goal_id)
     cited = list(goal.must_cite) if passes else ["smith2025case"]
-    answered = given(vault, cited, goal.must_cite, answer)
+    answered = given(vault, cited, answer)
     if not passes or isinstance(goal.check.closure, Closed):
         return CheckOutcome(answered, None)
     if sibling == "not_answered":
         return CheckOutcome(answered, NotAnswered())
-    return CheckOutcome(answered, given(vault, goal.must_cite, goal.must_cite, "Sibling."))
+    return CheckOutcome(answered, given(vault, goal.must_cite, "Sibling."))
 
 
 def record(
@@ -196,12 +195,23 @@ def record(
     )
 
 
-def check(vault: Path, goal_id: str, *, passes: bool, sibling: str = "answered", **more: Any):
-    recorded = record(
-        vault, goal_id, outcome_of(vault, goal_id, passes=passes, sibling=sibling), **more
-    )
+def check(vault: Path, goal_id: str, *, passes: bool, sibling="answered", answer="Reply.", **more):
+    outcome = outcome_of(vault, goal_id, passes=passes, sibling=sibling, answer=answer)
+    recorded = record(vault, goal_id, outcome, **more)
     assert isinstance(recorded, Recorded)
     return recorded
+
+
+def refused_approval(vault: Path, **raw: Any) -> KnoticaError:
+    with pytest.raises(KnoticaError) as refused:
+        approve(vault, **raw)
+    return refused.value
+
+
+def refusal(vault: Path, goal_id: str, outcome: CheckOutcome) -> KnoticaError:
+    with pytest.raises(KnoticaError) as refused:
+        record(vault, goal_id, outcome, expected=0)
+    return refused.value
 
 
 def head_paths(vault: Path) -> set[str]:
@@ -211,9 +221,6 @@ def head_paths(vault: Path) -> set[str]:
 
 def head_subject(vault: Path) -> str:
     return run_git(vault, "log", "-1", "--format=%s").strip()
-
-
-# --- the dry-run -----------------------------------------------------------------------------
 
 
 def test_an_empty_dry_run_teaches_every_rule_and_drafts_nothing(template_vault: Path) -> None:
@@ -267,21 +274,9 @@ def test_a_dry_run_with_problems_lists_each_and_drafts_nothing_new(template_vaul
 
 @pytest.mark.parametrize("mode", ["dry-run", "apply"])
 def test_a_topic_the_vault_does_not_hold_is_refused(template_vault: Path, mode: str) -> None:
-    with pytest.raises(KnoticaError) as refused:
-        approve_goals(
-            LocalFSStore(template_vault),
-            template_vault,
-            "no-such-topic",
-            {},
-            mode=mode,  # type: ignore[arg-type]
-            clock=lambda: START,
-            principal=OWNER,
-        )
+    refused = refused_approval(template_vault, topic="no-such-topic", mode=mode)
 
-    assert refused.value.code is ErrorCode.TOPIC_NOT_FOUND
-
-
-# --- an unreadable or newer record is read, never written over ------------------------------
+    assert refused.code is ErrorCode.TOPIC_NOT_FOUND
 
 
 def damage_goals(vault: Path) -> None:
@@ -316,15 +311,11 @@ def test_a_record_that_is_unreadable_or_newer_is_refused_and_left_as_it_was(
     spoil(approved)
     before = (git_head_sha(approved), run_git(approved, "status", "--porcelain"))
 
-    with pytest.raises(KnoticaError) as refused:
-        approve(approved, mode=mode, goal_list=[])
+    refused = refused_approval(approved, mode=mode, goal_list=[])
 
-    assert refused.value.code is ErrorCode.INVALID_FRONTMATTER
-    assert wording in refused.value.message and TOPIC in refused.value.message
+    assert refused.code is ErrorCode.INVALID_FRONTMATTER
+    assert wording in refused.message and TOPIC in refused.message
     assert (git_head_sha(approved), run_git(approved, "status", "--porcelain")) == before
-
-
-# --- the apply ---------------------------------------------------------------------------------
 
 
 def test_an_apply_writes_both_records_in_one_commit_with_the_log(template_vault: Path) -> None:
@@ -396,10 +387,11 @@ def test_an_approval_by_a_principal_that_is_not_a_person_is_refused_whoever_call
     store_sources(template_vault)
     before = git_head_sha(template_vault)
 
-    with pytest.raises(KnoticaError) as refused:
-        approve(template_vault, principal=principal, charter=a_charter(), goal_list=[a_goal(1)])
+    refused = refused_approval(
+        template_vault, principal=principal, charter=a_charter(), goal_list=[a_goal(1)]
+    )
 
-    assert refused.value.code is ErrorCode.ACCESS_DENIED
+    assert refused.code is ErrorCode.ACCESS_DENIED
     assert git_head_sha(template_vault) == before and not (template_vault / GOALS).exists()
 
 
@@ -408,18 +400,14 @@ def test_an_apply_with_problems_refuses_naming_the_first_and_their_count(
 ) -> None:
     store_sources(template_vault)
     before = git_head_sha(template_vault)
+    goals = [a_goal(1, ("nowhere2099",)), a_goal(2, ("nope",))]
 
-    with pytest.raises(KnoticaError) as refused:
-        approve(
-            template_vault,
-            charter=a_charter(),
-            goal_list=[a_goal(1, ("nowhere2099",)), a_goal(2, ("nope",))],
-        )
+    refused = refused_approval(template_vault, charter=a_charter(), goal_list=goals)
 
-    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
-    assert refused.value.message.startswith("2 problems; the first: ")
-    assert "nowhere2099" in refused.value.message
-    assert refused.value.fix == "Run mode=dry-run and correct every listed problem."
+    assert refused.code is ErrorCode.INVALID_ARGUMENT
+    assert refused.message.startswith("2 problems; the first: ")
+    assert "nowhere2099" in refused.message
+    assert refused.fix == "Run mode=dry-run and correct every listed problem."
     assert git_head_sha(template_vault) == before and not (template_vault / GOALS).exists()
 
 
@@ -438,16 +426,12 @@ def test_an_apply_off_the_default_branch_is_refused_and_writes_nothing(
     run_git(template_vault, "checkout", "-q", *checkout)
     before = git_head_sha(template_vault)
 
-    with pytest.raises(KnoticaError) as refused:
-        approve(template_vault, charter=a_charter(), goal_list=[a_goal(1)])
+    refused = refused_approval(template_vault, charter=a_charter(), goal_list=[a_goal(1)])
 
-    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
-    assert f"{standing}, not its default branch {default}" in refused.value.message
-    assert refused.value.fix == f"Check out {default} in the vault and call again."
+    assert refused.code is ErrorCode.INVALID_ARGUMENT
+    assert f"{standing}, not its default branch {default}" in refused.message
+    assert refused.fix == f"Check out {default} in the vault and call again."
     assert git_head_sha(template_vault) == before and not (template_vault / GOALS).exists()
-
-
-# --- a record is judged as it stands under the lock -----------------------------------------
 
 
 def racing(before_the_read: Callable[[], None]) -> type[VaultTransaction]:
@@ -462,15 +446,21 @@ def racing(before_the_read: Callable[[], None]) -> type[VaultTransaction]:
     return Racing
 
 
-def test_an_apply_judges_the_record_as_it_stands_under_the_lock(
-    approved: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "attempt",
+    [
+        lambda vault, outcome: refused_approval(vault, retire=[FIRST]),
+        lambda vault, outcome: refusal(vault, FIRST, outcome),
+    ],
+    ids=["approval", "verdict"],
+)
+def test_a_writer_judges_the_record_as_it_stands_under_the_lock(
+    approved: Path, monkeypatch: pytest.MonkeyPatch, attempt: Callable[..., KnoticaError]
 ) -> None:
+    outcome = outcome_of(approved, FIRST, passes=True)
     monkeypatch.setattr(goals_record, "VaultTransaction", racing(lambda: newer_goals(approved)))
 
-    with pytest.raises(KnoticaError) as refused:
-        approve(approved, retire=[FIRST])
-
-    assert refused.value.code is ErrorCode.INVALID_FRONTMATTER
+    assert attempt(approved, outcome).code is ErrorCode.INVALID_FRONTMATTER
 
 
 def test_an_apply_whose_goal_count_moved_before_the_lock_asks_to_be_made_again(
@@ -490,14 +480,10 @@ def test_an_apply_whose_goal_count_moved_before_the_lock_asks_to_be_made_again(
     monkeypatch.setattr(goals_record, "VaultTransaction", racing(another_goal_arrives))
     before = git_head_sha(approved)
 
-    with pytest.raises(KnoticaError) as refused:
-        approve(approved, retire=[FIRST])
+    refused = refused_approval(approved, retire=[FIRST])
 
-    assert refused.value.code is ErrorCode.INVALID_ARGUMENT and "dry-run" in refused.value.fix
+    assert refused.code is ErrorCode.INVALID_ARGUMENT and "dry-run" in (refused.fix or "")
     assert git_head_sha(approved) == before
-
-
-# --- an approval keeps what it does not own ---------------------------------------------------
 
 
 def test_a_revision_keeps_every_kept_goals_check_state_and_unknown_fields_byte_for_byte(
@@ -546,31 +532,17 @@ def test_a_passing_check_closes_the_goal_in_one_commit_that_changes_the_goals_fi
     assert goal.check.closure.closed_at == "2026-12-17T10:05:00Z"
 
 
-def test_the_commit_is_a_record_made_by_the_gate_whoever_asked(approved: Path) -> None:
-    check(approved, FIRST, passes=True, by=ASKER)
-
-    recorded = read_trailer_block(run_git(approved, "log", "-1", "--format=%B"))
-    assert recorded is not None
-    assert recorded.principal == Principal("gate", "goal-check", "mcp")
-    assert recorded.operation is TransactionOperation.GOAL_VERDICT
-    assert f"verdict {FIRST} pass" in head_subject(approved)
-
-
-def test_a_failing_check_titles_the_commit_with_the_verdict_and_leaves_the_goal_open(
+def test_the_commit_is_the_gates_and_the_evidence_names_who_asked_when_and_at_which_commit(
     approved: Path,
 ) -> None:
-    recorded = check(approved, FIRST, passes=False)
-
-    assert recorded.effect == "stayed_open"
-    assert f"verdict {FIRST} fail" in head_subject(approved)
-    assert goal_of(approved, FIRST).check.passes is False
-
-
-def test_the_evidence_names_who_asked_when_and_at_which_commit(approved: Path) -> None:
     asked_at = git_head_sha(approved)
 
     recorded = check(approved, FIRST, passes=True, by=ASKER, when=START + timedelta(hours=1))
 
+    trailers = read_trailer_block(run_git(approved, "log", "-1", "--format=%B"))
+    assert trailers is not None and trailers.operation is TransactionOperation.GOAL_VERDICT
+    assert trailers.principal == Principal("gate", "goal-check", "mcp")
+    assert f"verdict {FIRST} pass" in head_subject(approved)
     stored = goal_of(approved, FIRST).check.last_check
     assert stored == recorded.evidence
     assert (stored.requested_by, stored.at) == (ASKER, "2026-12-17T11:00:00Z")
@@ -591,7 +563,7 @@ def test_a_siblings_failed_request_is_stored_as_not_answered_and_the_close_stand
 def test_a_sibling_that_fails_its_own_verdict_never_changes_the_goals_pass(approved: Path) -> None:
     cites = goal_of(approved, FIRST).must_cite
     outcome = CheckOutcome(
-        given(approved, cites, cites, "Goal."), given(approved, ["smith2025case"], cites, "Sib.")
+        given(approved, cites, "Goal."), given(approved, ["smith2025case"], "Sib.")
     )
 
     recorded = record(approved, FIRST, outcome)
@@ -603,10 +575,7 @@ def test_a_sibling_that_fails_its_own_verdict_never_changes_the_goals_pass(appro
 
 def test_a_sibling_is_given_at_a_first_pass_and_at_no_other_check(approved: Path) -> None:
     cites = goal_of(approved, FIRST).must_cite
-    passing, failing = (
-        given(approved, cites, cites, "A."),
-        given(approved, ["smith2025case"], cites, "B."),
-    )
+    passing, failing = given(approved, cites, "A."), given(approved, ["smith2025case"], "B.")
     head = git_head_sha(approved)
 
     with pytest.raises(ValueError):
@@ -637,17 +606,16 @@ def test_a_check_overtaken_while_its_answer_was_made_records_nothing(
     assert (git_head_sha(approved), raw_goal(approved, FIRST)) == before
 
 
-@pytest.mark.parametrize("goal_id", ["", "g-1", "g-001\nKnotica-Operation: x", "../g-001", "G-001"])
-def test_a_goal_id_that_is_not_the_shape_of_one_is_refused_before_anything_is_written(
+@pytest.mark.parametrize(
+    "goal_id", ["", "g-1", "g-001\nKnotica-Operation: x", "../g-001", "G-001", "g-009"]
+)
+def test_a_goal_id_that_names_no_goal_of_the_topic_is_refused_before_anything_is_written(
     approved: Path, goal_id: str
 ) -> None:
     outcome = outcome_of(approved, FIRST, passes=True)
     before = git_head_sha(approved)
 
-    with pytest.raises(KnoticaError) as refused:
-        record(approved, goal_id, outcome, expected=0)
-
-    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+    assert refusal(approved, goal_id, outcome).code is ErrorCode.INVALID_ARGUMENT
     assert git_head_sha(approved) == before
 
 
@@ -659,10 +627,7 @@ def test_a_verdict_is_never_written_over_an_unreadable_or_newer_record(
     spoil(approved)
     before = git_head_sha(approved)
 
-    with pytest.raises(KnoticaError) as refused:
-        record(approved, FIRST, outcome, expected=0)
-
-    assert refused.value.code is ErrorCode.INVALID_FRONTMATTER
+    assert refusal(approved, FIRST, outcome).code is ErrorCode.INVALID_FRONTMATTER
     assert git_head_sha(approved) == before
 
 
@@ -674,29 +639,16 @@ def test_a_verdict_off_the_default_branch_is_refused_saying_the_requests_were_ma
     run_git(approved, "checkout", "-q", "-b", "side")
     before = git_head_sha(approved)
 
-    with pytest.raises(KnoticaError) as refused:
-        record(approved, FIRST, outcome, expected=0)
+    refused = refusal(approved, FIRST, outcome)
 
-    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
-    assert f"has side checked out, not its default branch {default}" in refused.value.message
-    assert f"Check out {default} in the vault and call again." in (refused.value.fix or "")
-    assert "nothing was recorded" in (refused.value.fix or "")
+    assert refused.code is ErrorCode.INVALID_ARGUMENT
+    assert f"has side checked out, not its default branch {default}" in refused.message
+    assert f"Check out {default} in the vault and call again." in (refused.fix or "")
+    assert "nothing was recorded" in (refused.fix or "")
     assert git_head_sha(approved) == before
 
 
-def test_a_verdict_judges_the_goal_as_it_stands_under_the_lock(
-    approved: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    outcome = outcome_of(approved, FIRST, passes=True)
-    monkeypatch.setattr(goals_record, "VaultTransaction", racing(lambda: newer_goals(approved)))
-
-    with pytest.raises(KnoticaError) as refused:
-        record(approved, FIRST, outcome, expected=0)
-
-    assert refused.value.code is ErrorCode.INVALID_FRONTMATTER
-
-
-def test_a_verdict_leaves_every_other_goal_the_charter_and_unknown_fields_as_they_were(
+def test_a_verdict_leaves_every_other_goal_unknown_fields_and_any_charter_as_they_were(
     approved: Path,
 ) -> None:
     edit_by_hand(
@@ -708,6 +660,7 @@ def test_a_verdict_leaves_every_other_goal_the_charter_and_unknown_fields_as_the
             data["goals"][1].update(note={"y": 2}),
         ),
     )
+    newer_charter(approved)
     other = raw_goal(approved, SECOND)
     charter_bytes = (approved / CHARTER).read_bytes()
 
@@ -726,33 +679,85 @@ def test_a_verdict_leaves_every_other_goal_the_charter_and_unknown_fields_as_the
 def test_a_stored_answer_is_cut_at_the_cap_and_says_so_while_the_reply_keeps_the_text(
     approved: Path, text: str, cut: bool
 ) -> None:
-    recorded = check_with_answer(approved, text)
+    recorded = check(approved, FIRST, passes=True, answer=text)
 
     stored = goal_of(approved, FIRST).check.last_check
     assert (len(stored.answer) <= ANSWER_CAP, stored.answer_truncated) == (True, cut)
     assert (stored.answer == text) is (not cut) and recorded.evidence == stored
 
 
-def check_with_answer(vault: Path, answer: str) -> Recorded:
-    recorded = record(vault, FIRST, outcome_of(vault, FIRST, passes=True, answer=answer))
+# --- the verdict is the writer's, never the caller's, and any sequence of them leaves the rule's state ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cited", "reasons"),
+    [
+        pytest.param((), ("no_citations",), id="nothing-cited"),
+        pytest.param(("wang2024awm", "invented2099"), ("unresolved_citation",), id="not-stored"),
+        pytest.param(("smith2025case",), ("must_cite_not_cited",), id="the-key-not-cited"),
+    ],
+)
+def test_an_answer_that_breaks_the_rule_is_recorded_as_the_fail_the_rule_says(
+    approved: Path, cited: tuple[str, ...], reasons: tuple[str, ...]
+) -> None:
+    recorded = record(approved, FIRST, CheckOutcome(given(approved, cited, "Reply."), None))
+
     assert isinstance(recorded, Recorded)
-    return recorded
+    assert (recorded.effect, recorded.evidence.reasons) == ("stayed_open", reasons)
+    assert isinstance(goal_of(approved, FIRST).check.closure, NeverClosed)
+    assert f"verdict {FIRST} fail" in head_subject(approved)
 
 
-# --- any sequence of verdicts -------------------------------------------------------------------
+def test_a_source_stored_after_the_commit_an_answer_read_is_no_name_it_may_cite(
+    approved: Path,
+) -> None:
+    answer = given(approved, ("wang2024awm", "later2027"), "Reply.")
+    (approved / f"sources/{TOPIC}/later2027.md").write_text("Later.\n", encoding="utf-8")
+    run_git(approved, "add", "--", ".")
+    run_git(approved, "commit", "-q", "-m", "by hand: a later source")
+
+    recorded = record(approved, FIRST, CheckOutcome(answer, None))
+
+    assert isinstance(recorded, Recorded) and recorded.evidence.unresolved == ("later2027",)
 
 
-def effect_of(was_passing: bool, now_passing: bool) -> str:
-    if was_passing:
-        return "stayed_closed" if now_passing else "reopened"
-    return "closed" if now_passing else "stayed_open"
+@pytest.mark.parametrize(
+    "wrong",
+    [{"asked_at_commit": "HEAD"}, {"asked_at_commit": "abcdef1234"}, {"runner": "oracle"}],
+    ids=["a-name-for-a-commit", "a-commit-the-vault-lacks", "a-runner-of-no-kind"],
+)
+def test_an_answer_that_would_leave_the_goals_unreadable_is_refused_and_writes_nothing(
+    approved: Path, wrong: dict[str, str]
+) -> None:
+    outcome = CheckOutcome(given(approved, (), "A.", **wrong), None)
+    before = git_head_sha(approved)
+
+    with pytest.raises(ValueError):
+        record(approved, FIRST, outcome)
+
+    assert git_head_sha(approved) == before
+    stored_goals(approved)
 
 
-@pytest.mark.parametrize("seed", range(5))
-def test_any_sequence_of_verdicts_leaves_the_state_the_rule_says(approved: Path, seed: int) -> None:
+EFFECTS = {
+    (True, True): "stayed_closed",
+    (True, False): "reopened",
+    (False, True): "closed",
+    (False, False): "stayed_open",
+}
+
+
+def generated(seed: int) -> list[bool]:
+    chance = random.Random(seed)
+    return [chance.random() < 0.5 for _ in range(10)]
+
+
+@pytest.mark.parametrize("verdicts", [generated(seed) for seed in range(5)])
+def test_any_sequence_of_verdicts_leaves_the_state_the_rule_says(
+    approved: Path, verdicts: list[bool]
+) -> None:
     other = raw_goal(approved, SECOND)
-    verdicts = [random.Random(seed).random() < 0.5 for _ in range(10)]
-    first_close: str | None = None
+    first_close, sealed = None, NeverClosed()
     for step, passes in enumerate(verdicts, start=1):
         moment = START + timedelta(minutes=step)
         before = git_commit_count(approved)
@@ -761,21 +766,21 @@ def test_any_sequence_of_verdicts_leaves_the_state_the_rule_says(approved: Path,
 
         first_close = first_close or (moment.strftime("%Y-%m-%dT%H:%M:%SZ") if passes else None)
         goal = goal_of(approved, FIRST)
-        closed_at = goal.check.closure.closed_at if isinstance(goal.check.closure, Closed) else None
+        sealed = sealed if isinstance(sealed, Closed) else goal.check.closure
         assert git_commit_count(approved) == before + 1
         assert (goal.check.checks_run, goal.check.checks_passed) == (step, sum(verdicts[:step]))
-        assert (goal.check.passes, closed_at) == (passes, first_close)
-        assert recorded.effect == effect_of(step > 1 and verdicts[step - 2], passes)
+        assert (goal.check.passes, getattr(sealed, "closed_at", None)) == (passes, first_close)
+        assert goal.check.closure == sealed
+        assert recorded.effect == EFFECTS[(step > 1 and verdicts[step - 2], passes)]
         assert raw_goal(approved, SECOND) == other
 
 
-# --- the only door ----------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("function", [approve_goals, record_goal_verdict])
-def test_no_parameter_of_either_writer_sets_a_goals_state(function: Callable[..., Any]) -> None:
+@pytest.mark.parametrize("function", [approve_goals, record_goal_verdict, AnswerGiven])
+def test_no_parameter_of_either_writer_or_of_an_answer_sets_a_goals_state(
+    function: Callable[..., Any],
+) -> None:
     forbidden = {"passes", "closed_at", "checks_run", "checks_passed", "last_check"}
-    forbidden |= {"sibling_check", "verdict"}
+    forbidden |= {"sibling_check", "verdict", "decision", "reasons", "matched", "unresolved"}
 
     assert not set(inspect.signature(function).parameters) & forbidden
 
