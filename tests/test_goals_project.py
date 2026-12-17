@@ -259,6 +259,47 @@ def sealed_goals(seed: int, count: int = 8) -> list[Goal]:
     return goals
 
 
+OPEN_ITEM_KEYS = {
+    "id",
+    "rank",
+    "question",
+    "must_cite",
+    "passes",
+    "closed_at",
+    "checks_run",
+    "checks_passed",
+    "last_check",
+}
+EVIDENCE_KEYS = {
+    "at",
+    "asked_at_commit",
+    "requested_by",
+    "model",
+    "runner",
+    "verdict",
+    "reasons",
+    "cited",
+    "matched",
+    "unresolved",
+    "pages_used",
+    "answer",
+    "answer_truncated",
+}
+
+
+def integers_in(wire: object) -> list[int]:
+    """Every integer a wire value holds at any depth, a boolean not being one."""
+    if isinstance(wire, bool):
+        return []
+    if isinstance(wire, int):
+        return [wire]
+    if isinstance(wire, dict):
+        return [number for value in wire.values() for number in integers_in(value)]
+    if isinstance(wire, list):
+        return [number for value in wire for number in integers_in(value)]
+    return []
+
+
 def digests(text: str) -> list[str]:
     raw = text.encode()
     return [hashlib.new(name, raw).hexdigest() for name in ("md5", "sha1", "sha256")]
@@ -273,6 +314,25 @@ def test_no_projection_of_an_open_goal_holds_its_sibling_its_length_or_a_digest(
         assert "sibling" not in wire
         assert not any(digest in wire for digest in digests(MARKER))
         assert golden_candidate(open_goal) is None
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_an_open_goal_answers_exactly_the_open_fields_and_no_number_that_measures_its_sibling(
+    seed: int,
+) -> None:
+    for rank, open_goal in enumerate(sealed_goals(seed), 1):
+        item = goal_item(open_goal, rank)
+
+        assert set(item) == OPEN_ITEM_KEYS
+        assert len(MARKER) not in integers_in(item)
+
+
+def test_the_last_check_of_an_open_goal_answers_exactly_the_evidence_fields() -> None:
+    checked = goal(1, sibling=MARKER, check=CheckState(2, 0, failing(), NeverClosed()))
+
+    last_check: Any = goal_item(checked, 1)["last_check"]
+
+    assert set(last_check) == EVIDENCE_KEYS
 
 
 def test_once_the_goal_closes_the_marker_appears_in_its_projection() -> None:

@@ -6,7 +6,7 @@ this module, and no other module renders a goal for a wire. That is what keeps a
 stay unseen by every surface until its goal first closes. Only ``goal_item`` and
 ``golden_candidate`` read it, and both do so only for a ``Closed`` goal.
 
-The module is pure and imports ``goals.record`` only.
+The module is pure and imports ``goals.record`` and the ``Principal`` type only.
 """
 
 from __future__ import annotations
