@@ -719,6 +719,56 @@ def test_gap_record_write_lands_in_exactly_one_commit_touching_only_the_gaps_fil
     )
 
 
+def _seed_gaps_body(store, root: Path, body: str) -> None:
+    from support.bound import VaultTransaction, gaps_path
+
+    with VaultTransaction(store, root, "test_seed", TOPIC, "seed gaps for test") as txn:
+        txn.write(gaps_path(TOPIC), body)
+
+
+@pytest.mark.parametrize("bad_line", ["this is not json", '{"gap_id": "stored-value-7"}'])
+def test_a_gap_write_over_a_gaps_file_with_a_line_that_does_not_parse_is_refused(
+    template_vault: Path, bad_line: str
+):
+    """The writer never builds a fresh queue over one it cannot read: it refuses, naming
+    the file and the line (never a stored value), and the file and history are as they were."""
+    from knotica.core.errors import ErrorCode, KnoticaError
+    from support.bound import gaps_path, write_gap_records
+
+    store = LocalFSStore(template_vault)
+    stored = _build_records("golden-stored")[0].to_json_line() + f"\n{bad_line}\n"
+    _seed_gaps_body(store, template_vault, stored)
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        write_gap_records(store, template_vault, TOPIC, _build_records("golden-new"))
+
+    error = refused.value
+    assert error.code is ErrorCode.RECORD_UNREADABLE
+    assert gaps_path(TOPIC) in error.message
+    assert "line 2" in error.message
+    assert "stored-value-7" not in error.message
+    assert store.read_text(gaps_path(TOPIC)) == stored
+    assert git_head_sha(template_vault) == head
+
+
+def test_a_gap_write_over_a_gaps_file_that_is_not_text_is_refused(template_vault: Path):
+    from knotica.core.errors import ErrorCode, KnoticaError
+    from support.bound import gaps_path, write_gap_records
+
+    store = LocalFSStore(template_vault)
+    _seed_gaps_body(store, template_vault, "{}\n")
+    (template_vault / gaps_path(TOPIC)).write_bytes(b"\xff\xfe not text")
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        write_gap_records(store, template_vault, TOPIC, _build_records("golden-new"))
+
+    assert refused.value.code is ErrorCode.RECORD_UNREADABLE
+    assert (template_vault / gaps_path(TOPIC)).read_bytes() == b"\xff\xfe not text"
+    assert git_head_sha(template_vault) == head
+
+
 @pytest.mark.parametrize("bad_topic", ["", "a/b", "..", ".", "  ", "x/../y"])
 def test_gaps_path_rejects_topics_that_are_not_a_single_clean_segment(bad_topic: str):
     """The vault-relative gaps path must never be constructible from a topic

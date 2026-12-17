@@ -28,10 +28,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from knotica.core.kept_whole import record_unreadable
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import page_path
 from knotica.core.principal import Principal
-from knotica.core.records import GapEvidence, GapRecord, parse_gaps_jsonl
+from knotica.core.records import GapEvidence, GapRecord
 from knotica.core.transaction import VaultTransaction
 from knotica.store import VaultStore
 
@@ -46,6 +47,7 @@ __all__ = [
     "gaps_path",
     "prior_generation_of",
     "read_regression_manifest",
+    "read_stored_gaps",
     "regressed_ids_from_manifest",
     "write_gap_records",
 ]
@@ -344,13 +346,14 @@ def write_gap_records(
     already has an ``open`` entry (dedup so a persistent regression does not spam
     the queue every cycle), and writes the whole file once inside a single
     :class:`VaultTransaction`. Writing zero survivors opens no transaction -- no
-    empty commit. ``principal`` is recorded in the commit's trailer block.
+    empty commit. A stored queue this build cannot read refuses
+    (:func:`read_stored_gaps`) before anything is written. ``principal`` is recorded in
+    the commit's trailer block.
     """
     if not records:
         return
     path = gaps_path(topic)
-    existing_text = store.read_text(path) if store.exists(path) else ""
-    existing = parse_gaps_jsonl(existing_text) if existing_text.strip() else []
+    existing_text, existing = read_stored_gaps(store, topic)
     open_keys = {
         (record.qa_id, record.fault_class) for record in existing if record.status == "open"
     }
@@ -365,6 +368,33 @@ def write_gap_records(
         store, Path(root), TransactionOperation.GAP_RECORD, topic, title, principal=principal
     ) as txn:
         txn.write(path, body)
+
+
+def read_stored_gaps(store: VaultStore, topic: str) -> tuple[str, list[GapRecord]]:
+    """A topic's stored ``gaps.jsonl`` body and its records, for a writer about to rewrite it.
+
+    An absent or blank file is an empty queue. A file this build cannot read -- bytes that
+    are not text, or a line that is not a gap record -- refuses with ``RECORD_UNREADABLE``
+    naming the file and the line, never a stored value; every writer calls this before it
+    opens a transaction, so a refusal has written nothing and a fresh file is never built
+    over the stored one.
+    """
+    path = gaps_path(topic)
+    if not store.exists(path):
+        return "", []
+    try:
+        text = store.read_text(path)
+    except UnicodeDecodeError:
+        record_unreadable(path, "it cannot be read as text")
+    records: list[GapRecord] = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            records.append(GapRecord.from_json_line(line))
+        except (ValueError, RecursionError):
+            record_unreadable(path, f"line {line_number} is not a gap record this build can read")
+    return text, records
 
 
 def gaps_path(topic: str) -> str:

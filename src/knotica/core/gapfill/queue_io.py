@@ -32,13 +32,8 @@ from knotica.core.branch_namespaces import (
     _SOURCE_INFIX,
 )
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.gap_classifier import FaultClass, gaps_path
-from knotica.core.records import (
-    GapRecord,
-    SuggestionRecord,
-    parse_gaps_jsonl,
-    parse_suggestions_jsonl,
-)
+from knotica.core.gap_classifier import FaultClass, read_stored_gaps
+from knotica.core.records import GapRecord, SuggestionRecord, parse_suggestions_jsonl
 from knotica.store import VaultStore
 
 #: Directory name under each topic that owns loop/eval artifacts.
@@ -62,12 +57,8 @@ def suggestions_path(topic: str) -> str:
 
 
 def _read_gaps(store: VaultStore, topic: str) -> list[GapRecord]:
-    """Parse a topic's whole gap queue (empty when the file is absent/blank)."""
-    path = gaps_path(topic)
-    if not store.exists(path):
-        return []
-    text = store.read_text(path)
-    return parse_gaps_jsonl(text) if text.strip() else []
+    """Parse a topic's whole gap queue (empty when absent/blank; refuses one it cannot read)."""
+    return read_stored_gaps(store, topic)[1]
 
 
 def _open_genuine_gaps(store: VaultStore, topic: str) -> list[GapRecord]:
