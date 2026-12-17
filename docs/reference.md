@@ -1716,7 +1716,7 @@ hand can.
 
 ## Error envelope
 
-`ErrorCode` — 20 codes. 18 can appear as a hard `error` (`isError=True`); two ride on a
+`ErrorCode` — 21 codes. 19 can appear as a hard `error` (`isError=True`); two ride on a
 success envelope as warnings only.
 
 A failure is `{"error": {code, message, fix, retryable}}`: `code` is one of the codes below,
