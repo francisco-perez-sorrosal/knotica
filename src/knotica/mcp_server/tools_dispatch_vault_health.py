@@ -173,7 +173,7 @@ def register_dispatch_vault_health_tools(mcp: FastMCP) -> None:
         principal_id: tool_params.PrincipalId = "",
         principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return with_resolved_vault(
+        result = with_resolved_vault(
             vault,
             lambda store, resolved: _dispatch_payload(
                 store,
@@ -192,6 +192,19 @@ def register_dispatch_vault_health_tools(mcp: FastMCP) -> None:
                 principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
         )
+        return _stopped_is_an_error(result)
+
+
+def _stopped_is_an_error(result: ToolResult) -> ToolResult:
+    """A success result whose payload carries an ``error`` -- the apply that stopped -- as a failure.
+
+    ``with_resolved_vault`` renders every payload as a success; an apply that stopped answers its
+    error beside what it did, and ``isError`` must read true for it.
+    """
+    payload = result.structuredContent
+    if result.isError or payload is None or "error" not in payload:
+        return result
+    return envelope.error_with_fields(payload)
 
 
 def _dispatch_payload(

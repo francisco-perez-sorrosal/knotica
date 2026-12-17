@@ -66,6 +66,23 @@ def error_envelope(error: KnoticaError) -> CallToolResult:
     return _error_result(error.envelope())
 
 
+def error_with_fields(failure: Mapping[str, Any]) -> CallToolResult:
+    """Render a failure envelope that carries named fields beside its ``error`` as a failure result.
+
+    An operation that stops part-way answers what it did next to why it stopped
+    (``{"error": {...}, "done": [...], ...}``). Rendered as a success that payload
+    reads ``isError=False`` while carrying an error; here the whole payload rides
+    in ``structuredContent`` and the text with ``isError=True``, so a client reads
+    the stop and what was done from the same result.
+
+    Raises:
+        ValueError: ``failure`` has no ``error`` object -- it is a success, not a failure.
+    """
+    if not isinstance(failure.get("error"), dict):
+        raise ValueError("error_with_fields needs a payload carrying an 'error' object")
+    return _error_result(dict(failure))
+
+
 def map_read_exception(exc: Exception) -> CallToolResult:
     """Map a core read exception to its ``isError=True`` failure result.
 

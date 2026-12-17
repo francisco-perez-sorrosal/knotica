@@ -105,6 +105,27 @@ def test_a_returned_failure_with_a_cause_it_cannot_carry_is_raised_as_one_that_n
     assert (raised.value.code.value, raised.value.not_configured_cause) == (code, None)
 
 
+def test_a_failure_carrying_named_fields_is_an_error_result_with_every_field_in_both_forms() -> (
+    None
+):
+    failure = {
+        **KnoticaError(ErrorCode.GIT_ERROR, "stopped").envelope(),
+        "done": [{"kind": "bundle"}],
+        "bundle": "a.bundle",
+    }
+
+    result = envelope.error_with_fields(failure)
+
+    assert result.isError
+    assert result.structuredContent == failure
+    assert json.loads(result.content[0].text) == failure
+
+
+def test_a_payload_with_no_error_is_not_rendered_as_a_failure_with_fields() -> None:
+    with pytest.raises(ValueError, match="error"):
+        envelope.error_with_fields({"done": []})
+
+
 def test_the_envelope_builders_are_the_only_places_a_tool_result_is_constructed() -> None:
     sites = sorted(
         site for path in sorted(SRC_ROOT.rglob("*.py")) for site in _constructor_sites(path)

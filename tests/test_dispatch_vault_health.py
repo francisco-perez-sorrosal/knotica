@@ -15,7 +15,9 @@ here.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+import pytest
 from support.dispatch import (
     build_dispatch_server,
     call_tool,
@@ -110,3 +112,37 @@ def test_an_apply_declaring_an_agent_is_refused_below_the_edge_too(vault_config:
 
     assert result.isError
     assert "ACCESS_DENIED" in rendered_error_text(result)
+
+
+def test_an_apply_that_stopped_answers_is_error_true_with_its_error_and_what_it_did(
+    vault_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from knotica.core.errors import ErrorCode, KnoticaError
+    from knotica.mcp_server import tools_dispatch_vault_health
+
+    stopped = {
+        **KnoticaError(ErrorCode.GIT_ERROR, "stopped at move_branch").envelope(),
+        "scenario": "undo",
+        "plan_id": "p1",
+        "done": [{"kind": "bundle"}],
+        "bundle": "knotica/bundles/a.bundle",
+    }
+
+    def apply(*_: Any, **__: Any) -> dict[str, Any]:
+        return stopped
+
+    monkeypatch.setattr(tools_dispatch_vault_health, "apply_unattended", apply)
+
+    result = call_tool(
+        _dispatch_server(),
+        "vault_health",
+        {
+            "action": "unattended",
+            "plan_id": "p1",
+            "principal_kind": "human",
+            "principal_id": "owner",
+        },
+    )
+
+    assert result.isError
+    assert payload_of(result) == stopped
