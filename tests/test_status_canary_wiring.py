@@ -16,6 +16,7 @@ from typing import Any
 
 from support.bound import create_topic
 from support.diagnostic_history import golden_text
+from support.vault import run_git
 from test_canary_alarm_on_read import QUESTION, fired, quiet
 from test_canary_in_force import QUESTIONS
 from test_canary_measurement_record import DIGEST, FIRST, OTHER_DIGEST, SECOND, measurement
@@ -386,6 +387,58 @@ def test_the_attention_row_of_a_topic_with_no_canary_carries_a_null_alarm(
 
 def test_metrics_read_of_a_topic_with_no_canary_reads_state_none(template_vault: Path) -> None:
     assert _metrics(template_vault)["canary"] == {"state": "none"}
+
+
+# --- the topic's autonomy: answered by a topic's status, never by a vault's summary ----------
+
+
+def _switch_committed(vault: Path, text: str, topic: str = TOPIC) -> None:
+    """Store ``text`` as the topic's switch in one commit on the default branch."""
+    path = f"{topic}/.knotica/autonomy.json"
+    put(vault, path, text)
+    run_git(vault, "add", path)
+    run_git(vault, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "switch")
+
+
+def test_a_topics_status_answers_off_when_it_has_no_record(template_vault: Path) -> None:
+    assert _summary(template_vault, TOPIC)["autonomy"] == "off"
+
+
+def test_a_topics_status_answers_on_when_the_default_branch_holds_a_record_saying_on(
+    template_vault: Path,
+) -> None:
+    _switch_committed(template_vault, json.dumps({"schema_version": 1, "state": "on"}))
+
+    assert _summary(template_vault, TOPIC)["autonomy"] == "on"
+
+
+def test_a_record_only_in_the_work_tree_reads_as_the_default_branch_holds_it(
+    template_vault: Path,
+) -> None:
+    put(template_vault, f"{TOPIC}/.knotica/autonomy.json", '{"schema_version": 1, "state": "on"}')
+
+    assert _summary(template_vault, TOPIC)["autonomy"] == "off"
+
+
+def test_a_record_that_cannot_be_read_reads_off_and_does_not_fail_the_status(
+    template_vault: Path,
+) -> None:
+    _switch_committed(template_vault, '{"schema_version": 1, "state": "on"')
+
+    assert _summary(template_vault, TOPIC)["autonomy"] == "off"
+
+
+def test_the_summary_of_a_whole_vault_carries_no_autonomy_and_no_row_does(
+    template_vault: Path,
+) -> None:
+    _switch_committed(template_vault, json.dumps({"schema_version": 1, "state": "on"}))
+
+    whole = _summary(template_vault)
+    scoped = _summary(template_vault, TOPIC)
+
+    assert "autonomy" not in whole
+    assert "autonomy" not in whole["topics"][0]
+    assert "autonomy" not in scoped["topics"][0]
 
 
 # --- a topic with a frozen canary, a band in use and looks on record ---------------------------

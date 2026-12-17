@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from knotica.core.arena import read_arena_state
+from knotica.core.autonomy import read_switches
 from knotica.core.compiled import load_compiled
 from knotica.core.compile_state import empty_compile_state, read_compile_state
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -27,6 +28,7 @@ from knotica.core.loop_state import LoopState, decide_gate, read_loop_state
 from knotica.core.metrics import last_eval_summary, read_last_metrics
 from knotica.core.notes.store import ResolvedNote, list_notes
 from knotica.core.notes_config import resolve_notes_config
+from knotica.core.overview_read import autonomy_of
 from knotica.core.page import TopicNotFoundError
 from knotica.core import process_model, status_canary
 from knotica.core.status_attention import LINT_STALE_AFTER_DAYS, attention_status, last_lint
@@ -145,7 +147,8 @@ def gather_wiki_status(
     ``vault_path`` for new surfaces. ``available_vaults`` feeds a future
     multi-vault switcher (entries from :func:`knotica.core.config.list_vaults`).
 
-    ``view="summary"`` (default) is today's full payload, unchanged.
+    ``view="summary"`` (default) is today's full payload; scoped to one ``topic`` it also
+    answers that topic's ``autonomy`` (``on`` or ``off``) beside the rows.
     ``view="scope"`` is the cheapest view -- topic enumeration only, no
     per-topic stats -- for the client-side conversational routing check.
     ``view="process_model"`` serves the live process-model declaration
@@ -181,7 +184,7 @@ def gather_wiki_status(
     )
     compile_info = _compile_info(store, topics)
     path = str(vault_path)
-    return {
+    answer = {
         "schema_version": STATUS_SCHEMA_VERSION,
         "vault": path,
         "vault_name": name,
@@ -214,6 +217,20 @@ def gather_wiki_status(
         "compile": compile_info,
         "llm": _llm_availability(),
     }
+    if scope:
+        answer["autonomy"] = _topic_autonomy(vcs, scope)
+    return answer
+
+
+def _topic_autonomy(vcs: VaultVcs, topic: str) -> str:
+    """The topic's autonomy at the default branch's tip, as the one reader gives it.
+
+    A vault whose tip cannot be read reads ``off``: what cannot be read is never permission.
+    """
+    try:
+        return autonomy_of(read_switches(vcs, vcs.default_branch(), [topic])[topic])
+    except (GitError, ValueError):
+        return "off"
 
 
 def _process_model_status() -> dict[str, Any]:

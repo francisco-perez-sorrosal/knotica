@@ -57,7 +57,16 @@ BAND_IN_USE: dict[str, object] = {
 
 VAULT_KEYS = {"name", "default", "managed", "status", "last_activity", "attention", "topics"}
 HOLE_KEYS = {"name", "default", "managed", "status", "reason"}
-TOPIC_KEYS = {"name", "status", "score", "band", "trend", "last_activity", "signals"}
+TOPIC_KEYS = {
+    "name",
+    "status",
+    "score",
+    "band",
+    "trend",
+    "last_activity",
+    "signals",
+    "autonomy",
+}
 TOPIC_HOLE_KEYS = {"name", "status", "reason"}
 ACTIVITY_KEYS = {"status", "human", "agent", "gate", "policy", "unattributed"}
 SCORE_KEYS = {"scalar", "generation", "timestamp", "harness_version"}
@@ -102,6 +111,7 @@ def _topic(name: str = "notes", **overrides: Any) -> TopicRead:
         "trend": Unknown(TrendReason.NO_BAND),
         "last_activity": _times(agent=datetime(2026, 12, 14, 17, 40, 5, tzinfo=UTC)),
         "signals": (),
+        "autonomy": "off",
     }
     return TopicRead(**{**fields, **overrides})
 
@@ -166,6 +176,13 @@ def test_a_read_topic_holds_exactly_its_fields() -> None:
     row = _rendered(_vault(topics=(_topic(),)))["vaults"][0]["topics"][0]
 
     assert (set(row), row["status"]) == (TOPIC_KEYS, "read")
+
+
+@pytest.mark.parametrize("autonomy", ["on", "off"])
+def test_a_read_topic_renders_its_autonomy_as_given(autonomy: str) -> None:
+    row = _rendered(_vault(topics=(_topic(autonomy=autonomy),)))["vaults"][0]["topics"][0]
+
+    assert row["autonomy"] == autonomy
 
 
 def test_a_topic_that_could_not_be_read_holds_only_its_name_status_and_reason() -> None:
@@ -252,6 +269,17 @@ def test_a_vaults_attention_counts_the_rows_of_its_topics_by_urgency() -> None:
     attention = _vault(topics=topics).attention
 
     assert (attention.blocked, attention.waiting, attention.running) == (1, 2, 1)
+
+
+def test_a_vaults_attention_counts_the_two_unattended_kinds_by_their_urgency() -> None:
+    topics = (
+        _topic("a", signals=(_signal(SignalKind.INSTRUMENT_CHANGED, 2),)),
+        _topic("b", signals=(_signal(SignalKind.UNATTENDED_COMMITS, 5),)),
+    )
+
+    attention = _vault(topics=topics).attention
+
+    assert (attention.blocked, attention.waiting, attention.running) == (1, 1, 0)
 
 
 def test_a_vault_with_no_topic_needs_no_attention() -> None:
