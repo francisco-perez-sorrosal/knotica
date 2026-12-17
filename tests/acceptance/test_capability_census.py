@@ -47,6 +47,8 @@ INSTRUMENT_UNITS = {
     "cli: improve loop --autonomy",
     "vault_health.unattended (apply)",
     "cli: tend doctor unattended --apply",
+    # Approving a topic's charter and goal list decides what is measured: a person's act.
+    "goals.charter",
 }
 
 CLASSES_FIXED_BY_NAME = [
