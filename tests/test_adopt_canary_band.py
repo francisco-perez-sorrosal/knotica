@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha, git_status_porcelain, run_git
 from test_canary_in_force import QUESTIONS, write_canary
 from test_canary_records import reading
@@ -210,6 +211,7 @@ def build_world(
     """A frozen canary, a main baseline at ``OTHER_COMMIT`` and two measurements of ``rows``."""
     write_canary(vault, QUESTIONS, topic=TOPIC)
     sha = in_force_sha(vault)
+    switch_topic_on(vault, TOPIC)
     with VaultTransaction(
         LocalFSStore(vault),
         vault,

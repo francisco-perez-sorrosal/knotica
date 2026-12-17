@@ -20,6 +20,7 @@ from support.bound import (
     seed_baseline_policy,
     write_loop_state,
 )
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha, run_git
 
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -41,6 +42,12 @@ TOPIC = "agentic-systems"
 HARNESS = "fake-guard"
 SCALAR = 0.62
 KINDS: tuple[PrincipalKind, ...] = ("human", "agent", "gate", "policy")
+
+
+@pytest.fixture(autouse=True)
+def _topic_switched_on(template_vault: Path) -> None:
+    """These tests act as the loop's surface, which works only on a topic a person switched on."""
+    switch_topic_on(template_vault, TOPIC)
 
 
 def _principal(kind: PrincipalKind) -> Principal:

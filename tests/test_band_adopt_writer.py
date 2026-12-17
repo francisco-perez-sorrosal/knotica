@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha, run_git
 
 from knotica.core.band import Band
@@ -83,6 +84,7 @@ def _store(vault: Path, **overrides: object) -> LoopState:
         "updated_at": "2026-12-08T00:00:00Z",
         **overrides,
     }
+    switch_topic_on(vault, TOPIC)
     store = LocalFSStore(vault)
     with VaultTransaction(
         store, vault, TransactionOperation.LOOP_STATE, TOPIC, "store", principal=RUNNER

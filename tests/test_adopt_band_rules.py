@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha
 
 from knotica.core.band import Multiples
@@ -129,6 +130,7 @@ def _store_state(vault: Path, **overrides: object) -> None:
         "updated_at": "2026-12-08T00:00:00Z",
         **overrides,
     }
+    switch_topic_on(vault, TOPIC)
     with VaultTransaction(
         LocalFSStore(vault),
         vault,

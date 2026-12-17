@@ -30,10 +30,12 @@ from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.loop import LoopRunner
 from knotica.core.loop_state import LoopState, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
+from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.principal import Principal, PrincipalKind
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.evals.golden import GoldenSetFloorWarning, freeze
 from knotica.store import LocalFSStore
+from support.autonomy import switch_topic_on
 from support.bound import VaultTransaction
 from support.vault import git_head_sha, git_status_porcelain, run_git
 
@@ -372,8 +374,9 @@ def test_an_instrument_commit_by_a_person_proceeds_whatever_their_id(
 
 
 def test_the_loops_own_bookkeeping_by_a_policy_principal_proceeds(template_vault: Path) -> None:
-    head = git_head_sha(template_vault)
     scheduled = Principal("policy", "loop", "loop")
+    switch_topic_on(template_vault, TOPIC)
+    head = git_head_sha(template_vault)
 
     with open_transaction(template_vault, TransactionOperation.LOOP_STATE, scheduled) as txn:
         txn.write(PAGE, "# The bookkeeping\n")
@@ -452,6 +455,11 @@ def _adopt_band(vault: Path) -> None:
     )
 
 
+def _switch_autonomy(vault: Path) -> None:
+    # The act's own writer: the one commit it makes is what the class stands for.
+    switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state="on", principal=OWNER)
+
+
 def _mark_observed(vault: Path) -> None:
     _runner(vault).mark_observed()
 
@@ -463,6 +471,7 @@ INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("loop", "rebaseline"): _rebaseline,
     McpUnit("loop", "baseline_policy"): _set_baseline_policy,
     McpUnit("loop", "adopt_band"): _adopt_band,
+    McpUnit("loop", "autonomy"): _switch_autonomy,
 }
 
 

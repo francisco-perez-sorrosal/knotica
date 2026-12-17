@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha
 
 from knotica.core.band import Band
@@ -80,6 +81,7 @@ def _mean_document(**overrides: object) -> dict[str, Any]:
 def _store_document(vault: Path, document: dict[str, Any] | str) -> None:
     """Commit a loop-state document byte for byte, as an earlier knotica or a hand edit left it."""
     text = document if isinstance(document, str) else json.dumps(document)
+    switch_topic_on(vault, TOPIC)
     store = LocalFSStore(vault)
     with VaultTransaction(
         store, vault, TransactionOperation.LOOP_STATE, TOPIC, "store a document", principal=RUNNER
@@ -101,6 +103,7 @@ def _write(
     principal: Principal = RUNNER,
     measured: Reading | None = None,
 ) -> LoopState:
+    switch_topic_on(vault, TOPIC)
     return write_loop_state(
         LocalFSStore(vault),
         vault,

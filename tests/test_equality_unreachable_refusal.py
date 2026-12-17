@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from support.bands import GOLDEN
 from support.bands import band as build_band
+from support.autonomy import switch_topic_on
 from support.bound import LoopRunner
 from support.vault import git_head_sha, run_git
 
@@ -73,6 +74,7 @@ def _seed_metrics_history(vault: Path, scalars: list[float], harness: str = HARN
 
 def _put_the_band_in_use(vault: Path, band: Band) -> None:
     """Commit the golden set's manifest and a loop state holding ``band``, as a person left them."""
+    switch_topic_on(vault, TOPIC)
     store = LocalFSStore(vault)
     document = {"schema_version": 1, "topic": TOPIC, "band": band.model_dump(mode="json")}
     with VaultTransaction(

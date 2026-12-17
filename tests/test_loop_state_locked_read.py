@@ -12,6 +12,8 @@ import threading
 from collections.abc import Callable
 from pathlib import Path, PurePath
 
+import pytest
+from support.autonomy import switch_topic_on
 from support.bound import seed_baseline, vault_mutation_span, write_loop_state
 from support.vault import run_git
 
@@ -34,6 +36,12 @@ STALE_SCALAR = 0.30
 #: Bound on any wait for the interloping thread; a deadlock fails instead of hanging.
 JOIN_TIMEOUT_SECONDS = 30.0
 RUNNER = Principal("agent", "runner-under-test", "loop")
+
+
+@pytest.fixture
+def topic_switched_on(template_vault: Path) -> None:
+    """The runner's surface works only on a topic a person switched on."""
+    switch_topic_on(template_vault, TOPIC)
 
 
 def _with_baseline(scalar: float) -> LoopState:
@@ -108,6 +116,7 @@ class _HandSetInterloper:
         assert not self._errors, f"the hand-set write failed: {self._errors!r}"
 
 
+@pytest.mark.usefixtures("topic_switched_on")
 def test_a_hand_set_baseline_committed_during_the_writers_read_is_the_one_left_stored(
     template_vault: Path,
 ) -> None:
@@ -128,6 +137,7 @@ def test_a_hand_set_baseline_committed_during_the_writers_read_is_the_one_left_s
     assert stored.baseline_scalar == HAND_SET_SCALAR
 
 
+@pytest.mark.usefixtures("topic_switched_on")
 def test_a_write_inside_a_callers_span_reuses_its_lock_and_makes_one_commit(
     template_vault: Path,
 ) -> None:

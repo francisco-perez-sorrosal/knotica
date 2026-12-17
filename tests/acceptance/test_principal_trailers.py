@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
+from support.autonomy import switch_topic_on
 
 from drivers.entry_points import (
     TOPIC,
@@ -158,6 +159,7 @@ def test_a_page_written_from_the_dashboard_without_a_declaration_names_the_owner
 def test_a_loop_pass_on_its_own_schedule_records_the_loop_policy_and_bookkeeping_on_every_commit_but_a_gate_verdict(
     vault_config: Path, template_vault: Path
 ) -> None:
+    switch_topic_on(template_vault, TOPIC)
     before = every_commit(template_vault)
 
     run_scheduled_loop_pass(template_vault)
