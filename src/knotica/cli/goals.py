@@ -40,7 +40,6 @@ from knotica.core.operations.goals_record import Recorded
 from knotica.core.page import TopicNotFoundError
 from knotica.core.vcs import VaultVcs
 from knotica.evals.canary.tables import confirmable_usd, money, typed_usd
-from knotica.evals.llm import AnthropicClient
 from knotica.store import LocalFSStore, VaultStore
 
 __all__ = ["configure", "run"]
@@ -332,6 +331,10 @@ def _below_estimate(console: common.Console, amount: float, plan: _Plan) -> int:
 
 
 def _run(console: common.Console, args: argparse.Namespace, store: VaultStore, plan: _Plan) -> int:
+    # Imported here, not at module level: the model client is built only when a run is confirmed,
+    # as every billed path does, so a lean start never loads it and a test's fake is never captured.
+    from knotica.evals.llm import AnthropicClient
+
     outcome = run_checks(
         store,
         plan.vault.path,

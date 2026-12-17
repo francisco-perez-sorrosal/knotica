@@ -35,6 +35,7 @@ from knotica.core.goals.read import read_goals
 from knotica.core.goals.record import GoalsRecord, goals_path, parse_goals
 from knotica.core.operations.goals_record import approve_goals
 from knotica.core.principal import Principal
+import knotica.evals.llm as llm_mod
 from knotica.evals.llm import Completion, FakeLLMClient, TokenUsage
 from knotica.store import LocalFSStore
 
@@ -144,7 +145,7 @@ class Model:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.client = FakeLLMClient(says())
         self.built = 0
-        monkeypatch.setattr(goals_cli, "AnthropicClient", self._build)
+        monkeypatch.setattr(llm_mod, "AnthropicClient", self._build)
 
     def _build(self) -> FakeLLMClient:
         self.built += 1
@@ -642,7 +643,7 @@ def test_no_credential_is_exit_three_and_nothing_is_recorded(
     def no_credential() -> Any:
         raise KnoticaError(ErrorCode.NOT_CONFIGURED, "No credential.", fix="Set one.")
 
-    monkeypatch.setattr(goals_cli, "AnthropicClient", no_credential)
+    monkeypatch.setattr(llm_mod, "AnthropicClient", no_credential)
     commits = git_commit_count(vault)
 
     ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "1")
