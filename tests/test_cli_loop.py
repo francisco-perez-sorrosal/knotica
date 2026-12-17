@@ -8,16 +8,37 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from knotica.cli import main
+from knotica.core import code_freshness
+from knotica.core.autonomy import autonomy_path
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_heartbeat import (
     clear_heartbeat,
     read_runner_liveness,
     write_heartbeat,
 )
 from knotica.core.loop_state import read_loop_state
+from knotica.core.operations.switch_autonomy import switch_autonomy
+from knotica.core.principal import Principal
 from knotica.store import LocalFSStore
+from support.vault import git_commit_count, run_git
 
 TOPIC = "agentic-systems"
+PERSON = Principal("human", "owner", "cli")
+
+
+def _switch(vault: Path, state: str) -> None:
+    """A person's switch of the topic, made the way the command makes it."""
+    switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state=state, principal=PERSON)
+
+
+@pytest.fixture
+def switched_on(template_vault: Path) -> Path:
+    """The vault whose topic a person switched on: the watcher may work on it."""
+    _switch(template_vault, "on")
+    return template_vault
 
 
 class LoopOnlyTime:
@@ -179,6 +200,7 @@ def test_watcher_resolves_the_arena_scorer_from_config_not_a_hardcode(
     )
 
 
+@pytest.mark.usefixtures("switched_on")
 def test_watch_mode_keeps_one_runner_while_the_loop_config_is_unchanged(
     template_vault: Path, monkeypatch
 ) -> None:
@@ -222,6 +244,7 @@ def test_watch_mode_keeps_one_runner_while_the_loop_config_is_unchanged(
     assert builds["n"] == 1, "an unchanged [loop] table is no reason to rebuild"
 
 
+@pytest.mark.usefixtures("switched_on")
 def test_watch_mode_rebuilds_when_the_loop_config_changes(
     template_vault: Path, monkeypatch
 ) -> None:
@@ -275,6 +298,7 @@ def test_watch_mode_rebuilds_when_the_loop_config_changes(
     assert builds["n"] >= 2, "a changed [loop] table must reach the next tick"
 
 
+@pytest.mark.usefixtures("switched_on")
 def test_a_transient_config_error_does_not_kill_the_watcher(
     template_vault: Path, monkeypatch, capsys
 ) -> None:
@@ -318,6 +342,7 @@ def test_a_transient_config_error_does_not_kill_the_watcher(
     assert "config unusable" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("switched_on")
 def test_watch_mode_observes_once_the_quiet_window_elapses(
     template_vault: Path, monkeypatch
 ) -> None:
@@ -375,6 +400,7 @@ def test_watch_mode_observes_once_the_quiet_window_elapses(
     assert state.last_scalar == 0.61, "a later tick must proceed, not decline forever"
 
 
+@pytest.mark.usefixtures("switched_on")
 def test_watch_mode_observes_even_when_a_library_sleeps_during_a_tick(
     template_vault: Path, monkeypatch
 ) -> None:
@@ -434,3 +460,340 @@ def test_watch_mode_observes_even_when_a_library_sleeps_during_a_tick(
     assert state is not None, "the watcher never observed"
     assert state.last_scalar == 0.61, "a library's sleep must not end the watch early"
     assert ticks["n"] == 3, "only the watcher's own sleeps count as ticks"
+
+
+# ---------------------------------------------------------------------------
+# The switch on the command line
+# ---------------------------------------------------------------------------
+
+
+def _loop(vault: Path, *flags: str, topic: str = TOPIC) -> list[str]:
+    return ["improve", "loop", "--topic", topic, "--vault", str(vault), *flags]
+
+
+def _said(capsys: pytest.CaptureFixture[str]) -> str:
+    captured = capsys.readouterr()
+    return captured.out + captured.err
+
+
+def _stored_switch(vault: Path) -> str:
+    return (vault / autonomy_path(TOPIC)).read_text(encoding="utf-8")
+
+
+def test_a_persons_switch_on_makes_one_commit_and_says_the_next_cycle_and_the_bill(
+    template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = git_commit_count(template_vault)
+
+    assert main(_loop(template_vault, "--autonomy", "on")) == 0
+
+    said = _said(capsys)
+    assert git_commit_count(template_vault) == before + 1
+    assert '"on"' in _stored_switch(template_vault)
+    assert TOPIC in said and "next cycle" in said and "bill" in said, said
+
+
+def test_a_switch_off_says_no_unattended_work_touches_the_topic(
+    switched_on: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_loop(switched_on, "--autonomy", "off")) == 0
+
+    said = _said(capsys)
+    assert '"off"' in _stored_switch(switched_on)
+    assert "off" in said and "cycle" not in said, said
+
+
+def test_a_switch_to_the_state_a_topic_already_reads_makes_no_commit(
+    switched_on: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = git_commit_count(switched_on)
+
+    assert main(_loop(switched_on, "--autonomy", "on")) == 0
+
+    assert git_commit_count(switched_on) == before
+    assert "already reads" in _said(capsys)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    ['{ "schema_version": 1, "state": ', '{"schema_version": 2, "state": "on"}'],
+    ids=["not-json", "unknown-schema-version"],
+)
+def test_a_switch_over_a_record_that_cannot_be_read_exits_1_and_leaves_its_bytes(
+    stored: str, template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = template_vault / autonomy_path(TOPIC)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(stored, encoding="utf-8")
+    run_git(template_vault, "add", "--", autonomy_path(TOPIC))
+    run_git(template_vault, "commit", "-q", "-m", "store the switch by hand")
+    before = (git_commit_count(template_vault), stored)
+
+    assert main(_loop(template_vault, "--autonomy", "on")) == 1
+
+    assert "RECORD_UNREADABLE" in _said(capsys)
+    assert (git_commit_count(template_vault), _stored_switch(template_vault)) == before
+
+
+def test_a_switch_of_a_topic_the_vault_does_not_hold_exits_1_naming_the_code(
+    template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_loop(template_vault, "--autonomy", "on", topic="no-such-topic")) == 1
+
+    assert "TOPIC_NOT_FOUND" in _said(capsys)
+
+
+def test_a_switch_the_operation_refuses_as_access_denied_exits_6_with_its_fix(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuses(*_args: object, **_kwargs: object) -> None:
+        raise KnoticaError(ErrorCode.ACCESS_DENIED, "not a person's call", fix="ask a person")
+
+    monkeypatch.setattr("knotica.cli.loop.switch_autonomy", refuses)
+
+    assert main(_loop(template_vault, "--autonomy", "on")) == 6
+
+    assert "knotica loop: ACCESS_DENIED: not a person's call ask a person" in _said(capsys)
+
+
+def test_a_switch_builds_no_runner_and_takes_no_eval_flag_with_it(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("knotica.cli.loop._build_runner", lambda *a: pytest.fail("built"))
+
+    assert main(_loop(template_vault, "--autonomy", "off")) == 0
+
+    for other_mode in ("--once", "--mark-observed"):
+        with pytest.raises(SystemExit) as misuse:
+            main(_loop(template_vault, "--autonomy", "on", other_mode))
+        assert misuse.value.code == 2
+    with pytest.raises(SystemExit) as misuse:
+        main(_loop(template_vault, "--autonomy", "maybe"))
+    assert misuse.value.code == 2
+
+
+# ---------------------------------------------------------------------------
+# A refusal at the entry of a one-call mode is a line and an exit status, not a traceback
+# ---------------------------------------------------------------------------
+
+REFUSAL = KnoticaError(
+    ErrorCode.WRITER_FLOOR, "the vault needs a newer build", fix="Update knotica."
+)
+ONE_CALL_MODES = [
+    pytest.param(("--once",), "knotica.cli.loop._tick", id="once"),
+    pytest.param(("--set-baseline", "0.5"), "knotica.core.loop.LoopRunner.set_baseline", id="set"),
+    pytest.param(
+        ("--baseline-policy", "best"),
+        "knotica.core.loop.LoopRunner.set_baseline_policy",
+        id="policy",
+    ),
+    pytest.param(
+        ("--rebaseline", "best"), "knotica.core.loop.LoopRunner.rebaseline", id="rebaseline"
+    ),
+    pytest.param(("--mark-observed",), "knotica.core.loop.LoopRunner.mark_observed", id="observed"),
+]
+
+
+@pytest.mark.parametrize(("flags", "refused_call"), ONE_CALL_MODES)
+def test_a_refusal_at_the_entry_of_a_one_call_mode_says_its_code_and_fix_and_exits_1(
+    flags: tuple[str, ...],
+    refused_call: str,
+    template_vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def refuses(*_args: object, **_kwargs: object) -> None:
+        raise REFUSAL
+
+    monkeypatch.setattr(refused_call, refuses)
+
+    assert main(_loop(template_vault, *flags)) == 1
+
+    err = capsys.readouterr().err
+    assert "knotica loop: WRITER_FLOOR: the vault needs a newer build Update knotica." in err
+    assert "Traceback" not in err
+
+
+def test_an_error_that_is_not_knoticas_still_escapes_a_one_call_mode(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("a defect")
+
+    monkeypatch.setattr("knotica.cli.loop._tick", breaks)
+
+    with pytest.raises(RuntimeError):
+        main(_loop(template_vault, "--once"))
+
+
+# ---------------------------------------------------------------------------
+# The watcher is held to the switch and to the code on disk
+# ---------------------------------------------------------------------------
+
+
+class _Watch:
+    """One watcher run: how it ended, what it slept between, and the ticks it made."""
+
+    def __init__(self, vault: Path, monkeypatch: pytest.MonkeyPatch, *, max_sleeps: int) -> None:
+        import knotica.cli.loop as loop_cli
+
+        self.slept = 0
+        self.ticks = 0
+        self.between: Callable[[int], None] = lambda _n: None
+
+        def sleep(_seconds: float) -> None:
+            self.slept += 1
+            self.between(self.slept)
+            if self.slept >= max_sleeps:
+                raise KeyboardInterrupt
+
+        def tick(_runner: object, observe: bool) -> bool:
+            self.ticks += 1
+            return False
+
+        monkeypatch.setattr(loop_cli, "time", LoopOnlyTime(sleep))
+        monkeypatch.setattr(loop_cli, "_tick", tick)
+        self.vault = vault
+
+    def run(self) -> int:
+        return main(_loop(self.vault, "--no-observe", "--interval", "0"))
+
+
+def _fingerprints(monkeypatch: pytest.MonkeyPatch, *readings: str) -> None:
+    remaining = list(readings)
+
+    def read(_package_dir: Path) -> str:
+        assert remaining, f"the code was fingerprinted more than {len(readings)} times"
+        return remaining.pop(0)
+
+    monkeypatch.setattr(code_freshness, "fingerprint_of", read)
+
+
+def test_the_watcher_on_a_topic_switched_off_ends_at_once_with_one_line_and_no_heartbeat(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = git_commit_count(template_vault)
+    watch = _Watch(template_vault, monkeypatch, max_sleeps=3)
+
+    assert watch.run() == 1
+
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1, lines
+    assert TOPIC in lines[0]
+    assert (
+        f"knotica improve loop --topic {TOPIC} --vault {template_vault} --autonomy on" in lines[0]
+    )
+    assert (watch.slept, watch.ticks) == (0, 0)
+    assert git_commit_count(template_vault) == before
+    assert not read_runner_liveness(template_vault, TOPIC)["alive"]
+    assert not (template_vault / ".knotica" / "locks").exists()
+
+
+def test_the_watcher_on_a_topic_whose_switch_cannot_be_read_ends_as_on_an_off_one(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = template_vault / autonomy_path(TOPIC)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text('{"schema_version": 1, "state": ', encoding="utf-8")
+    run_git(template_vault, "add", "--", autonomy_path(TOPIC))
+    run_git(template_vault, "commit", "-q", "-m", "store the switch by hand")
+    watch = _Watch(template_vault, monkeypatch, max_sleeps=3)
+
+    assert watch.run() == 1
+
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+    assert (watch.slept, watch.ticks) == (0, 0)
+
+
+def test_the_watcher_on_a_vault_whose_switch_cannot_be_read_at_all_ends_with_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    watch = _Watch(tmp_path, monkeypatch, max_sleeps=3)
+
+    assert watch.run() == 1
+
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+    assert (watch.slept, watch.ticks) == (0, 0)
+
+
+def test_a_topic_switched_off_between_two_ticks_ends_the_watcher_at_the_next_one(
+    switched_on: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    watch = _Watch(switched_on, monkeypatch, max_sleeps=5)
+    watch.between = lambda n: _switch(switched_on, "off") if n == 1 else None
+
+    assert watch.run() == 1
+
+    assert (watch.slept, watch.ticks) == (1, 1)
+    assert "--autonomy on" in capsys.readouterr().err
+    assert not read_runner_liveness(switched_on, TOPIC)["alive"]
+
+
+def test_the_watcher_ends_with_75_when_the_same_changed_code_is_read_at_two_ticks_in_a_row(
+    switched_on: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fingerprints(monkeypatch, "start", "start", "new", "new")
+    watch = _Watch(switched_on, monkeypatch, max_sleeps=9)
+
+    assert watch.run() == code_freshness.CODE_CHANGED_EXIT_STATUS
+
+    err = capsys.readouterr().err
+    assert (watch.slept, watch.ticks) == (2, 2), "it ended inside a tick or a tick late"
+    assert "start the watcher again" in err
+    assert not read_runner_liveness(switched_on, TOPIC)["alive"]
+
+
+@pytest.mark.parametrize(("raised", "ends"), [(REFUSAL, True), (RuntimeError("a defect"), False)])
+def test_a_refusal_in_the_watchers_tick_ends_it_cleanly_and_a_defect_escapes(
+    raised: Exception,
+    ends: bool,
+    switched_on: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    watch = _Watch(switched_on, monkeypatch, max_sleeps=5)
+
+    def raises(_runner: object, observe: bool) -> bool:
+        raise raised
+
+    monkeypatch.setattr("knotica.cli.loop._tick", raises)
+    if not ends:
+        with pytest.raises(RuntimeError):
+            watch.run()
+        return
+
+    assert watch.run() == 1
+
+    err = capsys.readouterr().err
+    assert "WRITER_FLOOR: the vault needs a newer build" in err
+    assert "Traceback" not in err
+    assert watch.slept == 0
+    assert not read_runner_liveness(switched_on, TOPIC)["alive"]
+
+
+def test_the_watcher_goes_on_when_a_changed_reading_is_not_repeated(
+    switched_on: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fingerprints(monkeypatch, "start", "start", "new", "start", "start")
+    watch = _Watch(switched_on, monkeypatch, max_sleeps=4)
+
+    assert watch.run() == 0
+    assert watch.ticks == 4
+
+
+def test_the_watcher_probes_the_code_before_it_reads_the_switch(
+    switched_on: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fingerprints(monkeypatch, "start", "new", "new")
+    watch = _Watch(switched_on, monkeypatch, max_sleeps=5)
+    watch.between = lambda n: _switch(switched_on, "off") if n == 1 else None
+
+    assert watch.run() == code_freshness.CODE_CHANGED_EXIT_STATUS
+
+
+def test_one_pass_runs_on_a_topic_switched_off_and_never_reads_the_code(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(code_freshness, "fingerprint_of", lambda _dir: pytest.fail("read"))
+
+    assert main(_loop(template_vault, "--once", "--no-arena", "--fake-scalar", "0.6")) == 0

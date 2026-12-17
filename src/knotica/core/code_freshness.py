@@ -25,6 +25,7 @@ __all__ = [
     "PACKAGE_DIR",
     "CodeChanged",
     "CodeFingerprint",
+    "CodeWatch",
     "Continue",
     "FreshnessMonitor",
     "fingerprint_of",
@@ -102,3 +103,21 @@ class FreshnessMonitor:
             return CodeChanged(start=self._start, now=now)
         self._pending = now
         return Continue()
+
+
+class CodeWatch:
+    """The freshness monitor of one process, started on the first fingerprint it can read.
+
+    A process whose tree could not be read at start has nothing to compare with yet: the first
+    reading that succeeds becomes its start, and no cycle is judged before.
+    """
+
+    def __init__(self, start: CodeFingerprint | None) -> None:
+        self._monitor = None if start is None else FreshnessMonitor(start)
+
+    def probe(self, now: CodeFingerprint | None) -> CodeChanged | None:
+        if self._monitor is None:
+            self._monitor = None if now is None else FreshnessMonitor(now)
+            return None
+        answer = self._monitor.probe(now)
+        return answer if isinstance(answer, CodeChanged) else None

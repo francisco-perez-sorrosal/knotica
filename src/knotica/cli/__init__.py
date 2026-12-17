@@ -108,6 +108,7 @@ LOOP_MODE_FLAGS: tuple[str, ...] = (
     "--rebaseline",
     "--mark-observed",
     "--adopt-band",
+    "--autonomy",
 )
 #: The command whose ``--repeats`` flag makes it a different act: a measurement that bills
 #: several evaluations, which is a unit of its own (``--confirm-usd`` alone is a misuse).

@@ -61,7 +61,7 @@ from knotica.core.code_freshness import (
     CODE_CHANGED_EXIT_STATUS,
     CodeChanged,
     CodeFingerprint,
-    FreshnessMonitor,
+    CodeWatch,
 )
 from knotica.core.config import (
     CatalogEntry,
@@ -518,7 +518,7 @@ def supervise(
     """
     tick = run_topic if run_topic is not None else _default_run_topic
     read_code = fingerprint if fingerprint is not None else current_code_fingerprint
-    code = _CodeWatch(started if started is not None else read_code())
+    code = CodeWatch(started if started is not None else read_code())
     cycle = 0
     while max_cycles is None or cycle < max_cycles:
         changed = code.probe(read_code())
@@ -526,28 +526,27 @@ def supervise(
             _end_for_changed_code(changed)
         for item in configured_topics(config_path):
             if isinstance(item.autonomy, On):
-                tick(item.root, item.topic)
+                _tick_or_say_refused(tick, item)
         cycle += 1
         if max_cycles is None or cycle < max_cycles:
             sleep(max(0.2, interval_seconds))
 
 
-class _CodeWatch:
-    """The freshness monitor of one process, started on the first fingerprint it can read.
+def _tick_or_say_refused(tick: Callable[[Path, str], None], item: ConfiguredTopic) -> None:
+    """Run ``item``'s tick; a refusal is one line saying where and why, and the topic is skipped.
 
-    A process whose tree could not be read at start has nothing to compare with yet: the first
-    reading that succeeds becomes its start, and no cycle is judged before.
+    The next topic and the next cycle go on: a refusal (a build below the vault's floor, a
+    record that cannot be read, a switch turned off mid-cycle) must not end the daemon, whose
+    only end is a change of its code. Any error that is not knotica's is a defect and escapes.
     """
-
-    def __init__(self, start: CodeFingerprint | None) -> None:
-        self._monitor = None if start is None else FreshnessMonitor(start)
-
-    def probe(self, now: CodeFingerprint | None) -> CodeChanged | None:
-        if self._monitor is None:
-            self._monitor = None if now is None else FreshnessMonitor(now)
-            return None
-        answer = self._monitor.probe(now)
-        return answer if isinstance(answer, CodeChanged) else None
+    try:
+        tick(item.root, item.topic)
+    except KnoticaError as refusal:
+        print(
+            f"knotica loop daemon: vault {item.vault!r} topic {item.topic!r} refused this cycle:"
+            f" {refusal.code}: {refusal.message} {refusal.fix}",
+            file=sys.stderr,
+        )
 
 
 def _end_for_changed_code(changed: CodeChanged) -> NoReturn:

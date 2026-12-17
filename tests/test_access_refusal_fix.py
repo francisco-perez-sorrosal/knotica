@@ -36,7 +36,7 @@ CANARY_SENTENCE = (
     "Every act on the canary (generating, freezing, evaluating or measuring it) is a person's"
     " to do; ask the person to make this call."
 )
-AUTONOMY_NAMES = ("loop.autonomy",)
+AUTONOMY_NAMES = ("loop.autonomy", "cli: improve loop --autonomy")
 AUTONOMY_SENTENCE = (
     "Switching a topic's autonomy is a person's to make: it lets the loop act on the topic"
     " unattended, and its passes may bill; ask the person to make this call."

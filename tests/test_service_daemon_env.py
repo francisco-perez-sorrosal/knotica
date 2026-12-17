@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from knotica.core.autonomy import On
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.service import manager
 from knotica.service.__main__ import bootstrap_environment, main
 
@@ -262,3 +263,47 @@ def test_the_installed_unit_restarts_a_daemon_that_ends_with_75(platform_name: s
     else:
         assert re.search(r"^Restart=(always|on-failure)$", unit, re.M)
         assert "RestartPreventExitStatus" not in unit
+
+
+# ---------------------------------------------------------------------------
+# A refusal in one topic's tick is a line and a skipped topic, never the end of the daemon
+# ---------------------------------------------------------------------------
+
+TOPICS_ON = (
+    manager.ConfiguredTopic("main", Path("/a/vault"), "refused-topic", On()),
+    manager.ConfiguredTopic("other", Path("/b/vault"), "worked-topic", On()),
+)
+
+
+def test_supervise_skips_a_topic_whose_tick_is_refused_says_why_once_and_works_the_next(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(manager, "configured_topics", lambda _config_path=None: TOPICS_ON)
+    ticked: list[str] = []
+
+    def tick(_root: Path, topic: str) -> None:
+        if topic == "refused-topic":
+            raise KnoticaError(ErrorCode.WRITER_FLOOR, "the vault needs a newer build")
+        ticked.append(topic)
+
+    manager.supervise(run_topic=tick, sleep=lambda _seconds: None, max_cycles=2)
+
+    assert ticked == ["worked-topic"] * 2, "the cycle goes on to the next topic, every cycle"
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 2, "one line per refused tick"
+    assert all(
+        word in lines[0] for word in ("main", "refused-topic", "WRITER_FLOOR", "newer build")
+    ), lines[0]
+    assert "worked-topic" not in lines[0]
+
+
+def test_supervise_does_not_swallow_an_error_that_is_not_knoticas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(manager, "configured_topics", lambda _config_path=None: TOPICS_ON)
+
+    def tick(_root: Path, _topic: str) -> None:
+        raise RuntimeError("a defect")
+
+    with pytest.raises(RuntimeError):
+        manager.supervise(run_topic=tick, sleep=lambda _seconds: None, max_cycles=1)

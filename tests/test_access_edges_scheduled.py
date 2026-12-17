@@ -16,12 +16,28 @@ import knotica.cli.loop as loop_cli
 import knotica.service.manager as service_manager
 from knotica.core.access import Policy
 from knotica.core.capabilities import CLASSES
+from knotica.core.operations.switch_autonomy import switch_autonomy
+from knotica.core.principal import Principal
+from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
 
 WITHHOLDING_THE_PASS = Policy(
     {"human": frozenset(CLASSES), "policy": frozenset(CLASSES) - {"operate"}}
 )
+
+
+@pytest.fixture
+def switched_on(template_vault: Path) -> Path:
+    """A vault whose topic a person switched on: the watcher may tick on it."""
+    switch_autonomy(
+        LocalFSStore(template_vault),
+        template_vault,
+        topic=TOPIC,
+        state="on",
+        principal=Principal("human", "owner", "cli"),
+    )
+    return template_vault
 
 
 class _IdleRunner:
@@ -92,9 +108,9 @@ def _watch_for(
 
 
 def test_the_watcher_tick_a_policy_withholds_prints_one_line_and_skips_the_tick_while_the_schedule_goes_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    switched_on: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ran = _watch_for(3, tmp_path, monkeypatch, policy=WITHHOLDING_THE_PASS)
+    ran = _watch_for(3, switched_on, monkeypatch, policy=WITHHOLDING_THE_PASS)
 
     assert ran == [], "a refused tick must not touch the runner"
     refusals = [line for line in capsys.readouterr().err.splitlines() if "loop pass" in line]
@@ -103,7 +119,7 @@ def test_the_watcher_tick_a_policy_withholds_prints_one_line_and_skips_the_tick_
 
 
 def test_the_watcher_runs_every_tick_under_the_shipped_policy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    switched_on: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _watch_for(3, tmp_path, monkeypatch) == ["tick", "tick", "tick"]
+    assert _watch_for(3, switched_on, monkeypatch) == ["tick", "tick", "tick"]
     assert "loop pass" not in capsys.readouterr().err

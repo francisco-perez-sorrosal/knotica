@@ -63,6 +63,7 @@ INSTRUMENT_UNITS = {
     "cli: improve loop --rebaseline",
     "cli: improve loop --baseline-policy",
     "cli: improve loop --adopt-band",
+    "cli: improve loop --autonomy",
     "cli: improve loop --fake-scalar",
 }
 
@@ -86,6 +87,7 @@ CLASS_BY_NAME = [
     ("cli: improve loop --fake-scalar", "instrument"),
     ("cli: improve loop --adopt-band", "instrument"),
     ("loop.autonomy", "instrument"),
+    ("cli: improve loop --autonomy", "instrument"),
     ("cli: improve loop (watch)", "operate"),
     ("loop.run_once", "operate"),
     ("loop.run_eval", "operate"),
@@ -114,6 +116,7 @@ SPELLINGS = [
     (CommandUnit("improve loop", "--once"), "cli: improve loop --once"),
     (CommandUnit("improve loop", "--fake-scalar"), "cli: improve loop --fake-scalar"),
     (CommandUnit("improve loop", "--adopt-band"), "cli: improve loop --adopt-band"),
+    (CommandUnit("improve loop", "--autonomy"), "cli: improve loop --autonomy"),
     (CommandUnit("improve loop", "watch"), "cli: improve loop (watch)"),
     (SCHEDULED_PASS, "loop pass on its schedule"),
 ]
@@ -125,6 +128,7 @@ IMPROVE_LOOP_MODES = {
     "--baseline-policy",
     "--mark-observed",
     "--adopt-band",
+    "--autonomy",
     "--fake-scalar",
     "watch",
 }
@@ -178,7 +182,7 @@ def test_suggestions_review_is_keyed_by_its_five_actions_each_a_write():
     assert actions == dict.fromkeys(SUGGESTION_ACTIONS, "write")
 
 
-def test_improve_loop_has_eight_modes_each_on_its_own():
+def test_improve_loop_has_nine_modes_each_on_its_own():
     modes = {
         u.mode for u in CLASSIFICATION if isinstance(u, CommandUnit) and u.command == "improve loop"
     }
@@ -603,6 +607,8 @@ INVOCATIONS = [
     ([*LOOP, "--adopt-band", "a-measurement"], CommandUnit("improve loop", "--adopt-band")),
     ([*LOOP, "--adopt-band", "a", "b"], CommandUnit("improve loop", "--adopt-band")),
     ([*LOOP, "--adopt-band", "none"], CommandUnit("improve loop", "--adopt-band")),
+    ([*LOOP, "--autonomy", "on"], CommandUnit("improve loop", "--autonomy")),
+    ([*LOOP, "--autonomy", "off"], CommandUnit("improve loop", "--autonomy")),
     # A reading the caller supplies is its own act, whatever mode flag it travels with.
     ([*LOOP, "--fake-scalar", "0.9"], CommandUnit("improve loop", "--fake-scalar")),
     ([*LOOP, "--once", "--fake-scalar", "0.9"], CommandUnit("improve loop", "--fake-scalar")),

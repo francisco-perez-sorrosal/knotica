@@ -15,6 +15,9 @@ One command owns the whole autonomous loop for a topic:
   and exit; ``--adopt-band none`` takes the band out of use. No eval runs. With
   ``--canary`` the ids are the canary's measurements and the act sets the canary's band
   and baseline, saying where the alarm stands; it prints through the canary's output.
+* ``--autonomy on|off``: a person's switch of the topic's unattended work, then exit. The
+  watcher works only while the topic reads ``on`` and the code on disk is the code it started
+  with, and ends at the top of a tick that finds either no longer so.
 
 All state lands in loop-state / ``metrics.jsonl`` via ``VaultTransaction`` --
 ``wiki_status`` / ``metrics_read`` remain the only dashboard data paths.
@@ -23,6 +26,7 @@ All state lands in loop-state / ``metrics.jsonl`` via ``VaultTransaction`` --
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 import threading
 import time
@@ -44,10 +48,12 @@ from knotica.cli.common import (
 )
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
 from knotica.core.arena import VariantSpec
+from knotica.core.autonomy import reads_on
 from knotica.core.band import Multiples, MultipleName
 from knotica.core.capabilities import SCHEDULED_PASS
+from knotica.core.code_freshness import CODE_CHANGED_EXIT_STATUS, CodeWatch
 from knotica.core.config import diagnose
-from knotica.core.errors import KnoticaError
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gapfill_config import resolve_gapfill_config
 from knotica.core.loop import (
     DEFAULT_BRANCH_PREFIX,
@@ -67,8 +73,11 @@ from knotica.core.operations.adopt_canary_band import (
     MULTIPLE_FLAGS,
     adopt_canary_band,
 )
+from knotica.core.operations.switch_autonomy import STATES, switch_autonomy
+from knotica.core.overview_read import READ_FAILURES
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.status_canary import alarm_now
+from knotica.core.vcs import VaultVcs
 from knotica.evals.canary.alarm_tables import (
     AdoptionDone,
     AdoptionOff,
@@ -79,6 +88,7 @@ from knotica.evals.canary.alarm_tables import (
 )
 from knotica.evals.canary.output import LocalPath, Refused, refusal_for_failure, render
 from knotica.evals.canary.quiet import sealed_channels
+from knotica.service.manager import current_code_fingerprint
 from knotica.store import LocalFSStore
 
 __all__ = ["configure", "run"]
@@ -157,6 +167,16 @@ def configure(
             "put the noise measurements ID [ID ...] into use as the topic's band and exit "
             f"(no eval); the single id '{OUT_OF_USE}' takes the band out of use instead, "
             "and then takes none of the four flags below"
+        ),
+    )
+    mode.add_argument(
+        "--autonomy",
+        choices=STATES,
+        metavar="{on,off}",
+        help=(
+            "switch the topic's unattended work on or off and exit (no eval): the loop daemon "
+            "and the watcher work only on a topic that reads on; a topic with no record reads "
+            "off. A person's act"
         ),
     )
     _add_adoption_flags(parser)
@@ -261,17 +281,21 @@ def run(args: argparse.Namespace) -> int:
     if vault is None:
         return unconfigured(console_from_args(args))
 
-    runner = _build_runner(args, vault)
+    if args.autonomy is not None:
+        return _switch(args, vault)
 
+    runner = _build_runner(args, vault)
+    try:
+        one_call = _one_call(runner, args)
+    except KnoticaError as refusal:
+        return _refused(refusal)
+    return _watch(runner, args, vault) if one_call is None else one_call
+
+
+def _one_call(runner: LoopRunner, args: argparse.Namespace) -> int | None:
+    """The exit status of the one-call mode asked for, or ``None`` for the watcher."""
     if args.set_baseline is not None:
-        # Shares `--rebaseline`'s reachability refusal, so it shares its
-        # failure grammar: a refused freeze is a message and exit 1, not a
-        # traceback.
-        try:
-            state = runner.set_baseline(args.set_baseline)
-        except KnoticaError as error:
-            print(f"knotica loop: {error}", file=sys.stderr)
-            return EXIT_ERROR
+        state = runner.set_baseline(args.set_baseline)
         print(
             f"baseline frozen at {state.baseline_scalar} for topic={state.topic}",
             file=sys.stderr,
@@ -288,7 +312,7 @@ def run(args: argparse.Namespace) -> int:
     if args.rebaseline:
         try:
             state = runner.rebaseline(args.rebaseline)
-        except (ValueError, KnoticaError) as error:
+        except ValueError as error:
             print(f"knotica loop: {error}", file=sys.stderr)
             return EXIT_ERROR
         print(
@@ -311,7 +335,29 @@ def run(args: argparse.Namespace) -> int:
         acted_fail = _tick(runner, observe=not args.no_observe)
         return EXIT_ERROR if acted_fail else EXIT_SUCCESS
 
-    return _watch(runner, args, vault)
+    return None
+
+
+def _refused(refusal: KnoticaError) -> int:
+    """Say a refusal by its code, message and fix on stderr; exit 6 for access, else 1."""
+    print(f"knotica loop: {refusal.code}: {refusal.message} {refusal.fix}", file=sys.stderr)
+    return EXIT_ACCESS_DENIED if refusal.code is ErrorCode.ACCESS_DENIED else EXIT_ERROR
+
+
+def _switch(args: argparse.Namespace, vault: Path) -> int:
+    """Switch the topic's autonomy and say where it stands; a refusal is :func:`_refused`."""
+    try:
+        answer = switch_autonomy(
+            LocalFSStore(vault),
+            vault,
+            topic=args.topic,
+            state=args.autonomy,
+            principal=principal_from_args(args),
+        )
+    except KnoticaError as refusal:
+        return _refused(refusal)
+    print(answer["message"], file=sys.stderr)
+    return EXIT_SUCCESS
 
 
 def _multiples_given(args: argparse.Namespace) -> dict[MultipleName, float]:
@@ -456,7 +502,11 @@ def _watch(
     *,
     policy: Policy = SHIPPED_POLICY,
 ) -> int:
-    """Poll forever; heartbeat from a background thread; clean removal on exit.
+    """Poll while the topic reads ``on`` and the code is the code it started with.
+
+    A topic that reads ``off`` ends the watcher with one line, before its heartbeat starts
+    and at the top of any tick; so does a code change settled on disk, with the restart
+    status. Neither is checked inside a tick, so an end never cuts a write.
 
     The beat runs on its own daemon thread because a tick can legitimately take
     minutes (a real eval): beating only between ticks would let the liveness
@@ -465,6 +515,10 @@ def _watch(
     Each tick is decided afresh: a refused one prints a line and is skipped while
     the schedule goes on. ``policy`` exists so a test can put another in force.
     """
+    code = CodeWatch(current_code_fingerprint())
+    switched_off = _end_if_switched_off(vault, args.topic)
+    if switched_off is not None:
+        return switched_off
     interval = max(0.2, float(args.interval))
     print(
         f"knotica loop watching {vault} topic={args.topic}"
@@ -511,6 +565,9 @@ def _watch(
     cadence: LoopCadenceConfig | None = None
     try:
         while True:
+            ended = _end_of_watch(code, vault, args.topic)
+            if ended is not None:
+                return ended
             if _scheduled_pass_allowed(vault, args.topic, policy):
                 _tick(runner, observe=not args.no_observe)
             time.sleep(interval)
@@ -518,10 +575,56 @@ def _watch(
     except KeyboardInterrupt:
         print("loop stopped", file=sys.stderr)
         return EXIT_SUCCESS
+    except KnoticaError as refusal:
+        # A pass refused where it writes (a switch turned off mid-tick, a build below the
+        # floor) ends the watcher, as the switch read at a tick's top does: one line, status 1.
+        _refused(refusal)
+        return EXIT_ERROR
     finally:
         stop_beating.set()
         beater.join(timeout=2.0)
         clear_heartbeat(vault, args.topic)
+
+
+def _end_of_watch(code: CodeWatch, vault: Path, topic: str) -> int | None:
+    """The status the watcher ends with at a tick's top, or ``None`` to go on.
+
+    The code is probed first: a settled change ends the watcher with the restart status
+    whatever the topic's switch reads.
+    """
+    if code.probe(current_code_fingerprint()) is not None:
+        print(
+            "knotica loop: the code on disk changed since the watcher started; ending with"
+            f" status {CODE_CHANGED_EXIT_STATUS} so that a person can start the watcher again"
+            " on the new code.",
+            file=sys.stderr,
+        )
+        return CODE_CHANGED_EXIT_STATUS
+    return _end_if_switched_off(vault, topic)
+
+
+def _end_if_switched_off(vault: Path, topic: str) -> int | None:
+    """``EXIT_ERROR``, after one line naming the act that switches ``topic`` on, if it reads off."""
+    if _reads_on(vault, topic):
+        return None
+    switch_on = (
+        f"knotica improve loop --topic {shlex.quote(topic)} --vault {shlex.quote(str(vault))}"
+        " --autonomy on"
+    )
+    print(
+        f"knotica loop: topic {topic} is switched off, so the watcher ends; a person switches"
+        f" it on with `{switch_on}`.",
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
+
+
+def _reads_on(vault: Path, topic: str) -> bool:
+    """Whether the topic reads ``on``; a switch that cannot be read is no permission."""
+    try:
+        return reads_on(VaultVcs(vault), topic)
+    except READ_FAILURES:
+        return False
 
 
 def _scheduled_pass_allowed(vault: Path, topic: str, policy: Policy) -> bool:
@@ -585,6 +688,7 @@ def _tick(runner: LoopRunner, *, observe: bool) -> bool:
 
 #: The truthy-when-given mode flags that make a run one call rather than the
 #: poll-forever watcher; ``--set-baseline`` is tested apart because ``0.0`` is falsy.
+#: ``--adopt-band`` and ``--autonomy`` build no runner, so they are not here.
 _ONE_CALL_FLAGS = ("once", "baseline_policy", "rebaseline", "mark_observed")
 
 

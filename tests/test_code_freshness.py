@@ -15,6 +15,7 @@ from knotica.core.code_freshness import (
     CODE_CHANGED_EXIT_STATUS,
     CodeChanged,
     CodeFingerprint,
+    CodeWatch,
     Continue,
     FreshnessMonitor,
     fingerprint_of,
@@ -208,3 +209,20 @@ def test_a_probe_after_the_end_still_answers_the_end() -> None:
     monitor.probe(F)
     monitor.probe(F)
     assert monitor.probe(F) == CodeChanged(start=START, now=F)
+
+
+# The watch of one process ---------------------------------------------------------------
+
+
+def test_a_watch_answers_the_change_only_when_the_same_changed_reading_comes_twice() -> None:
+    watch = CodeWatch(START)
+    assert watch.probe(F) is None
+    assert watch.probe(F) == CodeChanged(start=START, now=F)
+
+
+def test_a_watch_started_without_a_reading_judges_nothing_until_it_has_one() -> None:
+    watch = CodeWatch(None)
+    assert watch.probe(None) is None
+    assert watch.probe(START) is None, "the first reading that succeeds becomes the start"
+    assert watch.probe(F) is None
+    assert watch.probe(F) == CodeChanged(start=START, now=F)

@@ -210,6 +210,8 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
     "--rebaseline": "instrument",
     "--baseline-policy": "instrument",
     "--adopt-band": "instrument",
+    # Switching a topic's autonomy lets the loop act on it unattended, and a person alone may.
+    "--autonomy": "instrument",
     # The pass's reading is the caller's, so a baseline it freezes is a value the caller chose.
     "--fake-scalar": "instrument",
 }
@@ -258,9 +260,13 @@ CANARY_UNITS: frozenset[str] = frozenset(
 )
 
 #: The census names of the units that switch a topic's autonomy. A refusal of one of them says the
-#: switch is a person's to make (see ``core.access.Refusal.fix``). The command's member joins when
-#: the command line gains the flag.
-AUTONOMY_UNITS: frozenset[str] = frozenset({census_name(McpUnit("loop", "autonomy"))})
+#: switch is a person's to make (see ``core.access.Refusal.fix``).
+AUTONOMY_UNITS: frozenset[str] = frozenset(
+    {
+        census_name(McpUnit("loop", "autonomy")),
+        census_name(CommandUnit("improve loop", "--autonomy")),
+    }
+)
 
 
 def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:

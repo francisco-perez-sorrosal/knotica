@@ -36,6 +36,7 @@ __all__ = [
     "autonomy_path",
     "parse_autonomy",
     "read_switches",
+    "reads_on",
     "refuse_if_switched_off",
 ]
 
@@ -118,6 +119,15 @@ def read_switches(vcs: VaultVcs, ref: str, topics: Sequence[str]) -> Mapping[str
     names = list(dict.fromkeys(topics))
     texts = vcs.read_blobs_at([(ref, autonomy_path(name)) for name in names])
     return {name: parse_autonomy(text) for name, text in zip(names, texts, strict=True)}
+
+
+def reads_on(vcs: VaultVcs, topic: str) -> bool:
+    """Whether ``topic``'s switch reads ``on`` at the default branch's tip, read fresh each call.
+
+    Raises what :func:`read_switches` raises: a caller that holds work back on a switch that
+    cannot be read treats the failure as no permission.
+    """
+    return isinstance(read_switches(vcs, vcs.default_branch(), [topic])[topic], On)
 
 
 def refuse_if_switched_off(vcs: VaultVcs, acting: Acting) -> None:

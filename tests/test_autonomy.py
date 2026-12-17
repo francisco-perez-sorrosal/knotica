@@ -22,6 +22,7 @@ from knotica.core.autonomy import (
     autonomy_path,
     parse_autonomy,
     read_switches,
+    reads_on,
     refuse_if_switched_off,
 )
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -180,6 +181,28 @@ def test_read_switches_reads_the_ref_it_is_given_not_the_work_tree(tmp_path: Pat
     (repo / autonomy_path("alpha")).write_text(ON_TEXT, encoding="utf-8")
 
     assert read_switches(VaultVcs(repo), "main", ["alpha"]) == {"alpha": Off("switched_off")}
+
+
+def test_a_topic_reads_on_at_the_tip_only_when_its_record_says_on(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, {**_switch("alpha", ON_TEXT), **_switch("beta", OFF_TEXT), "gamma/page.md": "p"})
+    vcs = VaultVcs(repo)
+
+    assert [reads_on(vcs, name) for name in ("alpha", "beta", "gamma", "nowhere")] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+
+
+def test_a_topic_reads_on_from_the_default_branch_not_from_head(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, _switch("alpha", OFF_TEXT))
+    run_git(repo, "checkout", "-q", "-b", "loop/work")
+    _commit(repo, _switch("alpha", ON_TEXT))
+
+    assert not reads_on(VaultVcs(repo), "alpha")
 
 
 # ---------------------------------------------------------------------------
