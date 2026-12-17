@@ -6,6 +6,7 @@ import { TermHint } from "../TermHint";
 import { ActivityHint, type ReadActivity } from "./ActivityHint";
 import {
   ACTIVITY_WORDS,
+  autonomyWords,
   relativeTime,
   scoreHint,
   scoreWords,
@@ -35,7 +36,13 @@ export interface TopicTableProps {
   base: string;
 }
 
-const COLUMNS = ["score", "trend", "last activity", "needs you"] as const;
+const COLUMNS = [
+  "autonomy",
+  "score",
+  "trend",
+  "last activity",
+  "needs you",
+] as const;
 
 // A person's or an agent's commit says more than a gate's or the loop's, so
 // the cell names the newest of the first pair and falls back to the rest.
@@ -112,6 +119,9 @@ function ReadRow({
       <th scope="row">
         <a href={href}>{topic.name}</a>
       </th>
+      <td data-label="autonomy">
+        <AutonomyCell autonomy={topic.autonomy} />
+      </td>
       <td data-label="score" class="topic-score">
         <Worded
           id={id("score")}
@@ -131,6 +141,11 @@ function ReadRow({
       </td>
     </tr>
   );
+}
+
+function AutonomyCell({ autonomy }: { autonomy: string | undefined }) {
+  const { text, tone } = autonomyWords(autonomy);
+  return <span data-tone={tone}>{text}</span>;
 }
 
 /** Words that are their own term when a sentence explains them, plain when not. */

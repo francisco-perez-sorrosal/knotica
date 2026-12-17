@@ -5,6 +5,7 @@ import {
   ACTIVITY_HINT_NOTE,
   ACTIVITY_ORDER,
   ACTIVITY_WORDS,
+  autonomyWords,
   managedHint,
   managedWords,
   relativeTime,
@@ -100,6 +101,30 @@ describe("a signal", () => {
     ["canary_alarm", "waiting", 1, "canary alarm fired"],
     ["compile_ready", "waiting", 1, "ready to compile"],
     ["runner_active", "running", 1, "runner running"],
+    [
+      "instrument_changed",
+      "blocked",
+      2,
+      "2 instrument parts changed without a person",
+    ],
+    [
+      "instrument_changed",
+      "blocked",
+      1,
+      "1 instrument part changed without a person",
+    ],
+    [
+      "unattended_commits",
+      "waiting",
+      16,
+      "16 unpushed commits made while switched off",
+    ],
+    [
+      "unattended_commits",
+      "waiting",
+      1,
+      "1 unpushed commit made while switched off",
+    ],
   ] as const)("%s (%i) reads %s", (kind, urgency, count, text) => {
     expect(signalWords(signal(kind, urgency, count)).text).toBe(text);
   });
@@ -130,6 +155,34 @@ describe("a signal", () => {
       text: "disk nearly full (3)",
       icon: "state:blocked",
       tone: "bad",
+    });
+  });
+});
+
+describe("a topic's autonomy", () => {
+  it("says on in words that a person chose it, and off in words that nothing runs", () => {
+    expect(autonomyWords("on")).toEqual({
+      text: "on",
+      sentence:
+        "The loop works on this topic from its next cycle, and its passes may bill.",
+      tone: "neutral",
+    });
+    expect(autonomyWords("off")).toEqual({
+      text: "off",
+      sentence: "The loop leaves this topic alone.",
+      tone: "muted",
+    });
+  });
+
+  it("reads an answer with no autonomy as off, as the record's absence does", () => {
+    expect(autonomyWords(undefined)).toEqual(autonomyWords("off"));
+  });
+
+  it("shows a value it does not know as itself with its spaces, and says nothing of the loop", () => {
+    expect(autonomyWords("on_hold")).toEqual({
+      text: "on hold",
+      sentence: null,
+      tone: "neutral",
     });
   });
 });

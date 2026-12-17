@@ -10,6 +10,7 @@ import type {
 } from "../../types";
 import { Icon } from "../../icons";
 import { InfoPopover } from "../../InfoPopover";
+import { autonomyWords } from "../../overview/overviewWords";
 import { LoopStrip, StageStatesLegend } from "../LoopStrip";
 import { useStageFocus } from "../stageFocus";
 import { STATE_ICON, stageMeta } from "../stageMeta";
@@ -100,6 +101,24 @@ function stagePrecondition(
   return STAGE_SUMMARY[id];
 }
 
+/** The topic-scoped status read, which answers the topic's `autonomy` beside its rows. */
+type TopicStatus = WikiStatus & { autonomy?: string };
+
+/** Whether the loop works on this topic, in words; a person switches it by command, never here. */
+function AutonomyLine({
+  autonomy,
+}: {
+  autonomy: string | undefined;
+}): JSX.Element {
+  const { text, sentence } = autonomyWords(autonomy);
+  return (
+    <p class="improve-autonomy muted">
+      {`Autonomy: ${text}.`}
+      {sentence === null ? null : ` ${sentence}`}
+    </p>
+  );
+}
+
 export function ImproveLane({
   client,
   topic,
@@ -113,7 +132,7 @@ export function ImproveLane({
   client: ToolClient | null;
   topic: string;
   vault: string;
-  status: WikiStatus | null;
+  status: TopicStatus | null;
   metrics: MetricsWindow | null;
   obsidianCtx: ObsidianContext;
   onStatusRefresh?: () => void | Promise<void>;
@@ -151,6 +170,7 @@ export function ImproveLane({
 
   return (
     <main class="pane-main improve">
+      <AutonomyLine autonomy={status?.autonomy} />
       <LoopStrip
         lane="improve"
         stages={stages}

@@ -59,6 +59,10 @@ export interface OverviewTopicRead {
   trend: Trend;
   last_activity: OverviewActivity;
   signals: Signal[];
+  /** Whether the loop works on the topic: `on` or `off`, a closed set the server
+   *  may grow. Absent on a server that predates it: read it as `off`, as an
+   *  absent record is. A hole has none. */
+  autonomy?: string;
 }
 
 export interface OverviewTopicHole {
@@ -78,7 +82,7 @@ export interface OverviewAttention {
 
 interface OverviewVaultIdentity {
   name: string;
-  /** The configured default, which the billed loop follows. */
+  /** The configured default: the vault an act acts on when it names none. */
   default: boolean;
   managed: string;
 }

@@ -8,8 +8,9 @@ import type { ToolClient } from "../toolClient";
 import { ToolRefusal } from "../toolClientCore";
 import type { OverviewVault } from "./types";
 
-// The dashboard's one way to move the configured default. The installed loop
-// follows that default and may bill where it works, so the act arms before it
+// The dashboard's one way to move the configured default, which chooses the
+// vault an act acts on when it names none. The loop does not follow it: it
+// works on every topic switched on, in every vault. The act arms before it
 // fires and names what it moves. The mark of which vault is the default is
 // never drawn from here: only the overview's next read draws it.
 
@@ -145,15 +146,16 @@ const consequence = (vault: string, defaultNow: string | null): string =>
   (defaultNow === null
     ? "No vault is the default now. "
     : `The default now is ${defaultNow}. `) +
-  `The loop that follows the configured default works on ${vault} from its next cycle, ` +
-  "and its runs there may bill. Nothing in any vault changes.";
+  "The default chooses the vault an act acts on when it names none. " +
+  "The loop works only on topics switched on, whichever vault is the default, " +
+  "so this starts no loop work. Nothing in any vault changes.";
 
 function outcomeWords(vault: string, outcome: DefaultOutcome): string {
   switch (outcome.kind) {
     case "default":
-      return `${vault} is the default now. The loop that follows the configured default works on it from its next cycle.`;
+      return `${vault} is the default now. An act that names no vault acts on it. The loop works only on topics switched on, in any vault.`;
     case "not-ready":
-      return `${vault} is the default now, but it is not ready, so the loop that follows the default has nothing to work on there until it is. Its card below says why.`;
+      return `${vault} is the default now, but it is not ready, so an act that names no vault finds nothing to work on there until it is. Its card below says why.`;
     case "refused":
       return `The default was not changed. ${outcome.message}`;
     case "no-answer":

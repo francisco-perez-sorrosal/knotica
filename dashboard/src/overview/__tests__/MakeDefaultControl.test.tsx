@@ -23,7 +23,7 @@ import type { OverviewVault, VaultOverview } from "../types";
 
 /**
  * The make-default control is the dashboard's one way to move the configured
- * default, which the billed loop follows. It is offered only on a vault the
+ * default, which chooses the vault an act acts on when it names none. It is offered only on a vault the
  * overview read that is not the default, arms before it acts, calls `use` of
  * `vault` once per act, says how the act ended in words drawn from `use`'s
  * answer, and leaves the default mark to the next `overview` read.
@@ -232,14 +232,23 @@ describe("arming the make-default control", () => {
     expect(uses(wire.calls)).toEqual([]);
   });
 
-  it("names the vault, the default now, the loop and the bill before it acts", async () => {
+  it("names the vault, the default now, what the default chooses and what the loop works on before it acts", async () => {
     await shown();
     await click(controlOf("knotica-memory"));
     expect(card("knotica-memory").textContent).toContain(
       "This makes knotica-memory the configured default. The default now is decision-making. " +
-        "The loop that follows the configured default works on knotica-memory from its next cycle, " +
-        "and its runs there may bill. Nothing in any vault changes.",
+        "The default chooses the vault an act acts on when it names none. " +
+        "The loop works only on topics switched on, whichever vault is the default, " +
+        "so this starts no loop work. Nothing in any vault changes.",
     );
+  });
+
+  it("no longer says that the loop follows the default or that its runs bill", async () => {
+    await shown();
+    await click(controlOf("knotica-memory"));
+    const armed = card("knotica-memory").textContent ?? "";
+    expect(armed).not.toMatch(/follows the configured default/);
+    expect(armed).not.toMatch(/may bill/);
   });
 
   it("is described by its consequence panel while armed, and by nothing at rest", async () => {
@@ -342,8 +351,8 @@ describe("how an act on the make-default control ends", () => {
     await shown();
     await makeDefault("knotica-memory");
     expect(within(card("knotica-memory")).getByRole("status").textContent).toBe(
-      "knotica-memory is the default now. The loop that follows the configured default " +
-        "works on it from its next cycle.",
+      "knotica-memory is the default now. An act that names no vault acts on it. " +
+        "The loop works only on topics switched on, in any vault.",
     );
     expect(card("knotica-memory").textContent).toContain(
       "Nothing follows here: the overview shows the new default mark.",
@@ -356,8 +365,8 @@ describe("how an act on the make-default control ends", () => {
     await shown(wire);
     await makeDefault("knotica-memory");
     expect(within(card("knotica-memory")).getByRole("status").textContent).toBe(
-      "knotica-memory is the default now, but it is not ready, so the loop that follows " +
-        "the default has nothing to work on there until it is. Its card below says why.",
+      "knotica-memory is the default now, but it is not ready, so an act that names no vault " +
+        "finds nothing to work on there until it is. Its card below says why.",
     );
   });
 

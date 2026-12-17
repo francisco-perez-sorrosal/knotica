@@ -102,6 +102,14 @@ const SIGNAL_WORDS = new Map<string, (n: number) => string>([
   ["canary_alarm", () => "canary alarm fired"],
   ["compile_ready", () => "ready to compile"],
   ["runner_active", () => "runner running"],
+  [
+    "instrument_changed",
+    (n) => `${plural(n, "instrument part")} changed without a person`,
+  ],
+  [
+    "unattended_commits",
+    (n) => `${plural(n, "unpushed commit")} made while switched off`,
+  ],
 ]);
 
 export function signalWords({ kind, urgency, count }: Signal): SignalWords {
@@ -110,6 +118,35 @@ export function signalWords({ kind, urgency, count }: Signal): SignalWords {
     text: words ? words(count) : `${spaced(kind)} (${count})`,
     ...(URGENCY_LOOK[urgency] ?? URGENCY_LOOK.blocked),
   };
+}
+
+/** A topic's autonomy as words: the table's cell, and the sentence the lane tells. */
+export interface AutonomyWords {
+  text: string;
+  /** What it means for the loop; null for a value not known, which claims nothing. */
+  sentence: string | null;
+  tone: WordTone;
+}
+
+const AUTONOMY_WORDS = new Map<string, Omit<AutonomyWords, "text">>([
+  [
+    "on",
+    {
+      sentence:
+        "The loop works on this topic from its next cycle, and its passes may bill.",
+      tone: "neutral",
+    },
+  ],
+  ["off", { sentence: "The loop leaves this topic alone.", tone: "muted" }],
+]);
+
+/** An absent autonomy reads `off`, as an absent record does: never permission. */
+export function autonomyWords(autonomy: string | undefined): AutonomyWords {
+  const value = autonomy ?? "off";
+  const known = AUTONOMY_WORDS.get(value);
+  return known
+    ? { text: value, ...known }
+    : { text: spaced(value), sentence: null, tone: "neutral" };
 }
 
 /** What to run to see what is wrong with a vault that cannot be read. */

@@ -59,6 +59,7 @@ const topic = (
   trend: { direction: "level" },
   last_activity: NO_ACTIVITY,
   signals: [],
+  autonomy: "off",
   ...over,
 });
 
@@ -93,13 +94,14 @@ describe("the table's frame", () => {
     );
   });
 
-  it("names its five columns", () => {
+  it("names its six columns", () => {
     const { container } = show([topic("a")]);
     const headers = Array.from(
       container.querySelectorAll('thead th[scope="col"]'),
     ).map((th) => th.textContent);
     expect(headers).toEqual([
       "topic",
+      "autonomy",
       "score",
       "trend",
       "last activity",
@@ -123,6 +125,37 @@ describe("the table's frame", () => {
     expect(
       container.querySelector("td[data-label=score][data-tone]"),
     ).toBeNull();
+  });
+});
+
+describe("the autonomy column", () => {
+  it.each([
+    ["on", "on"],
+    ["off", "off"],
+  ] as const)("says a topic reading %s as %s", (autonomy, said) => {
+    const { rows } = show([topic("a", { autonomy })]);
+    expect(words(rows[0] as Element, "autonomy")).toBe(said);
+  });
+
+  it("reads a row with no autonomy as off, never as on", () => {
+    const { autonomy: _dropped, ...bare } = topic("a");
+    const { rows } = show([bare as OverviewTopicRead]);
+    expect(words(rows[0] as Element, "autonomy")).toBe("off");
+  });
+
+  it("shows a value it does not know as itself", () => {
+    const { rows } = show([topic("a", { autonomy: "on_hold" })]);
+    expect(words(rows[0] as Element, "autonomy")).toBe("on hold");
+  });
+
+  it("gives a topic that could not be read no autonomy cell", () => {
+    const hole: OverviewTopic = {
+      name: "h",
+      status: "unavailable",
+      reason: "unreadable",
+    };
+    const { rows } = show([hole]);
+    expect(rows[0]?.querySelector('td[data-label="autonomy"]')).toBeNull();
   });
 });
 
@@ -355,9 +388,9 @@ describe("a topic that cannot be read", () => {
     expect(rows[0]?.querySelectorAll("td").length).toBe(1);
   });
 
-  it("spans the four columns and is no link, since its stage cannot open", () => {
+  it("spans the five columns and is no link, since its stage cannot open", () => {
     const { rows } = show([hole]);
-    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("4");
+    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("5");
     expect(rows[0]?.querySelector("a")).toBeNull();
   });
 
