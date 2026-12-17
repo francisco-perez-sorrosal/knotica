@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from typing import Any
 
 from knotica.cli.common import (
@@ -149,6 +150,10 @@ def _cli_json(payload: dict[str, Any]) -> str:
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
 
+#: The command that previews the repair of the two unattended kinds; ``{vault}`` is the vault's
+#: name, quoted for the shell when the clause is worded.
+_PREVIEW_REPAIR = "knotica tend doctor unattended --vault {vault}"
+
 #: The nudge's clauses on either side of the canary's, in the order they are said. A clause is
 #: a signal kind and its words; the count is the kind's ``count`` summed over the topics.
 _CLAUSES_BEFORE_CANARY: tuple[tuple[SignalKind, str], ...] = (
@@ -168,6 +173,14 @@ _CLAUSES_AFTER_CANARY: tuple[tuple[SignalKind, str], ...] = (
     ),
     (SignalKind.COMPILE_READY, "{count} topic(s) compile-ready"),
     (SignalKind.RUNNER_ACTIVE, "{count} runner(s) running"),
+    (
+        SignalKind.INSTRUMENT_CHANGED,
+        "{count} instrument change(s) no person made -- preview the repair: " + _PREVIEW_REPAIR,
+    ),
+    (
+        SignalKind.UNATTENDED_COMMITS,
+        "{count} unattended commit(s) not pushed -- preview the repair: " + _PREVIEW_REPAIR,
+    ),
 )
 
 
@@ -196,20 +209,24 @@ def _fired_canary_alarms(topics: list[dict[str, Any]]) -> tuple[int, int]:
 
 
 def _clauses(
-    topics: list[dict[str, Any]], clauses: tuple[tuple[SignalKind, str], ...]
+    topics: list[dict[str, Any]], clauses: tuple[tuple[SignalKind, str], ...], vault: str
 ) -> list[str]:
     """The words of each kind of ``clauses`` that some topic carries, in their order."""
     totals = ((template, _signal_total(topics, kind)) for kind, template in clauses)
-    return [template.format(count=total) for template, total in totals if total]
+    return [
+        template.format(count=total, vault=shlex.quote(vault))
+        for template, total in totals
+        if total
+    ]
 
 
-def _attention_items(topics: list[dict[str, Any]]) -> list[str]:
+def _attention_items(topics: list[dict[str, Any]], vault: str) -> list[str]:
     """Every clause of the ``Needs attention:`` line, from the server's ``signals`` alone."""
-    items = _clauses(topics, _CLAUSES_BEFORE_CANARY)
+    items = _clauses(topics, _CLAUSES_BEFORE_CANARY, vault)
     rose, held = _fired_canary_alarms(topics)
     if rose or held:
         items.append(nudge_clause(rose, held))
-    return items + _clauses(topics, _CLAUSES_AFTER_CANARY)
+    return items + _clauses(topics, _CLAUSES_AFTER_CANARY, vault)
 
 
 def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault) -> None:
@@ -242,7 +259,7 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     if names:
         console.data(f"This vault covers topics: {', '.join(names)}")
 
-    items = _attention_items(topics)
+    items = _attention_items(topics, vault.name)
     if items:
         console.data("Needs attention: " + ", ".join(items))
     _render_human_touch(console, payload)
