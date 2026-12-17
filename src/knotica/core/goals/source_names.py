@@ -31,10 +31,16 @@ def stored_names_at(vcs: VaultVcs, commit: str, topic: str) -> frozenset[str]:
         if vcs.commit_present(commit) and not vcs.file_exists_at(commit, folder):
             return frozenset()
         raise
+    # The listing names a folder and everything below it, so a folder is a name something sits
+    # under: one called ``x.md`` holds no stored source.
+    folders = {
+        entry.partition(_FOLDER_SEPARATOR)[0] for entry in entries if _FOLDER_SEPARATOR in entry
+    }
     return frozenset(
         entry.removesuffix(SOURCE_SUFFIX)
         for entry in entries
         if entry.endswith(SOURCE_SUFFIX)
         and entry != SOURCE_SUFFIX
         and _FOLDER_SEPARATOR not in entry
+        and entry not in folders
     )

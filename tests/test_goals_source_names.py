@@ -59,6 +59,13 @@ def test_a_file_in_a_folder_below_the_topic_is_not_a_stored_source(tmp_path: Pat
     assert stored_names_at(VaultVcs(repo), head, TOPIC) == {"top2024a"}
 
 
+def test_a_folder_whose_name_ends_in_md_is_not_a_stored_source(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _commit(repo, f"{FOLDER}/real2024a.md", f"{FOLDER}/fake2024b.md/inside.txt")
+
+    assert stored_names_at(VaultVcs(repo), head, TOPIC) == {"real2024a"}
+
+
 def test_another_topics_sources_are_not_listed(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     head = _commit(repo, f"{FOLDER}/mine2024a.md", "sources/other-topic/theirs2024b.md")
