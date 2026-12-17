@@ -757,3 +757,36 @@ def test_the_batch_changes_nothing_in_the_repository(tmp_path: Path) -> None:
     VaultVcs(repo).read_blobs_at([("main", "a.md"), ("main", "b.md")])
 
     assert run_git(repo, "for-each-ref") + run_git(repo, "status", "--porcelain") == before
+
+
+def test_a_branch_with_no_upstream_reads_none_and_one_with_it_reads_its_commit(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    base = _commit(repo, "a.md", "first")
+    assert VaultVcs(repo).upstream_sha("main") is None
+    run_git(repo, "branch", "base")
+    run_git(repo, "branch", "--set-upstream-to=base", "main")
+    _commit(repo, "b.md", "second")
+
+    assert VaultVcs(repo).upstream_sha("main") == base
+
+
+def test_the_commits_beyond_a_base_are_listed_newest_first_and_the_base_is_not_one(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    base = _commit(repo, "a.md", "first")
+    second = _commit(repo, "b.md", "second")
+    third = _commit(repo, "c.md", "third")
+
+    assert VaultVcs(repo).commits_beyond("main", base) == [third, second]
+    assert VaultVcs(repo).commits_beyond("main", third) == []
+
+
+def test_an_upstream_git_cannot_resolve_is_an_error_not_no_upstream(tmp_path: Path) -> None:
+    not_a_repository = tmp_path / "plain"
+    not_a_repository.mkdir()
+
+    with pytest.raises(GitError, match="main's upstream"):
+        VaultVcs(not_a_repository).upstream_sha("main")

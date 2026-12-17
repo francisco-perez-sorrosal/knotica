@@ -35,6 +35,9 @@ _ADDED_FIELD_COUNT = 4
 _HISTORY_FORMAT = "%x1e%H%x1f%ct%x1f%P%x1f%(trailers:only,unfold)%x1f"
 _HISTORY_FIELD_COUNT = 5
 _PATH_SEPARATOR = b"/"
+#: ``rev-parse --verify --quiet`` answers 1 for a ref that does not resolve (no upstream
+#: configured); any other failure is git unable to answer.
+_UPSTREAM_NOT_RESOLVED = 1
 
 #: ``git cat-file --batch`` answers a found object ``<id> <type> <size>`` (size in bytes) then
 #: the content and a line feed, and a missing one ``<request> missing``.
@@ -446,6 +449,30 @@ class VaultHistoryQueries:
                 output=result.stderr,
             )
         return result.returncode == _IGNORED
+
+    def upstream_sha(self, branch: str) -> str | None:
+        """The commit ``branch``'s upstream is at, or ``None`` when it tracks no upstream.
+
+        Read-only. Raises ``GitError`` when git cannot answer for any other reason.
+        """
+        answer = self._run(
+            ["rev-parse", "--verify", "--quiet", f"{branch}@{{upstream}}"],
+            check=False,
+            optional_locks=False,
+        )
+        if answer.returncode == 0 and answer.stdout.strip():
+            return answer.stdout.strip()
+        if answer.returncode == _UPSTREAM_NOT_RESOLVED:
+            return None
+        # Imported here: ``core.vcs`` declares the error and imports this module.
+        from knotica.core.vcs import GitError
+
+        raise GitError(f"git could not resolve {branch}'s upstream: {answer.stderr.strip()}")
+
+    def commits_beyond(self, branch: str, base: str) -> list[str]:
+        """The ids of the commits ``branch`` holds that ``base`` (a commit id) lacks (read-only)."""
+        result = self._run(["rev-list", branch, f"^{base}", "--"], optional_locks=False)
+        return result.stdout.split()
 
     def commit_present(self, ref: str) -> bool:
         """Return whether ``ref`` names a commit git can read; any failure answers false.

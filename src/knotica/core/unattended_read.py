@@ -61,10 +61,6 @@ _READ_FAILURES: tuple[type[BaseException], ...] = (
     subprocess.TimeoutExpired,
 )
 
-# `rev-parse --verify --quiet` answers 1 for a ref that does not resolve (no upstream
-# configured); any other failure is git unable to answer.
-_NOT_RESOLVED = 1
-
 
 @dataclass(frozen=True, slots=True)
 class HistoryUnavailable:
@@ -199,27 +195,14 @@ def _newest_touches(
 
 
 def _upstream_of(vcs: VaultVcs, default: str) -> UpstreamReading:
-    # The mixin's `_run` is the one place git is spawned; no public query answers "upstream of
-    # the default branch, or none" without raising on none.
-    answer = vcs._run(  # noqa: SLF001
-        ["rev-parse", "--verify", "--quiet", f"{default}@{{upstream}}"],
-        check=False,
-        optional_locks=False,
-    )
-    if answer.returncode == 0 and answer.stdout.strip():
-        return Upstream(answer.stdout.strip())
-    if answer.returncode == _NOT_RESOLVED:
-        return NoUpstream()
-    raise GitError(f"git could not resolve {default}'s upstream: {answer.stderr.strip()}")
+    sha = vcs.upstream_sha(default)
+    return NoUpstream() if sha is None else Upstream(sha)
 
 
 def _unpushed_shas(vcs: VaultVcs, default: str, upstream: UpstreamReading) -> frozenset[str]:
     if isinstance(upstream, NoUpstream):
         return frozenset()
-    result = vcs._run(  # noqa: SLF001
-        ["rev-list", default, f"^{upstream.sha}", "--"], optional_locks=False
-    )
-    return frozenset(result.stdout.split())
+    return frozenset(vcs.commits_beyond(default, upstream.sha))
 
 
 def _unpushed(commits: Sequence[_Commit], shas: frozenset[str]) -> list[_Commit]:

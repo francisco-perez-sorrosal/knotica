@@ -43,12 +43,14 @@ REF_MOVERS = frozenset(
         "publish_branch",  # a rename
         "delete_branch",
         "fetch_ref_from",
+        "move_branch",  # ``reset --keep`` moves the checked-out branch without a commit
     }
 )
 
 #: Every other public method: reads, and work that moves no branch ref (``checkout_branch``
 #: moves ``HEAD`` between refs that exist; ``push`` moves the remote's; ``rollback_paths``
-#: restores files). A new public method is in neither set until someone says which it is.
+#: restores files; ``create_bundle`` writes one file in the git directory). A new public method
+#: is in neither set until someone says which it is.
 NOT_REF_MOVERS = frozenset(
     {
         "abort_merge",
@@ -62,6 +64,8 @@ NOT_REF_MOVERS = frozenset(
         "commit_rows",
         "commit_subject",
         "commit_timestamp",
+        "commits_beyond",
+        "create_bundle",
         "current_branch",
         "default_branch",
         "diff_between",
@@ -69,6 +73,7 @@ NOT_REF_MOVERS = frozenset(
         "file_exists_at",
         "find_merge_commit_for_branch",
         "first_parent_line",
+        "git_dir",
         "head_sha",
         "heal_git_mutation_state",
         "history_rows",
@@ -96,6 +101,8 @@ NOT_REF_MOVERS = frozenset(
         "tip_committer_iso",
         "unmerged_paths",
         "unpushed_count",
+        "upstream_sha",
+        "verify_bundle",
     }
 )
 
@@ -126,8 +133,10 @@ RAW_GIT_VERBS = frozenset(
 #: Callables that run git or a process: a verb passed to one of them as an argument is an argv.
 RUNNERS = frozenset({"_run", "_git", "run", "call", "check_call", "check_output", "Popen"})
 
-#: The vcs's own files, where a git argv is the implementation, not a bypass.
-VCS_FILES = frozenset({"core/vcs.py", "core/vcs_history.py"})
+#: The vcs's own files -- the class and its mixins -- where a git argv and the private runner
+#: are the implementation, not a bypass. What each public method there does to a ref is said
+#: by the two sets above, so a caller of a mover is still held to the admission.
+VCS_FILES = frozenset(f"core/{path.name}" for path in (SRC / "core").glob("vcs*.py"))
 
 #: The vcs's underscore methods: its private runner and merge steps. Reaching one from outside
 #: the vcs is a way round the public methods this census follows.
@@ -164,6 +173,10 @@ EXEMPT: dict[tuple[str, str], Exempt] = {
     ("core/vault_scaffold.py", "_git_bootstrap"): Exempt(
         "the bootstrap commit of a vault with files already in it: a known gap, "
         "not yet admitted against the vault's floor"
+    ),
+    ("core/repair_plan.py", "<module>"): Exempt(
+        "``ActionKind.MOVE_BRANCH``'s value: the label of a planned act, never a call; the call "
+        "is made by the repair's executor, which is held like any other caller"
     ),
     ("core/prompt_diff.py", "_previous_ref_for_query"): Exempt(
         "a read: ``rev-parse`` of a commit's parent through the vcs's runner"
@@ -561,6 +574,14 @@ def run(root):
 def run(vcs):
     vcs._run(["rev-parse", "HEAD"])
 """,
+    "a branch move beside no span": """
+def run(root, principal):
+    VaultVcs(root).move_branch("main", expected_head=a, to=b, principal=principal)
+""",
+    "a bundle verb through the private runner outside the vcs": """
+def run(vcs, path):
+    vcs._run(["bundle", "verify", path])
+""",
 }
 
 _SCRATCH_ADMITTED = {
@@ -599,6 +620,11 @@ def run(vcs):
     finally:
         span.__exit__(None, None, None)
 """,
+    "a branch move inside a span for the same root": """
+def run(root, principal):
+    with vault_mutation_span(root):
+        VaultVcs(root).move_branch("main", expected_head=a, to=b, principal=principal)
+""",
     "a read": """
 def run(root):
     return VaultVcs(root).branch_exists(branch)
@@ -622,3 +648,15 @@ def test_the_census_names_each_known_shape_of_a_bypass(source: str) -> None:
 @pytest.mark.parametrize("source", _SCRATCH_ADMITTED.values(), ids=_SCRATCH_ADMITTED.keys())
 def test_the_census_admits_a_call_lexically_inside_its_span_or_transaction(source: str) -> None:
     assert _scratch(source) == []
+
+
+def test_a_vcs_file_runs_git_through_its_own_runner_and_any_other_file_does_not() -> None:
+    source = """
+class Mixin:
+    def move(self):
+        self._run(["reset", "--keep", "HEAD~1"])
+        self._run(["bundle", "verify", "x"])
+"""
+
+    assert census_source("core/vcs_refs.py", source) == []
+    assert [site.what for site in census_source("core/other.py", source)] != []
