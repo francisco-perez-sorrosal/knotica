@@ -192,10 +192,10 @@ def test_a_declared_person_and_an_undeclared_owner_are_both_granted(
 # --- the call shape ----------------------------------------------------------------------------
 
 
-def test_the_lane_publishes_both_goals_actions() -> None:
+def test_the_lane_publishes_the_three_goals_actions() -> None:
     properties = tool_schema(build_full_server(), "improve")["properties"]
 
-    assert properties["goals_action"]["enum"] == ["read", "charter"]
+    assert properties["goals_action"]["enum"] == ["read", "charter", "check"]
 
 
 def test_no_published_parameter_sets_the_state_of_a_goal() -> None:

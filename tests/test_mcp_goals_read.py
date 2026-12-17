@@ -269,7 +269,7 @@ _CHECK_FIELDS = frozenset(
 def test_the_lane_publishes_the_goals_actions_and_their_parameters() -> None:
     properties = tool_schema(build_full_server(), "improve")["properties"]
 
-    assert properties["goals_action"]["enum"] == ["read", "charter"]
+    assert properties["goals_action"]["enum"] == ["read", "charter", "check"]
     assert properties["which"]["enum"] == ["all", "failing", "passing"]
 
 

@@ -164,6 +164,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
     "operate": {
         "compile": ("run",),
         "datasets": ("bootstrap", "bootstrap_train"),
+        "goals": ("check",),
         "loop": ("run_once", "run_eval"),
     },
     "admin": {"vault": ("use", "add", "create")},

@@ -333,6 +333,12 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
                         "read the topic's goals: its pass rate, its charter and the questions "
                         "its owner approved",
                     ),
+                    (
+                        "improve",
+                        "prove",
+                        "check a goal: ask the wiki its question and record whether it cites "
+                        "the sources it must (billed, two-phase)",
+                    ),
                 }
             ),
             ("hot", None): frozenset(
