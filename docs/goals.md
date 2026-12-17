@@ -94,12 +94,14 @@ The hot layer is a short note that every session reads. It holds at most 2,048 b
 writer reports when a layer passes 1,536 bytes, and it refuses a write over 2,048 bytes.
 
 ```
-knotica improve hot --topic NAME [--vault NAME]
-knotica improve hot write --topic NAME --from FILE [--apply]
+knotica improve hot --topic NAME [--vault NAME] [--json]
+knotica improve hot write --topic NAME --from PATH [--apply] [--vault NAME] [--json]
 ```
 
-The first command prints the layer. `write` replaces the layer with the text of `FILE`. Without `--apply`
-it previews and writes nothing. With `--apply` it makes one commit. An empty `FILE` removes the layer.
+The first command prints the layer. `write` replaces the layer with the text at `PATH`, or with standard
+input when `PATH` is `-`, read as UTF-8 with its line endings kept. Without `--apply` it previews and
+writes nothing. With `--apply` it makes one commit. An empty text removes the layer. `--json` (off)
+prints the answer the MCP verb gives, as one JSON document.
 
 At session start, the SessionStart hook runs `knotica status --nudge`. That command prints the hot layers
 of the default vault's topics after its own lines. The whole section fits in 4,096 bytes. Each layer is
@@ -122,10 +124,11 @@ Each entry carries its time, the caller, a title, a work item and a body.
 Read the newest entries with:
 
 ```
-knotica improve progress --topic NAME [--limit N] [--vault NAME]
+knotica improve progress --topic NAME [--limit N] [--vault NAME] [--json]
 ```
 
-`--limit` sets how many entries print, from 1 to 20. It defaults to 5. The command is read-only.
+`--limit` sets how many entries print, from 1 to 20. It defaults to 5. `--json` (off) prints the answer
+the MCP verb gives. The command is read-only.
 
 Only MCP appends. Call `improve action=progress progress_action=append` with `entry_title`, `entry_body` and
 `work_item`. The call defaults to `mode=dry-run`, which returns the entry and writes nothing. `mode=apply`

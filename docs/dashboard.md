@@ -79,11 +79,14 @@ A card for a vault that was read shows, in order:
   commit reads `no commit yet`; a history that cannot be read reads `history unreadable`. The words
   `all five kinds` beside it open the second look: all five kinds in that fixed order, each with its exact UTC time to the second
   or `none`, and what is counted. A commit's time is its committer date on the default branch.
-- **The topic table** has one row per topic, with five columns:
+- **The topic table** has one row per topic, with six columns:
   - *autonomy*: `on` or `off`, with the sentence beside it. `on` says that the loop works on the topic from its next cycle and its passes may bill; `off` says that the loop leaves the topic alone. An absent or unreadable switch reads `off`.
   - *score*: four decimals, with `±` and the band's spread only where a noise band is in use; `no score yet`
     when there is none.
   - *trend*: `rising`, `falling` or `level`, or `unknown` with the reason it is unknown.
+  - *goals*: the topic's pass rate as `N of M passing`; `no goals` when the topic has no goals
+    record, `no approved goals` when it has a charter and no approved goal, or `goals unreadable`
+    with the reason as a hint. A rate is a count, not a verdict: no state is coloured good or bad.
   - *last activity*: the newest `person` or `agent` commit, falling back to the newest of `gate`,
     `loop` and `unattributed` when neither exists.
   - *needs you*: the topic's signals, each with an icon and its words.
@@ -339,8 +342,12 @@ bills on an explicit second confirm (the server-nonce two-phase flow) — never 
    **Bootstrap trainset**, and **Freeze golden** are billed, each behind a `billed` chip and a
    two-click armed→confirm control. **Freeze golden** refuses a reviewed set that overlaps the
    trainset.
-2. **Observe** — baseline and eval cadence. Four cards: **MEASUREMENT** (latest generation,
-   scalar, and the frozen baseline), **EVAL RUN** (the four `[loop]` settings and the billed eval
+2. **Observe** — baseline and eval cadence. Five cards: **MEASUREMENT** (latest generation,
+   scalar, the frozen baseline, and the goals' pass rate), **GOALS** (read-only: the topic's charter
+   and its goals, each with its state, the citation keys it must cite, its sealed sibling's state and
+   its checks; its footer names the billed command that checks the failing goals,
+   `knotica improve goals check --topic NAME --failing`, and no control in the card runs one; a topic
+   with no goals, or none approved, names `/knotica:charter` instead), **EVAL RUN** (the four `[loop]` settings and the billed eval
    trigger), **SCALAR TREND** (the chart, behind a disclosure), and **LOST MARKS BY CAUSE** (why
    each generation lost marks, [below](#lost-marks-by-cause-observe)). **Run eval now (billed)** is a
    two-phase billed action behind a `billed` chip: the first click only quotes worker, judge, and
