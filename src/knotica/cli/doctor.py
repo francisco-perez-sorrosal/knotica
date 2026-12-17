@@ -7,6 +7,10 @@ hooks: it **never invokes an LLM**. Check logic lives in
 (``doctor repair --apply``) — never unscoped ``git restore .``.
 
 ``--fix`` remains read-only guidance pointing at ``doctor repair``.
+
+``doctor unattended`` prints the plan that repairs unattended commits and a lost band, baseline
+or policy; with ``--apply PLAN_ID`` a person makes that plan through
+:func:`knotica.core.operations.unattended_repair.apply`.
 """
 
 from __future__ import annotations
@@ -17,13 +21,16 @@ from pathlib import Path
 from typing import Any
 
 from knotica.cli.common import (
+    EXIT_ACCESS_DENIED,
     EXIT_ERROR,
     EXIT_SUCCESS,
     Console,
     Status,
     common_parent,
     console_from_args,
+    principal_from_args,
     unconfigured,
+    vault_not_ready,
 )
 from knotica.core.config import ConfigState, diagnose
 from knotica.core.doctor import (
@@ -33,6 +40,7 @@ from knotica.core.doctor import (
     build_fix_guidance,
     run_doctor_checks,
 )
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.doctor_repair import doctor_repair
 from knotica.store import LocalFSStore
 
@@ -101,7 +109,40 @@ def configure(
         action="store_true",
         help="emit machine-readable JSON",
     )
+    _configure_unattended(doctor_sub)
     return parser
+
+
+def _configure_unattended(
+    doctor_sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    unattended = doctor_sub.add_parser(
+        "unattended",
+        parents=[common_parent(nested=True)],
+        help="plan the repair of unattended commits and a lost band, and apply it",
+        description=(
+            "Print the plan that repairs what unattended writes left in a vault: the commits "
+            "no person made, and a band, baseline or policy they lost. Reads and writes "
+            "nothing. With --apply and the plan's id, a person makes that plan; the vault "
+            "must still give the same plan."
+        ),
+    )
+    unattended.add_argument(
+        "--vault",
+        metavar="NAME",
+        help="a configured vault's name (default: the configured default vault)",
+    )
+    unattended.add_argument(
+        "--json",
+        action="store_true",
+        help="print the answer as one JSON object on standard output (default: off, a table)",
+    )
+    unattended.add_argument(
+        "--apply",
+        metavar="PLAN_ID",
+        default=None,
+        help="make the plan whose plan_id is given (default: off, print the plan); a person's act",
+    )
 
 
 def run(args: argparse.Namespace) -> int:
@@ -109,6 +150,8 @@ def run(args: argparse.Namespace) -> int:
     console = console_from_args(args)
     if getattr(args, "doctor_command", None) == "repair":
         return _run_repair(console, args)
+    if getattr(args, "doctor_command", None) == "unattended":
+        return _run_unattended(console, args)
 
     diagnosis = diagnose()
     if diagnosis.state == ConfigState.UNCONFIGURED:
@@ -153,6 +196,59 @@ def _run_repair(console: Console, args: argparse.Namespace) -> int:
     else:
         _render_repair_human(console, payload)
     return EXIT_ERROR if "error" in payload else EXIT_SUCCESS
+
+
+def _run_unattended(console: Console, args: argparse.Namespace) -> int:
+    """Print the plan, or make it when ``--apply`` names it; a refusal is one line on stderr."""
+    # Only this subcommand reaches a module that imports a model client: the checks never do.
+    from knotica.core.operations.unattended_repair import apply as apply_unattended
+    from knotica.core.operations.unattended_repair import preview as preview_unattended
+
+    diagnosis = diagnose(vault=args.vault)
+    if diagnosis.vault is None:
+        return vault_not_ready(console, diagnosis, named=args.vault is not None)
+    root = diagnosis.vault.path
+    store = LocalFSStore(root)
+    try:
+        if args.apply is None:
+            payload = preview_unattended(store, root)
+        else:
+            payload = apply_unattended(
+                store, root, plan_id=args.apply, principal=principal_from_args(args)
+            )
+    except KnoticaError as refusal:
+        console.error(f"knotica doctor unattended: {refusal.code}: {refusal.message}")
+        if refusal.fix:
+            console.error(f"To fix: {refusal.fix}")
+        return EXIT_ACCESS_DENIED if refusal.code is ErrorCode.ACCESS_DENIED else EXIT_ERROR
+    stopped = "error" in payload
+    if args.json:
+        console.data(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _render_unattended_human(console, payload)
+    return EXIT_ERROR if stopped else EXIT_SUCCESS
+
+
+def _render_unattended_human(console: Console, payload: dict[str, Any]) -> None:
+    """The plan, or the apply's answer, as lines: what is chosen, then each part under its name."""
+    console.data(f"scenario: {payload['scenario']}")
+    console.data(f"plan_id:  {payload['plan_id']}")
+    for commit in payload.get("commits", []):
+        flag = "flagged" if commit["flagged"] else "kept"
+        console.data(
+            f"  commit {commit['sha'][:10]}  {commit['author']['kind']:<12}  {flag:<7}  "
+            f"{', '.join(commit['topics'])}"
+        )
+    for title, key in (("actions", "actions"), ("done", "done")):
+        for action in payload.get(key, []):
+            details = " ".join(f"{k}={v}" for k, v in action.items() if k != "kind")
+            console.data(f"  {title}: {action['kind']} {details}".rstrip())
+    for row in payload.get("left", []):
+        console.data(f"  left: {row['topic'] or '-'} {row['kind']}: {row['fix']}")
+    if payload.get("bundle"):
+        console.data(f"  bundle: {payload['bundle']}")
+    if "error" in payload:
+        console.error(f"stopped: {payload['error']['code']}: {payload['error']['message']}")
 
 
 def _render_repair_human(console: Console, payload: dict[str, Any]) -> None:

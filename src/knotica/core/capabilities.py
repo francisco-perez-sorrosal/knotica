@@ -3,8 +3,8 @@
 A *unit* is what an access decision is made about: a published MCP tool that takes no
 action, an action of a tool or of a lane-routed verb, a form of one action whose
 arguments select acts of different classes, a command of the command line, a mode of
-``improve loop``, ``improve eval`` or ``improve freeze``, or the loop pass on its schedule. A lane tool is
-not a unit: a call through it is the unit it routes to, so a unit's class never depends
+``improve loop``, ``improve eval``, ``improve freeze`` or ``tend doctor unattended``, or the
+loop pass on its schedule. A lane tool is not a unit: a call through it is the unit it routes to, so a unit's class never depends
 on the surface or the lane it came through.
 
 Every unit has exactly one class, that of its strongest effect, from the weakest to the
@@ -49,6 +49,11 @@ CANARY_MEASUREMENT_MODE = "--canary --repeats"
 #: The forms of ``loop cadence``: reading the setting, changing it.
 CADENCE_READ = "read"
 CADENCE_CHANGE = "change"
+#: The forms of ``vault_health unattended``: the plan of the repair, and its apply.
+UNATTENDED_PLAN = "plan"
+UNATTENDED_APPLY = "apply"
+#: The mode of ``tend doctor unattended`` that applies a plan.
+UNATTENDED_APPLY_MODE = "--apply"
 
 
 @dataclass(frozen=True)
@@ -166,6 +171,13 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
 # ``loop cadence`` reads with none of its change arguments and is an admin act with any.
 _CADENCE: Mapping[str, CapabilityClass] = {CADENCE_READ: "read", CADENCE_CHANGE: "admin"}
 
+# The plan of the unattended repair only reports what the apply would do; the apply moves a branch
+# and commits as the person, so a person's confirm is the one thing that makes it.
+_UNATTENDED: Mapping[str, CapabilityClass] = {
+    UNATTENDED_PLAN: "read",
+    UNATTENDED_APPLY: "instrument",
+}
+
 # A bare lane or group (``knotica improve``) prints its help or its rail: it reads.
 _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
     "read": (
@@ -185,6 +197,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "learn",
         "answer",
         "tend doctor",
+        "tend doctor unattended",
         "tend okf check",
         "service status",
     ),
@@ -215,6 +228,10 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
     # The pass's reading is the caller's, so a baseline it freezes is a value the caller chose.
     "--fake-scalar": "instrument",
 }
+
+
+# Without ``--apply`` the command prints the plan, which is a read.
+_TEND_DOCTOR_UNATTENDED_MODES: Mapping[str, CapabilityClass] = {UNATTENDED_APPLY_MODE: "instrument"}
 
 
 # A repeat run evaluates the topic several times: more spend than the command's one evaluation.
@@ -276,10 +293,17 @@ def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
         for verb, actions in by_verb.items():
             yield from ((McpUnit(verb, action), cls) for action in actions)
     yield from ((McpUnit("loop", "cadence", form), cls) for form, cls in _CADENCE.items())
+    yield from (
+        (McpUnit("vault_health", "unattended", form), cls) for form, cls in _UNATTENDED.items()
+    )
     for cls, commands in _COMMANDS.items():
         yield from ((CommandUnit(command), cls) for command in commands)
     yield from (
         (CommandUnit("improve loop", mode), cls) for mode, cls in _IMPROVE_LOOP_MODES.items()
+    )
+    yield from (
+        (CommandUnit("tend doctor unattended", mode), cls)
+        for mode, cls in _TEND_DOCTOR_UNATTENDED_MODES.items()
     )
     yield from (
         (CommandUnit("improve eval", mode), cls) for mode, cls in _IMPROVE_EVAL_MODES.items()

@@ -1305,6 +1305,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: status` | read |
 | `cli: tend` | read |
 | `cli: tend doctor` | read |
+| `cli: tend doctor unattended` | read |
 | `cli: tend okf` | read |
 | `cli: tend okf check` | read |
 | `compile.status` | read |
@@ -1337,6 +1338,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `vault_health.lint` | read |
 | `vault_health.metadata_tree` | read |
 | `vault_health.okf_check` | read |
+| `vault_health.unattended (plan)` | read |
 | `wiki_status` | read |
 | `baseline_probe` | write |
 | `branches.delete` | write |
@@ -1405,6 +1407,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: improve loop --fake-scalar` | instrument |
 | `cli: improve loop --rebaseline` | instrument |
 | `cli: improve loop --set-baseline` | instrument |
+| `cli: tend doctor unattended --apply` | instrument |
 | `datasets.freeze` | instrument |
 | `golden.save` | instrument |
 | `loop.adopt_band` | instrument |
@@ -1412,6 +1415,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `loop.baseline_policy` | instrument |
 | `loop.rebaseline` | instrument |
 | `loop.set_baseline` | instrument |
+| `vault_health.unattended (apply)` | instrument |
 
 ### Shipped policy
 

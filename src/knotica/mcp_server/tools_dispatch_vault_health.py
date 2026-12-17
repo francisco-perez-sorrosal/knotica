@@ -1,7 +1,7 @@
 """Operator dispatcher ``vault_health`` — action-parameterized routing over
 ``doctor_run``, ``doctor_repair``, ``okf_check``, ``okf_repair``,
 ``vault_lint``, and ``vault_metadata_tree`` in
-:mod:`knotica.mcp_server.tools_vault`.
+:mod:`knotica.mcp_server.tools_vault`, plus the plan and the apply of the unattended repair.
 
 Pure routing: every action calls the same payload builder the replaced thin
 tool called, with the same arguments and the same dry-run/apply semantics.
@@ -18,6 +18,8 @@ from mcp.types import CallToolResult
 
 from knotica.core.config import ResolvedVault
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.operations.unattended_repair import apply as apply_unattended
+from knotica.core.operations.unattended_repair import preview as preview_unattended
 from knotica.core.principal import Principal
 from knotica.core.vault_metadata_tree import gather_vault_metadata_tree
 from knotica.mcp_server import envelope
@@ -32,12 +34,12 @@ from knotica.mcp_server import tool_params
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import VaultStore
 
-__all__ = ["register_dispatch_vault_health_tools"]
+__all__ = ["names_a_plan", "register_dispatch_vault_health_tools"]
 
 ToolResult = CallToolResult
 
 _DISPATCHER = "vault_health"
-_ACTIONS = ("doctor", "repair", "okf_check", "okf_repair", "lint", "metadata_tree")
+_ACTIONS = ("doctor", "repair", "okf_check", "okf_repair", "lint", "metadata_tree", "unattended")
 
 #: `repair`/`okf_repair`'s two phases. Named next to the handler because five
 #: sibling dispatchers each carry their own copy of the same pair.
@@ -117,6 +119,14 @@ _Force = Annotated[
     ),
 ]
 
+_PlanId = Annotated[
+    str,
+    tool_params.grounded(
+        "The plan_id of the unattended repair's plan a person was shown; empty (the default) "
+        "asks for the plan itself. Used by action=unattended.",
+    ),
+]
+
 _VAULT_HEALTH_DISPATCH_DESCRIPTION = (
     "Operator vault-health control (rarely conversational; the dashboard/CLI "
     "reach this directly). action=doctor runs the deterministic health checks "
@@ -130,8 +140,13 @@ _VAULT_HEALTH_DISPATCH_DESCRIPTION = (
     "force required on a dirty tree). action=lint runs mechanical lint for a "
     "topic or the whole vault (same as vault_lint, read-only). "
     "action=metadata_tree lists the vault's Knotica metadata substrate (same "
-    "as vault_metadata_tree, read-only). Pass vault to select a configured "
-    "vault. mode=apply never fires from detection alone -- only after the "
+    "as vault_metadata_tree, read-only). action=unattended answers the plan "
+    "that repairs unattended commits and a lost band, baseline or policy "
+    "(read-only, any caller; without plan_id) and, given the plan_id of the "
+    "plan a person was shown, applies that plan (a person's act: refused to "
+    "a declared agent, gate or policy; refused with INVALID_ARGUMENT, doing "
+    "nothing, when the vault has moved since). Pass vault to select a "
+    "configured vault. mode=apply never fires from detection alone -- only after the "
     "user has explicitly confirmed the repair; an unconfirmed detection "
     "routes to mode=dry-run, action=doctor, or an offer instead."
 )
@@ -151,6 +166,7 @@ def register_dispatch_vault_health_tools(mcp: FastMCP) -> None:
         delete_untracked: _DeleteUntracked = False,
         strict: _Strict = False,
         force: _Force = False,
+        plan_id: _PlanId = "",
         topic: tool_params.Topic = "",
         vault: tool_params.Vault = "",
         principal_kind: tool_params.PrincipalKind = "",
@@ -171,6 +187,7 @@ def register_dispatch_vault_health_tools(mcp: FastMCP) -> None:
                 delete_untracked=delete_untracked,
                 strict=strict,
                 force=force,
+                plan_id=plan_id,
                 topic=topic,
                 principal=resolve_principal(principal_kind, principal_id, principal_surface),
             ),
@@ -190,6 +207,7 @@ def _dispatch_payload(
     delete_untracked: bool,
     strict: bool,
     force: bool,
+    plan_id: str,
     topic: str,
     principal: Principal,
 ) -> dict[str, Any]:
@@ -211,7 +229,26 @@ def _dispatch_payload(
         return _okf_repair_payload(store, mode=mode, force=force, principal=principal)
     if cleaned_action == "lint":
         return _lint_payload(store, topic)
+    if cleaned_action == "unattended":
+        return _unattended_payload(store, resolved, plan_id=plan_id, principal=principal)
     return envelope.read_ok(gather_vault_metadata_tree(store, resolved.path, topic=topic))
+
+
+def names_a_plan(plan_id: object) -> bool:
+    """Whether a call's ``plan_id`` asks for the apply: anything but absent or blank text.
+
+    The edge classes the call by this same reading, so the unit it decides on is the form
+    the dispatcher runs.
+    """
+    return not (plan_id is None or (isinstance(plan_id, str) and not plan_id.strip()))
+
+
+def _unattended_payload(
+    store: VaultStore, resolved: ResolvedVault, *, plan_id: str, principal: Principal
+) -> dict[str, Any]:
+    if names_a_plan(plan_id):
+        return apply_unattended(store, resolved.path, plan_id=plan_id.strip(), principal=principal)
+    return preview_unattended(store, resolved.path)
 
 
 def _lint_payload(store: VaultStore, topic: str) -> dict[str, Any]:

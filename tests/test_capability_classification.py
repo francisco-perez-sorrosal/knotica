@@ -54,6 +54,8 @@ INSTRUMENT_UNITS = {
     "loop.baseline_policy",
     "loop.adopt_band",
     "loop.autonomy",
+    "vault_health.unattended (apply)",
+    "cli: tend doctor unattended --apply",
     "cli: improve freeze",
     "cli: improve freeze --canary",
     "cli: improve eval --canary",
@@ -88,6 +90,10 @@ CLASS_BY_NAME = [
     ("cli: improve loop --adopt-band", "instrument"),
     ("loop.autonomy", "instrument"),
     ("cli: improve loop --autonomy", "instrument"),
+    ("vault_health.unattended (plan)", "read"),
+    ("vault_health.unattended (apply)", "instrument"),
+    ("cli: tend doctor unattended", "read"),
+    ("cli: tend doctor unattended --apply", "instrument"),
     ("cli: improve loop (watch)", "operate"),
     ("loop.run_once", "operate"),
     ("loop.run_eval", "operate"),
@@ -111,6 +117,10 @@ SPELLINGS = [
     (McpUnit("loop", "set_baseline"), "loop.set_baseline"),
     (McpUnit("loop", "cadence", "read"), "loop.cadence (read)"),
     (McpUnit("loop", "cadence", "change"), "loop.cadence (change)"),
+    (McpUnit("vault_health", "unattended", "plan"), "vault_health.unattended (plan)"),
+    (McpUnit("vault_health", "unattended", "apply"), "vault_health.unattended (apply)"),
+    (CommandUnit("tend doctor unattended"), "cli: tend doctor unattended"),
+    (CommandUnit("tend doctor unattended", "--apply"), "cli: tend doctor unattended --apply"),
     (CommandUnit("improve freeze"), "cli: improve freeze"),
     (CommandUnit("improve eval", "--repeats"), "cli: improve eval --repeats"),
     (CommandUnit("improve loop", "--once"), "cli: improve loop --once"),
@@ -448,6 +458,16 @@ def test_the_loop_cadence_is_offered_in_both_forms_and_no_other_way(server):
     assert forms == {"read", "change"}
 
 
+def test_the_unattended_repair_is_offered_as_a_plan_and_an_apply_and_no_other_way(server):
+    forms = {
+        u.form
+        for u in live_mcp_units(server)
+        if (u.verb, u.action) == ("vault_health", "unattended")
+    }
+
+    assert forms == {"plan", "apply"}
+
+
 def test_a_lane_tool_is_offered_as_the_units_it_routes_to_and_home_as_itself(server):
     live = live_mcp_units(server)
 
@@ -566,6 +586,7 @@ def test_a_bare_lane_or_group_is_a_command_that_only_reads(command: str):
 
 LOOP = ["improve", "loop", "--topic", "t"]
 EVAL = ["improve", "eval", "--topic", "t"]
+UNATTENDED = ["tend", "doctor", "unattended", "--vault", "main"]
 
 INVOCATIONS = [
     (["status"], CommandUnit("status")),
@@ -609,6 +630,9 @@ INVOCATIONS = [
     ([*LOOP, "--adopt-band", "none"], CommandUnit("improve loop", "--adopt-band")),
     ([*LOOP, "--autonomy", "on"], CommandUnit("improve loop", "--autonomy")),
     ([*LOOP, "--autonomy", "off"], CommandUnit("improve loop", "--autonomy")),
+    (UNATTENDED, CommandUnit("tend doctor unattended")),
+    ([*UNATTENDED, "--json"], CommandUnit("tend doctor unattended")),
+    ([*UNATTENDED, "--apply", "a-plan"], CommandUnit("tend doctor unattended", "--apply")),
     # A reading the caller supplies is its own act, whatever mode flag it travels with.
     ([*LOOP, "--fake-scalar", "0.9"], CommandUnit("improve loop", "--fake-scalar")),
     ([*LOOP, "--once", "--fake-scalar", "0.9"], CommandUnit("improve loop", "--fake-scalar")),

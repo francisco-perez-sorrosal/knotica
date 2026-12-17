@@ -31,6 +31,7 @@ from knotica.core.loop import LoopRunner
 from knotica.core.loop_state import LoopState, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.switch_autonomy import switch_autonomy
+from knotica.core.operations.unattended_repair import revert
 from knotica.core.principal import Principal, PrincipalKind
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.evals.golden import GoldenSetFloorWarning, freeze
@@ -460,6 +461,12 @@ def _switch_autonomy(vault: Path) -> None:
     switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state="on", principal=OWNER)
 
 
+def _apply_the_unattended_repair(vault: Path) -> None:
+    # The apply's one commit is its revert; the other acts it makes are the band's and the switch's.
+    head = git_head_sha(vault)
+    revert(LocalFSStore(vault), vault, restore={}, base=head, principal=OWNER)
+
+
 def _mark_observed(vault: Path) -> None:
     _runner(vault).mark_observed()
 
@@ -472,6 +479,7 @@ INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("loop", "baseline_policy"): _set_baseline_policy,
     McpUnit("loop", "adopt_band"): _adopt_band,
     McpUnit("loop", "autonomy"): _switch_autonomy,
+    McpUnit("vault_health", "unattended", "apply"): _apply_the_unattended_repair,
 }
 
 

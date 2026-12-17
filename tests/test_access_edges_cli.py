@@ -79,6 +79,11 @@ def test_the_same_command_is_not_refused_to_a_caller_that_declares_no_one(
             ("improve loop", "autonomy", "person"),
             id="loop-autonomy",
         ),
+        pytest.param(
+            ["tend", "doctor", "unattended", "--apply", "a-plan"],
+            ("tend doctor unattended", "--apply"),
+            id="unattended-apply",
+        ),
     ],
 )
 def test_an_instrument_command_is_refused_by_the_shipped_policy_naming_its_mode(
@@ -127,6 +132,14 @@ UNDECLARED_CALLS = [
         ["improve", "loop", "--topic", TOPIC, "--once", "--fake-scalar", "0.9"],
         "improve loop",
         id="loop-supplied-reading",
+    ),
+    pytest.param(
+        ["tend", "doctor", "unattended", "--vault", "main"], "tend doctor unattended", id="plan"
+    ),
+    pytest.param(
+        ["tend", "doctor", "unattended", "--apply", "a-plan"],
+        "tend doctor unattended",
+        id="apply-by-the-owner",
     ),
     pytest.param(["doctor"], "tend doctor", id="deprecated-name"),
     pytest.param(["improve"], "improve", id="bare-lane"),

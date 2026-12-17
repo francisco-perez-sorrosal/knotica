@@ -447,6 +447,72 @@ def test_doctor_fix_points_at_repair_not_restore_dot(vault_config: Path, templat
     assert "git restore ." not in joined
 
 
+# ---------------------------------------------------------------------------
+# doctor unattended — the plan of the unattended repair, and its apply
+# ---------------------------------------------------------------------------
+
+_PLAN_KEYS = {"scenario", "plan_id", "commits", "actions", "left"}
+
+
+def test_doctor_unattended_prints_the_plan_as_one_json_object_and_nothing_else(
+    vault_config: Path, template_vault: Path
+):
+    before = run_git(template_vault, "rev-parse", "HEAD")
+
+    result = _run("tend", "doctor", "unattended", "--vault", "main", "--json")
+
+    assert result.returncode == 0, result.stderr
+    assert _PLAN_KEYS <= set(json.loads(result.stdout))
+    assert run_git(template_vault, "rev-parse", "HEAD") == before
+
+
+def test_doctor_unattended_prints_the_scenario_and_plan_id_as_a_table(vault_config: Path):
+    result = _run("tend", "doctor", "unattended", "--no-color")
+
+    assert result.returncode == 0, result.stderr
+    plan = json.loads(_run("tend", "doctor", "unattended", "--json").stdout)
+    assert plan["scenario"] in result.stdout
+    assert plan["plan_id"] in result.stdout
+
+
+def test_doctor_unattended_apply_with_another_plan_id_is_an_error_and_changes_nothing(
+    vault_config: Path, template_vault: Path
+):
+    before = run_git(template_vault, "rev-parse", "HEAD")
+
+    result = _run("tend", "doctor", "unattended", "--apply", "not-the-plan")
+
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == ""
+    assert "INVALID_ARGUMENT" in result.stderr
+    assert run_git(template_vault, "rev-parse", "HEAD") == before
+
+
+def test_doctor_unattended_apply_declaring_an_agent_is_refused_at_the_edge(vault_config: Path):
+    result = _run(
+        "tend",
+        "doctor",
+        "unattended",
+        "--apply",
+        "not-the-plan",
+        "--principal-kind",
+        "agent",
+        "--principal-id",
+        "worker-1",
+    )
+
+    assert result.returncode == 6, result.stderr
+    assert result.stdout == ""
+    assert "instrument" in result.stderr
+
+
+def test_doctor_unattended_on_a_vault_that_is_not_configured_exits_three(vault_config: Path):
+    result = _run("tend", "doctor", "unattended", "--vault", "no-such-vault")
+
+    assert result.returncode == 3, result.stderr
+    assert "no-such-vault" in result.stderr
+
+
 def test_importing_doctor_never_pulls_in_an_llm_client() -> None:
     """ "Runs mechanical, LLM-free checks" survives only as prose in this module's docstring.
 

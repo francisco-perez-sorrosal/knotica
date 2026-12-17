@@ -137,6 +137,9 @@ def _call_naming(unit: McpUnit, tool: str) -> dict[str, Any]:
         assert action_key in published_tools(_SERVER)[tool], f"{tool} publishes no {action_key}"
     if unit.form == "change":
         arguments[CADENCE_CHANGE_ARGUMENTS[0]] = 1
+    if unit.form == "apply":
+        assert "plan_id" in published_tools(_SERVER)[tool], f"{tool} publishes no plan_id"
+        arguments["plan_id"] = "a-plan"
     return arguments
 
 
@@ -222,6 +225,34 @@ def test_the_cadence_is_a_change_when_any_one_change_argument_is_set(argument: s
     call = {"action": "loop", "loop_action": "cadence", argument: 1}
 
     assert unit_of("improve", call) == McpUnit("loop", "cadence", "change")
+
+
+UNATTENDED_CALL = {"action": "vault_health", "vault_health_action": "unattended"}
+
+
+def test_the_unattended_repair_is_a_plan_without_a_plan_id_and_an_apply_with_one() -> None:
+    assert unit_of("tend", UNATTENDED_CALL) == McpUnit("vault_health", "unattended", "plan")
+    assert unit_of("tend", {**UNATTENDED_CALL, "plan_id": ""}) == McpUnit(
+        "vault_health", "unattended", "plan"
+    )
+    assert unit_of("tend", {**UNATTENDED_CALL, "plan_id": "  "}) == McpUnit(
+        "vault_health", "unattended", "plan"
+    )
+    assert unit_of("tend", {**UNATTENDED_CALL, "plan_id": "a1b2"}) == McpUnit(
+        "vault_health", "unattended", "apply"
+    )
+    assert unit_of("tend", {**UNATTENDED_CALL, "plan_id": 7}) == McpUnit(
+        "vault_health", "unattended", "apply"
+    )
+
+
+def test_the_unattended_repair_is_a_plan_or_an_apply_on_the_flat_verb_too() -> None:
+    call = {"action": "unattended"}
+
+    assert unit_of("vault_health", call) == McpUnit("vault_health", "unattended", "plan")
+    assert unit_of("vault_health", {**call, "plan_id": "a1b2"}) == McpUnit(
+        "vault_health", "unattended", "apply"
+    )
 
 
 def test_the_verbs_with_actions_are_the_ones_the_derivation_reads_an_action_for() -> None:
@@ -318,6 +349,28 @@ def test_the_switch_over_the_improve_lane_is_refused_to_an_agent_before_any_vaul
     assert "loop.autonomy" in error["message"]
     assert "a person's to make" in error["fix"]
     assert run_git(template_vault, "rev-parse", "HEAD") == before
+
+
+def test_the_apply_over_the_tend_lane_is_refused_to_an_agent_before_any_vault_is_touched(
+    vault_config: Path, template_vault: Path
+) -> None:
+    before = run_git(template_vault, "rev-parse", "HEAD")
+    arguments = {**UNATTENDED_CALL, "plan_id": "a1b2"}
+
+    error = _error_of(call_tool(build_full_server(), "tend", {**arguments, **AGENT}))
+
+    assert error["code"] == "ACCESS_DENIED"
+    assert "vault_health.unattended (apply)" in error["message"]
+    assert run_git(template_vault, "rev-parse", "HEAD") == before
+
+
+def test_the_plan_over_the_tend_lane_is_answered_to_an_agent(
+    vault_config: Path, template_vault: Path
+) -> None:
+    result = call_tool(build_full_server(), "tend", {**UNATTENDED_CALL, **AGENT})
+
+    assert not result.isError, payload_of(result)
+    assert "scenario" in payload_of(result)
 
 
 CALLS_THAT_TAKE_A_DECLARATION = [
