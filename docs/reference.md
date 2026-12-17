@@ -1071,7 +1071,7 @@ The first scenario whose condition holds is the plan:
 
 | `scenario` | Holds when | Actions |
 |---|---|---|
-| `blocked_dirty` | the work tree has uncommitted changes | none: nothing is done |
+| `blocked_dirty` | the work tree is not clean: uncommitted changes to tracked files, a merge in progress, an untracked file where the repair would write, or a checkout off the default branch | none: nothing is done |
 | `blocked_runner` | a loop runner reads alive on a topic that reads `off` | none: nothing is done |
 | `undo` | every flagged commit lies in the tip run | `bundle`, `move_branch`, `switch_off`, `restore_band`, `restore_policy` |
 | `revert` | a flagged commit lies outside the tip run | `switch_off`, `revert`, `restore_band`, `restore_policy` |
