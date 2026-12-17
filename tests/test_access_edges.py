@@ -430,6 +430,7 @@ OPERATE_CALLS: dict[str, tuple[str, dict[str, Any]]] = {
     "loop-run_eval": ("improve", {"action": "loop", "loop_action": "run_eval"}),
     "loop-run_once": ("improve", {"action": "loop", "loop_action": "run_once"}),
     "gapfill_discover": ("fill", {"action": "gapfill_discover"}),
+    "goals-check": ("improve", {"action": "goals", "goals_action": "check", "goal_id": "g-001"}),
 }
 MISSING_TOPIC = "no-such-topic"
 VAULT_RESOLUTION = "vault resolution"
