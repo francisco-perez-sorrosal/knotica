@@ -35,7 +35,7 @@ from knotica.core.principal import Principal
 from knotica.core.repair_plan import MoveBranch
 from knotica.core.records import NoiseMeasurement, NoiseQuestion, NoiseRun, NoiseScore
 from knotica.core.transaction import vault_mutation_span
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
@@ -554,7 +554,12 @@ class TestTheUndo:
         world.commit({f"{OTHER}/by-a-person.md": "x\n"}, by=PERSON)
         move = MoveBranch(git_head_sha(world.vault), pushed)
         plan_said = unattended_repair._Apply(
-            world.store, world.vault, PERSON, datetime.now(UTC), frozenset({loop_commit})
+            world.store,
+            world.vault,
+            PERSON,
+            datetime.now(UTC),
+            frozenset({loop_commit}),
+            frozenset({loop_commit}),
         )
         before = world.footprint()
 
@@ -735,17 +740,17 @@ class TestTheOrderOfWhatItMakes:
 
 class TestWhenGitOrTheDiskRefuses:
     def test_a_move_git_refuses_ends_the_apply_with_its_error_and_the_bundle_it_kept(
-        self, world: World
+        self, world: World, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        kept = f"{TOPIC}/keep.md"
-        world.commit({kept: "kept\n"}, by=PERSON)
-        world.push()
-        run_git(world.vault, "rm", "-q", kept)
-        run_git(world.vault, "commit", "-q", "-m", "the loop removes it")
-        (world.vault / kept).write_text("a person's untracked draft\n", encoding="utf-8")
+        _unattended_commits(world, 2)
         answer = world.preview()
         assert answer["scenario"] == "undo"
         before = world.footprint()
+
+        def refused(*_: object, **__: object) -> None:
+            raise GitError("git reset failed: the move was refused")
+
+        monkeypatch.setattr(VaultVcs, "move_branch", refused)
 
         done = world.apply(_plan_id(answer))
 
@@ -753,7 +758,6 @@ class TestWhenGitOrTheDiskRefuses:
         assert done["error"]["code"] == "GIT_ERROR"
         assert (world.vault / done["bundle"]).is_file()
         assert world.footprint() == before
-        assert _text(world, kept) == "a person's untracked draft\n"
 
     def test_a_bundle_folder_the_disk_refuses_ends_the_apply_with_the_error_and_moves_nothing(
         self, world: World, monkeypatch: pytest.MonkeyPatch

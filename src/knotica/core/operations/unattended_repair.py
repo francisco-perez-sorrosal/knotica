@@ -22,6 +22,7 @@ directory and read back with git, and only then is the default branch moved to t
 from __future__ import annotations
 
 import os
+import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,11 +36,10 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.adopt_band import adopt_band
 from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.operations.unattended_repair_read import (
-    blobs_at,
-    changes,
     history_of,
     is_never_restored,
     read_facts,
+    restoration,
 )
 from knotica.core.principal import Principal
 from knotica.core.repair_plan import (
@@ -54,7 +54,7 @@ from knotica.core.repair_plan import (
     plan_of,
     render_plan,
 )
-from knotica.core.transaction import VaultTransaction, vault_mutation_span
+from knotica.core.transaction import LOG_PATH, VaultTransaction, vault_mutation_span
 from knotica.core.unattended_facts import Attended
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.vcs_history import HistoryRow
@@ -143,7 +143,8 @@ def apply(
         unattended = frozenset(
             each.commit.sha for each in plan.commits if not isinstance(each.commit.author, Attended)
         )
-        apply_ = _Apply(store, root, principal, stamp, unattended)
+        unpushed = frozenset(each.commit.sha for each in plan.commits)
+        apply_ = _Apply(store, root, principal, stamp, unattended, unpushed)
         made: list[Action] = []
         left_behind: dict[str, str] = {}
         for action in plan.actions:
@@ -159,15 +160,17 @@ def apply(
                     left_behind |= _make(action, apply_)
             except KnoticaError as failure:
                 return {**failure.envelope(), **_answer(plan, made), **left_behind}
-            except (GitError, OSError) as failure:
+            except (GitError, OSError, subprocess.TimeoutExpired) as failure:
                 stopped = _stopped(action, failure).envelope()
                 return {**stopped, **_answer(plan, made), **left_behind}
             made.append(action)
         return ok({**_answer(plan, made), **left_behind})
 
 
-def _stopped(action: Action, failure: GitError | OSError) -> KnoticaError:
-    """What git or the disk refused while ``action`` was made, as an error the apply answers with."""
+def _stopped(
+    action: Action, failure: GitError | OSError | subprocess.TimeoutExpired
+) -> KnoticaError:
+    """What git or the disk refused, or git took too long over, as the error the apply answers with."""
     return KnoticaError(
         ErrorCode.GIT_ERROR,
         f"Applying the repair stopped at {action.kind.value} because git or the disk refused"
@@ -178,13 +181,15 @@ def _stopped(action: Action, failure: GitError | OSError) -> KnoticaError:
 
 @dataclass(frozen=True, slots=True)
 class _Apply:
-    """What one apply holds: who confirms, when, and the shas of the plan's commits no person made."""
+    """What one apply holds: who confirms, when, the shas of the plan's commits no person made and
+    the shas of all its commits (the unpushed ones)."""
 
     store: VaultStore
     root: Path
     principal: Principal
     now: datetime
     unattended: frozenset[str]
+    unpushed: frozenset[str]
 
 
 def _answer(plan: Plan, made: Sequence[Action]) -> dict[str, Any]:
@@ -288,8 +293,9 @@ def revert(
         principal: Who acts; the transaction refuses anyone but a person before anything else.
 
     Returns:
-        ``{changed, commit_sha, paths}``; ``commit_sha`` is ``None`` when every path already read
-        as asked, and then no commit is made.
+        ``{changed, commit_sha, paths}``. The commit is always made, though no path differs: it
+        is the act that answers the flagged commits, and the mark must come even when each path
+        was kept or already read as asked.
 
     Raises:
         KnoticaError: ``ACCESS_DENIED`` for a principal that is not a person, and
@@ -317,24 +323,20 @@ def revert(
                 txn.delete(path)
             else:
                 txn.write(path, text)
-    result = txn.result
-    return ok(
-        {
-            "changed": result.changed,
-            "commit_sha": result.commit_sha if result.changed else None,
-            "paths": sorted(restore),
-        }
-    )
+        # The log's own text, declared as a re-render, makes the transaction effective when no
+        # path differs, so its one commit (and its mark) is made all the same.
+        txn.rewrite_log(store.read_text(LOG_PATH) if store.exists(LOG_PATH) else "")
+    return ok({"changed": True, "commit_sha": txn.result.commit_sha, "paths": sorted(restore)})
 
 
 def _revert(action: Revert, apply_: _Apply) -> None:
     """Put each path a flagged commit changed back to its text before the oldest one that changed it."""
     vcs = VaultVcs(apply_.root)
-    restored = changes(history_of(vcs, vcs.default_branch()), action.sources).restored
+    rows = history_of(vcs, vcs.default_branch())
     revert(
         apply_.store,
         apply_.root,
-        restore=blobs_at(vcs, restored),
+        restore=restoration(vcs, rows, action.sources, apply_.unpushed).texts,
         base=action.restore_to,
         principal=apply_.principal,
     )
