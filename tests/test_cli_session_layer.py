@@ -127,6 +127,28 @@ def test_a_control_character_in_the_layer_reaches_the_terminal_as_its_escape(
     assert "\x1b" not in ran.out
 
 
+def test_a_layer_saved_with_crlf_prints_plain_line_breaks(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    layer = template_vault / hot_path(TOPIC)
+    layer.write_bytes(b"first\r\nsecond\r\n")
+
+    ran = run("hot", "--topic", TOPIC)
+
+    assert ran.out == "first\nsecond\n"
+
+
+def test_a_lone_carriage_return_in_the_layer_reaches_the_terminal_as_its_escape(
+    vault_config: Path, template_vault: Path, run: RunCommand
+) -> None:
+    layer = template_vault / hot_path(TOPIC)
+    layer.write_bytes(b"shown\rhidden\n")
+
+    ran = run("hot", "--topic", TOPIC)
+
+    assert ran.out == "shown\\x0dhidden\n"
+
+
 def test_a_layer_that_is_not_text_is_an_error_naming_the_reason(
     vault_config: Path, template_vault: Path, run: RunCommand
 ) -> None:

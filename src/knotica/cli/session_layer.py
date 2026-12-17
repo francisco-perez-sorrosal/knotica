@@ -313,12 +313,16 @@ def _document(answer: dict[str, Any], verb: str) -> str:
 
 
 def _visible(text: str) -> str:
-    """``text`` with each control character but the line break and the tab written as ``\\xNN``."""
+    """``text`` with each control character but the line break and the tab written as ``\\xNN``.
+
+    A CRLF pair is a line break, as a layer an editor saved with CRLF holds it. A lone carriage
+    return is escaped: on a terminal it would overwrite the line before it.
+    """
     return "".join(
         f"\\x{ord(char):02x}"
         if char not in _KEPT_CONTROLS and unicodedata.category(char) == "Cc"
         else char
-        for char in text
+        for char in text.replace("\r\n", "\n")
     )
 
 
