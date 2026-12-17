@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import run_git
 
 from knotica.core.arena import (
@@ -38,6 +39,13 @@ from knotica.store import LocalFSStore
 TOPIC = "agentic-systems"
 RUNNER = Principal("agent", "runner-under-test", "loop")
 SEEDS = range(8)
+
+
+@pytest.fixture
+def template_vault(template_vault: Path) -> Path:
+    """The vault with the topic switched on, as a person does: the loop's own writes need it."""
+    switch_topic_on(template_vault, TOPIC)
+    return template_vault
 
 
 def _unknown_fields(rng: random.Random, where: str) -> dict[str, Any]:

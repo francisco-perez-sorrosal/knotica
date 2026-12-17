@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import run_git
 
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -98,6 +99,13 @@ STORED: dict[str, Any] = {
     "band": BAND,
     "updated_at": "2026-12-08T00:00:00Z",
 }
+
+
+@pytest.fixture
+def template_vault(template_vault: Path) -> Path:
+    """The vault with the topic switched on, as a person does: the loop's own writes need it."""
+    switch_topic_on(template_vault, TOPIC)
+    return template_vault
 
 
 def _store_text(vault: Path, text: str) -> None:
