@@ -112,6 +112,23 @@ describe("ProcessOutcome says what was done and where it leads", () => {
     expect(container.textContent).not.toMatch(/Go to/);
   });
 
+  it("says what the default chooses and no longer that the loop follows it or bills for it", () => {
+    // The loop works only on topics switched on, in every vault, so moving the
+    // default starts no loop work. The brief and the control say the same.
+    const meta = PROCESS_META["vault.use"];
+    const words = `${meta.why} ${meta.willDo}`;
+
+    expect(meta.willDo).toContain(
+      "The default is the vault an act acts on when it names none. " +
+        "The loop works only on topics switched on, in every vault, " +
+        "so this starts no loop work and bills nothing.",
+    );
+    expect(meta.spend).toBe("free");
+    expect(words).not.toMatch(/follows the default/);
+    expect(words).not.toMatch(/from its next cycle/);
+    expect(words).not.toMatch(/may bill/);
+  });
+
   it("lets a handoff name its destination without claiming the work happened", () => {
     // Once a payload leaves for another agent's turn this surface has no
     // channel into the work. Naming where the work lands is a fact about the
