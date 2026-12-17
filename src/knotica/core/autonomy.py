@@ -21,6 +21,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
+from knotica.core.branch_namespaces import (
+    CANDIDATE_BRANCH_PREFIX,
+    COMPILE_BRANCH_PREFIX,
+    QUARANTINE_BRANCH_PREFIX,
+    RESULT_BRANCH_PREFIX,
+    WIP_BRANCH_PREFIX,
+)
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES
@@ -43,6 +50,13 @@ __all__ = [
 SCHEMA_VERSION = 1
 _UNATTENDED_SURFACE = "loop"
 _RECORD_FILE = ".knotica/autonomy.json"
+_WORK_BRANCH_PREFIXES = (
+    CANDIDATE_BRANCH_PREFIX,
+    RESULT_BRANCH_PREFIX,
+    QUARANTINE_BRANCH_PREFIX,
+    WIP_BRANCH_PREFIX,
+    COMPILE_BRANCH_PREFIX,
+)
 
 type OffCause = Literal["absent", "switched_off", "unreadable"]
 
@@ -135,12 +149,18 @@ def refuse_if_switched_off(vcs: VaultVcs, acting: Acting) -> None:
 
     Call it under the vault's lock, before any byte is written. The switch is read at the
     default branch's tip, never ``HEAD``, so a pass with a loop branch checked out still reads
-    what a person committed. An attended principal is not held to the switch, and a topic slot
-    that names no existing topic is no topic's.
+    what a person committed; a default that cannot be told from a work branch refuses. An
+    attended principal is not held to the switch, and a topic slot that names no existing
+    topic is no topic's.
     """
     if not acting.unattended:
         return
     tip = vcs.default_branch()
+    if tip.startswith(_WORK_BRANCH_PREFIXES):
+        # A vault with no ``main``, ``master`` or remote head names its checked-out branch the
+        # default: when that is a work branch the default is unknown, and a switch read there
+        # would be whatever a person committed on it.
+        raise _switched_off(acting.topic, Off("unreadable"))
     reading = read_switches(vcs, tip, [acting.topic])[acting.topic]
     if isinstance(reading, On):
         return

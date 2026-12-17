@@ -33,6 +33,7 @@ from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.mcp_server.tools_dispatch_branches import _dispatch_payload
 from knotica.store import LocalFSStore
+from support.autonomy import switch_topic_on
 from support.principal import TEST_PRINCIPAL
 from support.source_candidate import approved_suggestion, publish_source_candidate
 from support.vault import git_head_sha, run_git
@@ -555,3 +556,83 @@ def test_an_unattended_loop_promote_for_a_topic_that_reads_off_merges_nothing(
 
     assert result["error"]["code"] == "ACCESS_DENIED", result
     assert git_head_sha(template_vault) == head
+
+
+# --- the switch of the topic a merge changes, and of a default that cannot be told ---
+
+OTHER_TOPIC = "second-topic"
+
+
+def _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
+    vault: Path, *, candidate_topic_on: bool
+) -> tuple[LoopRunner, str]:
+    """A runner of ``OTHER_TOPIC`` (switched on) beside a source candidate of ``TOPIC``."""
+    suggestion_id = _approved_suggestion(vault)
+    _publish_source_candidate(vault, suggestion_id)
+    _commit_file(vault, f"{OTHER_TOPIC}/readme.md", "# second\n", "test: a second topic")
+    switch_topic_on(vault, OTHER_TOPIC)
+    if candidate_topic_on:
+        switch_topic_on(vault, TOPIC)
+    LoopRunner(
+        vault, OTHER_TOPIC, evaluate=_fake_evaluate(0.6), principal=TEST_PRINCIPAL
+    ).set_baseline(BASELINE, harness_version=HARNESS)
+    runner = LoopRunner(
+        vault, OTHER_TOPIC, evaluate=_fake_evaluate(0.6), branch_prefix="loop/c/", principal=LOOP
+    )
+    return runner, f"loop/c/{TOPIC}/source-{suggestion_id[:8]}"
+
+
+def test_an_unattended_gate_merges_no_source_candidate_of_a_topic_that_reads_off(
+    template_vault: Path, headless_trainset_grower: None
+) -> None:
+    runner, candidate = _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
+        template_vault, candidate_topic_on=False
+    )
+    before = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        runner.poll_once()
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED and TOPIC in refused.value.message
+    assert VaultVcs(template_vault).branch_exists(candidate)
+    assert run_git(template_vault, "rev-list", "--merges", f"{before}..HEAD").strip() == ""
+    assert run_git(template_vault, "diff", "--stat", before, "HEAD", "--", TOPIC) == ""
+
+
+def test_an_unattended_gate_merges_a_source_candidate_of_a_topic_that_reads_on(
+    template_vault: Path, headless_trainset_grower: None
+) -> None:
+    runner, candidate = _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
+        template_vault, candidate_topic_on=True
+    )
+
+    runner.poll_once()
+
+    assert not VaultVcs(template_vault).branch_exists(candidate)
+    assert _last_merge(template_vault)
+
+
+def test_an_unattended_write_is_refused_when_the_default_branch_cannot_be_told_from_a_work_branch(
+    template_vault: Path,
+) -> None:
+    run_git(template_vault, "branch", "-m", "trunk")  # neither main nor master, no origin
+    run_git(template_vault, "checkout", "-b", CANDIDATE)
+    _switch_on(template_vault)  # a person's commit on a work branch is not the default's tip
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        _write(template_vault, LOOP)
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED
+    assert git_head_sha(template_vault) == head
+
+
+def test_an_unattended_write_is_made_when_a_default_named_otherwise_is_checked_out_and_on(
+    template_vault: Path,
+) -> None:
+    run_git(template_vault, "branch", "-m", "trunk")
+    _switch_on(template_vault)
+
+    _write(template_vault, LOOP)
+
+    assert (template_vault / PAGE).exists()

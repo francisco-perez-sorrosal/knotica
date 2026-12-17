@@ -51,6 +51,7 @@ from knotica.core.branch_namespaces import (
     quarantine_branch_name,
     suggestion_id_from_branch,
 )
+from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.best_effort import best_effort
 from knotica.core.candidate_gate import gate_principal
 from knotica.core.comparison import Member, passes
@@ -123,6 +124,9 @@ def gate_source_candidate(
     """
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
+        # The span acted for the runner's topic; the merge or the quarantine and the stamp
+        # that follow change the candidate's, whose switch is its own.
+        refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
         stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
             runner._topic
         )
