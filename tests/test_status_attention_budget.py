@@ -3,7 +3,8 @@
 The design outline's own cost estimate for Home's cross-topic poll was "4-6 whole-vault
 git calls + O(1) file reads per topic" -- and it is **wrong**.
 Reading `core/status.py::_attention_status` (and its per-topic siblings) shows it makes
-**one** git read (the `human_touch` history): every other field it reports (pending
+a **fixed** set of git reads (the `human_touch` history and the vault's own, for the
+unattended kinds), none per topic: every other field it reports (pending
 suggestions, refused-awaiting-rework, compile-readiness, runner liveness) is a small local
 file read or an existence check. What scales with topic count is the *file-read fan-out*
 -- one small batch of filesystem touches per topic, growing linearly. RISK-10 was
@@ -41,6 +42,11 @@ from knotica.store import LocalFSStore
 # vault-template ships with exactly one topic (`agentic-systems`), so each scale
 # scaffolds `count - 1` additional ones.
 TOPIC_COUNTS = (20, 50, 100)
+
+# The most git processes one attention call may start, whatever the topic count: the vault's
+# history read for the two unattended kinds (at most eight, held by its own test) and the touch
+# metric's own (its default-branch resolution, at most three, and its one log).
+FIXED_GIT_PROCESS_CEILING = 8 + 3 + 1
 
 # How much slack a linear extrapolation from the smallest scale gets before a growth
 # in filesystem touches (or wall-clock at the largest scale) is treated as a
@@ -161,13 +167,14 @@ def test_attention_view_git_subprocess_calls_do_not_grow_at_any_scale(
 ) -> None:
     """Falsifies the outline's stale RISK-10 estimate ("4-6 whole-vault git calls").
 
-    `_attention_status` spawns only the history read behind `human_touch`, the same
-    calls at 20 topics as at 100 -- every other field is a file read (dec-092)."""
+    `_attention_status` spawns the history read behind `human_touch` and the vault's own
+    history read behind the two unattended kinds, the same calls at 20 topics as at 100 --
+    every other field is a file read (dec-092)."""
     baseline = attention_budget_measurements[TOPIC_COUNTS[0]].git_subprocess_calls
     for count in TOPIC_COUNTS:
         calls = attention_budget_measurements[count].git_subprocess_calls
-        assert calls == baseline and baseline.count("-c") == 1, (
-            f"view='attention' must make one constant history read: {count} topics {calls!r}"
+        assert calls == baseline and len(baseline) <= FIXED_GIT_PROCESS_CEILING, (
+            f"view='attention' must make a fixed set of git reads: {count} topics {calls!r}"
         )
 
 
