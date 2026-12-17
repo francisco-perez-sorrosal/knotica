@@ -14,7 +14,7 @@ test seam), never the process's real home directory.
 Design under test: **one supervised process iterating all configured
 topics** (not one unit per topic) -- ``install()`` writes a single unit
 running ``python -m knotica.service``; the watched-topic set is resolved
-fresh every supervision cycle via ``resolve_watched_topics()``, never baked
+fresh every supervision cycle via ``configured_topics()``, never baked
 into the unit file. Two characterization tests at the end pin two
 shipped-but-noteworthy behaviors (a failed register command is not wrapped
 into a typed error, and does not roll back the unit file it already wrote)
@@ -235,44 +235,6 @@ def test_systemd_unit_path_lives_under_systemd_user_in_the_given_home(tmp_path: 
 
 
 # ---------------------------------------------------------------------------
-# resolve_watched_topics() -- config-resolved, fresh every call (not cached)
-# ---------------------------------------------------------------------------
-
-
-def test_resolve_watched_topics_lists_the_seeded_topic(vault_config: Path) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    topics = resolve_watched_topics(config_path=vault_config)
-
-    assert "agentic-systems" in topics
-
-
-def test_resolve_watched_topics_reflects_a_topic_added_between_two_calls(
-    vault_config: Path, template_vault: Path
-) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    before = resolve_watched_topics(config_path=vault_config)
-    assert "second-topic" not in before
-
-    new_topic_dir = template_vault / "second-topic"
-    new_topic_dir.mkdir()
-    (new_topic_dir / "index.md").write_text("# second-topic\n", encoding="utf-8")
-
-    after = resolve_watched_topics(config_path=vault_config)
-
-    assert "second-topic" in after
-
-
-def test_resolve_watched_topics_excludes_reserved_top_level_names(vault_config: Path) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    topics = resolve_watched_topics(config_path=vault_config)
-
-    assert "sources" not in topics
-
-
-# ---------------------------------------------------------------------------
 # supervise() -- the daemon body: one process, every configured topic, fresh
 # topic resolution between cycles
 # ---------------------------------------------------------------------------
@@ -344,16 +306,6 @@ def test_supervise_reresolves_topics_between_cycles(
         "a topic added between two supervision cycles must be picked up on the "
         "next cycle -- the watched set resolves fresh per cycle, never cached"
     )
-
-
-def test_resolve_watched_topics_is_empty_when_nothing_is_configured(unconfigured_env: Path) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    topics = resolve_watched_topics(
-        config_path=unconfigured_env / ".config" / "knotica" / "config.toml"
-    )
-
-    assert topics == ()
 
 
 # ---------------------------------------------------------------------------
@@ -663,6 +615,18 @@ def test_configured_topics_lists_every_topic_of_every_vault_with_its_autonomy(
         "main": two_vaults[0],
         "other": two_vaults[1],
     }
+
+
+def test_configured_topics_leaves_out_the_vaults_reserved_top_level_names(
+    vault_config: Path, two_vaults: tuple[Path, Path]
+) -> None:
+    from knotica.service.manager import configured_topics
+
+    assert (two_vaults[0] / "sources").is_dir()
+
+    found = configured_topics(vault_config)
+
+    assert "sources" not in {item.topic for item in found}
 
 
 def test_configured_topics_skips_a_vault_it_cannot_read_with_a_warning_and_keeps_the_others(

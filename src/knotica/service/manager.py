@@ -73,7 +73,7 @@ from knotica.core.config import (
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_heartbeat import read_runner_liveness
 from knotica.core.overview_read import READ_FAILURES
-from knotica.core.topics import Unlistable, is_topic, topic_listing
+from knotica.core.topics import Unlistable, topic_listing
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
 
@@ -91,7 +91,6 @@ __all__ = [
     "daemon_argv",
     "detect_platform",
     "install",
-    "resolve_watched_topics",
     "status",
     "supervise",
     "uninstall",
@@ -462,28 +461,6 @@ def _topics_of(entry: CatalogEntry) -> list[ConfiguredTopic]:
         )
         return []
     return [ConfiguredTopic(entry.name, entry.root, name, readings[name]) for name in names]
-
-
-def resolve_watched_topics(
-    vault: str | None = None,
-    *,
-    config_path: str | os.PathLike[str] | None = None,
-) -> tuple[str, ...]:
-    """The topics of one vault, resolved fresh from config, whatever their switch reads.
-
-    Neither the daemon nor ``status`` uses it any more (:func:`configured_topics` does,
-    over every vault, with each topic's switch); it stays for callers of the package's
-    public surface.
-
-    Reads ``config.toml`` fresh (no cache) and enumerates topic directories from
-    the resolved vault. Returns ``()`` when no vault resolves -- the daemon then
-    idles until config becomes valid, rather than crashing.
-    """
-    diagnosis = diagnose(vault=vault, config_path=config_path)
-    if diagnosis.vault is None:
-        return ()
-    store = LocalFSStore(diagnosis.vault.path)
-    return tuple(name for name in sorted(store.list_dir("")) if is_topic(store, name))
 
 
 def current_code_fingerprint() -> CodeFingerprint | None:
