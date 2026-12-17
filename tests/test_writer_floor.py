@@ -20,6 +20,7 @@ from knotica.core.loop_promote import loop_promote
 from knotica.core.transaction import vault_mutation_span
 from knotica.core.vault_layout import machine_record_kind
 from knotica.core.vcs import VaultVcs
+from knotica.programs.query import bootstrap_query_artifact
 from knotica.core.writer_floor import (
     FLOOR_PATH,
     Admit,
@@ -33,7 +34,8 @@ from knotica.core.writer_floor import (
     read_floor,
 )
 from knotica.store import LocalFSStore
-from support.bound import TEST_PRINCIPAL, VaultTransaction
+from support.bound import TEST_PRINCIPAL, VaultTransaction, run_compile
+from support.trainset import populate_query_trainset
 from support.vault import git_commit_count, git_head_sha, git_status_porcelain, run_git
 
 NEWER = {"a_newer_field": {"kept": [1, 2]}, "another": "kept"}
@@ -555,6 +557,34 @@ def test_a_loop_promote_below_the_floor_returns_the_refusal_and_merges_nothing(
     assert envelope["error"]["code"] == "WRITER_FLOOR", envelope
     assert run_git(template_vault, "for-each-ref") == refs
     assert vcs.current_branch() == vcs.default_branch()
+
+
+def test_a_compile_whose_floor_rose_mid_run_returns_no_branch_onto_the_vault(
+    template_vault: Path, build_at
+) -> None:
+    store = LocalFSStore(template_vault)
+    populate_query_trainset(store, template_vault, TOPIC)
+    build_at(2)
+
+    def a_newer_build_raises_the_floor(*_args):
+        _commit_floor(template_vault, '{"writer_floor": 3}')
+        return (0.41, 0.72)
+
+    with pytest.raises(KnoticaError) as refused:
+        run_compile(
+            store,
+            template_vault,
+            TOPIC,
+            use_mipro=False,
+            optimize_fn=lambda s, topic, train, **_: bootstrap_query_artifact(
+                s, topic, train, golden_n=20
+            ),
+            compare_fn=a_newer_build_raises_the_floor,
+            principal=TEST_PRINCIPAL,
+        )
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    assert run_git(template_vault, "branch", "--list", "compile/*") == ""
 
 
 # ---------------------------------------------------------------------------
