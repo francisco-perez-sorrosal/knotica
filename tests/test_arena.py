@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from support.bound import (
@@ -9,6 +10,7 @@ from support.bound import (
     ScorerInfo,
     ArenaStage,
     VariantSpec,
+    arena_state_path,
     load_base_query_body,
     query_prompt_path,
     race_variants,
@@ -216,3 +218,26 @@ def test_supplied_variants_race_without_the_vault_prompt_defaults(template_vault
     state = read_arena_state(store, topic)
     assert state is not None
     assert state.variants[0].change_summary is None, "no base body means no change summary"
+
+
+def test_a_race_keeps_a_field_a_newer_build_stored_on_the_state(template_vault: Path) -> None:
+    store = LocalFSStore(template_vault)
+    topic = "agentic-systems"
+    (template_vault / arena_state_path(topic)).write_text(
+        json.dumps({"schema_version": 1, "topic": topic, "field_of_a_newer_build": [1, 2]}),
+        encoding="utf-8",
+    )
+
+    race_variants(
+        store,
+        template_vault,
+        topic,
+        [VariantSpec(id="v1", label="a", body="# a\n")],
+        baseline_scalar=0.99,
+        score=lambda *_a: 0.2,
+        scorer=_COMPARABLE_SCORER,
+    )
+
+    stored = json.loads((template_vault / arena_state_path(topic)).read_text(encoding="utf-8"))
+    assert stored["field_of_a_newer_build"] == [1, 2]
+    assert stored["stage"] == ArenaStage.reverted

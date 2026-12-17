@@ -33,13 +33,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
 from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.kept_whole import Unreadable, document, read_for_rewrite, record_unreadable
 from knotica.core.loop_state import empty_loop_state, read_loop_state, verdict_against
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
@@ -126,6 +127,10 @@ class ArenaStage(StrEnum):
 
 class ArenaVariant(BaseModel):
     """One raced prompt variant and its score (null while pending)."""
+
+    #: A rewrite matches a stored variant to this one by ``id``, so a field a newer build
+    #: stored on it comes back with it (see :mod:`knotica.core.kept_whole`).
+    KEEP_IDENTITY: ClassVar[str] = "id"
 
     id: str
     label: str
@@ -223,10 +228,13 @@ def write_arena_state(
     title: str,
     principal: Principal,
 ) -> ArenaState:
-    """Persist arena state under the vault lock (one commit) as ``principal``."""
+    """Persist arena state under the vault lock (one commit) as ``principal``.
+
+    Fields a newer build stored are written back; a stored state this build cannot read is
+    refused with ``RECORD_UNREADABLE`` and left as it is.
+    """
     touched = state.touch()
     path = arena_state_path(touched.topic)
-    payload = touched.model_dump_json(indent=2) + "\n"
     with VaultTransaction(
         store,
         Path(vault_root),
@@ -235,7 +243,11 @@ def write_arena_state(
         title,
         principal=principal,
     ) as txn:
-        txn.write(path, payload)
+        # Read under the lock, so no other writer's fields are lost between read and commit.
+        stored = read_for_rewrite(store, path, ArenaState)
+        if isinstance(stored, Unreadable):
+            record_unreadable(path, stored.reason)
+        txn.write(path, document(stored, touched))
     return touched
 
 
