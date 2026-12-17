@@ -122,6 +122,17 @@ RAW_WRITE_PACKAGES = (*ADAPTER_PACKAGES, "okf")
 #: The only module permitted to call the mutating git surface.
 SOLE_WRITER = SRC_ROOT / "core" / "transaction.py"
 
+#: The modules that may call ``vault_lock(`` directly: the lock's own definition
+#: (``vault_span_lock`` takes it) and the transaction, whose ``VaultTransaction`` is
+#: the sole writer and whose ``restore_worktree_paths`` keeps a bare lock because it
+#: restores a worktree and commits nothing. Every other write in a vault takes its
+#: lock through ``vault_mutation_span`` or a ``VaultTransaction``, the two entries
+#: that admit the write against the vault's recorded floor.
+BARE_LOCK_MODULES = frozenset({"core/lock.py", "core/transaction.py"})
+
+#: The callable name of the bare vault lock.
+BARE_LOCK_NAME = "vault_lock"
+
 #: The store implementation package -- it *is* the mutation primitive the
 #: single-writer rule routes through, so its own internal use of those methods
 #: is implementation, not a bypass. Excluded from the codebase-wide store scan.
@@ -316,6 +327,15 @@ def _callee_name(func: ast.expr) -> str | None:
     if isinstance(func, ast.Attribute):
         return func.attr
     return None
+
+
+def _bare_lock_call_lines(tree: ast.Module) -> list[int]:
+    """Lines calling ``vault_lock`` whether imported by name or reached as an attribute."""
+    return sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and _callee_name(node.func) == BARE_LOCK_NAME
+    )
 
 
 def _transaction_bound_names(tree: ast.Module) -> set[str]:
@@ -725,3 +745,37 @@ def test_search_actually_depends_on_vault_layout() -> None:
         "expected at least one search/ module to import knotica.core.vault_layout -- "
         "the boundary exists specifically to permit this dependency"
     )
+
+
+def test_the_bare_vault_lock_is_taken_only_by_the_lock_and_the_transaction() -> None:
+    violations: list[str] = []
+    for path in _all_source_files():
+        label = _module_label(path)
+        if label in BARE_LOCK_MODULES:
+            continue
+        violations.extend(f"{label}:{line}" for line in _bare_lock_call_lines(_parse(path)))
+    assert not violations, (
+        "vault_lock( belongs to core/lock.py and core/transaction.py; any other write takes "
+        "the lock through vault_mutation_span or a VaultTransaction, the entries that admit "
+        f"the write against the vault's recorded floor: {violations}"
+    )
+
+
+def test_the_bare_lock_scan_sees_the_two_modules_it_exempts() -> None:
+    # Non-vacuity guard: the exemption above is a real suppression, not a filter of nothing.
+    seen = {
+        _module_label(path) for path in _all_source_files() if _bare_lock_call_lines(_parse(path))
+    }
+    assert seen == BARE_LOCK_MODULES, f"the scan saw the bare lock called in {sorted(seen)}"
+
+
+def test_the_bare_lock_scan_detects_a_call_by_name_and_through_a_module() -> None:
+    tree = ast.parse(
+        "from knotica.core.lock import vault_lock\n"
+        "import knotica.core.lock as lock\n"
+        "def promote(root):\n"
+        "    with vault_lock(root):\n"
+        "        pass\n"
+        "    return lock.vault_lock(root)\n"
+    )
+    assert _bare_lock_call_lines(tree) == [4, 6]
