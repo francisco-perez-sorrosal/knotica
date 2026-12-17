@@ -192,6 +192,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "desktop",
         "improve",
         "improve diagnose",
+        "improve goals",
         "improve hot",
         "improve progress",
         "tend",
@@ -220,7 +221,13 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "tend migrate",
         "tend guillotine",
     ),
-    "operate": ("improve eval", "improve compile", "improve bootstrap-train", "fill discover"),
+    "operate": (
+        "improve eval",
+        "improve compile",
+        "improve bootstrap-train",
+        "improve goals check",
+        "fill discover",
+    ),
     "admin": ("init", "desktop install", "service install", "service uninstall"),
     "instrument": ("improve freeze",),
 }
