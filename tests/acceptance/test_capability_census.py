@@ -42,6 +42,11 @@ INSTRUMENT_UNITS = {
     "cli: improve freeze --canary",
     "cli: improve eval --canary",
     "cli: improve eval --canary --repeats",
+    # The switch that lets the loop act unattended, and the repair's apply, are a person's.
+    "loop.autonomy",
+    "cli: improve loop --autonomy",
+    "vault_health.unattended (apply)",
+    "cli: tend doctor unattended --apply",
 }
 
 CLASSES_FIXED_BY_NAME = [

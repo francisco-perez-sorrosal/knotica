@@ -15,17 +15,22 @@ no mode flag, its ticks bounded by replacing the clock it sleeps on. Every evalu
 deterministic stand-in of ``drivers.entry_points`` and every model client the zero-network
 one of ``drivers.scripted_models``.
 
-Three surfaces have no designed seam yet. Each stays unbound, raising
-``UnboundDriverError`` with the assumption's words, until a binding step connects it: the
-build's format level as a test sets and reads it, the fingerprint a long-running writer
-reads of its code, and the daemon's unit rendered without installing it. So does a seam
-that makes one apply's action fail or its bundle not verify.
+The seams below the entry points are bound to the interfaces of the design and import
+production only when called, so a file collects whatever has landed and a seam whose
+production symbol is missing raises the import or attribute error naming it: the build's
+format level (the module attribute ``knotica.core.format_level.FORMAT_LEVEL``), the code's
+fingerprint (``knotica.core.code_freshness.fingerprint_of``), the daemon's unit rendered by
+the service manager's own renderers, the single write path asked for an unattended commit or
+merge, the writers only a person may use, and the two failures an apply can meet.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import os
+import subprocess
+import tempfile
 import threading
 import time as real_time
 from collections.abc import Callable, Iterator, Sequence
@@ -35,10 +40,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from drivers import UnboundDriverError
 from drivers.control_center import error_code, topic_row, wiki_status
 from drivers.entry_points import (
     PASSING_SCALAR,
+    TOPIC,
     Declaration,
     McpClient,
     McpResult,
@@ -312,82 +317,239 @@ def one_pass(vault: Path, topic: str) -> CliRun:
 
 
 # ---------------------------------------------------------------------------
-# Seams no design has named yet
+# Seams bound to the interfaces the design fixes
+#
+# Production is imported inside each seam, never at the top of the module, so the
+# acceptance files collect whatever has landed; a seam whose production symbol is not
+# there yet raises the import or attribute error naming it.
 # ---------------------------------------------------------------------------
 
 
 @contextmanager
 def build_at_format_level(level: int) -> Iterator[None]:
-    """While active, the running build declares ``level`` as its format level."""
-    raise UnboundDriverError(
-        "a test can make the running build declare a chosen format level, "
-        "so a build above or below a vault's writer floor can be stood in for"
-    )
-    yield  # pragma: no cover
+    """While active, the running build declares ``level`` as its format level.
+
+    The writer floor reads the module attribute when it decides, so the attribute is what
+    is replaced.
+    """
+    with patch("knotica.core.format_level.FORMAT_LEVEL", level):
+        yield
 
 
 def the_builds_format_level() -> int:
-    raise UnboundDriverError("the build's format level can be read as a whole number")
+    from knotica.core import format_level
+
+    return int(format_level.FORMAT_LEVEL)
 
 
 @contextmanager
 def fingerprints_read_as(sequence: Sequence[str | BaseException]) -> Iterator[None]:
     """While active, each reading of the code's fingerprint takes the next of ``sequence``.
 
-    The first is the one taken at start; an exception stands for files that cannot be read.
+    The first is the one taken at start; an exception stands for files that cannot be
+    read, which the reading answers as ``None``. A reading past the end of ``sequence`` is
+    a failed test, not a repeat of the last. Callers must look ``fingerprint_of`` up on
+    its module when they read, as the replacement is the module's attribute.
     """
-    raise UnboundDriverError(
-        "the fingerprint a long-running writer takes of its code at start and at the top "
-        "of each cycle comes from a source a test can replace"
-    )
-    yield  # pragma: no cover
+    remaining = list(sequence)
+
+    def next_reading(_package_dir: Path | None = None) -> Any:
+        assert remaining, f"the code's fingerprint was read more than {len(sequence)} times"
+        reading = remaining.pop(0)
+        return None if isinstance(reading, BaseException) else reading
+
+    with patch("knotica.core.code_freshness.fingerprint_of", next_reading):
+        yield
 
 
 def rendered_units() -> dict[str, str]:
-    """The unit the daemon installs, as text, for ``launchd`` and for ``systemd``."""
-    raise UnboundDriverError(
-        "the unit the daemon installs can be rendered as text for each service manager "
-        "without installing it"
-    )
+    """The unit the daemon installs, as text, for ``launchd`` and for ``systemd``.
+
+    Rendered by the service manager's own renderers; nothing is installed or registered.
+    """
+    from knotica.service import manager
+
+    spec = manager.ServiceSpec(vault_name="acceptance", vault_path=Path("/acceptance/vault"))
+    home = Path("/acceptance/home")
+    return {
+        name: manager.detect_platform(name).render_unit(spec, home=home)
+        for name in ("launchd", "systemd")
+    }
 
 
 @contextmanager
 def band_restoring_fails() -> Iterator[None]:
-    raise UnboundDriverError("a test can make an apply's band restoration fail with an error")
-    yield  # pragma: no cover
+    """While active, the repair's call that restores the band fails with an error."""
+    from knotica.core.errors import ErrorCode, KnoticaError
+
+    failure = KnoticaError(ErrorCode.GIT_ERROR, "the band could not be restored (injected)")
+    with patch("knotica.core.operations.unattended_repair.adopt_band", side_effect=failure):
+        yield
 
 
 @contextmanager
 def bundles_written_corrupt() -> Iterator[None]:
-    raise UnboundDriverError(
-        "a test can corrupt the bundle an apply writes before the apply verifies it"
-    )
-    yield  # pragma: no cover
+    """While active, each bundle ``create_bundle`` writes is cut to half its bytes."""
+    from knotica.core.vcs import VaultVcs
+
+    create_bundle = VaultVcs.create_bundle
+
+    def create_then_cut(self: Any, dest: Path, *args: Any, **kwargs: Any) -> None:
+        create_bundle(self, dest, *args, **kwargs)
+        written = Path(dest).read_bytes()
+        Path(dest).write_bytes(written[: len(written) // 2])
+
+    with patch.object(VaultVcs, "create_bundle", create_then_cut):
+        yield
 
 
-def unattended_commit_below_the_entry_points(vault: Path, topic: str, path: str) -> None:
+def unattended_commit_below_the_entry_points(vault: Path, topic: str, path: str) -> str | None:
     """Commit a change of ``path`` for ``topic`` on the default branch, recorded on the
-    surface ``loop``, at the single write path, as a pass's own write does."""
-    raise UnboundDriverError(
-        "the single write path can be asked for a commit for a topic recorded on the "
-        "surface loop, as a pass's own write is"
-    )
+    surface ``loop``, at the single write path, as a pass's own write does.
+
+    Answers the refusal's error code, or ``None`` when the commit was made.
+    """
+    from knotica.core.errors import KnoticaError
+    from knotica.core.operation_classes import TransactionOperation
+    from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL
+    from knotica.core.transaction import VaultTransaction
+    from knotica.store.local import LocalFSStore
+
+    try:
+        with VaultTransaction(
+            LocalFSStore(vault),
+            vault,
+            TransactionOperation.LOOP_STATE,
+            topic,
+            "An unattended page",
+            principal=SCHEDULED_LOOP_PRINCIPAL,
+        ) as transaction:
+            transaction.write(path, "Written by a pass with nobody at the keyboard.\n")
+    except KnoticaError as refused:
+        return str(refused.code.value)
+    return None
 
 
-def unattended_merge_below_the_entry_points(vault: Path, topic: str, branch: str) -> None:
-    raise UnboundDriverError(
-        "the single write path can be asked to merge one of a topic's loop branches "
-        "recorded on the surface loop, as a pass's own merge is"
-    )
+def unattended_merge_below_the_entry_points(vault: Path, topic: str, path: str) -> str | None:
+    """Merge a loop branch that adds one page at ``path``, for ``topic`` and recorded on the
+    surface ``loop``, inside the mutation span a pass takes, as a pass's own merge is.
+
+    The branch is made for the call without touching the work tree or the index, and is
+    gone when the call returns. Answers the refusal's error code, or ``None``.
+    """
+    from knotica.core.autonomy import Acting
+    from knotica.core.errors import KnoticaError
+    from knotica.core.operation_classes import MergeOperation
+    from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL
+    from knotica.core.transaction import vault_mutation_span
+    from knotica.core.vcs import VaultVcs
+
+    branch = "loop/c/unattended-merge"
+    _branch_adding_a_page(vault, branch, path)
+    try:
+        with vault_mutation_span(vault, acting=Acting(SCHEDULED_LOOP_PRINCIPAL, topic)):
+            VaultVcs(vault).merge_branch(
+                branch, principal=SCHEDULED_LOOP_PRINCIPAL, operation=MergeOperation.LOOP_PROMOTE
+            )
+    except KnoticaError as refused:
+        return str(refused.code.value)
+    finally:
+        run_git(vault, "update-ref", "-d", f"refs/heads/{branch}")
+    return None
+
+
+def _branch_adding_a_page(vault: Path, branch: str, path: str) -> None:
+    """``branch``: ``HEAD`` plus one page, built in a throwaway index."""
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_INDEX_FILE": str(Path(scratch) / "index"),
+            "GIT_AUTHOR_NAME": "acceptance",
+            "GIT_AUTHOR_EMAIL": "acceptance@example.invalid",
+            "GIT_COMMITTER_NAME": "acceptance",
+            "GIT_COMMITTER_EMAIL": "acceptance@example.invalid",
+        }
+
+        def git(*args: str, stdin: str | None = None) -> str:
+            done = subprocess.run(
+                ["git", "-C", str(vault), *args],
+                input=stdin, capture_output=True, text=True, check=True, env=env,
+            )  # fmt: skip
+            return done.stdout.strip()
+
+        git("read-tree", "HEAD")
+        blob = git("hash-object", "-w", "--stdin", stdin="A page a loop branch brings.\n")
+        git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        commit = git("commit-tree", git("write-tree"), "-p", "HEAD", "-m", "loop: add a page")
+        git("update-ref", f"refs/heads/{branch}", commit)
 
 
 def person_only_writers_called_as(declaration: Declaration, vault: Path) -> dict[str, str]:
     """Each writer only a person may use, called below every entry point as ``declaration``;
-    the error code each answered, keyed by the writer's name."""
-    raise UnboundDriverError(
-        "the switch's writer, the branch move and the revert's writer can each be called "
-        "below every entry point with a principal a test chooses"
+    the error code each answered (``NOT_REFUSED`` when it went ahead), keyed ``autonomy``,
+    ``move_branch`` and ``revert``.
+
+    A writer is called when its key is first read, so a test that asks for one writer
+    does not need the others to exist yet.
+    """
+    from knotica.core.principal import parse_declaration
+
+    principal = parse_declaration(
+        declaration.kind or "", declaration.principal_id or "", surface=declaration.surface or "mcp"
     )
+    callers = {
+        "autonomy": lambda: _call_switch_autonomy(vault, principal),
+        "move_branch": lambda: _call_move_branch(vault, principal),
+        "revert": lambda: _call_revert(vault, principal),
+    }
+    return _AnsweredWhenAsked(callers)
+
+
+class _AnsweredWhenAsked(dict[str, str]):
+    """The error code each writer answered, got by calling the writer at the first read."""
+
+    def __init__(self, callers: dict[str, Callable[[], None]]) -> None:
+        super().__init__()
+        self._callers = callers
+
+    def __missing__(self, writer: str) -> str:
+        from knotica.core.errors import KnoticaError
+
+        try:
+            self._callers[writer]()
+            answered = "NOT_REFUSED"
+        except KnoticaError as refused:
+            answered = str(refused.code.value)
+        self[writer] = answered
+        return answered
+
+
+def _call_switch_autonomy(vault: Path, principal: Any) -> None:
+    from knotica.core.operations.switch_autonomy import switch_autonomy
+    from knotica.store.local import LocalFSStore
+
+    switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state="on", principal=principal)
+
+
+def _call_move_branch(vault: Path, principal: Any) -> None:
+    from knotica.core.vcs import VaultVcs
+
+    vcs = VaultVcs(vault)
+    head = run_git(vault, "rev-parse", "HEAD").strip()
+    parent = run_git(vault, "rev-parse", "--verify", "-q", "HEAD~1").strip() or head
+    vcs.move_branch(vcs.default_branch(), expected_head=head, to=parent, principal=principal)
+
+
+def _call_revert(vault: Path, principal: Any) -> None:
+    from knotica.core.operations import unattended_repair
+    from knotica.store.local import LocalFSStore
+
+    head = run_git(vault, "rev-parse", "HEAD").strip()
+    unattended_repair.revert(
+        LocalFSStore(vault), vault, restore={}, base=head, principal=principal
+    )  # fmt: skip
 
 
 # ---------------------------------------------------------------------------
