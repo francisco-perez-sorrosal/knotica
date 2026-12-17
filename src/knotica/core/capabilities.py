@@ -159,7 +159,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
     "instrument": {
         "datasets": ("freeze",),
         "golden": ("save",),
-        "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band"),
+        "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band", "autonomy"),
     },
 }
 
@@ -256,6 +256,11 @@ CANARY_UNITS: frozenset[str] = frozenset(
         census_name(CommandUnit("improve freeze", CANARY_FREEZE_MODE)),
     }
 )
+
+#: The census names of the units that switch a topic's autonomy. A refusal of one of them says the
+#: switch is a person's to make (see ``core.access.Refusal.fix``). The command's member joins when
+#: the command line gains the flag.
+AUTONOMY_UNITS: frozenset[str] = frozenset({census_name(McpUnit("loop", "autonomy"))})
 
 
 def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:

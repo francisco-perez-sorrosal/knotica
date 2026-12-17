@@ -306,6 +306,20 @@ def test_a_refusal_is_recorded_as_denied_and_nothing_else(
     assert [record["outcome"] for record in lines if record["event"] == "dispatch"] == ["denied"]
 
 
+def test_the_switch_over_the_improve_lane_is_refused_to_an_agent_before_any_vault_is_touched(
+    vault_config: Path, template_vault: Path
+) -> None:
+    before = run_git(template_vault, "rev-parse", "HEAD")
+    arguments = {"action": "loop", "loop_action": "autonomy", "topic": TOPIC, "state": "on"}
+
+    error = _error_of(call_tool(build_full_server(), "improve", {**arguments, **AGENT}))
+
+    assert error["code"] == "ACCESS_DENIED"
+    assert "loop.autonomy" in error["message"]
+    assert "a person's to make" in error["fix"]
+    assert run_git(template_vault, "rev-parse", "HEAD") == before
+
+
 CALLS_THAT_TAKE_A_DECLARATION = [
     *[pytest.param(tool, arguments, id=tool) for tool, arguments in CALLS.items()],
     pytest.param("improve", {"action": "metrics_read", "topic": TOPIC}, id="improve"),

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from knotica.core.capabilities import (
+    AUTONOMY_UNITS,
     CANARY_UNITS,
     CLASSES,
     CLASSIFICATION,
@@ -77,6 +78,10 @@ _CANARY_FIX = (
     "Every act on the canary (generating, freezing, evaluating or measuring it) is a person's"
     " to do; ask the person to make this call."
 )
+_AUTONOMY_FIX = (
+    "Switching a topic's autonomy is a person's to make: it lets the loop act on the topic"
+    " unattended, and its passes may bill; ask the person to make this call."
+)
 _UNCLASSIFIED_FIX = (
     "A unit with no capability class is refused to every principal;"
     " give it a class in knotica.core.capabilities."
@@ -105,7 +110,7 @@ class Refusal:
         if self.cls is None:
             return _UNCLASSIFIED_FIX
         if self.cls == "instrument" and self.kind != _INSTRUMENT_KIND:
-            return _CANARY_FIX if census_name(self.unit) in CANARY_UNITS else _INSTRUMENT_FIX
+            return _instrument_fix(census_name(self.unit))
         return (
             f"The call needs a principal that has been granted the {self.cls} class;"
             " ask a principal that holds it to make the call."
@@ -114,6 +119,15 @@ class Refusal:
     def command_line(self) -> str:
         """The refusal as the one line the command line prints to its error stream."""
         return f"knotica: {self.message()} {self.fix}"
+
+
+def _instrument_fix(name: str) -> str:
+    """The sentence for a refused instrument unit: its own where it has one."""
+    if name in CANARY_UNITS:
+        return _CANARY_FIX
+    if name in AUTONOMY_UNITS:
+        return _AUTONOMY_FIX
+    return _INSTRUMENT_FIX
 
 
 def decide(request: AccessRequest, policy: Policy = SHIPPED_POLICY) -> Refusal | None:
