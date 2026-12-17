@@ -119,7 +119,7 @@ def _block(layer: HotLayer, vault: str, cap: int) -> list[str]:
     if isinstance(read, Unreadable):
         words = _UNREADABLE_WORDS[read.reason]
         # The writer refuses a new text over a layer it cannot read, so the removal comes first.
-        remove = WRITE_CALL.format(topic=layer.topic, vault=vault) + ' hot_text=""'
+        remove = WRITE_CALL.format(topic=layer.topic, vault=vault) + ' hot_text="" mode=apply'
         return [
             f"[{layer.topic}] hot layer unreadable ({words}); remove it with {remove}, then write it again"
         ]

@@ -155,7 +155,8 @@ def test_an_unreadable_layer_prints_one_line_naming_the_removal_that_frees_it(
 
     assert (
         f"[agentic-systems] hot layer unreadable ({words}); remove it with "
-        f'improve action=hot hot_action=write topic=agentic-systems vault={VAULT} hot_text="", '
+        f'improve action=hot hot_action=write topic=agentic-systems vault={VAULT} hot_text="" '
+        "mode=apply, "
         "then write it again"
     ) in lines
     assert len(lines) == 3
