@@ -736,7 +736,7 @@ def _generated_facts(rng: random.Random) -> RepairFacts:
         )
     if tip_run(history) is None:
         topics = {name: replace(row, at_base=None) for name, row in topics.items()}
-    work_tree = rng.choices(list(WorkTree), weights=[8, 1, 1])[0]
+    work_tree = rng.choices(list(WorkTree), weights=[8, 1, 1, 1, 1])[0]
     return RepairFacts("head", history, work_tree, topics)
 
 

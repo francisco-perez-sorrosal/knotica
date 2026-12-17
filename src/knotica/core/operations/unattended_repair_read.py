@@ -114,7 +114,7 @@ def read_facts(store: VaultStore, root: Path) -> RepairFacts:
         at_head = _standings(vcs, default, history, names)
         at_base = _standings(vcs, run.base, history, names) if run else {}
         work_tree = _work_tree(vcs, default, _paths_written(rows, history, run))
-        kept = _kept_by_topic(vcs, rows, history, names)
+        kept, unrestorable = _kept_by_topic(vcs, rows, history, names)
     except _READ_FAILURES as failure:
         raise _unreadable(f"{type(failure).__name__}: {failure}") from failure
     topics = {
@@ -125,6 +125,7 @@ def read_facts(store: VaultStore, root: Path) -> RepairFacts:
             at_base=at_base.get(name),
             reference=_reference(history, name),
             kept_paths=kept.get(name, ()),
+            unrestorable_paths=unrestorable.get(name, ()),
         )
         for name in names
     }
@@ -151,17 +152,19 @@ def _work_tree(vcs: VaultVcs, default: str, written: Collection[str]) -> WorkTre
     """Whether the repair can act on the work tree, which it changes where it stands.
 
     A work tree off the default branch (another branch, a detached head) would take the revert's
-    commit and lose its own files to the undo, and the move refuses it. A tracked change, and an
-    untracked file at a path the repair writes, would be overwritten or stop the move. Each of
-    these is answered as the one state the plan names a block for, ``DIRTY_TRACKED``.
+    commit and lose its own files to the undo, and the move refuses it. A tracked change would be
+    overwritten, and an untracked file at a path the repair writes would be overwritten or stop
+    the move. Each is answered as its own state, so the plan names it in its own words.
     """
     if vcs.is_merge_in_progress():
         return WorkTree.MERGING
     if vcs.current_branch() != default:
+        return WorkTree.OFF_DEFAULT_BRANCH
+    entries = vcs.list_dirty_entries()
+    if any(entry["tracked"] for entry in entries):
         return WorkTree.DIRTY_TRACKED
-    for entry in vcs.list_dirty_entries():
-        if entry["tracked"] or _is_in_the_way(str(entry["path"]), written):
-            return WorkTree.DIRTY_TRACKED
+    if any(_is_in_the_way(str(entry["path"]), written) for entry in entries):
+        return WorkTree.UNTRACKED_IN_THE_WAY
     return WorkTree.CLEAN
 
 
@@ -245,16 +248,17 @@ def changes(
 
 @dataclass(frozen=True, slots=True)
 class Restoration:
-    """What a revert writes: each path's text where a text write reproduces it exactly, and the rest kept.
+    """What a revert writes: each path's text where a text write reproduces it exactly, and the rest left.
 
     ``texts`` maps a path to its text at the commit it goes back to (none: it did not exist
-    there, so it is removed). ``kept`` maps each path left as it stands, for a person's later
-    change or because its text cannot be written back byte for byte, to the flagged commit that
-    changed it.
+    there, so it is removed). ``kept`` maps each path left as it stands for a later change (see
+    :class:`Changes`), and ``unrestorable`` each path left because its text cannot be written back
+    byte for byte, each to the flagged commit that changed it.
     """
 
     texts: Mapping[str, str | None]
     kept: Mapping[str, str]
+    unrestorable: Mapping[str, str]
 
 
 def restoration(
@@ -268,16 +272,16 @@ def restoration(
     """
     found = changes(rows, sources, unpushed)
     texts: dict[str, str | None] = {}
-    kept = dict(found.kept)
+    unrestorable: dict[str, str] = {}
     try:
         for path, ref in found.restored.items():
             try:
                 texts[path] = _exact_text(vcs, ref, path)
             except ValueError:
-                kept[path] = found.source_of[path]
+                unrestorable[path] = found.source_of[path]
     except _READ_FAILURES as failure:
         raise _unreadable(f"{type(failure).__name__}: {failure}") from failure
-    return Restoration(texts, kept)
+    return Restoration(texts, found.kept, unrestorable)
 
 
 def _exact_text(vcs: VaultVcs, ref: str | None, path: str) -> str | None:
@@ -335,19 +339,30 @@ def is_never_restored(path: str) -> bool:
 
 def _kept_by_topic(
     vcs: VaultVcs, rows: Sequence[HistoryRow], history: VaultHistoryFacts, names: Collection[str]
-) -> dict[str, tuple[str, ...]]:
-    """Each topic's paths a revert leaves as they stand; a path under no topic goes to the first
-    topic of the flagged commit that changed it."""
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """Each topic's paths a revert leaves as they stand for a later change, and those it cannot
+    put back as text; a path under no topic goes to the first topic of the flagged commit that
+    changed it."""
     flagged = _flagged_shas(history)
     if not flagged:
-        return {}
+        return {}, {}
     topics_of = {commit.sha: commit.topics for commit in history.unpushed}
-    unpushed = frozenset(topics_of)
-    kept: dict[str, list[str]] = {}
-    for path, source in sorted(restoration(vcs, rows, flagged, unpushed).kept.items()):
+    left = restoration(vcs, rows, flagged, frozenset(topics_of))
+    return (
+        _by_topic(left.kept, topics_of, names),
+        _by_topic(left.unrestorable, topics_of, names),
+    )
+
+
+def _by_topic(
+    sources: Mapping[str, str], topics_of: Mapping[str, Collection[str]], names: Collection[str]
+) -> dict[str, tuple[str, ...]]:
+    """``sources`` (path to the flagged commit that changed it) grouped by the topic each path is under."""
+    grouped: dict[str, list[str]] = {}
+    for path, source in sorted(sources.items()):
         topic = path.partition("/")[0]
-        kept.setdefault(topic if topic in names else min(topics_of[source]), []).append(path)
-    return {topic: tuple(paths) for topic, paths in kept.items()}
+        grouped.setdefault(topic if topic in names else min(topics_of[source]), []).append(path)
+    return {topic: tuple(paths) for topic, paths in grouped.items()}
 
 
 # --- the instrument, at a ref and in the reference -------------------------------------------------

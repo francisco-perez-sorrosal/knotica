@@ -103,11 +103,13 @@ class ActionKind(StrEnum):
 
 
 class WorkTree(StrEnum):
-    """Whether the vault's work tree can be acted on."""
+    """Whether the vault's work tree can be acted on, and when not, why."""
 
     CLEAN = "clean"
     DIRTY_TRACKED = "dirty_tracked"
     MERGING = "merging"
+    OFF_DEFAULT_BRANCH = "off_default_branch"
+    UNTRACKED_IN_THE_WAY = "untracked_in_the_way"
 
 
 class LeftKind(StrEnum):
@@ -117,6 +119,7 @@ class LeftKind(StrEnum):
     CANARY = "canary"
     BAND = "band"
     PATHS = "paths"
+    UNRESTORABLE_PATHS = "unrestorable_paths"
     WORK_TREE = "work_tree"
     RUNNER = "runner"
 
@@ -175,7 +178,8 @@ class TopicRepair:
     """One topic as the repair reads it.
 
     ``at_base`` is its standing at the tip run's base, present exactly when the vault has a tip
-    run. ``kept_paths`` are the paths of the topic a person changed after a flagged commit.
+    run. ``kept_paths`` are the paths of the topic someone else changed after a flagged commit;
+    ``unrestorable_paths`` those a revert cannot put back as text, so it leaves them.
     """
 
     switched_on: bool
@@ -184,6 +188,7 @@ class TopicRepair:
     at_base: Standing | None = None
     reference: ReferenceInstrument | None = None
     kept_paths: tuple[str, ...] = ()
+    unrestorable_paths: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         drifted = self.at_head.loop_state_fields or (
@@ -593,17 +598,29 @@ def plan_of(facts: RepairFacts) -> Plan:
     )
 
 
+_WORK_TREE_BLOCKS: Mapping[WorkTree, str] = MappingProxyType(
+    {
+        WorkTree.DIRTY_TRACKED: (
+            "commit or restore the uncommitted changes to tracked files first;"
+            f" `{_REPAIR_COMMAND}` restores them"
+        ),
+        WorkTree.MERGING: "finish or abort the merge in progress first",
+        WorkTree.OFF_DEFAULT_BRANCH: (
+            "check out the vault's default branch first: the work tree is on another branch or a"
+            " detached head, and the repair's commit and branch move land on what is checked out"
+        ),
+        WorkTree.UNTRACKED_IN_THE_WAY: (
+            "move or commit the untracked file or folder first: it sits at a path the repair"
+            " writes, and `git status` names it"
+        ),
+    }
+)
+
+
 def _blocks(facts: RepairFacts, scenario: Scenario) -> tuple[Left, ...]:
     match scenario:
         case Scenario.BLOCKED_DIRTY:
-            return (
-                Left(
-                    None,
-                    LeftKind.WORK_TREE,
-                    "commit or restore the uncommitted changes to tracked files first;"
-                    f" `{_REPAIR_COMMAND}` restores them",
-                ),
-            )
+            return (Left(None, LeftKind.WORK_TREE, _WORK_TREE_BLOCKS[facts.work_tree]),)
         case Scenario.BLOCKED_RUNNER:
             return tuple(
                 Left(
@@ -619,16 +636,28 @@ def _blocks(facts: RepairFacts, scenario: Scenario) -> tuple[Left, ...]:
 
 
 def _kept_paths(facts: RepairFacts) -> tuple[Left, ...]:
-    return tuple(
-        Left(
-            name,
-            LeftKind.PATHS,
-            "a person changed these after a flagged commit, so they are kept as they are: "
-            + ", ".join(row.kept_paths),
-        )
-        for name, row in sorted(facts.topics.items())
-        if row.kept_paths
-    )
+    rows: list[Left] = []
+    for name, row in sorted(facts.topics.items()):
+        if row.kept_paths:
+            rows.append(
+                Left(
+                    name,
+                    LeftKind.PATHS,
+                    "a person or another machine changed these after a flagged commit, so they"
+                    " are kept as they are: " + ", ".join(row.kept_paths),
+                )
+            )
+        if row.unrestorable_paths:
+            rows.append(
+                Left(
+                    name,
+                    LeftKind.UNRESTORABLE_PATHS,
+                    "these cannot be put back as text without changing their bytes (not UTF-8"
+                    " text, CRLF line endings or a secret in them), so they stay as the flagged"
+                    " commit left them: " + ", ".join(row.unrestorable_paths),
+                )
+            )
+    return tuple(rows)
 
 
 def _instrument_sets(facts: RepairFacts, scenario: Scenario) -> tuple[Left, ...]:

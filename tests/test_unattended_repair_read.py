@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from typing import Any
 
 import pytest
 from support.vault import git_head_sha, run_git
@@ -372,6 +373,61 @@ class TestARevertNeverRemovesAPushedCommitsWork:
         assert world.preview()["scenario"] == "nothing"
 
 
+def _work_tree_block(answer: dict[str, Any]) -> str:
+    """The one row a blocked plan leaves about the work tree: its text, with the row checked."""
+    (row,) = answer["left"]
+    assert (row["topic"], row["kind"]) == (None, "work_tree")
+    return str(row["fix"])
+
+
+class TestEachCauseOfABlockedWorkTreeIsNamedInItsOwnWords:
+    def test_a_work_tree_off_the_default_branch_is_told_to_check_the_branch_out(
+        self, world: World
+    ) -> None:
+        _unattended_commits(world)
+        run_git(world.vault, "checkout", "-q", "-b", "draft")
+
+        words = _work_tree_block(world.preview())
+
+        assert "default branch" in words
+        assert "uncommitted" not in words and "tracked" not in words
+
+    def test_an_untracked_file_in_the_way_is_told_to_be_moved_not_committed_as_a_change(
+        self, world: World
+    ) -> None:
+        page = f"{TOPIC}/page.md"
+        world.commit({page: "a page\n"}, by=PERSON)
+        world.push()
+        run_git(world.vault, "rm", "-q", page)
+        run_git(world.vault, "commit", "-q", "-m", "the loop removes it")
+        (world.vault / page).write_text("a person's untracked draft\n", encoding="utf-8")
+
+        words = _work_tree_block(world.preview())
+
+        assert "untracked" in words
+        assert "uncommitted" not in words and "restores them" not in words
+
+    def test_a_merge_in_progress_is_told_to_finish_or_abort_the_merge(self, world: World) -> None:
+        _unattended_commits(world)
+        (world.vault / ".git" / "MERGE_HEAD").write_text(git_head_sha(world.vault) + "\n")
+
+        words = _work_tree_block(world.preview())
+
+        assert "merge" in words
+        assert "uncommitted" not in words
+
+    def test_a_tracked_change_keeps_its_words_naming_the_repair_that_restores_it(
+        self, world: World
+    ) -> None:
+        _unattended_commits(world)
+        (world.vault / "log.md").write_text("changed by hand\n", encoding="utf-8")
+
+        words = _work_tree_block(world.preview())
+
+        assert "uncommitted changes to tracked files" in words
+        assert "knotica tend doctor repair" in words
+
+
 class TestTheWorkTreeMustBeOnTheDefaultBranch:
     def _a_revert_is_offered(self, world: World) -> str:
         world.commit({f"{TOPIC}/loop.md": "the loop's page\n"})
@@ -471,7 +527,7 @@ class TestARevertRestoresOnlyWhatATextWriteReproducesExactly:
         world.commit({f"{OTHER}/persons.md": "a person's page\n"}, by=PERSON)
         answer = world.preview()
         assert answer["scenario"] == "revert"
-        assert [row["kind"] for row in answer["left"]] == ["paths"]
+        assert [row["kind"] for row in answer["left"]] == ["unrestorable_paths"]
         assert edited in str(answer["left"]) and deleted in str(answer["left"])
 
         done = world.apply(_plan_id(answer))
@@ -481,6 +537,27 @@ class TestARevertRestoresOnlyWhatATextWriteReproducesExactly:
         assert not (world.vault / deleted).exists()
         assert not (world.vault / TOPIC / "loop.md").exists()
         assert world.preview()["scenario"] == "nothing"
+
+    def test_a_path_that_cannot_be_restored_is_not_said_to_be_a_persons_change(
+        self, world: World
+    ) -> None:
+        picture, page = f"{TOPIC}/pic.png", f"{TOPIC}/page.md"
+        _commit_bytes(world, {picture: b"\x89PNG\xff\x00one"}, by=True)
+        world.commit({page: "a page\n"}, by=PERSON)
+        world.push()
+        _commit_bytes(world, {picture: b"\x89PNG\xff\x00two"})
+        world.commit({page: "the loop's edit\n"})
+        world.commit({page: "a person's rewrite\n"}, by=PERSON)
+
+        answer = world.preview()
+
+        by_kind = {row["kind"]: str(row["fix"]) for row in answer["left"]}
+        assert set(by_kind) == {"paths", "unrestorable_paths"}
+        assert page in by_kind["paths"] and picture not in by_kind["paths"]
+        assert (
+            picture in by_kind["unrestorable_paths"] and page not in by_kind["unrestorable_paths"]
+        )
+        assert "a person" not in by_kind["unrestorable_paths"]
 
     def test_a_file_stored_with_crlf_line_endings_is_not_rewritten_to_lf(
         self, world: World
