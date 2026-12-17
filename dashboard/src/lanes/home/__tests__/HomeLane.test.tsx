@@ -266,6 +266,61 @@ describe("running class", () => {
   });
 });
 
+describe("the two kinds of an unattended writer", () => {
+  const UNATTENDED_TOPIC: AttentionTopicRow = {
+    ...QUIET_TOPIC,
+    topic: "decision-making",
+    signals: [
+      {
+        kind: "instrument_changed",
+        urgency: "blocked",
+        lane: "improve",
+        count: 1,
+      },
+      {
+        kind: "unattended_commits",
+        urgency: "waiting",
+        lane: "tend",
+        count: 16,
+      },
+    ],
+  };
+
+  it("renders both rows, each naming the preview command with the vault, blocked first", async () => {
+    const { container } = await renderHomeLane(
+      attentionPayload([UNATTENDED_TOPIC]),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toMatch(/decision-making/),
+    );
+    const cells = Array.from(
+      within(container)
+        .getByRole("table")
+        .querySelectorAll("tbody tr td.muted"),
+    ).map((cell) => cell.textContent ?? "");
+    expect(cells).toHaveLength(2);
+    expect(cells[0]).toMatch(/^1 part\(s\) of the instrument/);
+    expect(cells[1]).toMatch(/^16 unpushed commit\(s\)/);
+    for (const words of cells) {
+      expect(words).toContain("knotica tend doctor unattended --vault kb");
+    }
+  });
+
+  it("routes the tend row to Doctor in the tend lane", async () => {
+    const onOpenAnchor = vi.fn();
+    const { container } = await renderHomeLane(
+      attentionPayload([UNATTENDED_TOPIC]),
+      onOpenAnchor,
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toMatch(/decision-making/),
+    );
+    const buttons = within(container).getAllByRole("button", { name: /open/i });
+    fireEvent.click(buttons[1]);
+    expect(onOpenAnchor).toHaveBeenCalledWith("tend", "doctor");
+  });
+});
+
 describe("a signal that arrives without the field its words rest on", () => {
   const UNGROUNDED_TOPIC: AttentionTopicRow = {
     ...QUIET_TOPIC,

@@ -103,7 +103,7 @@ export type AttentionUrgency = "blocked" | "waiting" | "running";
 /** The kinds of signal Home has words and a destination for -- the server's
  * `SignalKind`, one entry each in `attentionMeta.ts`'s per-row rationale (why
  * it is queued, what acting on it unfolds). Never derived from `urgency`/`lane`
- * (four kinds share `waiting`, four share `fill`). */
+ * (five kinds share `waiting`, four share `fill`). */
 export type AttentionKind =
   | "refused_rework"
   | "pending_suggestions"
@@ -113,11 +113,14 @@ export type AttentionKind =
   | "arena_aborted"
   | "baseline_unreachable"
   | "canary_alarm"
-  | "runner_active";
+  | "runner_active"
+  | "instrument_changed"
+  | "unattended_commits";
 
 /** One actionable row `deriveAttentionRows` emits -- one per signal the
  * server answers, not one per topic. `kind` and `lane` are the server's words,
- * which a newer server may extend past `AttentionKind` and the six lanes; the
+ * which a newer server may extend past `AttentionKind` and the six lanes (a
+ * row's `lane` is `fill`, `improve` or `tend` today); the
  * row's `[Open]`/`[Watch]` button routes by them where this build knows them
  * (`attentionMeta.ts::anchorOf`). */
 export interface AttentionRow {

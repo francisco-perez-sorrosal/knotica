@@ -25,9 +25,11 @@ describe("ATTENTION_KIND_META census", () => {
     "baseline_unreachable",
     "canary_alarm",
     "runner_active",
+    "instrument_changed",
+    "unattended_commits",
   ] as const;
 
-  it("has exactly the nine known AttentionRow kinds, no more, no less", () => {
+  it("has exactly the eleven known AttentionRow kinds, no more, no less", () => {
     expect(new Set(Object.keys(ATTENTION_KIND_META))).toEqual(
       new Set(KNOWN_KINDS),
     );
@@ -66,6 +68,20 @@ describe("ATTENTION_KIND_META census", () => {
     },
   );
 
+  it("instrument_changed lands on Instrument, where the band and the golden set are read", () => {
+    expect(ATTENTION_KIND_META.instrument_changed.anchor).toEqual({
+      lane: "improve",
+      stage: "instrument",
+    });
+  });
+
+  it("unattended_commits lands on Doctor in tend, where the repair is previewed", () => {
+    expect(ATTENTION_KIND_META.unattended_commits.anchor).toEqual({
+      lane: "tend",
+      stage: "doctor",
+    });
+  });
+
   it("canary_alarm lands on Observe, where the canary's two lines are read", () => {
     expect(ATTENTION_KIND_META.canary_alarm.anchor).toEqual({
       lane: "improve",
@@ -75,7 +91,7 @@ describe("ATTENTION_KIND_META census", () => {
 });
 
 describe("a kind or lane this build may not know", () => {
-  it("knows its nine kinds and not a kind named like an object's own member", () => {
+  it("knows its eleven kinds and not a kind named like an object's own member", () => {
     expect(isAttentionKind("canary_alarm")).toBe(true);
     expect(isAttentionKind("from_the_future")).toBe(false);
     expect(isAttentionKind("toString")).toBe(false);

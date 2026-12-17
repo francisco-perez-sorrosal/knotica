@@ -55,6 +55,14 @@ export interface AttentionKindMeta {
  * - `arena_aborted` -- `core/arena.py::ArenaStage.aborted` ("refused before
  *   scoring: the scorer and the baseline are not the same instrument"), and
  *   `HealStage.tsx`'s abort card, whose scorer switch is the fix.
+ * - `instrument_changed` -- `core/attention_signals.py`'s `INSTRUMENT_CHANGED`
+ *   (blocked, `improve`): the band, the baseline's runs, the policy, the golden
+ *   set or the canary moved with no person's act, so every comparison against
+ *   them is suspect. The repair is `knotica tend doctor unattended`.
+ * - `unattended_commits` -- `core/attention_signals.py`'s `UNATTENDED_COMMITS`
+ *   (waiting, `tend`): unpushed commits made while no switch allowed the loop
+ *   to write. The preview is `knotica tend doctor unattended`, whose lane
+ *   stage is Doctor.
  */
 export const ATTENTION_KIND_META: Record<AttentionKind, AttentionKindMeta> = {
   refused_rework: {
@@ -120,6 +128,20 @@ export const ATTENTION_KIND_META: Record<AttentionKind, AttentionKindMeta> = {
       "Nothing to do — it will surface a waiting or blocked row the moment a human is needed.",
     // Watching means the trend and the runner-liveness chip, both in Observe.
     anchor: { lane: "improve", stage: "observe" },
+  },
+  instrument_changed: {
+    why: "Something that was not a person's act changed what the topic is measured by — its band, its baseline, its golden set or its canary — so every comparison against it is suspect until it is put back.",
+    unlocks:
+      "The repair's preview shows what it would restore and what it leaves (a golden set or a canary is only ever re-frozen by a person). Nothing the loop measures means anything until then.",
+    // The instrument is what moved, and Instrument is where it is read.
+    anchor: { lane: "improve", stage: "instrument" },
+  },
+  unattended_commits: {
+    why: "Commits that no switch allowed are waiting unpushed on this vault's default branch, made by a writer older than the switch or by hand; they are still only on this machine.",
+    unlocks:
+      "The repair's preview lists each commit and whether it can be undone before it is pushed; a person's push, or a person's confirm of the repair, clears the row.",
+    // The doctor is the stage whose command previews and applies the repair.
+    anchor: { lane: "tend", stage: "doctor" },
   },
 };
 

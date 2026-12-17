@@ -25,7 +25,10 @@ const FIRED = attentionFired.canary_alarm as NonNullable<
 >;
 
 /** The server's urgency and lane for each kind, as the fixtures below send them. */
-const RULES: Record<AttentionKind, [AttentionUrgency, "fill" | "improve"]> = {
+const RULES: Record<
+  AttentionKind,
+  [AttentionUrgency, "fill" | "improve" | "tend"]
+> = {
   refused_rework: ["blocked", "fill"],
   pending_suggestions: ["waiting", "fill"],
   gaps_awaiting_discovery: ["waiting", "fill"],
@@ -35,6 +38,8 @@ const RULES: Record<AttentionKind, [AttentionUrgency, "fill" | "improve"]> = {
   canary_alarm: ["waiting", "improve"],
   compile_ready: ["waiting", "improve"],
   runner_active: ["running", "improve"],
+  instrument_changed: ["blocked", "improve"],
+  unattended_commits: ["waiting", "tend"],
 };
 
 function signal(kind: AttentionKind, count = 1): Signal {
@@ -109,6 +114,36 @@ const ROUTED_WORDS: [AttentionKind, Partial<AttentionTopicRow>, string][] = [
   ["compile_ready", { compile_ready: true }, "Ready to compile."],
   ["runner_active", { runner: { alive: true } }, "A loop runner is active."],
 ];
+
+describe.each([
+  [
+    "instrument_changed",
+    2,
+    "2 part(s) of the instrument (band, baseline, golden set, canary) changed without a person's act. Preview the repair: knotica tend doctor unattended --vault kb",
+  ],
+  [
+    "unattended_commits",
+    16,
+    "16 unpushed commit(s) made while no switch allowed the loop to write. Preview the repair: knotica tend doctor unattended --vault kb",
+  ],
+] as const)(
+  "a %s signal rests on its count and the vault, not on the topic's fields",
+  (kind, count, words) => {
+    it("is one row on the signal's own urgency and lane, told with the vault's preview command", () => {
+      const [urgency, lane] = RULES[kind];
+      expect(rowsFor({ ...QUIET, signals: [signal(kind, count)] })).toEqual([
+        {
+          topic: "quiet-topic",
+          lane,
+          urgency,
+          kind,
+          narration: words,
+          action: "Open",
+        },
+      ]);
+    });
+  },
+);
 
 describe.each(ROUTED_WORDS)("a %s signal", (kind, fields, words) => {
   const topic = {
