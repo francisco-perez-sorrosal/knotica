@@ -30,6 +30,7 @@ from knotica.core.autonomy import AutonomyRecord
 from knotica.core.band import CanaryState
 from knotica.core.compile_state import CompileState
 from knotica.core.format_level import Kept
+from knotica.core.goals.record import Charter, GoalsRecord
 from knotica.core.golden_review import _CANDIDATE_KEYS
 from knotica.core.loop_state import LoopState
 from knotica.core.records import QARecord
@@ -60,6 +61,8 @@ RECORDS: Mapping[str, Any] = {
     "canary-manifest": CanaryManifest,
     "canary-reading": CanaryReading,
     "canary-measurement": CanaryMeasurement,
+    "goals-record": GoalsRecord,
+    "charter-record": Charter,
 }
 
 #: Which of ``RECORDS`` each kind of record the merge guard protects is, so a kind added to the
@@ -72,6 +75,8 @@ GUARDED_KINDS: Mapping[str, tuple[str, ...]] = {
     "canary": ("canary-question", "canary-manifest", "canary-reading", "canary-measurement"),
     "autonomy": ("autonomy",),
     "format": ("format",),
+    "goals": ("goals-record",),
+    "charter": ("charter-record",),
 }
 
 #: The seven records a writer rewrites whole.

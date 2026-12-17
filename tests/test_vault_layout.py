@@ -510,6 +510,64 @@ def test_the_switch_a_writer_stores_is_the_one_a_merge_may_not_change() -> None:
 
 
 # ---------------------------------------------------------------------------
+# A topic's goals and its charter: each is written by the one writer of the pair, on the
+# default branch, so no merge may add, change, delete or link either.
+# ---------------------------------------------------------------------------
+
+GOALS_REFUSAL = "a topic's goals record"
+CHARTER_REFUSAL = "a topic's charter"
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize(
+    ("rel_path", "kind", "refusal"),
+    (
+        pytest.param("agentic-systems/.knotica/goals.json", "goals", GOALS_REFUSAL, id="goals"),
+        pytest.param("new-topic/.KNOTICA/Goals.JSON", "goals", GOALS_REFUSAL, id="goals-folded"),
+        pytest.param(
+            f"agentic-systems/.{KELVIN_SIGN}notica/goals.json", "goals", GOALS_REFUSAL, id="kelvin"
+        ),
+        pytest.param(
+            "agentic-systems/.knotica/charter.json", "charter", CHARTER_REFUSAL, id="charter"
+        ),
+        pytest.param(
+            "new-topic/.KNOTICA/Charter.JSON", "charter", CHARTER_REFUSAL, id="charter-folded"
+        ),
+    ),
+)
+def test_a_merge_may_not_change_a_topics_goals_or_its_charter(
+    rel_path: str, kind: str, refusal: str, landing: Landing
+) -> None:
+    assert machine_record_kind(rel_path) == kind
+    assert is_protected_machine_record(rel_path)
+    assert merge_refusal(rel_path, landing) == refusal
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/goals.json", id="goals-at-the-root"),
+        pytest.param(".knotica/charter.json", id="charter-at-the-root"),
+        pytest.param("agentic-systems/goals.json", id="a-page-named-like-the-goals"),
+        pytest.param("agentic-systems/charter.json", id="a-page-named-like-the-charter"),
+        pytest.param("agentic-systems/.knotica/goals.json/x", id="below-the-goals"),
+        pytest.param("agentic-systems/.knotica/charter.jsonl", id="a-longer-name"),
+        pytest.param("agentic-systems/sub/.knotica/goals.json", id="nested-below-a-topic"),
+        pytest.param("agentic-systems/.knotica/datasets/goals.json", id="in-the-datasets-folder"),
+    ),
+)
+def test_what_only_resembles_the_goals_or_the_charter_is_not_one(rel_path: str) -> None:
+    assert machine_record_kind(rel_path) is None
+
+
+def test_the_paths_the_goals_writer_stores_are_the_ones_a_merge_may_not_change() -> None:
+    from knotica.core.goals.record import charter_path, goals_path
+
+    assert machine_record_kind(goals_path("agentic-systems")) == "goals"
+    assert machine_record_kind(charter_path("agentic-systems")) == "charter"
+
+
+# ---------------------------------------------------------------------------
 # The vault root's own machine folder: the ingest journal, the loop's markers and the
 # nonces are written there directly, following a link, so no merge may leave one there.
 # ---------------------------------------------------------------------------

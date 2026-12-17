@@ -50,9 +50,11 @@ RECORD_SHAPES: Mapping[str, str] = MappingProxyType(
         "canary-question": "afcf908ec77549afbfe6c4d0e882659e9fff63e7d1a4b13d945b361e0dfdea60",
         "canary-reading": "ca420a10b26e1668d9caaaf88559bdd5c87ce2540c97b4c29ddfd67f4eca93ac",
         "canary-state": "0b14900411c98635e6d7c809e1dbaf35bfd3662728f201411e33d9bd2a7ba7ac",
+        "charter-record": "d81055ecaaa681890195ca9cc66b3cd0d9e5d81f48b401371d8ea90970e291de",
         "compile-state": "db00d84b79878e4789e2b6062814ed25b4cbe779990b5d81fb3e212ea89febfd",
         "format": "060bebf5c5157d7c595cbf85d67f5c7dc9942fd459274c95f7d8eb7ae87e2afb",
         "gap-record": "4d17431df38bfd99a1620c842b4617066cd4195982429c5299368a5a4beee914",
+        "goals-record": "1f31f3c7a4ec4145a4ab046c4ccdfcdb885acb2948aad48b4097b1c142588d41",
         "golden-line": "9b7c3d74622c1105b84d263c7cc1a9fa9533c0bc0213df56aede27356e564de4",
         "golden-manifest": "ae87b0e45f0bd97c8f30ff57103bd92a41ed400c78af372e303a1a78ef90f8b6",
         "golden-review-line": "6ae02cf3587b9fd3f1c584e9ced37b9e6a6ced63de788bffe1ce92747ddc7936",
@@ -63,4 +65,15 @@ RECORD_SHAPES: Mapping[str, str] = MappingProxyType(
 
 #: Shape changes stated without raising the level, oldest first; the newest line for a record
 #: is its declaration. Emptied whenever the level is raised.
-KEPT: tuple[Kept, ...] = ()
+KEPT: tuple[Kept, ...] = (
+    Kept(
+        "charter-record",
+        "d81055ecaaa681890195ca9cc66b3cd0d9e5d81f48b401371d8ea90970e291de",
+        "a new record family no build below this one writes, so no older writer can drop its fields",
+    ),
+    Kept(
+        "goals-record",
+        "1f31f3c7a4ec4145a4ab046c4ccdfcdb885acb2948aad48b4097b1c142588d41",
+        "a new record family no build below this one writes, so no older writer can drop its fields",
+    ),
+)

@@ -24,6 +24,7 @@ import pytest
 
 from knotica.core.compile_promote import compile_promote
 from knotica.core.errors import KnoticaError
+from knotica.core.goals.record import charter_path, goals_path
 from knotica.core.loop import LoopRunner
 from knotica.core.loop_promote import loop_promote
 from knotica.core.operation_classes import MergeOperation
@@ -51,6 +52,8 @@ from test_merge_guard import (
 from test_merge_guard_golden_set import _band_in_use
 
 GOLDEN_MANIFEST = golden_manifest_path(TOPIC)
+GOALS = goals_path(TOPIC)
+CHARTER = charter_path(TOPIC)
 RAISED_BASELINE = 0.60
 LOG = "log.md"
 
@@ -142,6 +145,18 @@ def _with_a_golden_set(vault: Path) -> None:
     _commit_file(vault, GOLDEN_MANIFEST, '{"sha256": "a"}\n', "person: a golden set")
 
 
+def _approve_goals(vault: Path) -> None:
+    _commit_file(vault, GOALS, '{"schema_version": 1}\n', "person: an approval")
+
+
+def _approve_a_charter(vault: Path) -> None:
+    _commit_file(vault, CHARTER, '{"schema_version": 1}\n', "person: an approval")
+
+
+def _nothing_first(vault: Path) -> None:
+    del vault
+
+
 def _manifest(vault: Path) -> str:
     return (vault / GOLDEN_MANIFEST).read_text(encoding="utf-8")
 
@@ -172,6 +187,22 @@ PERSONS_ACTS = (
         _manifest,
         '{"sha256": "b"}\n',
         id="golden-set",
+    ),
+    pytest.param(
+        _approve_goals,
+        GOALS,
+        _nothing_first,
+        lambda vault: (vault / GOALS).exists(),
+        True,
+        id="goals",
+    ),
+    pytest.param(
+        _approve_a_charter,
+        CHARTER,
+        _nothing_first,
+        lambda vault: (vault / CHARTER).exists(),
+        True,
+        id="charter",
     ),
 )
 ORDERS = (
@@ -247,14 +278,17 @@ def test_a_branch_that_changes_the_loop_state_and_changes_it_back_still_merges(
     assert (template_vault / LOOP_STATE).read_bytes() == before
 
 
+@pytest.mark.parametrize(
+    "protected", (LOOP_STATE, GOALS, CHARTER), ids=("state", "goals", "charter")
+)
 def test_a_fast_forward_that_carries_a_protected_change_is_refused_before_the_pointer_moves(
-    template_vault: Path,
+    template_vault: Path, protected: str
 ) -> None:
     vcs = VaultVcs(template_vault)
     default = vcs.default_branch()
     vcs.create_branch(SIDE, default)
     vcs.checkout_branch(SIDE)
-    _commit_file(template_vault, LOOP_STATE, "{}\n", "outside: forged")
+    _commit_file(template_vault, protected, "{}\n", "outside: forged")
     vcs.checkout_branch(default)
     before = vcs.head_sha()
 
@@ -263,7 +297,7 @@ def test_a_fast_forward_that_carries_a_protected_change_is_refused_before_the_po
             SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE, ff_only=True
         )
 
-    assert refused.value.paths == (LOOP_STATE,)
+    assert refused.value.paths == (protected,)
     assert (vcs.head_sha(), vcs.is_dirty()) == (before, False)
 
 
@@ -410,8 +444,11 @@ def test_a_merge_conflicting_on_the_loop_state_itself_is_refused_not_left_in_pro
     assert _band_in_use(template_vault)
 
 
+@pytest.mark.parametrize(
+    "protected", (LOOP_STATE, GOALS, CHARTER), ids=("state", "goals", "charter")
+)
 def test_continuing_a_merge_whose_resolution_stages_a_protected_change_is_refused(
-    template_vault: Path,
+    template_vault: Path, protected: str
 ) -> None:
     vcs = VaultVcs(template_vault)
     vcs.create_branch(SIDE, vcs.default_branch())
@@ -422,12 +459,12 @@ def test_continuing_a_merge_whose_resolution_stages_a_protected_change_is_refuse
         vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
     assert not isinstance(conflicted.value, MachineRecordMergeError)
     vcs.checkout_merge_side(LOG, "ours")
-    _commit_file_staged_only(template_vault, LOOP_STATE, "{}\n")
+    _commit_file_staged_only(template_vault, protected, "{}\n")
 
     with pytest.raises(MachineRecordMergeError) as refused:
         vcs.continue_merge(principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
 
-    assert refused.value.paths == (LOOP_STATE,)
+    assert refused.value.paths == (protected,)
     assert (vcs.head_sha(), vcs.is_merge_in_progress(), vcs.is_dirty()) == (before, False, False)
 
 

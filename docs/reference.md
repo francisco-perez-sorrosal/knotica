@@ -1582,6 +1582,8 @@ Not shipped in the template — populated by tool usage:
 | `canary/canary.jsonl` + `MANIFEST.json` | `improve freeze --canary` | The frozen canary and its seal (`split: canary`, the normalised `question_digests`, `generated`: the summary that was signed). One commit, operation `canary-freeze`. |
 | `canary/readings/<reading_id>.json` | `improve eval --canary` | One immutable record per look that made a request: who took it (`principal`), the commit, the instrument, the models, the tokens and cost, the canary set it was taken at, its `look` number and `outcome`; and, when scored, the scalar, each question's id and three scores (no question, answer or quote), the main generation it was paired with, the alarm's decision with every input it used, and the loss figures. Written once, never rewritten, by `record_canary` alone, in one commit with the operation `canary-record`. |
 | `canary/measurements/<measurement_id>.json` | `improve eval --canary --repeats` | One immutable record per measurement that made a request, kept repeats or not: the runs (`look`, `outcome`, cost, and the scalar of a scored one), each question's scores in each kept repeat with the SHA-256 of its answer, and the pooled numbers from two kept repeats on. Written once, by `record_canary` alone, in one commit with the operation `canary-noise-record`. |
+| `goals.json` | the goals writer | The topic's goals and where each one stands: its approval by the owner and each recorded check. Written only on the default branch, one commit per change, by that writer; no merge may add, change or delete it (see [Merges knotica refuses](#merges-knotica-refuses)). |
+| `charter.json` | the goals writer | What the topic covers and leaves out, in the owner's words, written in the same commit as the goals it frames. Written and protected as `goals.json` is. |
 | `canary/canary.staging.jsonl`, `canary/canary.review.md` | `improve eval --canary --bootstrap` | Local files: the candidates and the review sheet. Git ignores them, knotica never commits them, and the freeze removes them. |
 
 ### Symbolic links inside a vault
@@ -1665,6 +1667,12 @@ the loop's own gate and the loop's merge of an observation's result) is refused 
   `<topic>/.knotica/datasets/`. Each has its own writer on the default branch (the golden set and the canary's
   frozen files, a person's freeze; the reviewed file, the golden review's own save; the switch, a person's `autonomy` commit; the floor, the write that raises it). The review's other
   staging file and the training set are not protected.
+- **Add, change or delete a topic's goals or its charter**: `<topic>/.knotica/goals.json` and
+  `<topic>/.knotica/charter.json`, whatever the branch's history (one that merged the default branch and
+  put the file back as it was before an approval is refused too). The two files reach the default branch
+  only by their own writer. The refusal names each path and its kind (`a topic's goals record`,
+  `a topic's charter`), and so refuses a link standing in for either, as it does every link under a topic's
+  `.knotica` folder.
 - **Leave a link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
   `.knotica` folder, or at or under the vault's own `.knotica` folder.
 - **Leave a file where one of the guarded folders belongs**: at `<topic>/.knotica`, `<topic>/.knotica/noise`,
@@ -1672,7 +1680,7 @@ the loop's own gate and the loop's merge of an observation's result) is refused 
 - **Add, change or delete `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute
   could re-encode a loop state and leave it unreadable.
 
-A merge that only removes such a link or such a file is not refused, unless it stands at the path of one of the records named first: any change there is refused, a removal included.
+A merge that only removes such a link or such a file is not refused, unless it stands at the path of one of the records named first or of a topic's goals or charter: any change there is refused, a removal included.
 
 Names compare without regard to case. The refusal names each path and what it is, for example
 `refusing to merge 'compile/<topic>/<sha>': it brings in <topic>/.knotica/loop-state.json (a topic's loop state)`,
