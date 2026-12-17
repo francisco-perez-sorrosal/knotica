@@ -81,7 +81,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | `dec-138`..`dec-142` |
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | `dec-133`..`dec-137` |
 | 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | `dec-143`..`dec-149` |
-| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | in progress | | |
+| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | landed | `788683a`..`fadfcbb` | 8 drafts, numbered at stage 2's merge |
 | 2.2 | Session protocol | PR 4 | no | planned | | |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
 | 2.4 | Unattended writers | — | no | landed | `a3a55ef`..`7d21fcd` | 8 drafts, numbered at stage 2's merge |
@@ -753,6 +753,18 @@ Still client-driven. No invariant changes.
 - **Falsifier.** If goals close while the canary does not move, goals are being answered by rote and
   the check is too weak. Read by the sibling gap, with the canary as a harm alarm (decision of
   2026-12-16).
+- **Landed.** Built on the stage branch on 2026-12-17 and not yet merged to `main`. A topic's charter and
+  goals are two records with one writer; the owner approves them together through `/knotica:charter`, an
+  `instrument` act. A goal closes only by its check (`improve action=goals goals_action=check`, two-phase and
+  billed; `knotica improve goals check` runs a capped batch), which answers through `query`'s own path,
+  decides by exact citation keys, records its verdict as the gate, and at a goal's first close answers its
+  sealed sibling and offers it to the golden review. The pass rate shows on `status`, the overview and the
+  dashboard (a column, a stat and a read-only GOALS card). The hot layer (2,048 bytes at most) prints at
+  session start, and the progress journal is append-only to the byte. The census grows by twelve units, to
+  142. Not done, each the owner's: the charter on `memory-core` of `knotica-memory`, the pre-canary goal set
+  for it in `.ai-state/measurements/GOALS_FALSIFIER.md`, the billed goal checks and the one paired canary
+  look, and the falsifier's reading once five goals have closed. A rehearsal on a copy of the vault comes
+  before the first billed act.
 
 #### 2.2 Session protocol
 
