@@ -23,6 +23,7 @@ from knotica.store import VaultStore
 __all__ = [
     "HARD_LIMIT_BYTES",
     "SOFT_LIMIT_BYTES",
+    "STAMP_AT_FORMAT",
     "Absent",
     "HotRead",
     "HotStamp",
@@ -46,7 +47,8 @@ _LAYER_FILE = ".knotica/HOT.md"
 _STAMP_FENCE = "---"
 _AT_KEY = "written_at: "
 _BY_KEY = "written_by: "
-_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+#: How the stamp's time is spelled: in the stored layer, and in every answer that names it.
+STAMP_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _FIELD_SEPARATOR = ":"
 _STAMP_LINES = 4
 _PRINCIPAL_PARTS = 3
@@ -132,7 +134,7 @@ def render_stamped(body: str, at: datetime, principal: Principal) -> str:
 
     ``at`` must be timezone-aware; the stamp keeps it in UTC to the second.
     """
-    written_at = at.astimezone(UTC).strftime(_AT_FORMAT)
+    written_at = at.astimezone(UTC).strftime(STAMP_AT_FORMAT)
     written_by = _FIELD_SEPARATOR.join((principal.kind, principal.id, principal.surface))
     return f"{_STAMP_FENCE}\n{_AT_KEY}{written_at}\n{_BY_KEY}{written_by}\n{_STAMP_FENCE}\n{body}"
 
@@ -176,7 +178,7 @@ def _parse_stamp(at_line: str, by_line: str) -> HotStamp | None:
     if not at_line.startswith(_AT_KEY) or not by_line.startswith(_BY_KEY):
         return None
     try:
-        at = datetime.strptime(at_line.removeprefix(_AT_KEY), _AT_FORMAT).replace(tzinfo=UTC)
+        at = datetime.strptime(at_line.removeprefix(_AT_KEY), STAMP_AT_FORMAT).replace(tzinfo=UTC)
     except ValueError:
         return None
     principal = _parse_principal(by_line.removeprefix(_BY_KEY))

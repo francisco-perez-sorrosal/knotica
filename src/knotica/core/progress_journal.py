@@ -33,6 +33,7 @@ from knotica.core.principal import Principal, PrincipalError, PrincipalKind
 
 __all__ = [
     "BODY_MAX_BYTES",
+    "ENTRY_AT_FORMAT",
     "PAGE_DEFAULT",
     "PAGE_MAX",
     "PAGE_MIN",
@@ -66,7 +67,8 @@ PAGE_MIN = 1
 PAGE_MAX = 20
 
 _JOURNAL_FILE = ".knotica/progress.md"
-_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+#: How an entry's time is spelled: in its id, and in every answer that names it.
+ENTRY_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _WORK_ITEM_KEY = "work_item: "
 _FIELD_SEPARATOR = " | "
 
@@ -104,7 +106,7 @@ class ProgressEntry:
     @property
     def at(self) -> datetime:
         """The UTC second the id names."""
-        return datetime.strptime(self.id[: len("2026-12-16T22:41:07Z")], _AT_FORMAT).replace(
+        return datetime.strptime(self.id[: len("2026-12-16T22:41:07Z")], ENTRY_AT_FORMAT).replace(
             tzinfo=UTC
         )
 
@@ -142,7 +144,7 @@ def next_entry_id(existing: Collection[str], at: datetime) -> str:
     """The id for an entry made at ``at``: the time, or the time and the first free ``-<n>``."""
     if at.tzinfo is None:
         raise ValueError("an entry's time needs a time zone")
-    base = at.astimezone(UTC).strftime(_AT_FORMAT)
+    base = at.astimezone(UTC).strftime(ENTRY_AT_FORMAT)
     if base not in existing:
         return base
     suffix = 2

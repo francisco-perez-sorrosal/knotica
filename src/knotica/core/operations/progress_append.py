@@ -28,6 +28,7 @@ from knotica.core.operations.hot_write import (
 )
 from knotica.core.principal import Principal
 from knotica.core.progress_journal import (
+    ENTRY_AT_FORMAT,
     ProgressEntry,
     append,
     journal_path,
@@ -39,8 +40,6 @@ from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.store import VaultStore
 
 __all__ = ["append_progress"]
-
-_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def append_progress(  # noqa: PLR0913 -- the writer's whole input: where, what, how, when, who
@@ -165,7 +164,7 @@ def _answer(  # noqa: PLR0913 -- the answer's parts
             "mode": mode,
             "entry": {
                 "id": entry.id,
-                "at": entry.at.strftime(_AT_FORMAT),
+                "at": entry.at.strftime(ENTRY_AT_FORMAT),
                 "principal": {
                     "kind": principal.kind,
                     "id": principal.id,

@@ -23,6 +23,7 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.hot_layer import (
     HARD_LIMIT_BYTES,
     SOFT_LIMIT_BYTES,
+    STAMP_AT_FORMAT,
     Absent,
     HotStamp,
     Present,
@@ -33,6 +34,7 @@ from knotica.core.operations.hot_write import MODES, held_topic, write_hot
 from knotica.core.operations.progress_append import append_progress
 from knotica.core.principal import Principal
 from knotica.core.progress_journal import (
+    ENTRY_AT_FORMAT,
     PAGE_DEFAULT,
     PAGE_MAX,
     PAGE_MIN,
@@ -60,8 +62,6 @@ _HOT = "hot"
 _PROGRESS = "progress"
 _HOT_ACTIONS = ("read", "write")
 _PROGRESS_ACTIONS = ("read", "append")
-
-_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 _HotAction = Annotated[
     str,
@@ -266,7 +266,7 @@ def progress_read_answer(store: VaultStore, topic: str, limit: int, cursor: str)
 def _entry(entry: ProgressEntry) -> dict[str, Any]:
     return {
         "id": entry.id,
-        "at": entry.at.strftime(_AT_FORMAT),
+        "at": entry.at.strftime(ENTRY_AT_FORMAT),
         "principal": {"kind": entry.kind, "id": entry.principal_id},
         "title": entry.title,
         "work_item": entry.work_item,
@@ -276,7 +276,7 @@ def _entry(entry: ProgressEntry) -> dict[str, Any]:
 
 def _stamp(stamp: HotStamp) -> dict[str, Any]:
     return {
-        "at": stamp.at.strftime(_AT_FORMAT),
+        "at": stamp.at.strftime(STAMP_AT_FORMAT),
         "principal": {
             "kind": stamp.principal.kind,
             "id": stamp.principal.id,
