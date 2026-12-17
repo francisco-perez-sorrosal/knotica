@@ -403,3 +403,57 @@ Each `scores` entry:
 | `citation_validity` | number | The question's citation validity in that repeat. |
 | `quality` | number | The question's quality in that repeat. |
 | `answer` | string | The answer text the question received in that repeat. |
+
+### 7. Charter (record `schema_version: 1`)
+
+A topic's charter is one JSON object at `<topic>/.knotica/charter.json`, written only by the goals
+writer on a person's approval (`Knotica-Operation: goals-approve`). It holds the owner's own words.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Record schema version (`1`). |
+| `summary` | string | What the topic is for. |
+| `covers` | array of strings | What the topic covers. |
+| `leaves_out` | array of strings | What the topic leaves out. |
+| `owner_words` | string | The owner's sentences, verbatim. |
+| `approved_at` | string | UTC time of the approval. |
+| `approved_by` | object | The approving principal: `kind`, `id`, `surface`. |
+
+### 8. Goals (record `schema_version: 1`)
+
+A topic's goals are one JSON object at `<topic>/.knotica/goals.json`. Its check fields are written
+only by the goal-verdict writer; no caller supplies them.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Record schema version (`1`). |
+| `next_id` | integer | The number the next goal takes (`g-NNN`). |
+| `goals` | array of objects | Each goal, in priority order (see below). |
+
+Each goal holds: `id`, `question`, `must_cite` (array of 1 to 8 stored-source keys), `sibling`,
+`retired_at`, `passes` (boolean, the latest verdict), `closed_at` (set once, at the first pass),
+`checks_run`, `checks_passed` and `last_check` (the latest evidence: `at`, `asked_at_commit`,
+`requested_by`, `model`, `runner`, `verdict`, `reasons`, `cited`, `matched`, `unresolved`,
+`pages_used`, `answer`, `answer_truncated`).
+
+### 9. Hot layer (`<topic>/.knotica/HOT.md`)
+
+The hot layer is Markdown text, not a record. It holds at most 2,048 UTF-8 bytes. The writer
+prepends a four-line stamp between two `---` fences: `written_at:` (UTC, `YYYY-MM-DDTHH:MM:SSZ`)
+and `written_by:` (the principal's kind, id and surface). A file with no stamp, or with a body over
+2,048 bytes, is legal on disk after a hand edit or a merge: readers cut the body at the cap and show
+the file without a stamp.
+
+### 10. Progress journal (`<topic>/.knotica/progress.md`)
+
+The progress journal is append-only Markdown. Each entry is a heading, a `work_item:` line, a blank
+line and the body:
+
+    ## <id> | <kind>/<id> | <title>
+    work_item: <item>
+
+    <body>
+
+`<id>` is a UTC time (`YYYY-MM-DDTHH:MM:SSZ`, with an optional `-N` suffix when two entries share a
+second). A title holds at most 100 characters, a work item at most 64, and a body at most 2,048
+bytes. Text outside an entry is kept on disk and counted as skipped when the journal is read.
