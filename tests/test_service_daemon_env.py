@@ -7,14 +7,23 @@ before supervision starts. These tests pin that contract: setdefault semantics
 (a real exported variable always wins), the minimal dotenv grammar, silence on
 a missing file, and the entry point actually bootstrapping before it
 supervises.
+
+The same entry point makes the daemon not outlive its code: it takes the code's
+fingerprint first, and the supervised loop ends the process with the status
+the installed unit restarts when the same changed fingerprint is read at the
+top of two cycles in a row (never inside a tick).
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from knotica.core.autonomy import On
+from knotica.service import manager
 from knotica.service.__main__ import bootstrap_environment, main
 
 
@@ -92,3 +101,164 @@ def test_main_bootstraps_the_environment_before_supervising(
     assert calls == ["bootstrap", "supervise"], (
         "the daemon must load the config-dir .env before supervision starts"
     )
+
+
+def test_main_takes_the_code_fingerprint_first_and_hands_it_to_supervision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(
+        "knotica.service.__main__.current_code_fingerprint",
+        lambda: calls.append("fingerprint") or "the-start",
+    )
+    monkeypatch.setattr(
+        "knotica.service.__main__._configure_logging", lambda: calls.append("logging")
+    )
+    monkeypatch.setattr(
+        "knotica.service.__main__.bootstrap_environment", lambda *a, **k: calls.append("bootstrap")
+    )
+    monkeypatch.setattr(
+        "knotica.service.__main__.supervise", lambda **k: calls.append(("supervise", k))
+    )
+
+    main()
+
+    assert calls == ["fingerprint", "logging", "bootstrap", ("supervise", {"started": "the-start"})]
+
+
+def test_main_lets_the_end_for_changed_code_reach_the_process_with_its_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def ends_for_changed_code(**_seams: object) -> None:
+        raise SystemExit(75)
+
+    monkeypatch.setattr("knotica.service.__main__.bootstrap_environment", lambda *a, **k: None)
+    monkeypatch.setattr("knotica.service.__main__.supervise", ends_for_changed_code)
+
+    with pytest.raises(SystemExit) as ended:
+        main()
+
+    assert ended.value.code == 75
+
+
+STARTED = "s" * 64
+CHANGED = "c" * 64
+CHANGED_AGAIN = "d" * 64
+TOPIC_ON = manager.ConfiguredTopic("main", Path("/a/vault"), "a-topic", On())
+
+
+@pytest.fixture
+def one_topic_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daemon sees one topic reading ``on``, so a cycle's tick is the only thing it does."""
+    monkeypatch.setattr(manager, "configured_topics", lambda _config_path=None: (TOPIC_ON,))
+
+
+def _fingerprints(*readings: str | None) -> Callable[[], str | None]:
+    """A fingerprint source answering ``readings`` in turn; one past the end fails the test."""
+    remaining = list(readings)
+
+    def read() -> str | None:
+        assert remaining, f"the code's fingerprint was read more than {len(readings)} times"
+        return remaining.pop(0)
+
+    return read
+
+
+def _run(*, cycles: int, **seams: object) -> tuple[int, object]:
+    """The ticks a bounded daemon gave and how it ended (``None``: it ran its cycles out)."""
+    ticks: list[str] = []
+    try:
+        manager.supervise(
+            run_topic=lambda _root, topic: ticks.append(topic),
+            sleep=lambda _seconds: None,
+            max_cycles=cycles,
+            **seams,  # type: ignore[arg-type]
+        )
+    except SystemExit as ended:
+        return len(ticks), ended.code
+    return len(ticks), None
+
+
+@pytest.mark.usefixtures("one_topic_switched_on")
+@pytest.mark.parametrize(
+    "cycle_tops",
+    [
+        pytest.param([STARTED, STARTED, STARTED, STARTED], id="equal"),
+        pytest.param([STARTED, CHANGED, STARTED, STARTED], id="one-differing-cycle"),
+        pytest.param([STARTED, CHANGED, CHANGED_AGAIN, STARTED], id="two-different-in-a-row"),
+        pytest.param([STARTED, None, None, STARTED], id="unreadable"),
+    ],
+)
+def test_supervise_keeps_running_unless_one_changed_fingerprint_is_seen_twice_in_a_row(
+    cycle_tops: list[str | None],
+) -> None:
+    ticks, ended = _run(cycles=4, fingerprint=_fingerprints(STARTED, *cycle_tops))
+
+    assert ended is None
+    assert ticks == 4
+
+
+@pytest.mark.usefixtures("one_topic_switched_on")
+def test_supervise_ends_with_75_and_one_line_naming_both_fingerprints_at_a_cycles_top(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ticks, ended = _run(cycles=5, fingerprint=_fingerprints(STARTED, STARTED, CHANGED, CHANGED))
+
+    assert ended == 75
+    assert ticks == 2, "the process ended inside a cycle or one cycle late"
+    (line,) = capsys.readouterr().err.strip().splitlines()
+    assert "s" * 12 in line and "c" * 12 in line
+    assert "s" * 13 not in line and "c" * 13 not in line
+
+
+@pytest.mark.usefixtures("one_topic_switched_on")
+def test_supervise_probes_only_at_the_top_of_a_cycle_and_never_inside_a_tick() -> None:
+    events: list[str] = []
+    readings = _fingerprints(STARTED, CHANGED, CHANGED)
+
+    def probe() -> str | None:
+        events.append("probe")
+        return readings()
+
+    with pytest.raises(SystemExit):
+        manager.supervise(
+            run_topic=lambda _root, _topic: events.append("tick"),
+            sleep=lambda _seconds: None,
+            max_cycles=5,
+            fingerprint=probe,
+        )
+
+    # The start's reading, then one per cycle's top; the second top ends it before its tick.
+    assert events == ["probe", "probe", "tick", "probe"]
+
+
+@pytest.mark.usefixtures("one_topic_switched_on")
+def test_supervise_given_its_start_takes_no_reading_of_its_own_at_entry() -> None:
+    ticks, ended = _run(cycles=5, fingerprint=_fingerprints(CHANGED, CHANGED), started=STARTED)
+
+    assert ended == 75
+    assert ticks == 1
+
+
+@pytest.mark.usefixtures("one_topic_switched_on")
+def test_supervise_started_on_an_unreadable_tree_takes_the_first_reading_it_can_as_its_start() -> (
+    None
+):
+    ticks, ended = _run(
+        cycles=6, fingerprint=_fingerprints(None, STARTED, STARTED, CHANGED, CHANGED)
+    )
+
+    assert ended == 75
+    assert ticks == 3
+
+
+@pytest.mark.parametrize("platform_name", ["launchd", "systemd"])
+def test_the_installed_unit_restarts_a_daemon_that_ends_with_75(platform_name: str) -> None:
+    spec = manager.ServiceSpec(vault_name="main", vault_path=Path("/vault"))
+    unit = manager.detect_platform(platform_name).render_unit(spec, home=Path("/home"))
+
+    if platform_name == "launchd":
+        assert re.search(r"<key>KeepAlive</key>\s*<true/>", unit)
+    else:
+        assert re.search(r"^Restart=(always|on-failure)$", unit, re.M)
+        assert "RestartPreventExitStatus" not in unit

@@ -2,9 +2,9 @@
 
 The installed OS-service unit runs this module. It hands straight to
 :func:`knotica.service.manager.supervise`, the one supervised process that
-iterates every configured topic forever, resolving the topic set from config
-fresh on each cycle. All state lives in the vault (git) and the config file --
-this process holds none of its own.
+works forever on the topics a person switched on in every configured vault,
+reading the configuration and each switch afresh on each cycle. All state lives
+in the vault (git) and the config file -- this process holds none of its own.
 
 Environment bootstrap: launchd/systemd start the daemon with a near-empty
 process environment, but the eval-LLM credential is read from the process
@@ -22,7 +22,7 @@ import os
 import sys
 from pathlib import Path
 
-from knotica.service.manager import supervise
+from knotica.service.manager import current_code_fingerprint, supervise
 
 #: The one .env location the daemon trusts (the canonical config dir).
 DAEMON_DOTENV_PATH = "~/.config/knotica/.env"
@@ -72,11 +72,17 @@ def _configure_logging() -> None:
 
 
 def main() -> None:
-    """Configure logging, bootstrap the environment, then supervise."""
+    """Take the code's fingerprint, configure logging, bootstrap the environment, then supervise.
+
+    The fingerprint comes first, before logging, the environment and the first lazy import of
+    the loop machinery, so it is the code this process started with. A change of that code on
+    disk ends the process with status 75 inside :func:`supervise`; the unit restarts it.
+    """
+    started = current_code_fingerprint()
     _configure_logging()
     bootstrap_environment()
     try:
-        supervise()
+        supervise(started=started)
     except KeyboardInterrupt:
         pass
 
