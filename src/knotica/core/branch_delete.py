@@ -20,6 +20,7 @@ from knotica.core.compile_state import (
 )
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
 from knotica.core.principal import Principal
+from knotica.core.transaction import vault_mutation_span
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -150,7 +151,10 @@ def branch_delete(
         merge_sha = merge_sha or history.merge_sha
 
     try:
-        vcs.delete_branch(cleaned_branch, force=True)
+        with vault_mutation_span(root):  # admits the build against the vault's floor
+            vcs.delete_branch(cleaned_branch, force=True)
+    except KnoticaError as error:
+        return error.envelope()
     except GitError as error:
         return err(
             ErrorCode.GIT_ERROR,

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core import format_level, writer_floor
+from knotica.core import format_level, source_ingest, writer_floor
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.kept_whole import Absent, Parsed, Unreadable, read_for_rewrite
 from knotica.core.loop_promote import loop_promote
@@ -34,7 +34,8 @@ from knotica.core.writer_floor import (
     read_floor,
 )
 from knotica.store import LocalFSStore
-from support.bound import TEST_PRINCIPAL, VaultTransaction, run_compile
+from support.bound import TEST_PRINCIPAL, VaultTransaction, branch_delete, run_compile
+from support.source_candidate import approved_suggestion
 from support.trainset import populate_query_trainset
 from support.vault import git_commit_count, git_head_sha, git_status_porcelain, run_git
 
@@ -585,6 +586,95 @@ def test_a_compile_whose_floor_rose_mid_run_returns_no_branch_onto_the_vault(
 
     assert refused.value.code is ErrorCode.WRITER_FLOOR
     assert run_git(template_vault, "branch", "--list", "compile/*") == ""
+
+
+# ---------------------------------------------------------------------------
+# The ref moves made outside a transaction: a compile branch's delete, an ingest's branches
+# ---------------------------------------------------------------------------
+
+
+def _refs(vault: Path) -> tuple[str, str]:
+    return run_git(vault, "for-each-ref"), run_git(vault, "worktree", "list")
+
+
+def _an_open_ingest(vault: Path, build_at):
+    """An ingest opened by a build the vault's floor allows, then a floor above the build."""
+    store = LocalFSStore(vault)
+    suggestion_id = approved_suggestion(vault, store, qa_id="golden-floor", gap_id="gap-floor")
+    handle = source_ingest.open_ingest(store, vault, TOPIC, suggestion_id)
+    _commit_floor(vault, '{"writer_floor": 3}')
+    build_at(2)
+    return store, suggestion_id, handle
+
+
+def test_a_compile_branch_delete_below_the_floor_returns_the_refusal_and_deletes_nothing(
+    template_vault: Path, build_at
+) -> None:
+    branch = f"compile/{TOPIC}/abc123"
+    run_git(template_vault, "branch", branch)
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    before = _refs(template_vault)
+
+    envelope = branch_delete(
+        LocalFSStore(template_vault), template_vault, TOPIC, branch, apply=True
+    )
+
+    assert envelope["error"]["code"] == "WRITER_FLOOR", envelope
+    assert _refs(template_vault) == before
+
+
+def test_opening_an_ingest_below_the_floor_is_refused_and_creates_no_branch_or_worktree(
+    template_vault: Path, build_at
+) -> None:
+    store = LocalFSStore(template_vault)
+    suggestion_id = approved_suggestion(template_vault, store, qa_id="golden-floor", gap_id="g")
+    _commit_floor(template_vault, '{"writer_floor": 3}')
+    build_at(2)
+    before = _refs(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        source_ingest.open_ingest(store, template_vault, TOPIC, suggestion_id)
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    assert _refs(template_vault) == before
+
+
+@pytest.mark.parametrize("move", [source_ingest.publish_ingest, source_ingest.abandon_ingest])
+def test_publishing_or_abandoning_an_ingest_below_the_floor_is_refused_and_moves_no_ref(
+    template_vault: Path, build_at, move
+) -> None:
+    _, _, handle = _an_open_ingest(template_vault, build_at)
+    before = _refs(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        move(handle)
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    assert _refs(template_vault) == before
+
+
+def test_pruning_stale_ingests_below_the_floor_removes_nothing_and_never_raises(
+    template_vault: Path, build_at
+) -> None:
+    _an_open_ingest(template_vault, build_at)
+    before = _refs(template_vault)
+
+    removed = source_ingest.prune_stale_worktrees(template_vault, max_age_seconds=0)
+
+    assert removed == []
+    assert _refs(template_vault) == before
+
+
+def test_pruning_stale_ingests_at_the_floor_removes_the_branch_the_refusal_kept(
+    template_vault: Path, build_at
+) -> None:
+    _, _, handle = _an_open_ingest(template_vault, build_at)
+    build_at(3)
+
+    removed = source_ingest.prune_stale_worktrees(template_vault, max_age_seconds=0)
+
+    assert removed == [handle.candidate]
 
 
 # ---------------------------------------------------------------------------

@@ -43,6 +43,11 @@ Lifecycle:
   _prune_result_branches`'s discipline: staleness-bounded, failures never
   propagate.
 
+Each call that creates, renames or deletes a branch on the live vault does it inside
+:func:`~knotica.core.transaction.vault_mutation_span`, so a build below the vault's
+writer floor is refused before the ref moves (the prune, being housekeeping, then
+removes nothing and returns an empty list).
+
 Worktrees are created under ``<vault_root>/.knotica/worktrees/`` -- inside
 the vault, exactly like the runtime lock file at ``.knotica/locks/``, and
 gitignored by the vault template for the same reason: it is throwaway
@@ -77,6 +82,7 @@ from knotica.core.gapfill import suggestions_path
 from knotica.core.lint import INDEX_PATH
 from knotica.core.page import topic_relative_page_name
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
+from knotica.core.transaction import vault_mutation_span
 from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
 
@@ -229,11 +235,12 @@ def open_ingest(
         # open and ``HEAD`` is right.
         quarantine = quarantine_branch_name(topic, suggestion_id)
         restored = quarantine if vcs.branch_exists(quarantine) else None
-        vcs.add_worktree(
-            worktree_path_for(vault_root, topic, suggestion_id),
-            branch=branch,
-            start_ref=restored or "HEAD",
-        )
+        with vault_mutation_span(vault_root):
+            vcs.add_worktree(
+                worktree_path_for(vault_root, topic, suggestion_id),
+                branch=branch,
+                start_ref=restored or "HEAD",
+            )
         if restored is None:
             state = "created"
             resume = ResumeState(source_present=False, pages_present=(), index_synced=False)
@@ -300,9 +307,10 @@ def publish_ingest(handle: IngestHandle) -> str:
     vcs = VaultVcs(handle.vault_root)
     dest = candidate_branch_name(topic, id8)
     worktree = _find_worktree(vcs, handle.candidate)
-    vcs.publish_branch(handle.candidate, dest)
-    if worktree is not None:
-        vcs.remove_worktree(worktree["path"])
+    with vault_mutation_span(handle.vault_root):
+        vcs.publish_branch(handle.candidate, dest)
+        if worktree is not None:
+            vcs.remove_worktree(worktree["path"])
     return dest
 
 
@@ -326,10 +334,11 @@ def abandon_ingest(handle: IngestHandle) -> None:
     _parse_wip_branch(handle.candidate)
     vcs = VaultVcs(handle.vault_root)
     worktree = _find_worktree(vcs, handle.candidate)
-    if worktree is not None:
-        vcs.remove_worktree(worktree["path"])
-    if vcs.branch_exists(handle.candidate):
-        vcs.delete_branch(handle.candidate, force=True)
+    with vault_mutation_span(handle.vault_root):
+        if worktree is not None:
+            vcs.remove_worktree(worktree["path"])
+        if vcs.branch_exists(handle.candidate):
+            vcs.delete_branch(handle.candidate, force=True)
 
 
 def prune_stale_worktrees(
@@ -356,9 +365,10 @@ def prune_stale_worktrees(
             if now - vcs.commit_timestamp(sha) < max_age_seconds:
                 continue
             worktree = _find_worktree(vcs, branch)
-            if worktree is not None:
-                vcs.remove_worktree(worktree["path"])
-            vcs.delete_branch(branch, force=True)
+            with vault_mutation_span(root):
+                if worktree is not None:
+                    vcs.remove_worktree(worktree["path"])
+                vcs.delete_branch(branch, force=True)
             removed.append(branch)
     except Exception:  # noqa: BLE001 -- housekeeping must never break the caller
         pass

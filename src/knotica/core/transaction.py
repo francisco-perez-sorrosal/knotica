@@ -21,10 +21,13 @@ Invariants (each is load-bearing; the module structure makes them evident):
   read (:func:`~knotica.core.writer_floor.admit`); a build below the floor, or
   that cannot read the record, is refused ``WRITER_FLOOR`` and the lock is
   released. :func:`vault_mutation_span`'s outermost entry makes the same
-  admission, so a write begins only behind one of those two admissions. Gap-fill
-  (``gapfill/gap_review.py``, ``gapfill/drain.py``) also takes the span lock
-  directly; every write it makes inside is a transaction, admitted at its own
-  ``__enter__``. The same read is also made once before the lock is asked for:
+  admission, so every commit and every ref move (a merge, a branch made, renamed,
+  deleted or fetched in) is admitted, at a transaction's entry or the span's
+  outermost entry. ``vault_span_lock`` is taken directly only by gap-fill
+  (``gapfill/gap_review.py``, ``gapfill/drain.py``), whose every write inside is a
+  transaction, admitted at its own ``__enter__``;
+  ``tests/test_writer_floor_census.py`` fails on a call that commits or moves a
+  ref outside both entries. The same read is also made once before the lock is asked for:
   the lock file is created by the first acquisition, and a write the floor
   already forbids must leave nothing behind. The read under the lock is the one
   that decides: a floor raised, or a record spoiled, between the two is met there.
