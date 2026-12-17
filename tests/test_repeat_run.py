@@ -255,7 +255,7 @@ def test_a_completed_run_commits_one_record_and_changes_nothing_else_in_the_vaul
 
     assert isinstance(outcome, Completed)
     assert git_commit_count(vault) == commits_before + 1
-    assert _files_of_head(vault) == {outcome.recorded.record_path, "log.md", ".knotica/format.json"}
+    assert _files_of_head(vault) == {outcome.recorded.record_path, "log.md"}
     assert outcome.recorded.record_path.startswith(f"{NOISE_FOLDER}/")
     assert git_status_porcelain(vault) == ""
     assert not (vault / TOPIC / ".knotica" / "eval-runs").exists()

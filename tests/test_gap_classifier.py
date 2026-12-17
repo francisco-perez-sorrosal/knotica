@@ -713,7 +713,7 @@ def test_gap_record_write_lands_in_exactly_one_commit_touching_only_the_gaps_fil
     # that is the standard one-commit-per-operation shape, not piggybacking.
     # The claim under test is narrower: no *other* content or state file (the
     # loop-state or metrics record) rides along in the same commit.
-    assert set(changed) == {gaps_path(TOPIC), "log.md", ".knotica/format.json"}, (
+    assert set(changed) == {gaps_path(TOPIC), "log.md"}, (
         "the gap-record commit must touch only gaps.jsonl (plus its own log.md entry) -- never "
         "bundled with a loop-state or metrics write in the same commit"
     )

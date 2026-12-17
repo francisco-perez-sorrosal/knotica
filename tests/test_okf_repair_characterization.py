@@ -98,11 +98,9 @@ def test_apply_changes_exactly_the_dry_run_planned_files(vault_seed, tmp_path):
     # report (covered on its own below), and the vault flock file the
     # single-writer transaction takes -- gitignored runtime state rather than
     # vault content, and itself the evidence that the repair is lock-guarded
-    # (this entry is the re-baseline the td-020 routing introduced), and the
-    # vault's format record, which this build's first write raises into the same
-    # commit. Everything else that changed must be exactly what the dry run
-    # planned, nothing more.
-    extras = {_report_relpath(), VAULT_LOCK_RELPATH, ".knotica/format.json"}
+    # (this entry is the re-baseline the td-020 routing introduced). Everything
+    # else that changed must be exactly what the dry run planned, nothing more.
+    extras = {_report_relpath(), VAULT_LOCK_RELPATH}
     assert new_files == extras
     assert apply_result.report_path is not None
     assert changed - extras == set(dry_result.files_changed)

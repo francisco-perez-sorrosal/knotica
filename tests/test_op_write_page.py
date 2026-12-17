@@ -214,7 +214,7 @@ def test_index_upsert_is_part_of_the_same_single_commit(template_vault):
 
     # Page + index.md + log.md are one atomic commit, not three.
     assert git_commit_count(template_vault) == before + 1
-    assert _head_files(template_vault) == {PAGE_PATH, "index.md", "log.md", ".knotica/format.json"}
+    assert _head_files(template_vault) == {PAGE_PATH, "index.md", "log.md"}
 
 
 def test_index_entry_updates_an_existing_pages_line_without_adding_a_duplicate(template_vault):

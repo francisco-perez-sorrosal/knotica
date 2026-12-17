@@ -498,7 +498,7 @@ def test_a_measurement_makes_one_commit_whose_only_files_are_its_record_and_the_
 
     assert git_commit_count(vault) == commits + 1
     changed = set(run_git(vault, "diff", "--name-only", "HEAD~1", "HEAD").split())
-    assert changed - {"log.md", ".knotica/format.json"} == {done.record_path}
+    assert changed - {"log.md"} == {done.record_path}
     assert done.record_path.startswith(_RECORD_FOLDER)
 
 
