@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from knotica.core.compiled import is_compiled_healthy, load_compiled
+from knotica.core.compiled import CompiledArtifact, is_compiled_healthy, load_compiled
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.page import TopicNotFoundError
 from knotica.core.models_config import resolve_models_config
@@ -25,7 +25,7 @@ from knotica.search import RipgrepBackend
 from knotica.search.retrieval import retrieve_search_results
 from knotica.store import VaultStore
 
-__all__ = ["QueryResult", "answer_question", "select_runner"]
+__all__ = ["QueryResult", "answer_question", "runner_kind", "select_runner"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +49,19 @@ class QueryResult:
         }
 
 
+def _healthy_artifact(store: VaultStore, topic: str) -> CompiledArtifact | None:
+    """The topic's compiled artifact when it is safe to serve, else ``None``."""
+    artifact = load_compiled(store, topic)
+    if artifact is not None and is_compiled_healthy(artifact):
+        return artifact
+    return None
+
+
+def runner_kind(store: VaultStore, topic: str) -> Literal["compiled", "baseline"]:
+    """Which runner :func:`select_runner` would build, without building a client."""
+    return "compiled" if _healthy_artifact(store, topic) is not None else "baseline"
+
+
 def select_runner(
     store: VaultStore,
     topic: str,
@@ -59,8 +72,8 @@ def select_runner(
 ) -> BaselineRunner:
     """Prefer a healthy compiled artifact; otherwise the baseline runner."""
     client = llm_client if llm_client is not None else AnthropicClient()
-    artifact = load_compiled(store, topic)
-    if is_compiled_healthy(artifact) and artifact is not None:
+    artifact = _healthy_artifact(store, topic)
+    if artifact is not None:
         return CompiledRunner(artifact, client, worker_snapshot=worker_snapshot, cache=cache)
     return MessagesApiRunner(client, worker_snapshot, cache=cache)
 
