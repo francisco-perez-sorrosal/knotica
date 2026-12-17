@@ -588,3 +588,172 @@ def test_a_path_outside_the_repository_is_an_error_not_an_answer(tmp_path: Path)
 
     with pytest.raises(GitError):
         VaultVcs(repo).is_ignored("../outside.md")
+
+
+# --- read_blobs_at: many blobs, one process ----------------------------------------------
+
+
+def _write_commit(repo: Path, files: dict[str, bytes]) -> str:
+    for name, content in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        run_git(repo, "add", "--", name)
+    run_git(repo, "commit", "-q", "-m", "files")
+    return git_head_sha(repo)
+
+
+def _processes(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    real_run = subprocess.run
+    started: list[list[str]] = []
+
+    def counting(command, **options):  # type: ignore[no-untyped-def]
+        started.append(list(command))
+        return real_run(command, **options)
+
+    monkeypatch.setattr(subprocess, "run", counting)
+    return started
+
+
+def test_blobs_answer_in_request_order_from_one_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"a/autonomy.json": b'{"state": "on"}\n', "b/autonomy.json": b"{}\n"})
+    vcs = VaultVcs(repo)
+    started = _processes(monkeypatch)
+
+    answers = vcs.read_blobs_at(
+        [("main", "b/autonomy.json"), ("main", "a/autonomy.json"), ("main", "b/autonomy.json")]
+    )
+
+    assert answers == ["{}\n", '{"state": "on"}\n', "{}\n"]
+    assert len(started) == 1
+    assert "cat-file" in started[0]
+
+
+def test_a_missing_blob_is_none_and_the_others_still_answer(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"a/autonomy.json": b"first\n", "c/autonomy.json": b"third\n"})
+
+    answers = VaultVcs(repo).read_blobs_at(
+        [("main", "a/autonomy.json"), ("main", "b/autonomy.json"), ("main", "c/autonomy.json")]
+    )
+
+    assert answers == ["first\n", None, "third\n"]
+
+
+def test_a_missing_ref_is_none_not_an_error(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"a/autonomy.json": b"x\n"})
+
+    answers = VaultVcs(repo).read_blobs_at(
+        [("nope", "a/autonomy.json"), ("main", "a/autonomy.json")]
+    )
+
+    assert answers == [None, "x\n"]
+
+
+@pytest.mark.parametrize("path", ["t/binary.json", "t"])
+def test_a_blob_that_is_not_utf8_text_and_a_folder_raise_value_error(
+    tmp_path: Path, path: str
+) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"t/binary.json": b"\xff\xfe\x00"})
+
+    with pytest.raises(ValueError):
+        VaultVcs(repo).read_blobs_at([("main", path)])
+
+
+def test_no_request_starts_no_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"a.md": b"x"})
+    vcs = VaultVcs(repo)
+    started = _processes(monkeypatch)
+
+    assert vcs.read_blobs_at([]) == []
+    assert started == []
+
+
+def test_one_batch_reads_different_commits_of_the_same_path(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    first = _write_commit(repo, {"t/autonomy.json": b"one\n"})
+    second = _write_commit(repo, {"t/autonomy.json": b"two\n"})
+
+    answers = VaultVcs(repo).read_blobs_at(
+        [(first, "t/autonomy.json"), (second, "t/autonomy.json")]
+    )
+
+    assert answers == ["one\n", "two\n"]
+
+
+def test_an_empty_blob_is_the_empty_string_not_none(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"t/empty.json": b"", "t/next.json": b"next\n"})
+
+    answers = VaultVcs(repo).read_blobs_at([("main", "t/empty.json"), ("main", "t/next.json")])
+
+    assert answers == ["", "next\n"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac\n",
+        b"windows\r\nline endings\r\n",
+        b"a lone\rreturn\n",
+        b"no final newline",
+        b"\n\n\n",
+        b"\xe6\x97\xa5\r\n" * 7,
+    ],
+)
+def test_a_blob_reads_as_the_single_read_does_whatever_its_bytes_and_line_endings(
+    tmp_path: Path, content: bytes
+) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"t/one.json": content, "t/two.json": b"after\n"})
+    vcs = VaultVcs(repo)
+
+    batch = vcs.read_blobs_at(
+        [("main", "t/one.json"), ("main", "t/two.json"), ("main", "t/gone.json")]
+    )
+
+    assert batch == [vcs.read_file_at("main", "t/one.json"), "after\n", None]
+
+
+def test_a_blob_that_looks_like_the_next_header_does_not_end_the_read_early(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    lookalike = ("0" * 40 + " blob 3\n").encode()
+    _write_commit(repo, {"t/one.json": b"x\r\n" + lookalike + b"tail\r\n", "t/two.json": b"y\n"})
+
+    batch = VaultVcs(repo).read_blobs_at([("main", "t/one.json"), ("main", "t/two.json")])
+
+    assert batch == ["x\n" + "0" * 40 + " blob 3\ntail\n", "y\n"]
+
+
+def test_a_path_with_spaces_and_non_ascii_characters_is_asked_as_written(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    name = "sp ace/\u65e5\u672c/autonomy.json"
+    _write_commit(repo, {name: b"ok\n"})
+
+    assert VaultVcs(repo).read_blobs_at([("main", name)]) == ["ok\n"]
+
+
+def test_a_request_holding_a_line_break_is_refused(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"a.md": b"x"})
+
+    with pytest.raises(ValueError, match="line break"):
+        VaultVcs(repo).read_blobs_at([("main", "a\nb.md")])
+
+
+def test_the_batch_changes_nothing_in_the_repository(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write_commit(repo, {"a.md": b"x"})
+    before = run_git(repo, "for-each-ref") + run_git(repo, "status", "--porcelain")
+
+    VaultVcs(repo).read_blobs_at([("main", "a.md"), ("main", "b.md")])
+
+    assert run_git(repo, "for-each-ref") + run_git(repo, "status", "--porcelain") == before

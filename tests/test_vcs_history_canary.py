@@ -22,7 +22,7 @@ from support.vault import git_head_sha, run_git
 FOLDER = "topic/sources"
 BLOCK = render_trailer_block(TEST_PRINCIPAL, TransactionOperation.REPAIR)
 COMMITTED_ON = "2025-03-04"
-READ_ONLY_SUBCOMMANDS = frozenset({"rev-parse", "rev-list", "log", "cat-file"})
+READ_ONLY_SUBCOMMANDS = frozenset({"rev-parse", "rev-list", "log", "cat-file", "diff-tree"})
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -370,11 +370,15 @@ def test_the_records_of_one_commit_all_read_that_commit(tmp_path: Path) -> None:
 # --- read-only ---------------------------------------------------------------------------
 
 
-def test_both_queries_run_only_read_git_subcommands_with_optional_locks_off(
+def test_every_query_runs_only_read_git_subcommands_with_optional_locks_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _repo(tmp_path)
     _commit(repo, f"{FOLDER}/a.md")
+    run_git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "side/b.md")
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
     vcs = VaultVcs(repo)
     real_run = vcs._run
     seen: list[tuple[str, object]] = []
@@ -387,7 +391,10 @@ def test_both_queries_run_only_read_git_subcommands_with_optional_locks_off(
 
     vcs.first_parent_line("main")
     vcs.records_added("main", FOLDER)
+    vcs.history_rows("main")
+    vcs.read_blobs_at([("main", f"{FOLDER}/a.md")])
 
+    assert {"log", "diff-tree", "cat-file"} <= {name for name, _ in seen}
     assert {name for name, _ in seen} <= READ_ONLY_SUBCOMMANDS
     assert {locks for _, locks in seen} == {False}
 
