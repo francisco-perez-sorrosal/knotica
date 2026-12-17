@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from knotica.core import branch_namespaces
+from knotica.core.autonomy import Acting
 from knotica.core.arena import ArenaState, ScoreFn, ScorerInfo, VariantSpec
 from knotica.core.arena_resolve import run_arena_and_resolve
 from knotica.core.band import band_status
@@ -560,9 +561,11 @@ class LoopRunner:
         vault runs inside one of these so a concurrent pass (a background watcher
         vs. a synchronous gate) cannot interleave its git steps and corrupt the
         tree. Nested acquisitions reuse the held flock; eval and the arena race
-        stay outside it (they run on a throwaway clone).
+        stay outside it (they run on a throwaway clone). The span acts as the run's
+        principal for the run's topic, so an unattended pass is refused where it
+        merges once the topic no longer reads ``on``.
         """
-        return vault_mutation_span(self._root)
+        return vault_mutation_span(self._root, acting=Acting(self._principal, self._topic))
 
     def _safe_delete_branch(self, branch: str) -> None:
         """Delete ``branch`` if it still exists."""

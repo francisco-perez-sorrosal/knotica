@@ -28,9 +28,17 @@ Invariants (each is load-bearing; the module structure makes them evident):
   transaction, admitted at its own ``__enter__``;
   ``tests/test_writer_floor_census.py`` fails on a call that commits or moves a
   ref outside both entries. The same read is also made once before the lock is asked for:
-  the lock file is created by the first acquisition, and a write the floor
-  already forbids must leave nothing behind. The read under the lock is the one
-  that decides: a floor raised, or a record spoiled, between the two is met there.
+  the lock file is created by the first acquisition, and a write the floor (or the
+  switch below) already forbids must leave nothing behind. The read under the lock is
+  the one that decides: a floor raised, or a record spoiled, between the two is met there.
+* **No unattended write is made for a topic that does not read ``on``.** Right after
+  the floor, at both reads, a transaction on the canonical vault (not a
+  ``work_dir``, not a ``clone``) whose principal acts on the surface ``loop`` and whose
+  topic slot names a topic is refused ``ACCESS_DENIED`` unless the topic's switch,
+  read at the default branch's tip, says ``on``; a span that carries
+  :class:`~knotica.core.autonomy.Acting` makes the same refusal at its outermost
+  entry, so a merge is held to it too, and a pass in flight when a person switches its
+  topic off commits nothing after the switch. An attended principal is not held to it.
 * **Writes are buffered, then applied at exit.** :meth:`VaultTransaction.write`
   only records intent (scrubbing the content as it does). Nothing touches the
   filesystem until the block exits cleanly, which keeps the window between the
@@ -90,7 +98,8 @@ from pathlib import PurePath
 from types import TracebackType
 from typing import Literal, NoReturn
 
-from knotica.core import writer_floor
+from knotica.core import autonomy, writer_floor
+from knotica.core.autonomy import Acting
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.lock import (
@@ -332,15 +341,15 @@ class VaultTransaction:
     def __enter__(self) -> "VaultTransaction":
         if self._active or self._result is not None:
             raise RuntimeError("VaultTransaction is single-use; create a new one per operation")
-        writer_floor.admit(self._lock_root)  # the early look: see the module docstring
+        self._admit()  # the early look: see the module docstring
         lock = vault_lock(self._lock_root, timeout=self._lock_timeout)
         try:
             lock.__enter__()
         except LockBusyError as error:
             raise KnoticaError(ErrorCode.LOCK_BUSY, str(error)) from error
         try:
-            writer_floor.admit(self._lock_root)
-        except KnoticaError:
+            self._admit()
+        except Exception:
             # ``__exit__`` never runs when ``__enter__`` raises: release here.
             lock.__exit__(None, None, None)
             raise
@@ -354,6 +363,17 @@ class VaultTransaction:
         self._lock = lock
         self._active = True
         return self
+
+    def _admit(self) -> None:
+        """Refuse a write the floor or the topic's switch forbids; read-only.
+
+        The switch binds only a write made on the canonical vault itself: a ``work_dir``
+        write lands on a branch of its own and a ``clone`` one in a throwaway copy,
+        neither a commit on the default branch.
+        """
+        writer_floor.admit(self._lock_root)
+        if not self._clone and self._vcs.root == self._lock_root:
+            autonomy.refuse_if_switched_off(self._vcs, Acting(self._principal, self._topic))
 
     def __exit__(
         self,
@@ -590,6 +610,7 @@ def vault_mutation_span(
     vault_root: str | PurePath,
     *,
     lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
+    acting: Acting | None = None,
 ) -> Iterator[None]:
     """Bracket a contiguous real-vault git-mutation span under the vault flock.
 
@@ -610,6 +631,9 @@ def vault_mutation_span(
 
     The same entry admits the build against the vault's writer floor before it
     heals anything, so a merge made inside the span is never made by a build below it.
+    A span that carries ``acting`` (who merges, and for which topic) makes the switch's
+    refusal there too: an unattended merge for a topic that does not read ``on`` is
+    refused before it begins. A span nested in another is admitted by the outer one.
 
     Raises:
         KnoticaError: ``LOCK_BUSY`` (retryable) when the span flock is contended
@@ -618,7 +642,7 @@ def vault_mutation_span(
             the vault's floor or cannot read it (the span is released).
     """
     vcs = VaultVcs(vault_root)
-    writer_floor.admit(vcs.root)  # the early look: see the module docstring
+    _admit_span(vcs, acting)  # the early look: see the module docstring
     span = vault_span_lock(vcs.root, timeout=lock_timeout)
     try:
         is_outermost = span.__enter__()
@@ -626,11 +650,18 @@ def vault_mutation_span(
         raise KnoticaError(ErrorCode.LOCK_BUSY, str(error)) from error
     try:
         if is_outermost:
-            writer_floor.admit(vcs.root)
+            _admit_span(vcs, acting)
             vcs.heal_git_mutation_state()
         yield
     finally:
         span.__exit__(None, None, None)
+
+
+def _admit_span(vcs: VaultVcs, acting: Acting | None) -> None:
+    """Refuse a merge the floor, or the switch of the topic ``acting`` names, forbids."""
+    writer_floor.admit(vcs.root)
+    if acting is not None:
+        autonomy.refuse_if_switched_off(vcs, acting)
 
 
 def restore_worktree_paths(

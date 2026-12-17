@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from knotica.core.autonomy import Acting
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
 from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
@@ -135,7 +136,9 @@ def loop_promote(
             }
         )
 
-    span = vault_mutation_span(vcs.root, lock_timeout=lock_timeout)
+    span = vault_mutation_span(
+        vcs.root, lock_timeout=lock_timeout, acting=Acting(principal, cleaned_topic)
+    )
     try:
         span.__enter__()
     except KnoticaError as error:

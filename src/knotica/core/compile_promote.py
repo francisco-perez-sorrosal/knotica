@@ -18,6 +18,7 @@ from knotica.core.compile_state import (
     read_compile_state,
     record_compile_promoted,
 )
+from knotica.core.autonomy import Acting
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
 from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS
 from knotica.core.metrics import (
@@ -123,7 +124,10 @@ def compile_promote(
             }
         )
 
-    span = vault_mutation_span(vcs.root, lock_timeout=lock_timeout)
+    cleaned_topic = topic.strip().strip("/")
+    span = vault_mutation_span(
+        vcs.root, lock_timeout=lock_timeout, acting=Acting(principal, cleaned_topic)
+    )
     try:
         span.__enter__()
     except KnoticaError as error:
@@ -136,7 +140,7 @@ def compile_promote(
             commit_sha = _merge_compile_branch(
                 vcs,
                 cleaned_branch,
-                cleaned_topic=topic.strip().strip("/"),
+                cleaned_topic=cleaned_topic,
                 principal=principal,
             )
         except GitError as error:
@@ -151,7 +155,6 @@ def compile_promote(
     finally:
         span.__exit__(None, None, None)
 
-    cleaned_topic = topic.strip().strip("/")
     parents = vcs.merge_parents(commit_sha)
     if parents is not None:
         base_sha, head_sha = parents
