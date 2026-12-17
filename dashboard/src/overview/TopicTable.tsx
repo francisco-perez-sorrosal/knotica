@@ -7,6 +7,7 @@ import { ActivityHint, type ReadActivity } from "./ActivityHint";
 import {
   ACTIVITY_WORDS,
   autonomyWords,
+  goalsWords,
   relativeTime,
   scoreHint,
   scoreWords,
@@ -17,6 +18,7 @@ import {
 } from "./overviewWords";
 import type {
   ActivityKind,
+  GoalsSummary,
   OverviewActivity,
   OverviewTopic,
   OverviewTopicRead,
@@ -40,6 +42,7 @@ const COLUMNS = [
   "autonomy",
   "score",
   "trend",
+  "goals",
   "last activity",
   "needs you",
 ] as const;
@@ -133,6 +136,9 @@ function ReadRow({
       <td data-label="trend">
         <TrendCell id={id("trend")} trend={topic.trend} />
       </td>
+      <td data-label="goals">
+        <GoalsCell id={id("goals")} goals={topic.goals} />
+      </td>
       <td data-label="last activity">
         {lastActivity(id("activity"), topic.last_activity, now)}
       </td>
@@ -146,6 +152,23 @@ function ReadRow({
 function AutonomyCell({ autonomy }: { autonomy: string | undefined }) {
   const { text, tone } = autonomyWords(autonomy);
   return <span data-tone={tone}>{text}</span>;
+}
+
+function GoalsCell({
+  id,
+  goals,
+}: {
+  id: string;
+  goals: GoalsSummary | undefined;
+}) {
+  // A server that predates the field says nothing, so nothing is claimed.
+  if (goals === undefined) return <span data-tone="muted">—</span>;
+  const { text, tone, hint } = goalsWords(goals, "cell");
+  return (
+    <span data-tone={tone}>
+      <Worded id={id} title="Goals" words={text} hint={hint} />
+    </span>
+  );
 }
 
 /** Words that are their own term when a sentence explains them, plain when not. */

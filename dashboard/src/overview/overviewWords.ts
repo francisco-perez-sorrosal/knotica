@@ -7,6 +7,7 @@ import type { IconName } from "../icons";
 import type { SectionTone } from "../SectionCard";
 import type {
   ActivityKind,
+  GoalsSummary,
   OverviewBand,
   OverviewScore,
   Signal,
@@ -147,6 +148,61 @@ export function autonomyWords(autonomy: string | undefined): AutonomyWords {
   return known
     ? { text: value, ...known }
     : { text: spaced(value), sentence: null, tone: "neutral" };
+}
+
+/** Where a goals state is told: the overview's cell, or the Observe stage's stat. */
+export type GoalsPlace = "cell" | "stat";
+
+/** The pass rate as words, with a sentence only where a reason can be told. */
+export interface GoalsWords {
+  text: string;
+  tone: WordTone;
+  hint: string | null;
+}
+
+const GOALS_UNREADABLE_HINTS = new Map([
+  [
+    "malformed",
+    "The goals record was changed outside knotica and cannot be read. Ask the owner to restore it from the vault's history.",
+  ],
+  ["read_failed", "The file could not be read; try again."],
+]);
+
+// A rate is a measurement, never a verdict: no state is `good` or `bad`, and an
+// absence is muted rather than neutral so it never reads as a count of zero.
+const goalsWord = (place: GoalsPlace, cell: string, stat: string): string =>
+  place === "cell" ? cell : stat;
+
+/** A state this build does not know is shown as itself, spaced. */
+export function goalsWords(goals: GoalsSummary, place: GoalsPlace): GoalsWords {
+  switch (goals.state) {
+    case "absent":
+      return { text: "no goals", tone: "muted", hint: null };
+    case "none_approved":
+      return {
+        text: goalsWord(place, "no approved goals", "none approved"),
+        tone: "neutral",
+        hint: null,
+      };
+    case "counted":
+      return {
+        text: `${goals.passing} of ${goals.total} passing`,
+        tone: "neutral",
+        hint: null,
+      };
+    case "unreadable":
+      return {
+        text: goalsWord(place, "goals unreadable", "unreadable"),
+        tone: "neutral",
+        hint: GOALS_UNREADABLE_HINTS.get(goals.reason) ?? null,
+      };
+    default:
+      return {
+        text: spaced((goals as { state: string }).state),
+        tone: "neutral",
+        hint: null,
+      };
+  }
 }
 
 /** What to run to see what is wrong with a vault that cannot be read. */

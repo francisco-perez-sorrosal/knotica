@@ -51,6 +51,18 @@ export interface Signal {
   count: number;
 }
 
+/**
+ * A topic's pass rate over its current goals, as the server states it: no goals
+ * at all, a charter with none approved, a count, or a record that cannot be
+ * read (`malformed` or `read_failed`). The words module shows a state or reason
+ * it does not know as itself.
+ */
+export type GoalsSummary =
+  | { state: "absent" }
+  | { state: "none_approved" }
+  | { state: "counted"; passing: number; total: number }
+  | { state: "unreadable"; reason: string };
+
 export interface OverviewTopicRead {
   name: string;
   status: "read";
@@ -63,6 +75,8 @@ export interface OverviewTopicRead {
    *  may grow. Absent on a server that predates it: read it as `off`, as an
    *  absent record is. A hole has none. */
   autonomy?: string;
+  /** The topic's pass rate. Absent on a server that predates it: claim nothing. */
+  goals?: GoalsSummary;
 }
 
 export interface OverviewTopicHole {

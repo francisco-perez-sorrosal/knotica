@@ -94,7 +94,7 @@ describe("the table's frame", () => {
     );
   });
 
-  it("names its six columns", () => {
+  it("names its seven columns", () => {
     const { container } = show([topic("a")]);
     const headers = Array.from(
       container.querySelectorAll('thead th[scope="col"]'),
@@ -104,6 +104,7 @@ describe("the table's frame", () => {
       "autonomy",
       "score",
       "trend",
+      "goals",
       "last activity",
       "needs you",
     ]);
@@ -388,9 +389,9 @@ describe("a topic that cannot be read", () => {
     expect(rows[0]?.querySelectorAll("td").length).toBe(1);
   });
 
-  it("spans the five columns and is no link, since its stage cannot open", () => {
+  it("spans the six columns and is no link, since its stage cannot open", () => {
     const { rows } = show([hole]);
-    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("5");
+    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("6");
     expect(rows[0]?.querySelector("a")).toBeNull();
   });
 
