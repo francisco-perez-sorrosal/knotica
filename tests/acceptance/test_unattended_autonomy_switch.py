@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from knotica.cli.common import EXIT_ACCESS_DENIED
+
 from drivers.control_center import (
     Configured,
     answer_text,
@@ -165,8 +167,10 @@ def test_a_switch_on_the_command_line_by_a_principal_that_is_not_a_person_is_ref
 
     run = switch_from_cli(template_vault, TOPIC, "on", declaration)
 
-    assert run.exit_code != 0, run.stdout
-    assert "ACCESS_DENIED" in run.stderr, run.stderr
+    # The command line answers ACCESS_DENIED with one line on stderr and exit status 6
+    # (EXIT_ACCESS_DENIED), as every instrument command does; it prints no code word.
+    assert run.exit_code == EXIT_ACCESS_DENIED, (run.exit_code, run.stderr)
+    assert run.stderr.strip(), run.stderr
     assert footprint(template_vault) == before
 
 
