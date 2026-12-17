@@ -38,6 +38,7 @@ from knotica.core.loop_state import (
     newest_eval_scalar,
     read_loop_state,
     refuse_unreachable,
+    write_baseline_policy,
     write_loop_state,
 )
 from knotica.core.operation_classes import TransactionOperation
@@ -372,18 +373,7 @@ class LoopRunner:
 
     def set_baseline_policy(self, policy: str) -> LoopState:
         """Persist the gate policy: ``latest`` (track reality) or ``best`` (ratchet)."""
-        cleaned = policy.strip().lower()
-        if cleaned not in {"latest", "best"}:
-            raise ValueError(f"baseline policy must be 'latest' or 'best', got {policy!r}")
-        state = read_loop_state(self._store, self._topic) or empty_loop_state(self._topic)
-        return write_loop_state(
-            self._store,
-            self._root,
-            state.model_copy(update={"baseline_policy": cleaned}),
-            title=f"baseline policy {cleaned}",
-            operation=TransactionOperation.BASELINE_POLICY,
-            principal=self._principal,
-        )
+        return write_baseline_policy(self._store, self._root, self._topic, policy, self._principal)
 
     def rebaseline(self, mode: str = "best") -> LoopState:
         """Re-freeze the baseline from metrics history — no eval, no CLI math.

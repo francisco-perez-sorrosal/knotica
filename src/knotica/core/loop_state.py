@@ -58,6 +58,7 @@ __all__ = [
     "newest_eval_scalar",
     "read_loop_state",
     "refuse_unreachable",
+    "write_baseline_policy",
     "write_loop_state",
 ]
 
@@ -289,6 +290,28 @@ def write_loop_state(
         ) as txn:
             txn.write(path, _document(stored, fresh))
     return fresh
+
+
+def write_baseline_policy(
+    store: VaultStore, vault_root: Path, topic: str, policy: str, principal: Principal
+) -> LoopState:
+    """Persist the gate policy: ``latest`` (track reality) or ``best`` (ratchet).
+
+    The one writer of a topic's policy; the runner's setter and the repair both call it,
+    so neither needs a runner built to change a policy.
+    """
+    cleaned = policy.strip().lower()
+    if cleaned not in {"latest", "best"}:
+        raise ValueError(f"baseline policy must be 'latest' or 'best', got {policy!r}")
+    state = read_loop_state(store, topic) or empty_loop_state(topic)
+    return write_loop_state(
+        store,
+        vault_root,
+        state.model_copy(update={"baseline_policy": cleaned}),
+        title=f"baseline policy {cleaned}",
+        operation=TransactionOperation.BASELINE_POLICY,
+        principal=principal,
+    )
 
 
 def _document(stored: Absent | Parsed[LoopState], state: LoopState) -> str:
