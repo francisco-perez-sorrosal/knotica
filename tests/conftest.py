@@ -37,6 +37,9 @@ import pytest
 
 from support.vault import run_git
 
+from knotica.core import format_level, writer_floor
+from knotica.core.kept_whole import Absent
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = REPO_ROOT / "vault-template"
 
@@ -80,13 +83,19 @@ def managed_tempdir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
 
 @pytest.fixture(scope="session")
 def vault_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Copy-source cache: template + git init + initial commit, built once per session.
+    """Copy-source cache: template + format record + git init + initial commit, once per session.
 
     Tests must never mutate the seed — request ``template_vault`` for a
     mutable instance.
     """
     seed = tmp_path_factory.mktemp("vault-seed") / "vault"
     shutil.copytree(TEMPLATE_DIR, seed)
+    # A vault knotica creates holds its format record from the first commit; model that.
+    record = seed / writer_floor.FLOOR_PATH
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        writer_floor.floor_document(Absent(), format_level.FORMAT_LEVEL), encoding="utf-8"
+    )
     run_git(seed, "init")
     run_git(seed, "config", "user.name", "knotica-tests")
     run_git(seed, "config", "user.email", "tests@knotica.invalid")
