@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from knotica.core.compile_promote import compile_promote
+from knotica.core.autonomy import autonomy_path
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopRunner, wrap_harness_result
 from knotica.core.loop_promote import loop_promote
@@ -47,6 +48,10 @@ HARNESS = "fake-merge-guard"
 BASELINE = 0.50
 LOOP_STATE = loop_state_path(TOPIC)
 NOISE_RECORD = f"{TOPIC}/.knotica/noise/20261208T101500Z-0a1b2c3d.json"
+AUTONOMY = autonomy_path(TOPIC)
+AUTONOMY_REFUSAL = "a topic's autonomy switch"
+SWITCHED_ON = json.dumps({"schema_version": 1, "state": "on"})
+SWITCHED_OFF = json.dumps({"schema_version": 1, "state": "off"})
 CONTENT_PAGE = f"{TOPIC}/forged-branch-page.md"
 SIDE = "outside/forged"
 RESULT_BRANCH = "loop/r/0123456789ab"
@@ -124,6 +129,44 @@ def test_merging_a_branch_that_carries_a_noise_record_is_refused_naming_the_file
         vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
 
     assert _head_and_file(template_vault, NOISE_RECORD) == (before, False)
+
+
+def test_merging_a_branch_that_switches_a_topics_autonomy_on_is_refused_naming_it_and_its_kind(
+    template_vault: Path,
+) -> None:
+    _branch_carrying(template_vault, SIDE, AUTONOMY, SWITCHED_ON)
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError, match=AUTONOMY) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
+
+    assert refused.value.refused == ((AUTONOMY, AUTONOMY_REFUSAL),)
+    assert _head_and_file(template_vault, AUTONOMY) == (before, False)
+    assert not vcs.is_merge_in_progress()
+
+
+def _rewrite_the_switch(root: Path) -> None:
+    _stage(root, AUTONOMY, SWITCHED_OFF)
+
+
+def _delete_the_switch(root: Path) -> None:
+    run_git(root, "rm", "-q", "--", AUTONOMY)
+
+
+@pytest.mark.parametrize("change", (_rewrite_the_switch, _delete_the_switch))
+def test_a_branch_that_rewrites_or_deletes_a_switch_a_person_made_is_refused(
+    template_vault: Path, change: Callable[[Path], None]
+) -> None:
+    _commit_file(template_vault, AUTONOMY, SWITCHED_ON, "test: a person switched it on")
+    _branch_doing(template_vault, SIDE, change)
+    vcs = VaultVcs(template_vault)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.refused == ((AUTONOMY, AUTONOMY_REFUSAL),)
+    assert (template_vault / AUTONOMY).read_text(encoding="utf-8") == SWITCHED_ON
 
 
 def test_a_branch_carrying_the_loop_state_under_another_case_is_refused(

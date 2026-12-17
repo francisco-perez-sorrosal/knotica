@@ -129,6 +129,12 @@ def topic_of(rel_path: str) -> str:
 #: reads :data:`NOISE_RECORDS_FOLDER`.
 _MACHINE_DIR = ".knotica"
 _LOOP_STATE_FILENAME = "loop-state.json"
+#: A topic's autonomy switch, beside its loop state. If the name moves, ``core.autonomy``
+#: moves with it (``tests/test_vault_layout.py`` pins the two against each other).
+_AUTONOMY_FILENAME = "autonomy.json"
+#: The vault's format record, in the vault root's own machine folder: the one record kind
+#: that is not a topic's.
+_FORMAT_FILENAME = "format.json"
 _NOISE_DIR = "noise"
 #: The name of a topic's canary folder, below its machine folder: the one name every
 #: reader of the canary imports.
@@ -148,22 +154,26 @@ NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
 
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,
-#: one of the two files of its frozen golden set, the golden review's reviewed file, or a
-#: file of its canary folder.
-MachineRecord = Literal["loop-state", "measurement", "golden-set", "golden-review", "canary"]
+#: one of the two files of its frozen golden set, the golden review's reviewed file, a file
+#: of its canary folder, its autonomy switch, or the vault's format record.
+MachineRecord = Literal[
+    "loop-state", "measurement", "golden-set", "golden-review", "canary", "autonomy", "format"
+]
 
 
 def is_protected_machine_record(rel_path: str) -> bool:
     """Return whether ``rel_path`` is one of the records only knotica writes (:data:`MachineRecord`).
 
-    ``<topic>/.knotica/loop-state.json``, any path under ``<topic>/.knotica/noise/`` or
-    ``<topic>/.knotica/canary/``, and ``golden.jsonl``, ``MANIFEST.json`` and
-    ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``. No merge may bring
-    one in: a branch built outside knotica could otherwise carry a baseline, a band or a
-    measurement past every writer's guard, replace the golden set a band in use was
-    measured on (which takes that band out of use with no person's act), or write the
-    canary or the review a person signed. The other files of the datasets folder (the
-    review's staging file, the training set) are not protected.
+    ``<topic>/.knotica/loop-state.json`` and ``<topic>/.knotica/autonomy.json``, any path
+    under ``<topic>/.knotica/noise/`` or ``<topic>/.knotica/canary/``, ``golden.jsonl``,
+    ``MANIFEST.json`` and ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``,
+    and the vault's own ``.knotica/format.json``. No merge may bring one in: a branch built
+    outside knotica could otherwise carry a baseline, a band or a measurement past every
+    writer's guard, replace the golden set a band in use was measured on (which takes that
+    band out of use with no person's act), write the canary or the review a person signed,
+    switch a topic's autonomy on, or lower the floor a vault's newer writers raised. The
+    other files of the datasets folder (the review's staging file, the training set) are
+    not protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -180,8 +190,12 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
     """
     parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
     match parts:
+        case (folder, name) if folder == _MACHINE_DIR and name == _FORMAT_FILENAME:
+            return "format"
         case (_, folder, name) if folder == _MACHINE_DIR and name == _LOOP_STATE_FILENAME:
             return "loop-state"
+        case (_, folder, name) if folder == _MACHINE_DIR and name == _AUTONOMY_FILENAME:
+            return "autonomy"
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
             return "measurement"
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == CANARY_DIR:
@@ -239,6 +253,8 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
     "golden-set": "a topic's frozen golden set",
     "golden-review": "a topic's reviewed golden candidates",
     "canary": "a file of a topic's canary folder",
+    "autonomy": "a topic's autonomy switch",
+    "format": "the vault's format record",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
