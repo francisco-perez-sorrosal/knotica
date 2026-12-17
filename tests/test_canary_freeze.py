@@ -308,7 +308,7 @@ def test_the_freeze_is_one_commit_of_the_two_files_and_the_log_with_the_operatio
     assert isinstance(done, Frozen)
     assert git_commit_count(vault) == count + 1
     assert changed_paths(vault, before) == sorted(
-        [canary_set_path(TOPIC), canary_manifest_path(TOPIC), "log.md"]
+        [canary_set_path(TOPIC), canary_manifest_path(TOPIC), "log.md", ".knotica/format.json"]
     )
     assert done.commit == git_head_sha(vault)
     assert done.n_frozen == 2

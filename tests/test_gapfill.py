@@ -762,7 +762,7 @@ def test_report_gap_lands_in_exactly_one_commit_touching_only_the_gaps_file(
     assert after_count == before_count + 1, "one reported gap must land in exactly one new commit"
     vcs = VaultVcs(template_vault)
     changed = vcs.changed_paths(before_sha, vcs.head_sha())
-    assert set(changed) == {gaps_path(TOPIC), "log.md"}, (
+    assert set(changed) == {gaps_path(TOPIC), "log.md", ".knotica/format.json"}, (
         "the report_gap commit must touch only gaps.jsonl (plus its own log.md entry)"
     )
 

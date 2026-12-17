@@ -66,9 +66,9 @@ def _store(vault: Path) -> LocalFSStore:
 
 
 def _committed_paths(vault: Path) -> list[str]:
-    """Vault-relative paths touched by the ``HEAD`` commit, sorted."""
+    """Vault-relative paths the act touched in the ``HEAD`` commit, sorted (not the floor's record)."""
     out = run_git(vault, "show", "--name-only", "--format=", "HEAD")
-    return sorted(line for line in out.splitlines() if line.strip())
+    return sorted(line for line in out.splitlines() if line not in ("", ".knotica/format.json"))
 
 
 def _write_page_b(vault: Path, *, title: str = "Reflexion") -> object:

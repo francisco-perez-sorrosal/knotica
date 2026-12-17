@@ -31,6 +31,12 @@ Invariants (each is load-bearing; the module structure makes them evident):
   the lock file is created by the first acquisition, and a write the floor (or the
   switch below) already forbids must leave nothing behind. The read under the lock is
   the one that decides: a floor raised, or a record spoiled, between the two is met there.
+* **The floor rises in the commit of the first write of a newer build.** When that read says the
+  floor is to be raised (no record, or a build above it), the act's one commit also holds
+  ``.knotica/format.json`` at the build's level, keeping every field the record held; the
+  record is in neither ``touched_paths`` nor the log entry's pages, and an act that changes
+  nothing raises nothing. Only a transaction on the canonical vault itself raises it (not a
+  ``work_dir``, not a ``clone``), and a merge never does.
 * **No unattended write is made for a topic that does not read ``on``.** Right after
   the floor, at both reads, a transaction on the canonical vault (not a
   ``work_dir``, not a ``clone``) whose principal acts on the surface ``loop`` and whose
@@ -102,6 +108,7 @@ from knotica.core import autonomy, writer_floor
 from knotica.core.autonomy import Acting
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
+from knotica.core.kept_whole import Unreadable, read_for_rewrite
 from knotica.core.lock import (
     DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
     LockBusyError,
@@ -115,6 +122,7 @@ from knotica.core.records import format_commit_subject
 from knotica.okf.log_fmt import prepend_operation_log
 from knotica.core.scrub import RedactedSpan, scrub
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.writer_floor import FLOOR_PATH, FloorRecord, floor_document
 from knotica.store import VaultStore
 
 #: Vault-relative path of the operation log the transaction appends to.
@@ -336,6 +344,7 @@ class VaultTransaction:
         self._redactions: dict[str, tuple[RedactedSpan, ...]] = {}
         self._lock: AbstractContextManager[None] | None = None
         self._active = False
+        self._raise_floor_to: int | None = None
         self._result: TransactionResult | None = None
 
     def __enter__(self) -> "VaultTransaction":
@@ -348,7 +357,7 @@ class VaultTransaction:
         except LockBusyError as error:
             raise KnoticaError(ErrorCode.LOCK_BUSY, str(error)) from error
         try:
-            self._admit()
+            self._raise_floor_to = self._admit()
         except Exception:
             # ``__exit__`` never runs when ``__enter__`` raises: release here.
             lock.__exit__(None, None, None)
@@ -364,16 +373,18 @@ class VaultTransaction:
         self._active = True
         return self
 
-    def _admit(self) -> None:
-        """Refuse a write the floor or the topic's switch forbids; read-only.
+    def _admit(self) -> int | None:
+        """Refuse a write the floor or the topic's switch forbids; the level to raise the floor to.
 
-        The switch binds only a write made on the canonical vault itself: a ``work_dir``
-        write lands on a branch of its own and a ``clone`` one in a throwaway copy,
-        neither a commit on the default branch.
+        Read-only. The switch binds, and the floor rises with, only a write made on the
+        canonical vault itself: a ``work_dir`` write lands on a branch of its own and a
+        ``clone`` one in a throwaway copy, neither a commit on the default branch.
         """
-        writer_floor.admit(self._lock_root)
-        if not self._clone and self._vcs.root == self._lock_root:
-            autonomy.refuse_if_switched_off(self._vcs, Acting(self._principal, self._topic))
+        raise_to = writer_floor.admit(self._lock_root)
+        if self._clone or self._vcs.root != self._lock_root:
+            return None
+        autonomy.refuse_if_switched_off(self._vcs, Acting(self._principal, self._topic))
+        return raise_to
 
     def __exit__(
         self,
@@ -524,6 +535,9 @@ class VaultTransaction:
                 touched.append(path)
             self._store.write_text_atomic(LOG_PATH, log_content)
             touched.append(LOG_PATH)
+            if self._raise_floor_to is not None:
+                self._store.write_text_atomic(FLOOR_PATH, self._floor_text(self._raise_floor_to))
+                touched.append(FLOOR_PATH)
             commit_sha = self._commit(touched)
         except BaseException as error:
             self._rollback_and_raise(touched, pre_head, error)
@@ -533,6 +547,15 @@ class VaultTransaction:
             touched_paths=tuple(changed) + tuple(deletes),
             redactions=redactions,
         )
+
+    def _floor_text(self, level: int) -> str:
+        """The format record raised to ``level``, every field it held kept."""
+        stored = read_for_rewrite(self._store, FLOOR_PATH, FloorRecord)
+        if isinstance(stored, Unreadable):  # admitted under this lock a moment ago: spoiled since
+            raise KnoticaError(
+                ErrorCode.WRITER_FLOOR, f"The format record is unreadable: {stored.reason}."
+            )
+        return floor_document(stored, level)
 
     def _commit(self, touched: list[str]) -> str:
         """The one scoped commit, naming who acted and which operation."""

@@ -139,7 +139,7 @@ def test_a_reading_lands_at_its_own_path_in_one_commit_with_the_first_look(templ
 def test_the_commit_changes_the_record_and_the_activity_log_and_nothing_else(template_vault):
     committed = take_reading(template_vault)
 
-    assert head_files(template_vault) == {committed.record_path, "log.md"}
+    assert head_files(template_vault) == {committed.record_path, "log.md", ".knotica/format.json"}
 
 
 def test_the_commit_carries_the_four_trailers_of_the_canary_record_operation(template_vault):
@@ -181,7 +181,7 @@ def test_a_measurement_of_five_runs_adds_five_looks_and_the_next_reading_is_look
     committed = take_measurement(template_vault)
 
     assert [run.look for run in committed.runs] == [1, 2, 3, 4, 5]
-    assert head_files(template_vault) == {committed.record_path, "log.md"}
+    assert head_files(template_vault) == {committed.record_path, "log.md", ".knotica/format.json"}
     assert take_reading(template_vault).look == RUNS_OF_A_MEASUREMENT + 1
 
 

@@ -6,14 +6,17 @@ topic, git-bootstrap the result. These tests exercise it directly (no CLI
 subprocess, no MCP dispatch) against disposable ``tmp_path`` targets.
 """
 
+import json
 from pathlib import Path
 
 import pytest
 
-from knotica.core import vault_layout
+from knotica.core import format_level, vault_layout
 from knotica.core.errors import ErrorCode, KnoticaError
 from support import bound as vault_scaffold
-from support.vault import git_commit_count, git_status_porcelain
+from support.vault import git_commit_count, git_head_sha, git_status_porcelain, run_git
+
+FLOOR = ".knotica/format.json"
 
 
 def _vault_inventory(vault: Path) -> set[str]:
@@ -102,3 +105,43 @@ def test_scaffold_with_a_topic_seeds_only_that_topic_and_stays_bare(tmp_path: Pa
     assert "agentic-systems" not in log_text
     assert index_text.startswith("# Index")
     assert log_text.startswith("# Directory Update Log")
+
+
+def test_a_vault_the_build_initializes_starts_at_the_builds_level_in_its_first_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(format_level, "FORMAT_LEVEL", 4)
+    vault = tmp_path / "vault"
+
+    vault_scaffold.scaffold_vault(vault)
+
+    assert git_commit_count(vault) == 1
+    assert json.loads(run_git(vault, "show", f"HEAD:{FLOOR}")) == {"writer_floor": 4}
+
+
+@pytest.mark.parametrize(
+    ("level", "refused"), [(1, True), (3, False), (7, False)]
+)  # below, at and above the floor an existing vault records
+def test_an_existing_vault_is_decided_against_its_floor_and_never_rewritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: int, refused: bool
+) -> None:
+    vault = tmp_path / "vault"
+    vault_scaffold.scaffold_vault(vault)
+    (vault / FLOOR).write_text('{"writer_floor": 3, "kept": true}', encoding="utf-8")
+    run_git(vault, "add", FLOOR)
+    run_git(vault, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "floor 3")
+    monkeypatch.setattr(format_level, "FORMAT_LEVEL", level)
+    head = git_head_sha(vault)
+
+    if refused:
+        with pytest.raises(KnoticaError) as refusal:
+            vault_scaffold.scaffold_vault(vault)
+        assert refusal.value.code is ErrorCode.WRITER_FLOOR
+    else:
+        assert vault_scaffold.scaffold_vault(vault).committed is False
+
+    assert git_head_sha(vault) == head
+    assert json.loads((vault / FLOOR).read_text(encoding="utf-8")) == {
+        "writer_floor": 3,
+        "kept": True,
+    }

@@ -17,9 +17,9 @@ from knotica.core import format_level, source_ingest, writer_floor
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.kept_whole import Absent, Parsed, Unreadable, read_for_rewrite
 from knotica.core.loop_promote import loop_promote
-from knotica.core.transaction import vault_mutation_span
+from knotica.core.transaction import TransactionResult, vault_mutation_span
 from knotica.core.vault_layout import machine_record_kind
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.programs.query import bootstrap_query_artifact
 from knotica.core.writer_floor import (
     FLOOR_PATH,
@@ -322,7 +322,9 @@ def _commit_floor(vault: Path, text: str) -> None:
     run_git(vault, "commit", "-m", "test: the vault's format record")
 
 
-def _write_page(vault: Path, *, clone: bool = False, work_dir: Path | None = None) -> None:
+def _write_page(
+    vault: Path, *, clone: bool = False, work_dir: Path | None = None
+) -> TransactionResult:
     root = work_dir if work_dir is not None else vault
     with VaultTransaction(
         LocalFSStore(root),
@@ -335,6 +337,7 @@ def _write_page(vault: Path, *, clone: bool = False, work_dir: Path | None = Non
         work_dir=work_dir,
     ) as txn:
         txn.write(PAGE, "# Reflexion\n")
+    return txn.result
 
 
 def _refused_write_changes_nothing(vault: Path) -> KnoticaError:
@@ -701,3 +704,97 @@ def test_a_transaction_the_runner_opens_in_a_clone_passes_clone_true(module: str
         assert isinstance(flags.get("clone"), ast.Constant) and flags["clone"].value is True, (
             f"{module}:{call.lineno} opens a transaction in a clone without clone=True"
         )
+
+
+@pytest.mark.parametrize(
+    ("stored", "level", "recorded"), [(None, 1, 1), (1, 3, 3), (2, 2, None)]
+)  # no record; a build above the floor; a build at it
+def test_a_write_records_the_builds_level_in_its_one_commit_unless_the_floor_stands(
+    template_vault: Path, build_at, stored: int | None, level: int, recorded: int | None
+) -> None:
+    if stored is not None:
+        _commit_floor(template_vault, json.dumps({"writer_floor": stored, **NEWER}))
+    build_at(level)
+    before = git_head_sha(template_vault)
+
+    result = _write_page(template_vault)
+
+    (sha,) = run_git(template_vault, "rev-list", f"{before}..HEAD").split()
+    names = run_git(template_vault, "show", "--name-only", "--format=", sha).split()
+    assert (FLOOR_PATH in names) is (recorded is not None)
+    assert result.touched_paths == (PAGE,)
+    assert "format.json" not in (template_vault / "log.md").read_text(encoding="utf-8")
+    if recorded is not None:
+        held = json.loads((template_vault / FLOOR_PATH).read_text(encoding="utf-8"))
+        assert held == {"writer_floor": recorded, **(NEWER if stored else {})}
+
+
+def test_a_write_that_changes_nothing_raises_nothing(template_vault: Path, build_at) -> None:
+    _write_page(template_vault)
+    build_at(2)
+    head = git_head_sha(template_vault)
+
+    result = _write_page(template_vault)
+
+    assert not result.changed and git_head_sha(template_vault) == head
+    assert read_floor(template_vault) == Floor(1)
+
+
+def test_a_transaction_in_a_clone_or_a_worktree_raises_no_floor(
+    template_vault: Path, tmp_path: Path
+) -> None:
+    clone = VaultVcs(template_vault).clone_to(tmp_path / "clone")
+    work_dir = tmp_path / "wip" / "session"
+    VaultVcs(template_vault).add_worktree(work_dir, branch="loop/wip/session", start_ref="HEAD")
+
+    _write_page(clone.root, clone=True)
+    _write_page(template_vault, work_dir=work_dir)
+
+    assert not any((root / FLOOR_PATH).exists() for root in (clone.root, work_dir, template_vault))
+
+
+def _commit_fails(*_args: object, **_kwargs: object) -> str:
+    raise GitError("commit failed")
+
+
+def test_a_commit_that_fails_takes_the_raised_floor_back_with_the_page(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(VaultVcs, "commit_paths", _commit_fails)
+
+    with pytest.raises(KnoticaError):
+        _write_page(template_vault)
+
+    assert not (template_vault / FLOOR_PATH).exists() and not (template_vault / PAGE).exists()
+    assert git_status_porcelain(template_vault) == ""
+
+
+def _mentions(tree: ast.AST) -> set[str]:
+    """The names and path-like strings (no prose: a docstring has spaces) a module uses."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            found.add(node.attr)
+        elif isinstance(node, ast.alias | ast.FunctionDef):
+            found.add(node.name)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value.endswith("format.json") and " " not in node.value:
+                found.add("format.json")
+    return found
+
+
+def test_only_the_transaction_and_the_scaffold_write_the_format_record() -> None:
+    uses = {
+        path.relative_to(SRC).as_posix(): _mentions(ast.parse(path.read_text(encoding="utf-8")))
+        for path in SRC.rglob("*.py")
+    }
+    writers = {"core/transaction.py", "core/vault_scaffold.py", "core/writer_floor.py"}
+
+    def users_of(name: str) -> set[str]:
+        return {path for path, names in uses.items() if name in names}
+
+    assert users_of("floor_document") == writers
+    assert users_of("FLOOR_PATH") == writers
+    assert users_of("format.json") == {"core/writer_floor.py", "core/vault_layout.py"}

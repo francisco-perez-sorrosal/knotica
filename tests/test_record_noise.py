@@ -91,7 +91,7 @@ def test_the_commit_changes_the_record_and_the_activity_log_and_nothing_else(tem
 
     write(template_vault, record)
 
-    assert head_files(template_vault) == {record.record_path, "log.md"}
+    assert head_files(template_vault) == {record.record_path, "log.md", ".knotica/format.json"}
 
 
 def test_the_commit_carries_the_four_trailers_with_the_declared_principal(template_vault):
@@ -162,7 +162,11 @@ def test_the_metrics_history_the_manifests_and_the_loop_state_are_never_written(
     write(template_vault, measurement())
 
     assert {path: path.read_bytes() for path in machine_files} == before
-    assert head_files(template_vault) == {measurement().record_path, "log.md"}
+    assert head_files(template_vault) == {
+        measurement().record_path,
+        "log.md",
+        ".knotica/format.json",
+    }
 
 
 def test_a_topic_that_is_not_a_bare_folder_name_is_refused_before_anything_is_written(
