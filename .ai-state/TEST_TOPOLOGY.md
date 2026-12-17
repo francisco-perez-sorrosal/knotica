@@ -454,7 +454,7 @@ file_dependencies:
   - "src/knotica/core/operations/reflow_sources.py"
   - "src/knotica/core/operations/store_source.py"
   - "src/knotica/core/operations/write_page.py"
-integration_boundaries: ["mcp-surface", "cli-surface", "service-lifecycle", "loop-runtime"]   # planner-owned; core/process_model.py is projected by the lane dispatchers (mcp-surface) and by `knotica lane` (cli-surface) — process-swimlanes M1/M2; wiki_status view="attention" reads service.manager.status()/resolve_watched_topics() (service-lifecycle) and read_runner_liveness (loop-runtime) for cross-topic runner liveness — process-swimlanes M2/2.1
+integration_boundaries: ["mcp-surface", "cli-surface", "service-lifecycle", "loop-runtime"]   # planner-owned; core/process_model.py is projected by the lane dispatchers (mcp-surface) and by `knotica lane` (cli-surface) — process-swimlanes M1/M2; wiki_status view="attention" reads service.manager.status() (service-lifecycle) and read_runner_liveness (loop-runtime) for cross-topic runner liveness — process-swimlanes M2/2.1
 parallel_safe: true
 shared_fixture_scope: per-suite
 shared_state: tmp_path
@@ -1094,7 +1094,7 @@ selectors:
       - tests/test_service_manager.py
 file_dependencies:
   - "src/knotica/service/**"
-integration_boundaries: ["vault-semantics"]   # planner-owned; wiki_status view="attention" (core/status.py) calls service.manager.status()/resolve_watched_topics() for cross-topic runner liveness — process-swimlanes M2/2.1
+integration_boundaries: ["vault-semantics"]   # planner-owned; wiki_status view="attention" (core/status.py) calls service.manager.status() for cross-topic runner liveness — process-swimlanes M2/2.1
 parallel_safe: true
 shared_fixture_scope: per-suite
 shared_state: tmp_path
