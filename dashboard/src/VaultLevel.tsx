@@ -281,8 +281,8 @@ export function VaultLevel({
               ? { label: "LLM · deps", tone: "bad" }
               : null;
 
-  /* Looking at a vault, nothing more: the configured default -- what a billed
-     loop follows -- is moved only by the overview's make-default control. A
+  /* Looking at a vault, nothing more: the configured default -- the vault an act acts
+     on when it names none -- is moved only by the overview's make-default control. A
      selection is no process, so it clears the last creation's outcome line
      rather than leaving one about a vault no longer shown. */
   function selectVault(name: string) {
