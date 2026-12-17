@@ -407,6 +407,24 @@ selectors:
       - tests/test_vcs_history.py
       - tests/test_vcs_history_canary.py
       - tests/test_vcs_trailers.py
+      - tests/test_goals_approval.py
+      - tests/test_goals_check_core.py
+      - tests/test_goals_check_run.py
+      - tests/test_goals_pre_canary_rows.py
+      - tests/test_goals_project.py
+      - tests/test_goals_read.py
+      - tests/test_goals_record_operation.py
+      - tests/test_goals_record_refusals.py
+      - tests/test_goals_record_types.py
+      - tests/test_goals_source_names.py
+      - tests/test_goals_status_field.py
+      - tests/test_goals_verdict.py
+      - tests/test_golden_review_revealed.py
+      - tests/test_hot_layer.py
+      - tests/test_hot_print.py
+      - tests/test_hot_write.py
+      - tests/test_progress_append.py
+      - tests/test_progress_journal.py
 file_dependencies:
   - "src/knotica/core/__init__.py"
   - "src/knotica/core/baseline_probe.py"
@@ -584,6 +602,10 @@ selectors:
       - tests/test_wiki_status_gaps.py
       - tests/test_wiki_status_scope_view.py
       - tests/test_wiki_status_suggestions.py
+      - tests/test_mcp_goals_charter.py
+      - tests/test_mcp_goals_check.py
+      - tests/test_mcp_goals_read.py
+      - tests/test_mcp_session_layer.py
 file_dependencies:
   - "src/knotica/mcp_server/**"
   - "src/knotica/dashboard/**"
@@ -647,6 +669,9 @@ selectors:
       - tests/test_file_size_ratchet.py
       - tests/test_status_nudge.py
       - tests/test_status_nudge_canary.py
+      - tests/test_cli_goals.py
+      - tests/test_cli_session_layer.py
+      - tests/test_status_hot_section.py
 file_dependencies:
   - "src/knotica/cli/**"
 integration_boundaries: ["mcp-surface", "plugin-layer"]   # planner-owned; COMMAND_NAMES is gated against docs/reference.md and hooks/session_start.sh — process-swimlanes M0/P5,P8

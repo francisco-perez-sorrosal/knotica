@@ -91,6 +91,8 @@ silently discarded.
 
 ### Subcommands
 
+The `goals`, `hot` and `progress` verbs, and what a goal check costs, are explained in [goals](goals.md).
+
 | Command | Mutates | Flags (default) | Notes |
 |---|---|---|---|
 | `init` | Yes | `--yes` off<br>`--vault PATH` prompts, or `~/dev/data/knotica` under `--yes`<br>`--topic NAME` none<br>`--remote {none,gh-private}` `none`<br>`--desktop` off | Setup wizard: scaffold template → `git init` + commit → optional GH remote → write `config.toml` → register MCP server → optional Desktop patch → warm the launch tool. Interactive prompts fire only when not `--yes`/`--no-input` and stdin is a TTY. Env overrides: `KNOTICA_DESKTOP_CONFIG`, `KNOTICA_MCP_FROM`. |
