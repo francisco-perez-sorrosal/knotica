@@ -93,6 +93,8 @@ _VERBS_WITH_OWN_ACTION_PARAM = frozenset(
         "loop",
         "vault_health",
         "suggestions_review",
+        "hot",
+        "progress",
     }
 )
 
@@ -296,6 +298,8 @@ _REPRESENTATIVE: dict[tuple[str, str | None], RepresentativeCall] = {
     ("ingest_activity_read", None): RepresentativeCall({"topic": TOPIC}),
     ("datasets", None): RepresentativeCall({"action": "inventory", "topic": TOPIC}),
     ("golden", None): RepresentativeCall({"action": "load", "topic": TOPIC}),
+    ("hot", None): RepresentativeCall({"action": "read", "topic": TOPIC}),
+    ("progress", None): RepresentativeCall({"action": "read", "topic": TOPIC}),
     ("baseline_probe", None): RepresentativeCall(
         {"topic": TOPIC}, mutating=True, volatile=("timestamp",)
     ),

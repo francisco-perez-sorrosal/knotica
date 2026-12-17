@@ -82,6 +82,10 @@ from knotica.mcp_server.tools_dispatch_datasets import register_dispatch_dataset
 from knotica.mcp_server.tools_dispatch_golden import register_dispatch_golden_tools
 from knotica.mcp_server.tools_dispatch_loop import register_dispatch_loop_tools
 from knotica.mcp_server.tools_dispatch_notes import register_dispatch_notes_tools
+from knotica.mcp_server.tools_dispatch_session import (
+    register_dispatch_hot_tools,
+    register_dispatch_progress_tools,
+)
 from knotica.mcp_server.tools_dispatch_vault import register_dispatch_vault_tools
 from knotica.mcp_server.tools_dispatch_vault_health import register_dispatch_vault_health_tools
 from knotica.mcp_server.tools_gaps import register_gaps_lane_tools, register_gaps_tools
@@ -140,6 +144,8 @@ _FLAT_REGISTRARS: tuple[Callable[[FastMCP], None], ...] = (
     register_dispatch_notes_tools,
     register_dispatch_golden_tools,
     register_dispatch_vault_health_tools,
+    register_dispatch_hot_tools,
+    register_dispatch_progress_tools,
 )
 
 

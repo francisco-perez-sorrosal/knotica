@@ -758,7 +758,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
-| `improve` | generated: `datasets`, `golden`, `baseline_probe`, `curate_example`, `notes`, `loop`, `arena`, `compile`, `branches`, `prompt_diff`, `metrics_read`, `diagnostics_read`, `query` | Per wrapped verb | the union of its verbs' own params |
+| `improve` | generated: `datasets`, `golden`, `baseline_probe`, `curate_example`, `notes`, `loop`, `arena`, `compile`, `branches`, `prompt_diff`, `metrics_read`, `diagnostics_read`, `query`, `hot`, `progress` | Per wrapped verb | the union of its verbs' own params |
 | `fill` | generated: `gap_report`, `gaps_read`, `review_gap`, `notes`, `gapfill_discover`, `suggestions_read`, `suggestions_review`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `source_ingest_open`, `source_ingest_submit`, `loop` | Per wrapped verb | the union of its verbs' own params |
 | `tend` | generated: `vault_health`, `lint_check`, `notes`, `note_capture` | Per wrapped verb | the union of its verbs' own params |
 
@@ -836,6 +836,8 @@ sub-action. There is no alias layer — the old flat names return an unknown-too
 | `compile` | `improve action=compile` + `compile_action=` | `branch=""`, `use_mipro=True`, `mode="dry-run"` | Actions: `run`, `status`, `promote`. Yes, on `promote`. |
 | `datasets` | `improve action=datasets` + `datasets_action=` | `role=""`, `limit=200`, `target=30` | Actions: `inventory`, `records`, `bootstrap`, `bootstrap_train`, `freeze`. No. |
 | `golden` | `improve action=golden` + `golden_action=` | `accepted_json=""` | Actions: `load`, `save`. No. |
+| `hot` | `improve action=hot` + `hot_action=` | `hot_text`, `mode="dry-run"` | Actions: `read`, `write`. Yes, on `write`. `read` answers `state` `absent`; `present` with `hot_text`, `bytes`, `limit_bytes` (`2,048`), `soft_limit_bytes` (`1,536`), `over_soft_limit`, `over_limit`, `truncated` and `written` (`{at, principal: {kind, id, surface}}`, `null` for a layer nobody stamped); or `unreadable` with `reason` `not_utf8` or `read_failed`. A layer over its cap (a hand edit or a merge can leave one) reads `over_limit` and `truncated` with `hot_text` cut at the last line boundary within the cap, never inside a character. `write` replaces the layer whole, stamped with the time of the call and the caller, in one `hot-write` commit on the default branch; an empty `hot_text` removes it; it makes no commit when the text is unchanged, and refuses a vault whose default branch is not checked out. `hot_text` is required: a call that names none is refused `INVALID_ARGUMENT` and removes nothing. With `mode=apply` a text over `2,048` bytes is refused `INVALID_ARGUMENT` before any lock is waited on, the message naming the measured size and the cap. The answer holds `bytes` (of the text as stored, without the stamp), `limit_bytes`, `soft_limit_bytes`, `over_soft_limit` (a success past `1,536`, never a refusal), `would_change` and `would_commit`, and with `apply` `committed` and `commit`. No model request, no gate. |
+| `progress` | `improve action=progress` + `progress_action=` | `entry_title`, `entry_body`, `work_item=""`, `limit=5`, `cursor=""`, `mode="dry-run"` | Actions: `read`, `append`. Yes, on `append`. `read` answers `state` `absent`; `unreadable` with `reason`; or `present` with `entries` newest first (each `{id, at, principal: {kind, id}, title, work_item, body}`; a stored heading holds no surface), `total_count`, `has_more`, `next_cursor` (`null` on the last page) and `skipped`, the count of text that is no entry. `limit` is from `1` to `20`; outside it, or a `cursor` that names no entry, is refused `INVALID_ARGUMENT` or `INVALID_CURSOR`. `append` adds one entry to the end of the topic's journal in one `progress-append` commit on the default branch, creating the file when absent, and leaves every byte before it as it was; the entry's `id` is its time, `<at>` or `<at>-<n>` when two share a second, and its `principal` is the caller. `entry_title` is one line of `1` to `100` characters; `entry_body` is `1` to `2,048` bytes with no line that starts `## ` and a date; `work_item` is empty or up to `64` characters of letters, digits and `.` `_` `/` `-`; anything else is refused `INVALID_ARGUMENT` and writes nothing. Two appends that meet are serialised by the vault's lock and both land, one commit each. The answer holds `entry`, `committed` and `commit`. No model request. |
 | `loop` | `improve action=loop` + `loop_action=` | `scalar`, `policy=""`, `mode="best"`, `eval_min_interval_hours`, `eval_window`, `eval_num_threads`, `arena_scorer`, `confirm=""`, `num_threads`, `measurements`, `baseline_from="keep"`, `better_multiple`, `worse_multiple`, `alarm_multiple`, `state` | Actions: `run_once`, `set_baseline`, `baseline_policy`, `rebaseline`, `cadence`, `run_eval`, `adopt_band`, `autonomy`. **Both** `rebaseline mode=best` and `set_baseline` refuse to freeze a bar above the newest measurement on the same instrument (an unreachable bar; the refusal names `mode=latest` as the exit). `set_baseline` defaults `harness_version` to the *current* instrument rather than null, so the freeze records what measured it. `cadence` with no params reads; with any of the four keys it validates **all** of them before writing one, refusing a bad value as `INVALID_ARGUMENT` (a bad argument, not a broken install). `cadence arena_scorer=eval` is **two-phase**: a bare call returns a preview (`requested_arena_scorer`, `estimated_cost`, a single-use `confirm_nonce`, `ttl=300`) and writes nothing; pass that nonce as `confirm` to apply. `arena_scorer=heuristic` is free and applies in one call. `adopt_band` puts the noise measurements named by `measurements` (ids separated by commas) into use as the topic's band, or takes it out of use when `measurements` is `none`; `baseline_from` is `keep` or `mean` and each multiple is a number from `0` to `10`, omitted to keep the topic's, else the default (`2`, `2`, `3`). It applies in one call and is a person's act (class `instrument`); see [Putting the measurements into use](#putting-the-measurements-into-use-improve-loop---adopt-band). `autonomy` switches the topic's unattended work to `state`, `on` or `off`: the loop daemon and the watcher act on a topic only while its `.knotica/autonomy.json` reads `on`, and a topic with no record reads `off`. It makes one `autonomy` commit, none when the topic already reads as asked, keeps fields a newer build stored, and is refused `RECORD_UNREADABLE` when the stored record cannot be read and `TOPIC_NOT_FOUND` for a topic the vault does not hold. Switching on answers `{topic, autonomy, changed, commit_sha, message}`, the message saying the daemon works on the topic from its next cycle and that its passes may bill. A person's act (class `instrument`): refused `ACCESS_DENIED` to an agent, a gate or a policy. No (nonce-confirmed instead — see below). |
 | `notes` | `tend action=notes` + `notes_action=` | `note_id=""`, `intent="all"`, `status="all"`, `cursor=""`, `limit=20`, `anchor=0`, `page=""`, `quote=""`, `target="trainset"`, `question=""`, `answer=""`, `verdict="good"`, `mode="dry-run"` | Actions: `list`, `read`, `drift`, `reanchor`, `detach`, `promote`, `archive`. Yes, on the 4 mutating actions. |
 | `vault_health` | `tend action=vault_health` + `vault_health_action=` | `quick=False`, `fix=False`, `paths_json="[]"`, `all_tracked=False`, `delete_untracked=False`, `strict=False`, `force=False`, `mode="dry-run"`, `plan_id=""` | Actions: `doctor`, `repair`, `okf_check`, `okf_repair`, `lint`, `metadata_tree`, `unattended`. Yes, on `repair`/`okf_repair`. `unattended` without `plan_id` is the repair's plan and writes nothing; with `plan_id` it makes that plan, a person's act (class `instrument`), and is refused to every other principal. See [unattended writes](#unattended-writes-the-switch-the-writer-floor-and-the-repair). |
@@ -1410,6 +1412,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `gaps_read` | read |
 | `golden.load` | read |
 | `home` | read |
+| `hot.read` | read |
 | `ingest_activity_read` | read |
 | `lint_check` | read |
 | `list_links` | read |
@@ -1420,6 +1423,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `notes.list` | read |
 | `notes.read` | read |
 | `open_dashboard` | read |
+| `progress.read` | read |
 | `prompt_diff` | read |
 | `read_page` | read |
 | `read_protocol` | read |
@@ -1450,12 +1454,14 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `create_topic` | write |
 | `curate_example` | write |
 | `gap_report` | write |
+| `hot.write` | write |
 | `ingest_progress` | write |
 | `note_capture` | write |
 | `notes.archive` | write |
 | `notes.detach` | write |
 | `notes.promote` | write |
 | `notes.reanchor` | write |
+| `progress.append` | write |
 | `review_gap` | write |
 | `source_ingest_open` | write |
 | `store_source` | write |

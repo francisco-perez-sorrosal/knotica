@@ -319,6 +319,25 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
             ("golden", None): frozenset(
                 {("improve", "instrument", "load and save the sealed golden set")}
             ),
+            ("hot", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "read or rewrite the topic's hot layer: what every session must know, "
+                        "capped",
+                    )
+                }
+            ),
+            ("progress", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "read the topic's progress journal, or append this session's entry",
+                    )
+                }
+            ),
             ("baseline_probe", None): frozenset(
                 {
                     (

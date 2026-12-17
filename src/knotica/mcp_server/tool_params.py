@@ -57,8 +57,10 @@ from pydantic import Field
 
 from knotica.core.band import Multiples
 from knotica.core.comparison import MAX_MULTIPLE, MIN_MULTIPLE
+from knotica.core.hot_layer import HARD_LIMIT_BYTES as HOT_LIMIT_BYTES
 from knotica.core.operations.adopt_band import OUT_OF_USE
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
+from knotica.core.progress_journal import BODY_MAX_BYTES, TITLE_MAX_CHARS, WORK_ITEM_MAX_CHARS
 
 __all__ = [
     "BASELINE_FROM_VALUES",
@@ -73,6 +75,9 @@ __all__ = [
     "Confirm",
     "Content",
     "Cursor",
+    "EntryBody",
+    "EntryTitle",
+    "HotText",
     "Intent",
     "Limit",
     "Measurements",
@@ -92,6 +97,7 @@ __all__ = [
     "Topic",
     "Vault",
     "Verdict",
+    "WorkItem",
     "WorseMultiple",
     "grounded",
 ]
@@ -362,5 +368,42 @@ AlarmMultiple = Annotated[
     float | None,
     _multiple(
         "alarm", _MULTIPLE_DEFAULTS.alarm, "the margin of the comparisons made on every pass"
+    ),
+]
+
+# ---------------------------------------------------------------------------
+# The parameters of the session layer: the hot layer and the progress journal.
+# ---------------------------------------------------------------------------
+
+HotText = Annotated[
+    str,
+    grounded(
+        f"The whole text of the topic's hot layer, at most {HOT_LIMIT_BYTES:,} bytes of UTF-8; "
+        "it replaces the stored layer. An empty text removes the layer. Required by "
+        "hot_action=write."
+    ),
+]
+
+EntryTitle = Annotated[
+    str,
+    grounded(
+        f"One line of 1 to {TITLE_MAX_CHARS} characters naming what this session did. Required "
+        "by progress_action=append."
+    ),
+]
+
+EntryBody = Annotated[
+    str,
+    grounded(
+        f"What happened, 1 to {BODY_MAX_BYTES:,} bytes of UTF-8, with no line that starts like "
+        "an entry's heading ('## ' and a date). Required by progress_action=append."
+    ),
+]
+
+WorkItem = Annotated[
+    str,
+    grounded(
+        f"The work item this entry belongs to, up to {WORK_ITEM_MAX_CHARS} characters of letters, "
+        "digits and . _ / -; empty (the default) names none."
     ),
 ]
