@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pytest
 
-from support.vault import run_git
+from support.vault import remove_floor_record, run_git
 
 from knotica.core import format_level, writer_floor
 from knotica.core.kept_whole import Absent
@@ -111,6 +111,12 @@ def template_vault(vault_seed: Path, tmp_path: Path) -> Path:
     vault = tmp_path / "vault"
     shutil.copytree(vault_seed, vault)
     return vault
+
+
+@pytest.fixture
+def no_floor(template_vault: Path) -> None:
+    """Make the requested ``template_vault`` a vault from before the format record existed."""
+    remove_floor_record(template_vault)
 
 
 @pytest.fixture(scope="session", autouse=True)

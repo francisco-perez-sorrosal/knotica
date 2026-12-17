@@ -138,6 +138,12 @@ def run_git(repo: Path, *args: str) -> str:
     )
 
 
+def remove_floor_record(vault: Path) -> None:
+    """Model a vault from before the floor: take its format record out, in one commit."""
+    run_git(vault, "rm", "-q", ".knotica/format.json")
+    run_git(vault, "commit", "-q", "-m", "test: a vault from before the format record")
+
+
 def git_commit_subjects(repo: Path) -> list[str]:
     """Commit subject lines, newest first."""
     return [line for line in run_git(repo, "log", "--format=%s").splitlines() if line]

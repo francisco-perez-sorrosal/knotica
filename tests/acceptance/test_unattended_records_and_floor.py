@@ -318,7 +318,7 @@ def test_a_format_record_that_cannot_be_read_refuses_every_write(
 
 
 def test_the_first_write_of_a_vault_without_a_floor_records_the_builds_level_in_that_one_commit(
-    vault_config: Path, template_vault: Path
+    vault_config: Path, template_vault: Path, no_floor
 ) -> None:
     before = head(template_vault)
 

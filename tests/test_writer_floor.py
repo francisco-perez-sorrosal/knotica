@@ -385,7 +385,7 @@ def test_a_transaction_over_a_format_record_it_cannot_read_is_refused(
 
 
 def test_a_transaction_over_a_format_record_reached_through_a_link_is_refused(
-    template_vault: Path,
+    template_vault: Path, no_floor
 ) -> None:
     target = template_vault / "elsewhere.json"
     target.write_text('{"writer_floor": 1}', encoding="utf-8")
@@ -399,7 +399,7 @@ def test_a_transaction_over_a_format_record_reached_through_a_link_is_refused(
 
 @pytest.mark.parametrize(("floor", "level"), [(None, 2), (2, 2), (2, 3)])
 def test_a_transaction_with_no_record_at_the_floor_or_above_it_is_admitted(
-    template_vault: Path, build_at, floor: int | None, level: int
+    template_vault: Path, no_floor, build_at, floor: int | None, level: int
 ) -> None:
     if floor is not None:
         _commit_floor(template_vault, json.dumps({"writer_floor": floor}))
@@ -710,7 +710,7 @@ def test_a_transaction_the_runner_opens_in_a_clone_passes_clone_true(module: str
     ("stored", "level", "recorded"), [(None, 1, 1), (1, 3, 3), (2, 2, None)]
 )  # no record; a build above the floor; a build at it
 def test_a_write_records_the_builds_level_in_its_one_commit_unless_the_floor_stands(
-    template_vault: Path, build_at, stored: int | None, level: int, recorded: int | None
+    template_vault: Path, no_floor, build_at, stored: int | None, level: int, recorded: int | None
 ) -> None:
     if stored is not None:
         _commit_floor(template_vault, json.dumps({"writer_floor": stored, **NEWER}))
@@ -741,7 +741,7 @@ def test_a_write_that_changes_nothing_raises_nothing(template_vault: Path, build
 
 
 def test_a_transaction_in_a_clone_or_a_worktree_raises_no_floor(
-    template_vault: Path, tmp_path: Path
+    template_vault: Path, no_floor, tmp_path: Path
 ) -> None:
     clone = VaultVcs(template_vault).clone_to(tmp_path / "clone")
     work_dir = tmp_path / "wip" / "session"
@@ -758,7 +758,7 @@ def _commit_fails(*_args: object, **_kwargs: object) -> str:
 
 
 def test_a_commit_that_fails_takes_the_raised_floor_back_with_the_page(
-    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+    template_vault: Path, no_floor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(VaultVcs, "commit_paths", _commit_fails)
 
