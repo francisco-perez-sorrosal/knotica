@@ -1,12 +1,13 @@
 """``knotica improve`` -- measure a topic, optimize its program, promote it.
 
-The lane parser for Improve. It owns no behavior: the five member modules
+The lane parser for Improve. It owns no behavior: the six member modules
 register their own parsers one level deeper, unchanged, and this module only
 names the lane and routes to them.
 
-Seven leaves land here, from five modules -- ``compile`` contributes both
-``compile`` and ``promote``, and ``datasets`` contributes ``bootstrap-train``
-and ``freeze``. Those two modules drop their own group level on the way in:
+Nine leaves land here, from six modules -- ``compile`` contributes both
+``compile`` and ``promote``, ``datasets`` contributes ``bootstrap-train``
+and ``freeze``, and ``session_layer`` contributes ``hot`` and ``progress``.
+The modules that bring two leaves drop their own group level on the way in:
 once the lane is named, ``datasets`` and ``compile`` add nothing a reader
 could not already infer, and the verbs are unique within the lane.
 """
@@ -20,7 +21,7 @@ __all__ = ["configure", "run"]
 _LANE = LaneCommand(
     lane="improve",
     summary="measure a topic, optimize its query program, promote the result",
-    members=("eval", "loop", "compile", "datasets", "diagnose"),
+    members=("eval", "loop", "compile", "datasets", "diagnose", "session_layer"),
 )
 
 configure = _LANE.configure

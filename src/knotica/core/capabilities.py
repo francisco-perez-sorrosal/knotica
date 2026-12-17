@@ -191,6 +191,8 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "desktop",
         "improve",
         "improve diagnose",
+        "improve hot",
+        "improve progress",
         "tend",
         "fill",
         "service",
@@ -209,6 +211,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "service status",
     ),
     "write": (
+        "improve hot write",
         "improve promote",
         "tend doctor repair",
         "tend okf export",
