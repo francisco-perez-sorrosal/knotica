@@ -70,7 +70,9 @@ def test_a_vault_with_no_layer_prints_the_base_lines_and_nothing_more(
 def test_the_section_takes_only_what_the_base_lines_leave_of_the_budget(
     template_vault: Path,
 ) -> None:
-    payload = _with_many_topics(template_vault, 60)
+    # The base lines name the vault's path, whose length differs by machine and test name: 100
+    # topics keep them well above 1,000 bytes on any machine and well inside the budget.
+    payload = _with_many_topics(template_vault, 100)
     base = _render(template_vault, payload)
     assert 1_000 < len(base.encode()) < PRINT_BUDGET_BYTES
     _write_layer(template_vault, "topic-000", "x" * 80 + "\n" + ("y" * 80 + "\n") * 60)
