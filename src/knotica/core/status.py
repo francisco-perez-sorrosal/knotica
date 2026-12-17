@@ -20,6 +20,8 @@ from knotica.core.compiled import load_compiled
 from knotica.core.compile_state import empty_compile_state, read_compile_state
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.goals.project import summary_dict
+from knotica.core.goals.read import goals_summary, read_goals_files
 from knotica.core.lint import lint_vault, topic_of_violation
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX
 from knotica.core.loop_heartbeat import read_runner_liveness
@@ -98,6 +100,7 @@ class TopicStatus:
     lanes: dict[str, tuple[dict[str, Any], ...]]
     band: dict[str, object]
     canary: dict[str, object]
+    goals: dict[str, object]
 
     @property
     def to_compile_ready(self) -> int:
@@ -123,6 +126,7 @@ class TopicStatus:
             "lanes": self.lanes,
             "band": self.band,
             "canary": self.canary,
+            "goals": self.goals,
         }
 
 
@@ -338,6 +342,7 @@ def _topic_status(
     return TopicStatus(
         topic=name,
         band=band_of(loop_state, read_golden_manifest_sha(store, name)),
+        goals=summary_dict(goals_summary(read_goals_files(store, name))),
         # The canary's measurements are listed for one topic only: a whole-vault summary
         # would read every topic's records.
         canary=status_canary.canary_report(store, name, loop_state, measurements=one_topic),

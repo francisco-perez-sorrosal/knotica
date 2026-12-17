@@ -331,7 +331,7 @@ def test_the_summary_row_of_a_topic_with_no_canary_is_todays_but_for_the_canary_
 ) -> None:
     row = _summary(template_vault, TOPIC)["topics"][0]
 
-    assert _without(row, "canary") == TODAYS_SUMMARY_ROW
+    assert _without(row, "canary", "goals") == TODAYS_SUMMARY_ROW
 
 
 def test_the_summary_of_a_vault_with_no_canary_anywhere_is_todays_but_for_the_rows_canary_key(
@@ -341,7 +341,7 @@ def test_the_summary_of_a_vault_with_no_canary_anywhere_is_todays_but_for_the_ro
 
     assert sorted(set(payload)) == TODAYS_SUMMARY_KEYS
     assert _wire(payload["totals"]) == TODAYS_SUMMARY_TOTALS
-    assert [_without(row, "canary") for row in payload["topics"]] == [TODAYS_SUMMARY_ROW]
+    assert [_without(row, "canary", "goals") for row in payload["topics"]] == [TODAYS_SUMMARY_ROW]
 
 
 def test_the_attention_row_of_a_topic_with_no_canary_is_todays_but_for_the_alarm_key(

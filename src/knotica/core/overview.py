@@ -30,6 +30,7 @@ from knotica.core.attention_signals import (
     render_signals,
 )
 from knotica.core.config import CatalogEntry, VaultProblem
+from knotica.core.goals.project import GoalsSummary, summary_dict
 from knotica.core.last_activity import ActivityUnavailable, Times
 from knotica.core.metrics import (
     BASELINE_PROBE_HARNESS_VERSION,
@@ -128,6 +129,7 @@ class TopicRead:
     last_activity: Activity
     signals: tuple[Signal, ...]
     autonomy: Autonomy
+    goals: GoalsSummary
 
 
 @dataclass(frozen=True)
@@ -221,6 +223,7 @@ def _render_topic(topic: TopicEntry) -> dict[str, object]:
         "last_activity": _render_activity(topic.last_activity),
         "signals": render_signals(topic.signals),
         "autonomy": topic.autonomy,
+        "goals": summary_dict(topic.goals),
     }
 
 

@@ -23,6 +23,8 @@ import pytest
 from knotica.core import overview
 from knotica.core.attention_signals import Signal, SignalKind
 from knotica.core.config import CatalogEntry, VaultProblem
+from knotica.core.goals.project import Counted, NoneApproved
+from knotica.core.goals.record import Absent, Unreadable
 from knotica.core.last_activity import ActivityUnavailable, Times
 from knotica.core.metrics import (
     BASELINE_PROBE_HARNESS_VERSION,
@@ -66,12 +68,14 @@ TOPIC_KEYS = {
     "last_activity",
     "signals",
     "autonomy",
+    "goals",
 }
 TOPIC_HOLE_KEYS = {"name", "status", "reason"}
 ACTIVITY_KEYS = {"status", "human", "agent", "gate", "policy", "unattributed"}
 SCORE_KEYS = {"scalar", "generation", "timestamp", "harness_version"}
 SIGNAL_KEYS = {"kind", "urgency", "lane", "count"}
 ATTENTION_KEYS = {"blocked", "waiting", "running"}
+GOALS_KEYS = {"state", "passing", "total", "reason"}
 
 
 def _record(
@@ -112,6 +116,7 @@ def _topic(name: str = "notes", **overrides: Any) -> TopicRead:
         "last_activity": _times(agent=datetime(2026, 12, 14, 17, 40, 5, tzinfo=UTC)),
         "signals": (),
         "autonomy": "off",
+        "goals": Counted(1, 3),
     }
     return TopicRead(**{**fields, **overrides})
 
@@ -178,6 +183,24 @@ def test_a_read_topic_holds_exactly_its_fields() -> None:
     assert (set(row), row["status"]) == (TOPIC_KEYS, "read")
 
 
+@pytest.mark.parametrize(
+    ("goals", "rendered"),
+    [
+        (Absent(), {"state": "absent"}),
+        (NoneApproved(), {"state": "none_approved"}),
+        (Counted(0, 6), {"state": "counted", "passing": 0, "total": 6}),
+        (Unreadable("malformed", "x"), {"state": "unreadable", "reason": "malformed"}),
+        (Unreadable("read_failed", "x"), {"state": "unreadable", "reason": "read_failed"}),
+    ],
+)
+def test_a_read_topic_renders_its_goals_as_the_pass_rate_shape_and_never_the_detail(
+    goals: Any, rendered: dict[str, Any]
+) -> None:
+    row = _rendered(_vault(topics=(_topic(goals=goals),)))["vaults"][0]["topics"][0]
+
+    assert row["goals"] == rendered
+
+
 @pytest.mark.parametrize("autonomy", ["on", "off"])
 def test_a_read_topic_renders_its_autonomy_as_given(autonomy: str) -> None:
     row = _rendered(_vault(topics=(_topic(autonomy=autonomy),)))["vaults"][0]["topics"][0]
@@ -213,6 +236,7 @@ def test_a_walk_over_a_full_answer_finds_no_key_outside_the_specification() -> N
         | SCORE_KEYS
         | SIGNAL_KEYS
         | ATTENTION_KEYS
+        | GOALS_KEYS
     )
     assert set(_keys_in(answer)) <= allowed
 
@@ -526,6 +550,7 @@ def test_the_rendered_band_is_a_copy_so_a_caller_cannot_reach_the_value_through_
 ALLOWED_KNOTICA_IMPORTS = {
     "knotica.core.attention_signals",
     "knotica.core.config",
+    "knotica.core.goals.project",
     "knotica.core.last_activity",
     "knotica.core.metrics",
     "knotica.core.records",

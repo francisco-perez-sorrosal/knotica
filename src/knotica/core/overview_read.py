@@ -49,6 +49,8 @@ from knotica.core.config import (
     vault_catalog,
 )
 from knotica.core.gate_inputs import read_golden_manifest_sha
+from knotica.core.goals.project import GoalsSummary
+from knotica.core.goals.read import goals_summary, read_goals_files
 from knotica.core.kept_whole import Absent, Unreadable, read_for_rewrite
 from knotica.core.last_activity import ActivityRead, ActivityUnavailable, fold_activity
 from knotica.core.loop_state import LoopState, loop_state_path
@@ -256,6 +258,7 @@ class _Gathered:
     newest_digest: str | None
     previous_digest: str | None
     signals: tuple[Signal, ...]
+    goals: GoalsSummary
 
 
 def _gather(
@@ -281,6 +284,7 @@ def _gather(
         newest_digest=newest_digest,
         previous_digest=previous_digest,
         signals=attention.signals,
+        goals=goals_summary(read_goals_files(store, topic)),
     )
 
 
@@ -317,6 +321,7 @@ def _topic_read(
         last_activity=activity,
         signals=gathered.signals,
         autonomy=autonomy,
+        goals=gathered.goals,
     )
 
 

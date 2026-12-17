@@ -88,6 +88,7 @@ READS_THE_LISTING_PAYS_A_TOPIC = 2
 #: The attention view's pinned figure counts the lenient loop-state reader's ``exists`` before its
 #: ``read_text``; the strict reader of a present record is one ``read_text``.
 READS_THE_STRICT_LOOP_STATE_SAVES = 1
+GOALS_FILES_READ = 2  # the goals record and the charter: one ``read_text`` each
 
 
 # --- fixtures ---------------------------------------------------------------------------------
@@ -439,7 +440,10 @@ def test_a_topic_with_no_canary_costs_its_attention_row_and_the_metrics_exists(
     _read(template_vault, store=store)
 
     assert len(store.reads) == (
-        READS_OF_A_TOPIC_WITH_NO_CANARY - READS_THE_LISTING_PAYS_A_TOPIC + METRICS_READS_ABSENT
+        READS_OF_A_TOPIC_WITH_NO_CANARY
+        - READS_THE_LISTING_PAYS_A_TOPIC
+        + METRICS_READS_ABSENT
+        + GOALS_FILES_READ
     )
 
 
@@ -468,6 +472,7 @@ def test_a_topic_with_a_canary_pays_the_canary_once(
         - READS_THE_LISTING_PAYS_A_TOPIC
         - READS_THE_STRICT_LOOP_STATE_SAVES
         + METRICS_READS_PRESENT
+        + GOALS_FILES_READ
     )
 
 
@@ -490,7 +495,10 @@ def test_two_comparable_records_add_one_read_of_each_generations_manifest(
     _read(template_vault, store=store)
 
     assert len(store.reads) == (
-        len(attention_cost.reads) + METRICS_READS_PRESENT + MANIFEST_READS_OF_TWO_GENERATIONS
+        len(attention_cost.reads)
+        + METRICS_READS_PRESENT
+        + MANIFEST_READS_OF_TWO_GENERATIONS
+        + GOALS_FILES_READ
     )
 
 
