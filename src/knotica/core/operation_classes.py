@@ -74,6 +74,8 @@ class TransactionOperation(Enum):
     NOTE_ARCHIVE = ("note-archive", "note_archive", "decision")
     GAP_REVIEW = ("gap-review", "gap_review", "decision")
     SUGGESTION_REVIEW = ("suggestion-review", "suggestion_review", "decision")
+    AUTONOMY = ("autonomy", "autonomy", "decision")
+    UNATTENDED_REVERT = ("unattended-revert", "unattended_revert", "decision")
 
     # Records of what a run produced or where it stands, and vault upkeep.
     LOOP_STATE = ("loop-state", "loop", "record")

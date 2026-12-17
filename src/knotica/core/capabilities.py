@@ -10,9 +10,12 @@ on the surface or the lane it came through.
 Every unit has exactly one class, that of its strongest effect, from the weakest to the
 strongest: ``read`` (no change, no spending), ``write`` (any other change), ``operate``
 (spending money or running a loop pass), ``admin`` (which vaults knotica knows, how it
-is set up on the machine) and ``instrument`` (what knowledge is measured against: a
-baseline set by hand, the golden set). A dry run shares its apply's class and both
-phases of a two-phase call share the second's.
+is set up on the machine) and ``instrument`` (what knowledge is measured against, and
+whether the loop may act on it unattended: a baseline set by hand, the golden set, a
+topic's autonomy switch). A dry run shares its apply's class and both phases of a
+two-phase call share the second's, with one exception: the plan form of the unattended
+revert is a read, because it only reports what the apply would undo, while its apply is
+``instrument``.
 
 The module is standard library plus ``core.operation_classes``; nothing in it reads a
 file, a clock or a vault. A test compares the keys of ``CLASSIFICATION`` with the live
@@ -86,6 +89,8 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
         TransactionOperation.CANARY_FREEZE,
         TransactionOperation.CANARY_RECORD,
         TransactionOperation.CANARY_NOISE_RECORD,
+        TransactionOperation.AUTONOMY,
+        TransactionOperation.UNATTENDED_REVERT,
     }
 )
 

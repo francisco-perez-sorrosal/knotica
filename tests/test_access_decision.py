@@ -345,6 +345,16 @@ def test_an_instrument_commit_by_a_non_person_is_refused_before_anything_is_touc
     assert not (template_vault / LOCK_RELATIVE_PATH).exists()
 
 
+@pytest.mark.parametrize(
+    "operation", [TransactionOperation.AUTONOMY, TransactionOperation.UNATTENDED_REVERT]
+)
+def test_the_switch_and_the_revert_are_instrument_commits_a_person_alone_makes(
+    operation: TransactionOperation,
+) -> None:
+    assert operation in INSTRUMENT_OPERATIONS
+    assert operation.cls == "decision"
+
+
 @pytest.mark.parametrize("principal_id", ["alice", "owner"])
 @pytest.mark.parametrize("operation", INSTRUMENT_MEMBERS, ids=lambda member: member.trailer)
 def test_an_instrument_commit_by_a_person_proceeds_whatever_their_id(
