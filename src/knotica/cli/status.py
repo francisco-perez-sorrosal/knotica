@@ -36,6 +36,7 @@ from knotica.cli.common import (
 from knotica.core.attention_signals import SignalKind
 from knotica.core.canary_words import nudge_clause
 from knotica.core.config import ConfigState, ResolvedVault, diagnose
+from knotica.core.hot_print import PRINT_BUDGET_BYTES, gather_layers, render_hot_section
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import (
     COMPILE_READY_MIN_EXAMPLES,
@@ -230,7 +231,7 @@ def _attention_items(topics: list[dict[str, Any]], vault: str) -> list[str]:
 
 
 def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault) -> None:
-    """Print the SessionStart nudge: active KB, topic list, then attention items.
+    """Print the SessionStart nudge: active KB, topic list, attention items, then hot layers.
 
     Leads with the active knowledge base (name + path) so every session states
     which vault is live -- the honest, ground-truth answer to "which KB am I on?"
@@ -241,6 +242,9 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     and worded here and decided nowhere here: a row without ``signals`` says nothing,
     however its other fields read. The canary clause counts the topics carrying a
     ``canary_alarm`` signal by that row's ``canary_alarm.word``, never by its message.
+
+    The hot layers of the vault's topics follow every base line, quoted and cut to what those
+    lines leave of ``PRINT_BUDGET_BYTES``; their failure costs the section only.
 
     Two ``attention``-only fields are read defensively via ``.get`` so a
     ``summary`` payload (which never computes them) renders without them
@@ -253,25 +257,53 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     a clause reading it could never fire and would document a signal the
     nudge cannot deliver.
     """
-    console.data(f"Active KB: {vault.name} ({vault.path})")
+    lines = _base_lines(payload, vault)
+    for line in lines:
+        console.data(line)
+    _render_hot_section(console, payload, vault, lines)
+
+
+def _base_lines(payload: dict[str, Any], vault: ResolvedVault) -> list[str]:
+    """The lines the nudge printed before it carried the hot section, in their order."""
+    lines = [f"Active KB: {vault.name} ({vault.path})"]
     topics = payload["topics"]
     names = [t["topic"] for t in topics]
     if names:
-        console.data(f"This vault covers topics: {', '.join(names)}")
+        lines.append(f"This vault covers topics: {', '.join(names)}")
 
     items = _attention_items(topics, vault.name)
     if items:
-        console.data("Needs attention: " + ", ".join(items))
-    _render_human_touch(console, payload)
+        lines.append("Needs attention: " + ", ".join(items))
+    lines.extend(_human_touch_lines(payload))
 
     last_lint = payload.get("last_lint")
     if isinstance(last_lint, dict) and last_lint.get("stale"):
-        console.data(
+        lines.append(
             f"Last lint recorded {last_lint['date']} is stale ({last_lint['age_days']} day(s) old)."
         )
 
     if payload.get("drift") is not None:
-        console.data("Drift: not checked from the CLI -- expand it in the dashboard.")
+        lines.append("Drift: not checked from the CLI -- expand it in the dashboard.")
+    return lines
+
+
+def _render_hot_section(
+    console: Console, payload: dict[str, Any], vault: ResolvedVault, base_lines: list[str]
+) -> None:
+    """Print the vault's hot layers within what the base lines leave of the output's budget.
+
+    Guarded on its own: whatever goes wrong reading or rendering the layers omits the section
+    and nothing else, so the session start never loses the lines it always had nor its exit status.
+    """
+    budget = PRINT_BUDGET_BYTES - sum(len(line.encode("utf-8")) + 1 for line in base_lines)
+    try:
+        layers = gather_layers(LocalFSStore(vault.path), (t["topic"] for t in payload["topics"]))
+        section = render_hot_section(vault.name, layers, budget)
+    except Exception as error:  # the section is an extra; it must never cost the base
+        console.debug(f"hot layers not printed: {error}")
+        return
+    for line in section:
+        console.data(line)
 
 
 def _render_table(console: Console, payload: dict[str, Any], wide: bool) -> None:
@@ -320,8 +352,13 @@ def _render_footer(console: Console, payload: dict[str, Any]) -> None:
     _render_human_touch(console, payload)
 
 
-def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
-    """Print the metric line; a payload without the block (an older shape) prints none."""
+def _human_touch_lines(payload: dict[str, Any]) -> list[str]:
+    """The metric line; a payload without the block (an older shape) has none."""
     block = payload.get("human_touch")
-    if block is not None:
-        console.data(render_touch_metric(touch_metric_from_payload(block)))
+    return [] if block is None else [render_touch_metric(touch_metric_from_payload(block))]
+
+
+def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
+    """Print the metric line, when the payload has one."""
+    for line in _human_touch_lines(payload):
+        console.data(line)
