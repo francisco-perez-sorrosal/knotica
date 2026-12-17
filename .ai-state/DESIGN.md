@@ -599,8 +599,8 @@ The canary holdout's four decisions (roadmap step 1.4, built) are proposed draft
 - `dec-141`: one operation commits every canary look, and one module builds everything a canary act lets out of its process.
 - `dec-140`: every reader of a path a caller, a link, an anchor or a staging row names reads through one seam that refuses a dot location.
 
-The unattended writers' eight decisions (roadmap step 2.4, designed, not yet built) are proposed drafts. Each
-becomes a `dec-NNN` record when it is finalized:
+The unattended writers' eight decisions (roadmap step 2.4, built) are proposed drafts, numbered at stage 2's
+merge. Each becomes a `dec-NNN` record when it is finalized:
 
 - `dec-draft-1392c2c9`: the loop works only on topics a person switched on, read from a per-topic record in the vault.
 - `dec-draft-cb806e84`: switching a topic's autonomy is a person's act, of class `instrument`.
@@ -611,7 +611,7 @@ becomes a `dec-NNN` record when it is finalized:
 - `dec-draft-50f3c76e`: the unattended repair, a plan from a closed scenario table, applied by one person's confirm.
 - `dec-draft-1e4e4f75`: two attention kinds and the `tend` lane join the one attention rule.
 
-The goals harness's eight decisions (roadmap step 2.1, built) are proposed drafts. Each becomes a `dec-NNN` record when it is finalized:
+The goals harness's eight decisions (roadmap step 2.1, built) are proposed drafts, numbered at stage 2's merge. Each becomes a `dec-NNN` record when it is finalized:
 
 - `dec-draft-c37237fe`: the goals record family and its one writer.
 - `dec-draft-c2ce0302`: a goal closes only by its check.
