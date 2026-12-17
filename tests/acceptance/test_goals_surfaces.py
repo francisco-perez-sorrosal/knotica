@@ -55,9 +55,9 @@ from knotica.evals.llm import FakeLLMClient
 REPO = Path(__file__).resolve().parents[2]
 TOPIC = "agentic-systems"
 
-#: The census and the published surface at the step's base (commit 4ab2659, unchanged at
-#: 538b4a8), frozen here so no collection reads git history.
-BASE_UNITS, BASE_READ, BASE_OPERATE, BASE_WRITE, BASE_INSTRUMENT = 124, 52, 16, 32, 16
+#: The census and the published surface at the step's base, frozen here so no collection reads
+#: git history: step 2.4's landed head (`dcbbd5f`), on which this step was rebased.
+BASE_UNITS, BASE_READ, BASE_OPERATE, BASE_WRITE, BASE_INSTRUMENT = 130, 54, 16, 32, 20
 BASE_ERROR_CODES = frozenset(
     {
         "ACCESS_DENIED",
@@ -71,6 +71,7 @@ BASE_ERROR_CODES = frozenset(
         "NOTE_NOT_FOUND",
         "NOT_CONFIGURED",
         "PAGE_NOT_FOUND",
+        "RECORD_UNREADABLE",
         "RESERVED_NAME",
         "SEARCH_API_ERROR",
         "SECRET_SCRUBBED",
@@ -78,10 +79,12 @@ BASE_ERROR_CODES = frozenset(
         "SUGGESTION_NOT_APPROVED",
         "SUGGESTION_NOT_FOUND",
         "TOPIC_NOT_FOUND",
+        "WRITER_FLOOR",
     }
 )
 BASE_INSTRUMENT_OPERATIONS = frozenset(
     {
+        "autonomy",
         "band-adopt",
         "baseline-policy",
         "canary-freeze",
@@ -90,6 +93,7 @@ BASE_INSTRUMENT_OPERATIONS = frozenset(
         "golden-freeze",
         "golden-review",
         "rebaseline",
+        "unattended-revert",
     }
 )
 BASE_PLUGIN_COMMANDS = 15
@@ -169,13 +173,16 @@ def test_an_unreadable_goals_record_leaves_the_topics_other_fields_as_they_were(
     vault_config: Path, template_vault: Path
 ) -> None:
     first_approval(1)
-    before = {k: v for k, v in topic_row("main", TOPIC).items() if k != "goals"}
+    # The hand-made commit itself moves the topic's last activity; that field is still read.
+    moved = ("goals", "last_activity")
+    before = {k: v for k, v in topic_row("main", TOPIC).items() if k not in moved}
     commit_file_by_hand(template_vault, GOALS_RECORD, b"{ broken")
 
     after = topic_row("main", TOPIC)
 
     assert after["goals"] == {"state": "unreadable", "reason": "malformed"}
-    assert {k: v for k, v in after.items() if k != "goals"} == before
+    assert {k: v for k, v in after.items() if k not in moved} == before
+    assert after["last_activity"]["status"] == "read"
 
 
 def test_no_field_totals_averages_or_ranks_pass_rates(
