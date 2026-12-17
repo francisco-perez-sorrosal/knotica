@@ -81,6 +81,7 @@ ALLOWED_KEYS = {
             "last_activity",
             "signals",
             "autonomy",
+            "goals",
         )
     ),
     *(
@@ -88,6 +89,7 @@ ALLOWED_KEYS = {
         for key in ("scalar", "generation", "timestamp", "harness_version")
     ),
     *(("vaults.topics.trend", key) for key in ("direction", "reason")),
+    *(("vaults.topics.goals", key) for key in ("state", "passing", "total", "reason")),
     *(
         ("vaults.topics.last_activity", key)
         for key in ("status", "human", "agent", "gate", "policy", "unattributed")
@@ -448,6 +450,7 @@ def test_a_topic_row_that_was_read_carries_every_field_of_a_read_topic(three_top
         "last_activity",
         "signals",
         "autonomy",
+        "goals",
     }
     assert row["status"] == "read"
 
