@@ -39,6 +39,7 @@ from knotica.core.operation_classes import (
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import merge_refusal
 from knotica.core.vcs_history import IncomingEntry, VaultHistoryQueries
+from knotica.core.vcs_refs import VaultRefMoves
 
 #: Seconds to wait before retrying a git command that lost a transient race
 #: against another concurrent git process on the same working tree.
@@ -110,7 +111,7 @@ class MachineRecordMergeError(GitError):
         )
 
 
-class VaultVcs(VaultHistoryQueries):
+class VaultVcs(VaultHistoryQueries, VaultRefMoves):
     """Path-scoped git wrapper bound to one vault repository.
 
     Args:
