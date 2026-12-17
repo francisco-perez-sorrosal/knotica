@@ -37,7 +37,7 @@ Phase 1 must be genuinely free. It may *construct* whatever it needs to quote an
 
 ## Which tools call a model
 
-`query` (flat), plus the dispatcher actions `compile action=run`, `datasets action=bootstrap|bootstrap_train`, and `loop action=run_eval|run_once`. All of them run **in the server process** — there is no subprocess boundary. Everything else on the surface is deterministic. The arena is not a model-calling path.
+`query` (flat), plus the dispatcher actions `compile action=run`, `datasets action=bootstrap|bootstrap_train`, `goals action=check`, and `loop action=run_eval|run_once`. All of them run **in the server process** — there is no subprocess boundary. Everything else on the surface is deterministic. The arena is not a model-calling path.
 
 When you add a model-calling path, construct the client lazily so the lean launch (`uvx --from <root> knotica mcp`, no `evals` extra) still imports cleanly and fails with a typed `NOT_CONFIGURED` rather than an `ImportError`.
 
