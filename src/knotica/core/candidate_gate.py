@@ -309,21 +309,45 @@ def _idle_reason(runner: "LoopRunner", state: LoopState) -> str:
                 "no pending loop branches; a refused candidate is quarantined and awaiting "
                 "rework (re-open it with source_ingest_open to resume, then resubmit)"
             )
-        if any(
-            branch != runner._vcs.default_branch()
-            for branch, _sha in runner._vcs.list_branch_tips(runner._prefix)
-        ):
+        turns = _turns_of_tips(runner)
+        if "default_branch" in turns:
+            return (
+                "no pending loop branches; published work waits for the vault to return to "
+                f"its default branch ('{runner._vcs.default_branch()}')"
+            )
+        if "now" in turns:
             return "no pending loop branches; every candidate has already been gated"
     return "no pending loop branches"
 
 
+def _turns_of_tips(runner: "LoopRunner") -> set[str]:
+    """What the non-default tips under the prefix are to this runner: ``now`` for any kind but
+    published work, which is ``now``, ``another_topic`` or waits for the ``default_branch``."""
+    from knotica.core import work_gate
+
+    default = runner._vcs.default_branch()
+    return {
+        work_gate.work_turn(runner, branch) if classify_candidate(branch) == "work" else "now"
+        for branch, _sha in runner._vcs.list_branch_tips(runner._prefix)
+        if branch != default
+    }
+
+
 def next_candidate(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | None:
-    """First ``prefix*`` tip whose SHA is not in ``state.cursors``."""
+    """First ``prefix*`` tip whose SHA is not in ``state.cursors``.
+
+    Published work is passed over, unrecorded and unevaluated, when it is not this runner's to
+    judge now (see :func:`~knotica.core.work_gate.work_turn`); every other kind is listed.
+    """
+    from knotica.core import work_gate
+
     default = runner._vcs.default_branch()
     for branch, sha in runner._vcs.list_branch_tips(runner._prefix):
         if branch == default:
             continue
         if state.cursors.get(branch) == sha:
+            continue
+        if classify_candidate(branch) == "work" and work_gate.work_turn(runner, branch) != "now":
             continue
         return branch, sha
     return None
