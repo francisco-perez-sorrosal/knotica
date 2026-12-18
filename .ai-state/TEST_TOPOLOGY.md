@@ -1337,6 +1337,12 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_hot_layer_and_progress.py` | 35 | `tests/acceptance/` — the hot layer and the progress journal | Outer-loop acceptance tests, same reason: they cross the MCP server, the CLI and the vault's history. |
 | `test_session_start_hot_layers.py` | 12 | `tests/acceptance/` — the hot layers printed at session start | Outer-loop acceptance tests, same reason: they run the nudge the session-start hook calls, over scratch configurations. |
 | `test_pre_canary_membership.py` | 4 | `tests/acceptance/` — the pre-canary goal set, read from the sources' history | Outer-loop acceptance tests, same reason: they read a vault's history from outside and name no canary path. |
+| `test_session_bearings.py` | 42 | `tests/acceptance/` — the bearings a session's start answers | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI and read the vault's refs and files from outside. |
+| `test_session_health_and_recommendation.py` | 86 | `tests/acceptance/` — the quick health check and the one recommended work item | Outer-loop acceptance tests, same reason: they build each vault state from outside and read the answer on the published surface. |
+| `test_session_claim.py` | 41 | `tests/acceptance/` — claiming a work item and writing on the claim | Outer-loop acceptance tests, same reason: they cross the MCP server, the CLI and two processes, and read the vault's branches from outside. |
+| `test_session_claim_work.py` | 16 | `tests/acceptance/` — reading, storing and reworking on a claim | Outer-loop acceptance tests, same reason: they cross the published write and read tools and the gate. |
+| `test_session_end.py` | 64 | `tests/acceptance/` — ending a session: the unclean exit, the entry, the claim's outcome | Outer-loop acceptance tests, same reason: they read the journal's bytes, the commit and the branches each end leaves. |
+| `test_session_gate_and_surfaces.py` | 16 | `tests/acceptance/` — the gate's judgement of published work, the overview's numbers, the census and the plugin commands | Outer-loop acceptance tests, same reason: they span a loop pass, the overview, `docs/reference.md` and `commands/`. |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing
