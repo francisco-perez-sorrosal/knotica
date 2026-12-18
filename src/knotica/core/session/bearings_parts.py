@@ -35,9 +35,11 @@ from knotica.core.vcs_branches import TopicCommit
 from knotica.store import VaultStore
 
 __all__ = [
+    "GIT_READ_FAILURES",
     "LISTED_COMMITS",
     "LISTED_GAPS",
     "LISTED_GOALS",
+    "READ_FAILED",
     "BudgetNotTracked",
     "CommitsBearing",
     "CommitsPresent",
@@ -76,11 +78,11 @@ _NO_BUDGET_TRACKED = (
 )
 
 #: The reason a bearing read from git states when git could not be read.
-_READ_FAILED: UnreadableReason = "read_failed"
+READ_FAILED: UnreadableReason = "read_failed"
 
 #: What a read of the log or the branches can fail with: git or the operating system gave no
 #: answer, a commit could not be read, or a git process outlived its limit.
-_GIT_READ_FAILURES: tuple[type[BaseException], ...] = (
+GIT_READ_FAILURES: tuple[type[BaseException], ...] = (
     GitError,
     OSError,
     ValueError,
@@ -145,8 +147,8 @@ def read_commits(vcs: VaultVcs, topic: str) -> CommitsBearing:
     paths = (f"{topic}/", f"sources/{topic}/")
     try:
         log = vcs.topic_log(paths, LISTED_COMMITS + 1)
-    except _GIT_READ_FAILURES:
-        return CommitsUnreadable(_READ_FAILED)
+    except GIT_READ_FAILURES:
+        return CommitsUnreadable(READ_FAILED)
     return CommitsPresent(tuple(log[:LISTED_COMMITS]), has_more=len(log) > LISTED_COMMITS)
 
 

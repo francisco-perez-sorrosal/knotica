@@ -17,8 +17,8 @@ from knotica.core.operations.hot_write import held_topic
 from knotica.core.principal import Principal
 from knotica.core.progress_journal import ENTRY_AT_FORMAT
 from knotica.core.session.bearings_parts import (
-    _GIT_READ_FAILURES,
-    _READ_FAILED,
+    GIT_READ_FAILURES,
+    READ_FAILED,
     BudgetNotTracked,
     CommitsBearing,
     CommitsPresent,
@@ -114,8 +114,8 @@ def _read_flight(vcs: VaultVcs, topic: str) -> tuple[FlightBearing, frozenset[st
     """
     try:
         return FlightPresent(read_flight(vcs, topic)), in_flight_items(vcs, topic)
-    except _GIT_READ_FAILURES:
-        return FlightUnreadable(_READ_FAILED), frozenset()
+    except GIT_READ_FAILURES:
+        return FlightUnreadable(READ_FAILED), frozenset()
 
 
 def _recommend(
