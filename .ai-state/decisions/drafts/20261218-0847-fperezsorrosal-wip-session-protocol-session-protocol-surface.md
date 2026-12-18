@@ -88,3 +88,27 @@ shape; the action to take sits after up to 48 KB of context.
   (three lines among sixteen, `end` ambiguous alone) and departs from step 2.1's `<verb>_action` shape.
 - **Reversal trigger**: step 3.4's worker or the first ten counted sessions show the misrouting
   above, or step 3.3 cannot add its tracked budget without renaming a field of this answer.
+
+## Amendment (2026-12-18, during the build): the overview's row when the branches cannot be read
+
+The decision above gives the overview row three integers and says nothing of a vault whose
+branches cannot be read; the interface design said such a topic "is a hole, as every other git
+failure makes it". Two facts found while building the row correct that.
+
+- The landed overview does not make a topic a hole when the vault's git fails. It leaves the times
+  unavailable and every topic `off`, and still reads each topic from its files (four landed tests
+  pin it). A hole for the new field would take that away.
+- The overview's git cost may not grow with a vault's topics (a landed test compares two topics
+  with twenty), so the three numbers cannot be read per topic.
+
+Amended: the overview reads the work in flight of all a vault's topics once, beside its history,
+at a git cost that does not grow with the topics or the branches. A read row carries
+`work_in_flight: {open_claims, awaiting_gate, awaiting_rework}`, or `work_in_flight: null` when
+the vault's branches could not be read; nothing else about the row changes in that case. The
+command prints no "in flight" line for `null`, and the dashboard shows a muted dash, as it does
+for a server that predates the field.
+
+The runner-up, a hole, has one thing for it: a reader never sees a row that looks whole and is
+not. It loses because the row already carries one field of that kind (`last_activity`, with its
+own unavailable state), and because it would hide the score, the band and the signals of every
+topic for the sake of three counts.
