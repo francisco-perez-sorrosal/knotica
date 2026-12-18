@@ -2,25 +2,17 @@
 
 Scenarios speak the specification's words; this module turns them into calls and back.
 
-Unbound until a driver-binding step connects it to the designed interface:
+Every act is called as the other drivers call their units: on the tool surface, through the
+``improve`` lane's ``session`` action, and on the command line, through ``improve session``
+(``begin``) and its ``claim`` and ``end`` commands, with the test's own home and configuration.
+A reply that is the lane's refusal of an action it does not publish is not an answer of the act
+and fails the scenario saying so, so that a scenario expecting a refusal is not met by it. How an
+answer is read lives in ``drivers.session_answers``, whose names this module re-exports.
 
-- where each act sits on the tool surface (its tool, lane or action) and on the command line
-  (its command group and flags), and the names its arguments take there;
-- how an answer of ``begin`` holds each of its eight bearings and its one recommendation;
-- how an answer of the claim holds its handle, and an answer of ``end`` its entry, its commit,
-  the claim's fate, the conditions of an unclean exit and their notes;
-- where an answer of the claim names the claim's own copy, and the refused work it started from;
-- how the surfaces spell the two outcomes, publish and keep open;
-- the name of ``read_page``'s optional argument that takes a claim's handle;
-- the injected clock, and a test policy granting only ``read``;
-- the overview row's three numbers of work in flight;
-- the plugin's two new commands.
-
-Each unbound piece raises ``UnboundDriverError`` with the words of the assumption it stands
-for. A claim's copy is found through git's worktree list, as an ingest session's is at the
-base; a copy that is not a worktree leaves that to the binding step. Everything else here is bound: the MCP server and the command line are called as the
-other drivers call them, with the test's own home and configuration, and a commit made by
-hand on a claim goes through git alone.
+Also here: the injected clock (the tool surface's seam, and the same two seams replaced in a
+command-line child), a test policy granting only ``read``, the spelling of the two outcomes, the
+plugin's two commands, a claim's copy found through git's worktree list, and the worlds built
+through the acts: a claim, a commit made by hand on it, published and refused work.
 """
 
 from __future__ import annotations
@@ -30,14 +22,14 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
-from contextlib import ExitStack
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import patch
 
-from drivers import UnboundDriverError
 from drivers.entry_points import (
     McpClient,
     McpResult,
@@ -48,6 +40,27 @@ from drivers.entry_points import (
     _freeze_baseline_over_mcp,
     page_content,
 )
+from drivers.session_answers import (
+    BEARINGS as BEARINGS,
+    PERSONS_CHECKS as PERSONS_CHECKS,
+    Reply as Reply,
+    bearings_answered as bearings_answered,
+    budget as budget,
+    copy_named as copy_named,
+    ended as ended,
+    failing_goals as failing_goals,
+    flight_counts as flight_counts,
+    handle as handle,
+    health as health,
+    hot_bearing as hot_bearing,
+    in_flight as in_flight,
+    open_gaps as open_gaps,
+    progress_tail as progress_tail,
+    recent_commits as recent_commits,
+    recommendation as recommendation,
+    started_from as started_from,
+    unclean_conditions as unclean_conditions,
+)
 from drivers.session_world import TOPIC, VAULT
 from support.vault import run_git
 
@@ -56,23 +69,8 @@ DRY_RUN, APPLY = "dry-run", "apply"
 PUBLISH, KEEP_OPEN = "publish", "keep open"
 BEGIN, CLAIM, END = "begin", "claim", "end"
 
-#: The eight bearings, in the specification's order.
-BEARINGS = ("progress", "commits", "goals", "gaps", "hot", "budget", "health", "in_flight")
-#: The checks of the health check whose act is a person's, by their place in the list.
-PERSONS_CHECKS = frozenset({4, 9, 10, 11, 12})
 #: The evaluation scalars the gate's stand-in answers (the baseline is frozen at 0.80).
 NOT_WORSE, WORSE = 0.95, 0.40
-
-
-@dataclass(frozen=True)
-class Reply:
-    """One act's answer on either surface: refused or not, its code, its words, its body."""
-
-    refused: bool
-    code: str | None
-    message: str
-    answer: dict[str, Any]
-    text: str
 
 
 # ---------------------------------------------------------------------------
@@ -131,30 +129,68 @@ def _act(act: str, arguments: dict[str, Any], declaration: Any, surface: str) ->
         if "outcome" in arguments:
             arguments = {**arguments, "outcome": spelled(arguments["outcome"])}
         tool, request = _mcp_request(act, arguments)
-        return _mcp_reply(McpClient().call(tool, request, declaration))
+        return _published(act, _mcp_reply(McpClient().call(tool, request, declaration)))
     if "outcome" in arguments:
         arguments = {**arguments, "outcome": spelled(arguments["outcome"])}
     argv = [*_cli_argv(act, arguments), "--json"]
     if declaration is not None:
         argv += _cli_declaration_arguments(declaration)
-    return _cli_reply(_run(argv))
+    return _cli_reply(_published_on_the_command_line(act, _run(argv)))
 
 
 def _mcp_request(act: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """The published tool and the request that carry ``act`` with these arguments."""
-    raise UnboundDriverError(
-        f"the act '{act}' is an action under a published tool that exists at the base; "
-        "its tool, its action's name, and its arguments' names (topic, vault, mode, the entry's "
-        "title and body, the work-item name and the outcome) are the design's"
-    )
+    """The published tool and the request that carry ``act`` with these arguments: the
+    ``improve`` lane's ``session`` action, whose own argument ``session_action`` names the act.
+    Every argument keeps its name but the outcome, which the tool takes as ``claim_outcome``."""
+    request: dict[str, Any] = {"action": "session", "session_action": act}
+    for name, value in arguments.items():
+        request["claim_outcome" if name == "outcome" else name] = value
+    return "improve", request
+
+
+#: The command-line flag each argument of an act is typed with.
+_FLAGS = {
+    "topic": "--topic",
+    "vault": "--vault",
+    "work_item": "--work-item",
+    "entry_title": "--entry-title",
+    "entry_body": "--entry-body",
+    "outcome": "--claim-outcome",
+}
 
 
 def _cli_argv(act: str, arguments: dict[str, Any]) -> list[str]:
-    """The command line's words for ``act`` with these arguments, without ``--json``."""
-    raise UnboundDriverError(
-        f"the act '{act}' has a command-line form under a top-level command that exists at the "
-        "base, taking the same arguments as its tool; its command and flags are the design's"
-    )
+    """The command line's words for ``act`` with these arguments, without ``--json``:
+    ``begin`` is the group ``improve session`` itself, the claim and ``end`` its two commands;
+    a dry run is what no ``--apply`` asks for."""
+    argv = ["improve", "session", *([] if act == BEGIN else [act])]
+    for name, value in arguments.items():
+        if name == "mode":
+            argv += ["--apply"] if value == APPLY else []
+        else:
+            argv += [_FLAGS[name], value]
+    return argv
+
+
+def _published(act: str, reply: Reply) -> Reply:
+    """``reply``, unless it is the lane's refusal of an action it does not publish. That is no
+    answer of the act: a scenario that expects a refusal must not be met by it."""
+    if reply.code == "INVALID_ARGUMENT" and "action must be one of" in reply.message:
+        if "got 'session'" in reply.message:
+            raise AssertionError(
+                f"the improve lane does not publish the act '{act}': {reply.message}"
+            )
+    return reply
+
+
+def _published_on_the_command_line(
+    act: str, run: subprocess.CompletedProcess[str]
+) -> subprocess.CompletedProcess[str]:
+    """``run``, unless the parser refused the command itself: there is no such command yet."""
+    missing = [name for name in ("session", act) if f"invalid choice: '{name}'" in run.stderr]
+    if run.returncode == 2 and missing:
+        raise AssertionError(f"the command line has no command for the act '{act}': {run.stderr}")
+    return run
 
 
 def _mcp_reply(result: McpResult) -> Reply:
@@ -180,7 +216,25 @@ def _cli_reply(run: subprocess.CompletedProcess[str]) -> Reply:
     return Reply(False, None, "", dict(_data(payload)) if payload else {}, text)
 
 
+_CLOCKED_CHILD = """
+import sys
+from datetime import datetime
+now = datetime.fromisoformat(sys.argv[1])
+import knotica.cli.session_layer as command_line
+import knotica.mcp_server.tools_dispatch_session as handlers
+command_line._clock = handlers._clock = lambda: now
+from knotica.cli import main
+sys.exit(main(sys.argv[2:]))
+"""
+
+#: The instant the acts read as the time now (ISO 8601, UTC) inside ``clock_at``, or None.
+_CLOCK: ContextVar[str | None] = ContextVar("session_protocol_clock", default=None)
+
+
 def _command(args: Sequence[str]) -> list[str]:
+    instant = _CLOCK.get()
+    if instant is not None:  # a child cannot be patched from here: it patches its own clocks
+        return [sys.executable, "-c", _CLOCKED_CHILD, instant, *args]
     console = Path(sys.executable).with_name("knotica")
     if console.exists():
         return [str(console), *args]
@@ -199,267 +253,73 @@ def _run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
 
 
 # ---------------------------------------------------------------------------
-# Reading an answer of ``begin``
+# The outcomes, the claim's copy, the overview row, the clock, the policy and the commands
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class CommitLine:
-    sha: str
-    at: str
-    subject: str
-    principal: tuple[str, str] | None  # (kind, id), or None when the commit names no principal
-
-
-@dataclass(frozen=True)
-class Commits:
-    state: str  # "present" or "unreadable"
-    items: list[CommitLine]
-    reason: str | None = None
-
-
-@dataclass(frozen=True)
-class GoalLine:
-    goal_id: str
-    rank: int
-    question: str
-    checks_run: int
-    last_verdict: str | None
-    last_at: str | None
-
-
-@dataclass(frozen=True)
-class Goals:
-    state: str  # absent | none_approved | counted | unreadable
-    passing: int | None
-    total: int | None
-    failing: int | None
-    items: list[GoalLine]
-    words: str  # every word the bearing says, for what it tells the caller to do
-    reason: str | None = None
-
-
-@dataclass(frozen=True)
-class GapLine:
-    gap_id: str
-    origin: str
-    question: str
-    detected_at: str
-
-
-@dataclass(frozen=True)
-class Gaps:
-    open_by_origin: dict[str, int]  # measured, reported, retracted
-    open_total: int
-    answered_in_vault: int
-    items: list[GapLine]
-
-
-@dataclass(frozen=True)
-class Budget:
-    state: str  # "not tracked"
-    words: str
-    ceilings: dict[str, float]  # "tokens" and "usd"
-    labels: dict[str, str]  # each ceiling's label, by the same keys
-
-
-@dataclass(frozen=True)
-class Check:
-    ok: bool
-    count: int | None
-    cleared_by: str  # "anyone" or "person"
-    fix: str
-
-
-@dataclass(frozen=True)
-class FlightLine:
-    work_item: str
-    branch: str
-    commits: int | None = None  # an open claim's count of commits
-    first_principal: tuple[str, str] | None = None  # (kind, id) of its first commit
-    newest_at: str | None = None
-
-
-@dataclass(frozen=True)
-class Flight:
-    open_claims: list[FlightLine]
-    published: list[FlightLine]
-    refused: list[FlightLine]
-    totals: dict[str, int] = field(default_factory=dict)  # "open", "published", "refused"
-
-
-@dataclass(frozen=True)
-class Recommendation:
-    kind: str  # "claim", "check", "goal", "gap" or "nothing"
-    work_item: str | None
-    check: int | None  # the check's place in the health check's list, for kind "check"
-    reason: str
-    judged_for: str  # the principal kind it was judged for
-
-
-def bearings_answered(reply: Reply) -> set[str]:
-    """Which of ``BEARINGS`` the answer holds as a field of its own."""
-    raise UnboundDriverError(
-        "an answer of begin holds each of its eight bearings as a field: the progress tail, "
-        "the recent commits, the failing goals, the open gaps, the hot layer, the budget, the "
-        "quick health check and the work in flight; their names are the design's"
-    )
-
-
-def progress_tail(reply: Reply) -> dict[str, Any]:
-    raise UnboundDriverError("begin's progress tail is a field holding progress.read's answer")
-
-
-def hot_bearing(reply: Reply) -> dict[str, Any]:
-    raise UnboundDriverError("begin's hot layer is a field holding hot.read's answer")
-
-
-def recent_commits(reply: Reply) -> Commits:
-    raise UnboundDriverError(
-        "begin's recent commits list each commit's id, time, subject and principal"
-    )
-
-
-def failing_goals(reply: Reply) -> Goals:
-    raise UnboundDriverError(
-        "begin's failing goals give the goals state, its counts and the listed failing goals"
-    )
-
-
-def open_gaps(reply: Reply) -> Gaps:
-    raise UnboundDriverError("begin's open gaps count by origin and list gaps in a fixed order")
-
-
-def budget(reply: Reply) -> Budget:
-    raise UnboundDriverError(
-        "begin's budget is a stated state, not tracked, giving one evaluation run's ceilings"
-    )
-
-
-def health(reply: Reply) -> list[Check]:
-    raise UnboundDriverError(
-        "begin's quick health check lists its twelve checks in the specification's order"
-    )
-
-
-def in_flight(reply: Reply) -> Flight:
-    raise UnboundDriverError(
-        "begin's work in flight lists open claims, published work and refused work"
-    )
-
-
-def recommendation(reply: Reply) -> Recommendation:
-    raise UnboundDriverError(
-        "begin's one recommendation names its kind, its work item or check, a line of reason "
-        "and the principal kind it was judged for"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Reading an answer of the claim and of ``end``
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Note:
-    files: list[str]
-    fix: str
-
-
-@dataclass(frozen=True)
-class Ended:
-    entry: dict[str, Any] | None  # the entry appended, or the one a dry run would append
-    commit: str | None
-    claim: str | None  # "published", "removed", "kept open", or None
-    published_branch: str | None
-    conditions: dict[int, str]  # in a dry run: each condition of the unclean exit, with its fix
-    notes: list[Note]
+_SPELLING = {PUBLISH: "publish", KEEP_OPEN: "keep_open"}
 
 
 def spelled(outcome: str) -> str:
     """How the surfaces spell ``PUBLISH`` or ``KEEP_OPEN``: the value ``end`` takes and the
     words its refusals and the plugin's end command use."""
-    raise UnboundDriverError(
-        f"the outcome '{outcome}' has one spelling on the surfaces; it is the design's"
-    )
-
-
-def copy_named(reply: Reply) -> Path:
-    """Where an answer of the claim says the claim's own copy lies."""
-    raise UnboundDriverError("an answer of the claim names where the claim's own copy lies")
-
-
-def started_from(reply: Reply) -> str | None:
-    """The branch of the refused work an answer of the claim says it started from, or None
-    when it says it started from no refused work."""
-    raise UnboundDriverError(
-        "an answer of the claim names the refused work it started from, or says none"
-    )
-
-
-def handle(reply: Reply) -> str:
-    raise UnboundDriverError("an answer of the claim holds its handle, the claim's branch name")
-
-
-def ended(reply: Reply) -> Ended:
-    raise UnboundDriverError(
-        "an answer of end holds the entry, the commit, what became of the claim (with a "
-        "published branch's new name), the conditions of an unclean exit and its notes"
-    )
-
-
-def unclean_conditions(reply: Reply) -> dict[int, str]:
-    """The conditions an unclean exit's refusal names, by their number, each with its fix."""
-    raise UnboundDriverError(
-        "a refusal of an unclean exit names each condition that holds, with its fix"
-    )
+    return _SPELLING[outcome]
 
 
 def claim_copy(vault: Path, branch: str) -> Path:
     """The claim's own copy of the vault: the worktree of the vault checked out on ``branch``.
 
-    Every open claim has one. A copy that is not a worktree of the vault (a clone, say) leaves
-    this to the binding step, which reads it from where the claim's answer names it."""
+    Every open claim has one, and it is a worktree of the vault: the claim's answer names where
+    it lies (``copy_named``), and git's own list is where a test finds it."""
     listing = run_git(vault, "worktree", "list", "--porcelain").split("\n\n")
     for block in listing:
         lines = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
         if lines.get("branch") == f"refs/heads/{branch}":
             return Path(lines["worktree"])
-    raise UnboundDriverError(
-        f"the claim's copy is a worktree of the vault on its branch; none is on {branch}"
+    raise AssertionError(
+        f"no worktree of the vault is on {branch}: the claim has no copy of its own"
     )
 
 
-def flight_counts(row: dict[str, Any]) -> tuple[int, int, int]:
-    """An overview topic row's open claims, published work and refused work."""
-    raise UnboundDriverError(
-        "the overview's topic row answers three numbers: open claims, published work "
-        "awaiting the gate and refused work awaiting rework; their fields are the design's"
-    )
+@contextmanager
+def clock_at(instant: str) -> Iterator[None]:
+    """A context in which the acts read ``instant`` (ISO 8601, UTC) as the time now.
+
+    The tool surface runs in this process and reads the time through the session layer's seam,
+    ``tools_dispatch_session._clock``; a command-line child is started with that seam and the
+    command line's own (``cli.session_layer._clock``) both replaced."""
+    now = datetime.fromisoformat(instant)
+    token = _CLOCK.set(instant)
+    try:
+        with patch("knotica.mcp_server.tools_dispatch_session._clock", lambda: now):
+            yield
+    finally:
+        _CLOCK.reset(token)
 
 
-def clock_at(instant: str) -> Any:
-    """A context in which the acts read ``instant`` (ISO 8601, UTC) as the time now."""
-    raise UnboundDriverError(
-        "the acts read the time through a clock a test can inject; no time library is added"
-    )
+@contextmanager
+def policy_granting_only_read() -> Iterator[None]:
+    """A context in which the tool surface's access decision uses a test policy granting every
+    kind of principal only ``read``, as a test hands one to the server builder. The command
+    line runs in a child and takes none."""
+    from knotica.core.access import Policy
+    from knotica.core.principal import PrincipalKind
+    from knotica.mcp_server import server as server_module
 
+    only_read = Policy({kind: frozenset({"read"}) for kind in get_args(PrincipalKind)})
+    build = server_module.build_server
 
-def policy_granting_only_read() -> Any:
-    """A context in which the access decision uses a test policy granting every kind only
-    ``read``."""
-    raise UnboundDriverError(
-        "the access decision can be given a test policy that grants every principal kind only "
-        "the read class, for the length of one call"
-    )
+    def _build_with_only_read(policy: Policy = only_read) -> Any:
+        return build(policy)
+
+    with patch.object(server_module, "build_server", _build_with_only_read):
+        yield
 
 
 def plugin_commands() -> tuple[Path, Path]:
     """The plugin's command that starts a session and the one that ends it."""
-    raise UnboundDriverError(
-        "the plugin gains two commands under commands/: one starting a session through "
-        "begin, one ending it through end; their file names are the design's"
-    )
+    commands = Path(__file__).resolve().parents[3] / "commands"
+    return commands / "begin.md", commands / "end.md"
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +415,7 @@ def read_page(page: str, handle: str | None = None) -> McpResult:
 
 
 def _read_page_handle_argument() -> str:
-    raise UnboundDriverError("read_page gains one optional argument, a claim's handle")
+    return "candidate"
 
 
 def store_on(branch: str, citation_key: str) -> McpResult:
@@ -651,9 +511,8 @@ def claims_from_two_processes(item: str) -> list[Reply]:
     replies = []
     for child in children:
         out, err = child.communicate(timeout=180)
-        replies.append(
-            _cli_reply(subprocess.CompletedProcess(child.args, child.returncode, out, err))
-        )
+        done = subprocess.CompletedProcess(child.args, child.returncode, out, err)
+        replies.append(_cli_reply(_published_on_the_command_line(CLAIM, done)))
     return replies
 
 
@@ -688,6 +547,7 @@ def begin_on_the_lean_installation() -> tuple[Reply, list[str]]:
         env=env,
         timeout=180,
     )
+    done = _published_on_the_command_line(BEGIN, done)
     marker = done.stderr.rsplit("LOADED ", 1)
     loaded = json.loads(marker[1].splitlines()[0]) if len(marker) == 2 else ["unknown"]
     stderr = marker[0]
