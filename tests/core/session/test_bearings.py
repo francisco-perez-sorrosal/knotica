@@ -243,10 +243,12 @@ def damage_the_log(vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def damage_the_branches(vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(self: VaultVcs, prefix: str = "loop/") -> list[tuple[str, str]]:
+    def refuse(*args: object, **kwargs: object) -> object:
         raise GitError("the branches cannot be read")
 
+    # The lists read one topic's heads and the counts read every head at once: both fail.
     monkeypatch.setattr(VaultVcs, "list_branch_tips", refuse)
+    monkeypatch.setattr(VaultVcs, "timed_branch_tips", refuse)
 
 
 def damage_the_checkout(vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:

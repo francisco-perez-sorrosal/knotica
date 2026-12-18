@@ -310,7 +310,7 @@ def test_a_work_in_flight_git_cannot_read_makes_the_health_unreadable_naming_che
     def refuse(*_arguments: object, **_options: object) -> object:
         raise GitError("for-each-ref refused")
 
-    monkeypatch.setattr(vcs, "list_branch_tips", refuse)
+    monkeypatch.setattr(vcs, "timed_branch_tips", refuse)
 
     answer = check_local(LocalFSStore(vault), vcs, TOPIC)
 
