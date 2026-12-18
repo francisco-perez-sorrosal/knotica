@@ -455,4 +455,7 @@ def _records_missing(
         names = vcs.entry_names_under(commit, f"{SOURCES_DIR}/{topic}")
     except GitError:
         names = frozenset()
-    return sum(1 for key in keys if f"{key}.md" not in names)
+    # The listing names a folder and everything below it, so a folder is a name something sits
+    # under: one called ``<key>.md`` is not that key's record.
+    folders = {name.partition("/")[0] for name in names if "/" in name}
+    return sum(1 for key in keys if f"{key}.md" not in names - folders)

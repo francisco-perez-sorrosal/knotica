@@ -744,6 +744,7 @@ selectors:
       - tests/test_canary_scored.py
       - tests/test_canary_look.py
       - tests/test_canary_look_why.py
+      - tests/test_canary_look_plan_records.py
       - tests/test_canary_measure.py
       - tests/test_canary_shared_accounting.py
       - tests/test_canary_interrupt.py
