@@ -63,6 +63,14 @@ export type GoalsSummary =
   | { state: "counted"; passing: number; total: number }
   | { state: "unreadable"; reason: string };
 
+/** A topic's work in flight: open claims, published work awaiting the gate, and
+ *  refused work awaiting rework. */
+export interface WorkInFlight {
+  open_claims: number;
+  awaiting_gate: number;
+  awaiting_rework: number;
+}
+
 export interface OverviewTopicRead {
   name: string;
   status: "read";
@@ -77,6 +85,9 @@ export interface OverviewTopicRead {
   autonomy?: string;
   /** The topic's pass rate. Absent on a server that predates it: claim nothing. */
   goals?: GoalsSummary;
+  /** The topic's work in flight. `null` when the vault's branches could not be
+   *  read, absent on a server that predates the field: either way, claim nothing. */
+  work_in_flight?: WorkInFlight | null;
 }
 
 export interface OverviewTopicHole {

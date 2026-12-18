@@ -8,6 +8,7 @@ import {
   ACTIVITY_WORDS,
   autonomyWords,
   goalsWords,
+  inFlightWords,
   relativeTime,
   scoreHint,
   scoreWords,
@@ -24,6 +25,7 @@ import type {
   OverviewTopicRead,
   Signal,
   Trend,
+  WorkInFlight,
 } from "./types";
 
 // A table of scores, never a ranking: no bar, no sort, no colour by value.
@@ -43,6 +45,7 @@ const COLUMNS = [
   "score",
   "trend",
   "goals",
+  "in flight",
   "last activity",
   "needs you",
 ] as const;
@@ -139,6 +142,9 @@ function ReadRow({
       <td data-label="goals">
         <GoalsCell id={id("goals")} goals={topic.goals} />
       </td>
+      <td data-label="in flight">
+        <InFlightCell id={id("in-flight")} counts={topic.work_in_flight} />
+      </td>
       <td data-label="last activity">
         {lastActivity(id("activity"), topic.last_activity, now)}
       </td>
@@ -167,6 +173,21 @@ function GoalsCell({
   return (
     <span data-tone={tone}>
       <Worded id={id} title="Goals" words={text} hint={hint} />
+    </span>
+  );
+}
+
+function InFlightCell({
+  id,
+  counts,
+}: {
+  id: string;
+  counts: WorkInFlight | null | undefined;
+}) {
+  const { text, tone, hint } = inFlightWords(counts);
+  return (
+    <span data-tone={tone}>
+      <Worded id={id} title="In flight" words={text} hint={hint} />
     </span>
   );
 }

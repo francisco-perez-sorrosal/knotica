@@ -12,6 +12,7 @@ import type {
   OverviewScore,
   Signal,
   Trend,
+  WorkInFlight,
 } from "./types";
 
 export type WordTone = SectionTone | "muted" | "running";
@@ -203,6 +204,33 @@ export function goalsWords(goals: GoalsSummary, place: GoalsPlace): GoalsWords {
         hint: null,
       };
   }
+}
+
+/** The work in flight as words, with the sentence that names its three terms. */
+export interface InFlightWords {
+  text: string;
+  tone: WordTone;
+  hint: string | null;
+}
+
+const IN_FLIGHT_HINT =
+  "Work in flight on this topic: open claims are sessions' branches, open until a session publishes them; at the gate is published work waiting to be judged; refused is work the gate kept for rework.";
+
+/** Absent (a server before the field) or null (branches not read) claims nothing,
+ *  so it is a muted dash and never a zero; refused work is the one thing to warn of. */
+export function inFlightWords(
+  counts: WorkInFlight | null | undefined,
+): InFlightWords {
+  if (counts === undefined || counts === null)
+    return { text: "—", tone: "muted", hint: null };
+  const { open_claims, awaiting_gate, awaiting_rework } = counts;
+  if (open_claims + awaiting_gate + awaiting_rework === 0)
+    return { text: "none", tone: "muted", hint: IN_FLIGHT_HINT };
+  return {
+    text: `${open_claims} claimed · ${awaiting_gate} at the gate · ${awaiting_rework} refused`,
+    tone: awaiting_rework > 0 ? "warn" : "neutral",
+    hint: IN_FLIGHT_HINT,
+  };
 }
 
 /** What to run to see what is wrong with a vault that cannot be read. */
