@@ -31,6 +31,7 @@ from knotica.core.metrics import (
     LEGACY_BASELINE_PROBE_HARNESS_VERSIONS,
 )
 from knotica.core.overview import (
+    FlightUnavailable,
     Managed,
     Overview,
     Score,
@@ -38,6 +39,7 @@ from knotica.core.overview import (
     TopicRead,
     VaultHole,
     VaultRead,
+    WorkInFlight,
     evaluations_newest_first,
     is_evaluation,
     managed_of,
@@ -69,6 +71,7 @@ TOPIC_KEYS = {
     "signals",
     "autonomy",
     "goals",
+    "work_in_flight",
 }
 TOPIC_HOLE_KEYS = {"name", "status", "reason"}
 ACTIVITY_KEYS = {"status", "human", "agent", "gate", "policy", "unattributed"}
@@ -76,6 +79,7 @@ SCORE_KEYS = {"scalar", "generation", "timestamp", "harness_version"}
 SIGNAL_KEYS = {"kind", "urgency", "lane", "count"}
 ATTENTION_KEYS = {"blocked", "waiting", "running"}
 GOALS_KEYS = {"state", "passing", "total", "reason"}
+FLIGHT_KEYS = {"open_claims", "awaiting_gate", "awaiting_rework"}
 
 
 def _record(
@@ -117,6 +121,7 @@ def _topic(name: str = "notes", **overrides: Any) -> TopicRead:
         "signals": (),
         "autonomy": "off",
         "goals": Counted(1, 3),
+        "work_in_flight": WorkInFlight(0, 0, 0),
     }
     return TopicRead(**{**fields, **overrides})
 
@@ -201,6 +206,30 @@ def test_a_read_topic_renders_its_goals_as_the_pass_rate_shape_and_never_the_det
     assert row["goals"] == rendered
 
 
+@pytest.mark.parametrize(
+    ("work_in_flight", "rendered"),
+    [
+        (WorkInFlight(0, 0, 0), {"open_claims": 0, "awaiting_gate": 0, "awaiting_rework": 0}),
+        (WorkInFlight(2, 1, 3), {"open_claims": 2, "awaiting_gate": 1, "awaiting_rework": 3}),
+        (FlightUnavailable(), None),
+    ],
+)
+def test_a_read_topic_renders_its_work_in_flight_as_three_integers_or_null_when_unread(
+    work_in_flight: Any, rendered: dict[str, Any] | None
+) -> None:
+    row = _rendered(_vault(topics=(_topic(work_in_flight=work_in_flight),)))["vaults"][0]["topics"][
+        0
+    ]
+
+    assert row["work_in_flight"] == rendered
+
+
+def test_a_read_topics_work_in_flight_comes_after_its_goals() -> None:
+    row = _rendered(_vault(topics=(_topic(),)))["vaults"][0]["topics"][0]
+
+    assert list(row)[-2:] == ["goals", "work_in_flight"]
+
+
 @pytest.mark.parametrize("autonomy", ["on", "off"])
 def test_a_read_topic_renders_its_autonomy_as_given(autonomy: str) -> None:
     row = _rendered(_vault(topics=(_topic(autonomy=autonomy),)))["vaults"][0]["topics"][0]
@@ -237,6 +266,7 @@ def test_a_walk_over_a_full_answer_finds_no_key_outside_the_specification() -> N
         | SIGNAL_KEYS
         | ATTENTION_KEYS
         | GOALS_KEYS
+        | FLIGHT_KEYS
     )
     assert set(_keys_in(answer)) <= allowed
 

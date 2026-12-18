@@ -360,6 +360,7 @@ selectors:
       - tests/test_overview_value.py
       - tests/test_overview_read.py
       - tests/test_overview_read_holes.py
+      - tests/test_overview_read_flight.py
       - tests/test_links.py
       - tests/test_lint.py
       - tests/test_lint_citation_wikilinks.py

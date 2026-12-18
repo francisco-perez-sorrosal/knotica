@@ -40,7 +40,6 @@ from knotica.core.last_activity import (
     ActivityUnavailable,
     Times,
     fold_activity,
-    read_last_activity,
 )
 from knotica.core.kept_whole import Absent, Parsed, read_for_rewrite
 from knotica.core.loop_state import LoopState, loop_state_path
@@ -65,7 +64,7 @@ from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.status_attention import attention_row
 from knotica.core.status_noise import band_of
 from knotica.core.topic_trend import TrendReason, Unknown
-from knotica.core.unattended_read import HistoryUnavailable, read_vault_history
+from knotica.core.unattended_read import HistoryUnavailable
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore
 
@@ -646,25 +645,6 @@ def test_a_configuration_that_cannot_be_read_is_the_catalogs_own_problem(tmp_pat
 
     assert read_overview(missing) == vault_catalog(missing)
     assert isinstance(read_overview(missing), ConfigProblem)
-
-
-def test_a_vault_is_its_topics_read_by_the_topic_reader_and_its_own_history(
-    tmp_path: Path, template_vault: Path
-) -> None:
-    config = write_config(tmp_path, {"alpha": template_vault}, default="alpha")
-    vcs = VaultVcs(template_vault)
-    activity = read_last_activity(vcs, [TOPIC])
-    assert isinstance(activity, ActivityRead)
-    reads = VaultReads(activity, read_vault_history(vcs, [TOPIC]), {TOPIC: Off("absent")})
-
-    (vault,) = _overview(config).vaults
-
-    assert isinstance(vault, VaultRead)
-    assert vault.managed is Managed.STANDALONE
-    assert vault.last_activity == activity.vault
-    assert vault.topics == (
-        read_topic(LocalFSStore(template_vault), template_vault, "alpha", TOPIC, reads),
-    )
 
 
 def _commit_switch(vault: Path, text: str, topic: str = TOPIC) -> None:

@@ -10,7 +10,9 @@ hole). A vault that cannot be read hides no other.
 A vault's history is read once for all its topics: one log gives their times and the two
 unattended kinds, and one batch of blobs gives their autonomy, so the git processes a vault
 costs do not grow with its topics. A topic reads ``on`` only when the default branch's record
-says so; a vault whose history cannot be read has every topic ``off``.
+says so; a vault whose history cannot be read has every topic ``off``. The work in flight of
+every topic is read once beside the history, from the vault's branches: when they cannot be
+read, the three numbers are not known and nothing else about a topic changes.
 
 A topic is read in two halves. The gathering reads its loop state (strictly: one this build
 cannot read makes the topic a hole, never an empty state) and the golden set in force once
@@ -58,6 +60,7 @@ from knotica.core.metrics import MAX_METRICS_LIMIT, read_metrics_window
 from knotica.core.overview import (
     Activity,
     Autonomy,
+    FlightUnavailable,
     Overview,
     TopicEntry,
     TopicHole,
@@ -65,11 +68,13 @@ from knotica.core.overview import (
     VaultEntry,
     VaultHole,
     VaultRead,
+    WorkInFlight,
     evaluations_newest_first,
     managed_of,
     score_of,
 )
 from knotica.core.records import MetricsRecord
+from knotica.core.session.flight import counts_by_topic
 from knotica.core.status_attention import attention_row
 from knotica.core.status_noise import band_status_of
 from knotica.core.topic_trend import TrendInputs, decide_trend
@@ -156,11 +161,13 @@ def autonomy_of(reading: AutonomyReading) -> Autonomy:
 @dataclass(frozen=True)
 class VaultReads:
     """What a vault's git gives for all its topics, read once: their times, the two unattended
-    kinds' facts, and each topic's autonomy at the default branch's tip."""
+    kinds' facts, each topic's autonomy at the default branch's tip, and each topic's work in
+    flight, which is not known for any topic when the vault's branches could not be read."""
 
     activity: ActivityRead | ActivityUnavailable
     history: VaultHistoryFacts | HistoryUnavailable
     switches: Mapping[str, AutonomyReading]
+    work_in_flight: Mapping[str, WorkInFlight] | FlightUnavailable = FlightUnavailable()
 
 
 def _read_vault_history(root: Path, vault_name: str, topic_names: list[str]) -> VaultReads:
@@ -193,7 +200,35 @@ def _read_vault_history(root: Path, vault_name: str, topic_names: list[str]) -> 
             vault_name,
             history.reason,
         )
-    return VaultReads(fold_activity(_activity_rows(rows), topic_names), history, switches)
+    return VaultReads(
+        fold_activity(_activity_rows(rows), topic_names),
+        history,
+        switches,
+        _read_work_in_flight(vcs, vault_name, topic_names),
+    )
+
+
+def _read_work_in_flight(
+    vcs: VaultVcs, vault_name: str, topic_names: list[str]
+) -> Mapping[str, WorkInFlight] | FlightUnavailable:
+    """Every topic's work in flight from the vault's branches, one read; unavailable when they fail.
+
+    A failure here costs this field alone: the history is already read and each topic still is.
+    """
+    try:
+        found = counts_by_topic(vcs, topic_names)
+    except READ_FAILURES as failure:
+        _LOGGER.warning(
+            "overview: work in flight of vault %r could not be read: %r",
+            vault_name,
+            failure,
+            exc_info=failure,
+        )
+        return FlightUnavailable()
+    return {
+        topic: WorkInFlight(counts.open_claims, counts.awaiting_gate, counts.awaiting_rework)
+        for topic, counts in found.items()
+    }
 
 
 def _activity_rows(rows: Sequence[HistoryRow]) -> list[ActivityRow]:
@@ -243,7 +278,11 @@ def read_topic(
         )
         return TopicHole(topic)
     return _topic_read(
-        topic, gathered, _activity_of(topic, reads.activity), autonomy_of(reads.switches[topic])
+        topic,
+        gathered,
+        _activity_of(topic, reads.activity),
+        autonomy_of(reads.switches[topic]),
+        _flight_of(topic, reads.work_in_flight),
     )
 
 
@@ -301,7 +340,11 @@ def _read_loop_state_strictly(store: VaultStore, topic: str) -> LoopState | None
 
 
 def _topic_read(
-    topic: str, gathered: _Gathered, activity: Activity, autonomy: Autonomy
+    topic: str,
+    gathered: _Gathered,
+    activity: Activity,
+    autonomy: Autonomy,
+    work_in_flight: WorkInFlight | FlightUnavailable,
 ) -> TopicRead:
     band = band_status_of(gathered.loop_state, gathered.golden_in_force)
     trend = decide_trend(
@@ -322,6 +365,16 @@ def _topic_read(
         signals=gathered.signals,
         autonomy=autonomy,
         goals=gathered.goals,
+        work_in_flight=work_in_flight,
+    )
+
+
+def _flight_of(
+    topic: str, work_in_flight: Mapping[str, WorkInFlight] | FlightUnavailable
+) -> WorkInFlight | FlightUnavailable:
+    """The topic's counts from the vault's, or unavailable with them."""
+    return (
+        work_in_flight if isinstance(work_in_flight, FlightUnavailable) else work_in_flight[topic]
     )
 
 

@@ -42,6 +42,7 @@ from knotica.core.topic_trend import Trend, render_trend
 __all__ = [
     "Activity",
     "Autonomy",
+    "FlightUnavailable",
     "Managed",
     "Overview",
     "Score",
@@ -51,6 +52,7 @@ __all__ = [
     "VaultEntry",
     "VaultHole",
     "VaultRead",
+    "WorkInFlight",
     "evaluations_newest_first",
     "is_evaluation",
     "managed_of",
@@ -118,6 +120,20 @@ def evaluations_newest_first(records: Iterable[MetricsRecord]) -> list[MetricsRe
 
 
 @dataclass(frozen=True)
+class WorkInFlight:
+    """How many items of a topic are in flight: open claims, work at the gate, work to rework."""
+
+    open_claims: int
+    awaiting_gate: int
+    awaiting_rework: int
+
+
+@dataclass(frozen=True)
+class FlightUnavailable:
+    """The vault's branches could not be read, so a topic's work in flight is not known."""
+
+
+@dataclass(frozen=True)
 class TopicRead:
     """A topic that was read. ``band`` is the rendered mapping ``metrics_read`` answers, kept as
     it is so the two cannot differ."""
@@ -130,6 +146,7 @@ class TopicRead:
     signals: tuple[Signal, ...]
     autonomy: Autonomy
     goals: GoalsSummary
+    work_in_flight: WorkInFlight | FlightUnavailable
 
 
 @dataclass(frozen=True)
@@ -224,6 +241,17 @@ def _render_topic(topic: TopicEntry) -> dict[str, object]:
         "signals": render_signals(topic.signals),
         "autonomy": topic.autonomy,
         "goals": summary_dict(topic.goals),
+        "work_in_flight": _render_flight(topic.work_in_flight),
+    }
+
+
+def _render_flight(flight: WorkInFlight | FlightUnavailable) -> dict[str, int] | None:
+    if isinstance(flight, FlightUnavailable):
+        return None
+    return {
+        "open_claims": flight.open_claims,
+        "awaiting_gate": flight.awaiting_gate,
+        "awaiting_rework": flight.awaiting_rework,
     }
 
 
