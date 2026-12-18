@@ -14,7 +14,7 @@ claim and the notes, and writes nothing.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePath
@@ -25,6 +25,7 @@ from knotica.core.branch_namespaces import WORK_CLAIM_PREFIX, published_branch
 from knotica.core.errors import ErrorCode, KnoticaError, ok
 from knotica.core.kept_whole import record_unreadable
 from knotica.core.operations.hot_write import held_topic, parse_mode
+from knotica.core.operations.progress_append import append_progress
 from knotica.core.principal import Principal
 from knotica.core.progress_journal import (
     ENTRY_AT_FORMAT,
@@ -37,7 +38,8 @@ from knotica.core.progress_journal import (
 from knotica.core.session.checkout import CheckoutFacts, OffDefaultBranch, checkout_facts
 from knotica.core.session.claim import ClaimName
 from knotica.core.session.work_item import Outcome, UncleanCondition, fold, parse_work_item
-from knotica.core.vcs import VaultVcs
+from knotica.core.transaction import vault_mutation_span
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
 __all__ = ["Exit", "Finding", "OpenClaim", "end", "judge_exit"]
@@ -83,6 +85,17 @@ class OpenClaim:
     copy: Path | None
     copy_changes: tuple[str, ...]
     guarded: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class _Request:
+    """The caller's arguments, as they reach the plan and, with ``apply``, the entry."""
+
+    topic: str
+    title: str
+    body: str
+    work_item: str
+    outcome: Outcome | None
 
 
 @dataclass(frozen=True)
@@ -132,25 +145,99 @@ def end(  # noqa: PLR0913 -- the end's whole input: where, what, how, when, who
         KnoticaError: ``INVALID_ARGUMENT`` for another mode, an entry the journal refuses, an
             open claim with no outcome or an outcome with no open claim; ``TOPIC_NOT_FOUND``;
             ``RECORD_UNREADABLE``; ``WRITER_FLOOR``. Each comes before any condition is judged
-            and before anything is written.
+            and before anything is written. With ``apply``: ``UNCLEAN_EXIT`` naming every
+            condition that holds (nothing is written), ``LOCK_BUSY``, and ``GIT_ERROR`` when the
+            claim could not be published after the entry was committed: the entry stands and
+            the claim is still open.
     """
     asked = parse_mode(mode)
-    vcs = VaultVcs(vault_root)
-    plan = _plan(store, vcs, topic, entry_title, entry_body, work_item, claim_outcome)
+    request = _Request(topic, entry_title, entry_body, work_item, claim_outcome)
     if asked == "apply":
-        raise NotImplementedError("the apply path of end is built in the next step")
-    entry = _preview_entry(plan, entry_title, entry_body, work_item, clock(), principal)
-    return ok(
-        {
-            "topic": plan.topic,
-            "mode": asked,
-            "unclean": [_wire(found, "condition") for found in plan.exit.unclean],
-            "entry": _entry_wire(entry, principal),
-            "committed": False,
-            "commit": None,
-            "claim": _fate(plan.claim, claim_outcome),
-            "notes": [_wire(found, "note") for found in plan.exit.notes],
-        }
+        return _apply(store, vault_root, request, clock, principal)
+    plan = _plan(store, VaultVcs(vault_root), request)
+    entry = _preview_entry(plan, request, clock(), principal)
+    previewed = {"entry": _entry_wire(entry, principal), "committed": False, "commit": None}
+    return _answer(plan, asked, _fate(plan.claim, claim_outcome), previewed)
+
+
+def _apply(
+    store: VaultStore,
+    vault_root: str | PurePath,
+    request: _Request,
+    clock: Callable[[], datetime],
+    principal: Principal,
+) -> dict[str, Any]:
+    """End the session: the entry in one commit, then the claim's ref move, under one lock.
+
+    The plan is judged twice. The first look is outside the span because entering a span heals
+    (aborts) a merge in progress, which would lose a person's merge and hide the condition; the
+    second is under the lock, as the last look before anything is written.
+
+    The order is the entry's commit, then the claim's copy is removed, then its branch is
+    renamed to the published name (or deleted, for a claim holding nothing). Removing the copy
+    first is the order any git accepts, and a fault between the steps leaves a recoverable
+    state: the entry stands, the branch is still the open claim, and calling ``end`` again
+    finishes the publication.
+    """
+    vcs = VaultVcs(vault_root)
+    _refuse_if_unclean(request.topic, _plan(store, vcs, request))
+    with vault_mutation_span(vault_root):
+        plan = _plan(store, vcs, request)
+        _refuse_if_unclean(request.topic, plan)
+        fate = _fate(plan.claim, request.outcome)
+        written = append_progress(
+            store,
+            vault_root,
+            plan.topic,
+            request.title,
+            request.body,
+            request.work_item,
+            mode="apply",
+            clock=clock,
+            principal=principal,
+        )
+        if plan.claim is not None and request.outcome is Outcome.PUBLISH:
+            try:
+                if plan.claim.copy is not None:
+                    vcs.remove_worktree(plan.claim.copy)
+                if plan.claim.commits:
+                    vcs.publish_branch(plan.claim.name.branch, fate["published_branch"])
+                else:
+                    vcs.delete_branch(plan.claim.name.branch)
+            except GitError as failed:
+                raise _claim_left_open(plan.topic, plan.claim, written, failed) from failed
+    return _answer(plan, "apply", fate, written)
+
+
+def _refuse_if_unclean(topic: str, plan: _Plan) -> None:
+    """``UNCLEAN_EXIT`` naming every condition that holds, each with its fix; nothing written."""
+    found = plan.exit.unclean
+    if not found:
+        return
+    verb = "holds" if len(found) == 1 else "hold"
+    named = "; ".join(f"`{one.condition.value}`: {one.message}" for one in found)
+    fixes = " ".join(f"{number}. {one.fix}" for number, one in enumerate(found, start=1))
+    raise KnoticaError(
+        ErrorCode.UNCLEAN_EXIT,
+        f"end on {topic} failed because {_counted(len(found), 'condition')} of an unclean exit "
+        f"{verb}: {named}.",
+        f"{fixes} Nothing was written; call end again once they are fixed. A dry run lists the "
+        "same conditions.",
+    )
+
+
+def _claim_left_open(
+    topic: str, claim: OpenClaim, written: Mapping[str, Any], failed: GitError
+) -> KnoticaError:
+    """The window between the entry's commit and the ref move: the entry stands, the claim is open."""
+    return KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"end on {topic} committed its entry {written['entry']['id']} as {written['commit']} "
+        f"but could not publish the claim on {claim.name.branch}: {failed}. The entry stands "
+        "and the claim is still open.",
+        "Fix what git names, then call end again with the same work_item and "
+        "claim_outcome=publish (it appends one more entry); begin lists the claim as open work "
+        "until then.",
     )
 
 
@@ -188,28 +275,23 @@ def judge_exit(
 # --- reading the world ------------------------------------------------------------------------
 
 
-def _plan(  # noqa: PLR0913 -- the end's arguments, which the plan judges in order
-    store: VaultStore,
-    vcs: VaultVcs,
-    topic: str,
-    title: str,
-    body: str,
-    work_item: str,
-    outcome: Outcome | None,
-) -> _Plan:
+def _plan(store: VaultStore, vcs: VaultVcs, request: _Request) -> _Plan:
     """Refuse by argument in the order the specification gives, then judge the exit."""
-    problem = validate(title, body, work_item)
+    problem = validate(request.title, request.body, request.work_item)
     if problem is not None:
         raise KnoticaError(ErrorCode.INVALID_ARGUMENT, problem.message, fix=problem.fix)
-    name = held_topic(store, topic)
+    name = held_topic(store, request.topic)
     stored = _stored_journal(store, journal_path(name))
     writer_floor.admit(vcs.root)
-    named = _open_claim_named(vcs, name, work_item)
-    _refuse_the_outcome(vcs, name, work_item, named, outcome)
+    named = _open_claim_named(vcs, name, request.work_item)
+    _refuse_the_outcome(vcs, name, request.work_item, named, request.outcome)
     default = vcs.default_branch()
     claim = None if named is None else _read_claim(vcs, named, default)
     return _Plan(
-        name, stored, claim, judge_exit(name, default, checkout_facts(vcs, name), claim, outcome)
+        name,
+        stored,
+        claim,
+        judge_exit(name, default, checkout_facts(vcs, name), claim, request.outcome),
     )
 
 
@@ -434,6 +516,27 @@ def _listed(paths: tuple[str, ...]) -> str:
 # --- the answer -------------------------------------------------------------------------------
 
 
+def _answer(
+    plan: _Plan, mode: str, fate: dict[str, Any], written: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The answer both modes give; ``written`` holds the entry, ``committed`` and ``commit``."""
+    answer = ok(
+        {
+            "topic": plan.topic,
+            "mode": mode,
+            "unclean": [_wire(found, "condition") for found in plan.exit.unclean],
+            "entry": written["entry"],
+            "committed": written["committed"],
+            "commit": written["commit"],
+            "claim": fate,
+            "notes": [_wire(found, "note") for found in plan.exit.notes],
+        }
+    )
+    if "warnings" in written:
+        answer["warnings"] = written["warnings"]
+    return answer
+
+
 def _wire(found: Finding, key: str) -> dict[str, Any]:
     wire: dict[str, Any] = {key: found.condition.value, "message": found.message, "fix": found.fix}
     if found.paths is not None:
@@ -441,13 +544,18 @@ def _wire(found: Finding, key: str) -> dict[str, Any]:
     return wire
 
 
-def _preview_entry(  # noqa: PLR0913 -- one entry's fields and its context
-    plan: _Plan, title: str, body: str, work_item: str, at: datetime, principal: Principal
+def _preview_entry(
+    plan: _Plan, request: _Request, at: datetime, principal: Principal
 ) -> ProgressEntry:
     """The entry an apply would append, from the journal as it stands."""
     taken = {entry.id for entry in parse_journal(plan.stored_journal)[0]}
     return ProgressEntry(
-        next_entry_id(taken, at), principal.kind, principal.id, title, work_item, body
+        next_entry_id(taken, at),
+        principal.kind,
+        principal.id,
+        request.title,
+        request.work_item,
+        request.body,
     )
 
 
