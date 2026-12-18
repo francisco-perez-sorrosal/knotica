@@ -21,6 +21,7 @@ the run's.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from knotica.core.branch_namespaces import (
@@ -48,8 +49,13 @@ from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
+# ``merge_or_refuse`` is public but not listed: the writer-floor census reads a helper's name in
+# a string as a reference to it, and a listing is not a call that holds the span.
 __all__ = [
     "GATE_ID",
+    "GuardRefused",
+    "MergeOutcome",
+    "Merged",
     "discard",
     "gate_principal",
     "keep",
@@ -96,6 +102,57 @@ def poll_once(runner: "LoopRunner") -> LoopCycleResult:
     return process_candidate(runner, state, branch, sha)
 
 
+@dataclass(frozen=True)
+class Merged:
+    """The gate's merge landed; ``commit`` is the default branch's new tip."""
+
+    commit: str
+
+
+@dataclass(frozen=True)
+class GuardRefused:
+    """The merge guard refused the branch, and no merge is in progress.
+
+    ``paths`` are the protected locations the branch would have changed and ``message``
+    says what each is (``<path> (<what>)``, joined by ``; ``). ``error`` is the guard's
+    own exception, kept so a caller that raises can chain it as the cause.
+    """
+
+    paths: tuple[str, ...]
+    message: str
+    error: MachineRecordMergeError
+
+
+MergeOutcome = Merged | GuardRefused
+
+
+def merge_or_refuse(
+    runner: "LoopRunner", ref: str, *, no_ff: bool, principal: Principal
+) -> MergeOutcome:
+    """Merge ``ref`` onto the checked-out default branch as the gate; answer a guard refusal.
+
+    The merge commit names the gate, not ``principal``, the run's. ``no_ff`` forces a merge
+    commit even where a fast-forward would do. A refusal by the merge guard is a result, so
+    a caller that must keep its branch can; a conflict is not, and raises as the vcs does,
+    with the merge left in progress for the caller to abort.
+    """
+    try:
+        commit = runner._vcs.merge_branch(
+            ref,
+            principal=gate_principal(principal),
+            operation=MergeOperation.GATE_MERGE,
+            ff_only=False,
+            no_ff=no_ff,
+        )
+    except MachineRecordMergeError as exc:
+        return GuardRefused(exc.paths, _refused_text(exc), exc)
+    return Merged(commit)
+
+
+def _refused_text(refusal: MachineRecordMergeError) -> str:
+    return "; ".join(f"{path} ({what})" for path, what in refusal.refused)
+
+
 def _merge_or_leave_clean(
     runner: "LoopRunner",
     state: LoopState,
@@ -129,17 +186,8 @@ def _merge_or_leave_clean(
     The merge is the gate's verdict and names the gate; the failure record names
     ``principal``, the run's.
     """
-    gate = gate_principal(principal)
     try:
-        runner._vcs.merge_branch(
-            result_branch,
-            principal=gate,
-            operation=MergeOperation.GATE_MERGE,
-            ff_only=False,
-        )
-        return
-    except MachineRecordMergeError as exc:
-        raise _record_refusal(runner, state, branch, exc, principal=principal) from exc
+        outcome = merge_or_refuse(runner, result_branch, no_ff=False, principal=principal)
     except Exception as exc:
         conflicted = _abort_and_report(runner)
         write_loop_state(
@@ -167,6 +215,10 @@ def _merge_or_leave_clean(
                 "default branch and re-submit."
             ),
         ) from exc
+    if isinstance(outcome, GuardRefused):
+        raise _record_refusal(
+            runner, state, branch, outcome.error, principal=principal
+        ) from outcome.error
 
 
 #: The way out of a guard refusal, recorded in the loop state and raised alike.
@@ -190,7 +242,7 @@ def _record_refusal(
     A refused merge is never left in progress (the guard aborts any merge it began), so
     there is nothing to abort here.
     """
-    refused = "; ".join(f"{path} ({what})" for path, what in refusal.refused)
+    refused = _refused_text(refusal)
     write_loop_state(
         runner._store,
         runner._root,

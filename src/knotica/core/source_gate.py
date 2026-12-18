@@ -82,6 +82,7 @@ __all__ = [
     "gate_source_candidate",
     "handle_source_pass",
     "handle_source_refuse",
+    "holds_the_baseline",
     "suggestion_id_from_branch",
 ]
 
@@ -130,7 +131,7 @@ def gate_source_candidate(
         stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
             runner._topic
         )
-        if not _holds_the_baseline(runner, stored_now, outcome):
+        if not holds_the_baseline(runner, stored_now, outcome):
             return handle_source_refuse(runner, stored_now, branch, sha, outcome)
         # The default branch's tip before the merge: what the grower diffs from.
         merge_base = runner._vcs.ref_sha(runner._vcs.default_branch())
@@ -139,7 +140,7 @@ def gate_source_candidate(
     return result
 
 
-def _holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
+def holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
     """Whether the source's reading is not worse than the stored baseline.
 
     Any reading is compared, whatever its instrument: unlike the prompt candidate's gate,

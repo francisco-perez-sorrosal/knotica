@@ -185,6 +185,10 @@ EXEMPT: dict[tuple[str, str], Exempt] = {
     ("core/prompt_diff.py", "_previous_ref_for_query"): Exempt(
         "a read: ``rev-parse`` of a commit's parent through the vcs's runner"
     ),
+    ("core/candidate_gate.py", "merge_or_refuse"): Exempt(
+        "the gate's merge, answering a guard refusal as a result; called inside the gate's span",
+        callers_admit=True,
+    ),
     ("core/candidate_gate.py", "_merge_or_leave_clean"): Exempt(
         "the gate's merge of a kept candidate, called inside the gate's span", callers_admit=True
     ),
