@@ -3,10 +3,18 @@
 They moved here from ``core.vcs`` unchanged, so that module keeps its commit and merge surface
 and this one the branch lifecycle the loop and the ingest session drive. ``VaultVcs`` inherits
 the mixin, so callers see one class. Git runs through the host's ``_run``.
+
+It also holds the two reads the session protocol makes of the repository: a topic's recent
+commits on the default branch, and what a branch holds past it.
 """
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
+
+from knotica.core.operation_classes import read_trailer_block
+from knotica.core.principal import Principal
 
 if TYPE_CHECKING:
     import subprocess
@@ -15,11 +23,47 @@ if TYPE_CHECKING:
     from knotica.core.vcs import VaultVcs
 
 
+# ``%x1e`` opens each record and ``%x1f`` separates its fields; neither occurs in a hash, a time
+# or a one-line subject, and the trailer paragraph is last, so it may hold anything else.
+_FIELD_SEPARATOR = "\x1f"
+_RECORD_SEPARATOR = "\x1e"
+_COMMIT_FORMAT = "%x1e%H%x1f%ct%x1f%s%x1f%(trailers:only,unfold)"
+_COMMIT_FIELD_COUNT = 4
+# Pinned so the trailer paragraph never depends on the user's git configuration.
+_TRAILER_SEPARATORS = ("-c", "trailer.separators=:")
+
+
+@dataclass(frozen=True)
+class TopicCommit:
+    """One commit of a topic's history: who made it, when (UTC) and its title."""
+
+    sha: str
+    committed_at: datetime
+    subject: str
+    principal: Principal | None
+
+
+@dataclass(frozen=True)
+class BranchWork:
+    """What a branch holds past the default branch.
+
+    ``first_principal`` and ``newest_at`` are the two values a claim's holder is built from:
+    ``None`` and ``None`` when the branch holds no commit, and ``first_principal`` alone
+    ``None`` when its first commit carries no trailer block.
+    """
+
+    commits: int
+    first_principal: Principal | None
+    newest_at: datetime | None
+
+
 class VaultBranchOps:
     """Branch, ref and worktree lifecycle; the host class supplies ``_run``."""
 
     if TYPE_CHECKING:
-        # The member the mixin depends on, declared for the type checker only.
+        # The members the mixin depends on, declared for the type checker only.
+        def default_branch(self) -> str: ...
+
         def _run(
             self,
             arguments: "Sequence[str]",
@@ -118,6 +162,51 @@ class VaultBranchOps:
         )
 
     # ------------------------------------------------------------------
+    # The session protocol's two reads. Both read the default branch by its name, never the
+    # checked-out one, and never write.
+    # ------------------------------------------------------------------
+
+    def topic_log(self, paths: "Sequence[str]", limit: int) -> list[TopicCommit]:
+        """The ``limit`` newest commits on the default branch's tip that change one of ``paths``.
+
+        Newest first; fewer when fewer exist. A merge commit is shown only when it changes
+        a path itself, so a ``--no-ff`` merge shows its work's own commits instead.
+
+        Raises:
+            ValueError: ``limit`` is below one (git reads a negative one as "no limit") or
+                ``paths`` is empty (the log would then span the whole history).
+            GitError: git cannot read the default branch.
+        """
+        if limit < 1:
+            raise ValueError(f"limit must be at least 1, got {limit}")
+        if not paths:
+            raise ValueError("paths must name at least one path to scope the log to")
+        return self._commits(["-n", str(limit), self.default_branch(), "--", *paths])
+
+    def branch_work(self, branch: str) -> BranchWork:
+        """What ``branch`` holds past the default branch: its commit count, first principal, newest time.
+
+        One ``git log`` over the commits the branch alone holds (the default branch's own
+        history is never walked) after the default branch is named.
+
+        Raises:
+            GitError: ``branch`` does not exist.
+        """
+        commits = self._commits(["--topo-order", branch, f"^{self.default_branch()}", "--"])
+        if not commits:
+            return BranchWork(0, None, None)
+        newest, first = commits[0], commits[-1]
+        return BranchWork(len(commits), first.principal, newest.committed_at)
+
+    def _commits(self, selection: "Sequence[str]") -> list[TopicCommit]:
+        """Run ``git log`` over ``selection`` and read each commit it lists."""
+        result = self._run(
+            [*_TRAILER_SEPARATORS, "log", f"--format={_COMMIT_FORMAT}", *selection],
+            optional_locks=False,
+        )
+        return [_parse_commit(record) for record in result.stdout.split(_RECORD_SEPARATOR)[1:]]
+
+    # ------------------------------------------------------------------
     # Worktree lifecycle. A worktree lets a multi-step operation (e.g. a
     # source-candidate ingest session) commit to a branch other than the
     # canonical repo's checked-out branch, without switching that checkout
@@ -212,3 +301,17 @@ class VaultBranchOps:
                 another worktree, or ``dest_name`` already exists.
         """
         self._run(["branch", "-m", src_ref, dest_name], retry_index_lock=True)
+
+
+def _parse_commit(record: str) -> TopicCommit:
+    fields = record.split(_FIELD_SEPARATOR, _COMMIT_FIELD_COUNT - 1)
+    if len(fields) != _COMMIT_FIELD_COUNT:
+        raise ValueError(f"malformed commit record: {record[:80]!r}")
+    sha, seconds, subject, trailers = fields
+    recorded = read_trailer_block(trailers)
+    return TopicCommit(
+        sha=sha,
+        committed_at=datetime.fromtimestamp(int(seconds), UTC),
+        subject=subject,
+        principal=None if recorded is None else recorded.principal,
+    )
