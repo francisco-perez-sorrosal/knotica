@@ -8,7 +8,7 @@ agent_type: systems-architect
 branch: wip-session-protocol
 pipeline_tier: full
 category: architectural
-summary: "A claim is work/<topic>/<item> with a copy of the vault under .knotica/worktrees/<topic>/work/<item>; end publishes it as loop/c/<topic>/work-<item>.<sha12>; the gate classifies a work- leaf as kind work and judges it in a new core/work_gate.py through the source candidate's evaluation and comparison, merging with --no-ff on a pass and renaming to loop/x/ with the same leaf on a refusal, never pruning, never the arena."
+summary: "A claim is work/claim/<topic>/<item> with a worktree copy; end publishes it as loop/c/<topic>/work-<item>.<sha12>; the gate classifies a work- leaf as kind work and judges it in core/work_gate.py under Member.SOURCE_CANDIDATE_GATE, merging the evaluated tip with --no-ff through candidate_gate.merge_or_refuse on a pass, and keeping it under work/refused/ (refused or guard-refused) or work/failed/ (evaluation failed) otherwise, removing its cursor at every verdict, never pruning, never the arena. FORMAT_LEVEL stays 1."
 tags: [session-protocol, branches, gate, candidate-kind]
 affected_files:
   - src/knotica/core/branch_namespaces.py
@@ -53,3 +53,16 @@ Positive: refused work is kept forever, and begin reads `loop/x/<topic>/work-*` 
 - **Falsifier:** a scenario in which published work loses a commit, is deleted, starts an arena race, or is evaluated twice at one tip; or `make verify`'s writer-floor census finding a ref move outside the mutation span.
 - **Steelmanned runner-up:** Option 2 reuses tested code paths, and the sweep is unwired today. Its two defects (the stamping and the prune) could be guarded with a leaf test in `source_gate`.
 - **Reversal trigger:** step 3.1 lands floors that need the source path's per-source evidence on work items. Then fold `work_gate` into a kind-parametrized gate.
+
+## Amendments after the spike (2026-12-18)
+
+The gate spike (`.ai-work/session-protocol-gate/SPIKE_OUTCOME.md`) showed that `_prune_quarantine_branches` (`source_gate.py:596`) deletes all but the newest five tips under `loop/x/<topic>/`, whatever their leaf. It also showed that a guard-refused merge raises `GIT_ERROR` and leaves the branch to be judged on every pass, that `_merge_or_leave_clean` has no `no_ff`, and that an evaluation failure strands a branch with its cursor set. The Decision above is amended:
+
+- **Names.** A claim is `work/claim/<topic>/<item>`. Refused work is `work/refused/<topic>/<item>.<sha12>`, and work whose evaluation failed is `work/failed/<topic>/<item>.<sha12>`. These roots lie outside every prune and loop scan, in this build and in older ones. Published work stays `loop/c/<topic>/work-<item>.<sha12>`.
+- **The merge.** It goes through a new `candidate_gate.merge_or_refuse(runner, ref, *, no_ff)`, which returns `Merged | GuardRefused` without raising, and is made with `no_ff=True` on the evaluated tip, with no `loop/r/` ref.
+- **Final verdicts.** Every final verdict (merged, refused, guard-refused, evaluation failed) writes one verdict record and removes the `loop/c/` name's cursor, so a republished unchanged tip is judged again. A guard refusal and an evaluation failure each answer a result, never an error.
+- **The comparison.** Under `Member.SOURCE_CANDIDATE_GATE`, with no new member, comparing always, as the source kind does.
+
+**The format level (decided).** `FORMAT_LEVEL` stays 1. A build without this step treats published work as a prompt candidate and deletes it on a refusal. But builds before step 2.4 ignore the writer floor, so raising the level protects nothing, and every build from 2.4 on is on this stage branch, which merges whole. The mitigation is operational: no work is published on a vault an older build's loop follows until stage 2 merges and the installed daemon is reloaded.
+
+**Falsifier added:** a source refusal on the same topic deleting any `work/refused/` or `work/failed/` branch, or a work candidate answering `GIT_ERROR`, or one judged twice at one tip without a republication.
