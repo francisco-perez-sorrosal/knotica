@@ -62,6 +62,7 @@ from knotica.core.hot_layer import HARD_LIMIT_BYTES as HOT_LIMIT_BYTES
 from knotica.core.operations.adopt_band import OUT_OF_USE
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
 from knotica.core.progress_journal import BODY_MAX_BYTES, TITLE_MAX_CHARS, WORK_ITEM_MAX_CHARS
+from knotica.core.session.work_item import Outcome
 
 __all__ = [
     "BASELINE_FROM_VALUES",
@@ -73,6 +74,7 @@ __all__ = [
     "Branch",
     "Candidate",
     "CharterDraft",
+    "ClaimOutcome",
     "CitationKey",
     "Confirm",
     "Content",
@@ -277,8 +279,9 @@ Branch = Annotated[
 Candidate = Annotated[
     str,
     grounded(
-        "Candidate worktree to write into instead of the live vault; empty (the "
-        "default) writes to the live vault."
+        "The handle to write on instead of the live vault's default branch: an open claim's "
+        "candidate (improve action=session session_action=claim) or an open ingest session's "
+        "(fill action=source_ingest_open). Empty (the default) writes to the default branch."
     ),
 ]
 
@@ -394,7 +397,7 @@ EntryTitle = Annotated[
     str,
     grounded(
         f"One line of 1 to {TITLE_MAX_CHARS} characters naming what this session did. Required "
-        "by progress_action=append."
+        "by progress_action=append and session_action=end."
     ),
 ]
 
@@ -402,15 +405,29 @@ EntryBody = Annotated[
     str,
     grounded(
         f"What happened, 1 to {BODY_MAX_BYTES:,} bytes of UTF-8, with no line that starts like "
-        "an entry's heading ('## ' and a date). Required by progress_action=append."
+        "an entry's heading ('## ' and a date). Required by progress_action=append and "
+        "session_action=end."
     ),
 ]
 
 WorkItem = Annotated[
     str,
     grounded(
-        f"The work item this entry belongs to, up to {WORK_ITEM_MAX_CHARS} characters of letters, "
-        "digits and . _ / -; empty (the default) names none."
+        f"A work item's name, up to {WORK_ITEM_MAX_CHARS} characters of letters, digits and "
+        ". _ / -; a goal's id or a gap's id names that goal or gap. progress_action=append and "
+        "session_action=end file the entry under it; session_action=claim requires it and claims "
+        "it; session_action=end also acts on its open claim. Empty (the default) names none."
+    ),
+]
+
+ClaimOutcome = Annotated[
+    str,
+    grounded(
+        "What session_action=end does with work_item's open claim: 'publish' hands its commits "
+        "to the gate as one change, or removes the claim when it holds none; 'keep_open' leaves "
+        "it exactly as it is for a later session. Required when work_item has an open claim, "
+        "refused when it has none. Empty (the default) gives none: end never chooses for you.",
+        [outcome.value for outcome in Outcome],
     ),
 ]
 

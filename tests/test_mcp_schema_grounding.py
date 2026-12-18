@@ -184,3 +184,45 @@ def test_improve_limit_schema_text_is_unchanged_by_the_optional_alias(surface: l
         ),
         "title": "Limit",
     }
+
+
+# --- The session verb's shared parameters --------------------------------------
+
+
+def _description_of(surface: list[Any], tool: str, parameter: str) -> str:
+    named = next(item for item in surface if item.name == tool)
+    return str(_properties(named.inputSchema)[parameter]["description"])
+
+
+def test_claim_outcome_publishes_the_two_outcomes_the_core_names() -> None:
+    from knotica.core.session.work_item import Outcome
+    from knotica.mcp_server import tool_params
+
+    field = get_args(tool_params.ClaimOutcome)[1]
+    assert field.json_schema_extra == {"enum": [outcome.value for outcome in Outcome]}
+    assert "end never chooses for you" in field.description
+
+
+def test_the_work_item_text_names_the_claim_and_the_end(surface: list[Any]) -> None:
+    text = _description_of(surface, "improve", "work_item")
+    assert "session_action=claim requires it and claims it" in text
+    assert "session_action=end also acts on its open claim" in text
+    assert "a goal's id or a gap's id names that goal or gap" in text
+
+
+@pytest.mark.parametrize("parameter", ["entry_title", "entry_body"])
+def test_the_entry_texts_are_required_by_the_end_as_well(
+    surface: list[Any], parameter: str
+) -> None:
+    text = _description_of(surface, "improve", parameter)
+    assert text.endswith("Required by progress_action=append and session_action=end.")
+
+
+@pytest.mark.parametrize("tool", ["write_page", "store_source"])
+def test_the_candidate_text_names_both_handles_every_writer_takes(
+    surface: list[Any], tool: str
+) -> None:
+    text = _description_of(surface, tool, "candidate")
+    assert "an open claim's candidate (improve action=session session_action=claim)" in text
+    assert "an open ingest session's (fill action=source_ingest_open)" in text
+    assert "Empty (the default) writes to the default branch." in text
