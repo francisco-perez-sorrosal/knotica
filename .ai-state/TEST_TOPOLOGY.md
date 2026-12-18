@@ -612,6 +612,7 @@ selectors:
       - tests/test_mcp_goals_check.py
       - tests/test_mcp_goals_read.py
       - tests/test_mcp_session_layer.py
+      - tests/test_mcp_work_session.py
 file_dependencies:
   - "src/knotica/mcp_server/**"
   - "src/knotica/dashboard/**"

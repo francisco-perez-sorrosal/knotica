@@ -157,7 +157,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | `src/knotica/evals/golden/` | 8 |
 | `src/knotica/evals/harness/` | 11 |
 | `src/knotica/guillotine/` | 9 |
-| `src/knotica/mcp_server/` | 52 |
+| `src/knotica/mcp_server/` | 53 |
 | `src/knotica/okf/` | 11 |
 | `src/knotica/programs/` | 2 |
 | `src/knotica/search/` | 4 |
