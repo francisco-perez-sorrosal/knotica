@@ -50,6 +50,8 @@ class ErrorCode(StrEnum):
     WRITER_FLOOR = "WRITER_FLOOR"
     RECORD_UNREADABLE = "RECORD_UNREADABLE"
     GOAL_NOT_FOUND = "GOAL_NOT_FOUND"
+    CLAIM_HELD = "CLAIM_HELD"
+    UNCLEAN_EXIT = "UNCLEAN_EXIT"
 
 
 class NotConfiguredCause(StrEnum):
@@ -123,6 +125,12 @@ DEFAULT_FIX: Mapping[ErrorCode, str] = MappingProxyType(
         ),
         ErrorCode.GOAL_NOT_FOUND: (
             "Call `improve action=goals goals_action=read` for this topic to see current goal ids."
+        ),
+        ErrorCode.CLAIM_HELD: (
+            "Choose another work item, or continue the open claim on its candidate."
+        ),
+        ErrorCode.UNCLEAN_EXIT: (
+            "Fix each condition the message names, then call end again; a dry run lists them."
         ),
     }
 )

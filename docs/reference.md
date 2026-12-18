@@ -1746,6 +1746,8 @@ so a surface chooses its words from the cause, never from the message. No other 
 | `SUGGESTION_NOT_APPROVED` | Action requires `approved` status. | Approve first: `fill action=suggestions_review suggestions_review_action=approve mode=apply`. |
 | `NOTE_NOT_FOUND` | `note_id` not in topic. | Call `tend action=notes notes_action=list`. |
 | `GOAL_NOT_FOUND` | `goal_id` is no goal of the topic, or the topic has no goals. | Call `improve action=goals goals_action=read` for this topic to see current goal ids. |
+| `CLAIM_HELD` | A claim named a work item that already has an open claim, or whose name cannot sit beside an open claim's. Nothing was claimed. | Choose another work item, or continue the open claim on its candidate. |
+| `UNCLEAN_EXIT` | `end` met one or more conditions of an unclean exit, each named in the message. Nothing was written. | Fix each condition the message names, then call end again; a dry run lists them. |
 | `ACCESS_DENIED` | The call's principal has not been granted the capability class the operation needs; nothing ran. | The call needs a principal that has been granted this capability class; ask a principal that holds it to make the call. |
 | `WRITER_FLOOR` | The vault's writer floor, in its `.knotica/format.json`, is above this build's format level, or this build cannot read that record. Nothing was written. | Run a build at or above the vault's writer floor; this build may read the vault and may not change it. |
 | `RECORD_UNREADABLE` | A stored record a write would replace cannot be read, so it is kept as it is. Nothing was written. | Restore the record from the vault's history, or remove it by hand, then call again. |
