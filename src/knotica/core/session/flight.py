@@ -1,11 +1,12 @@
-"""A topic's work in flight: its open claims, published work, and refused work kept for rework."""
+"""A topic's work in flight: its open claims, published work, and refused work awaiting rework."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from functools import partial
+from typing import Literal, NamedTuple
 
 from knotica.core.branch_namespaces import (
     CANDIDATE_BRANCH_PREFIX,
@@ -17,17 +18,26 @@ from knotica.core.branch_namespaces import (
     work_item_from_leaf,
 )
 from knotica.core.errors import KnoticaError
-from knotica.core.session.work_item import ClaimHolder, holder_of, parse_work_item
+from knotica.core.session.work_item import (
+    ClaimHolder,
+    WorkItemName,
+    fold,
+    holder_of,
+    parse_work_item,
+)
 from knotica.core.vcs import GitError, VaultVcs
 
 __all__ = [
     "LISTED_PER_KIND",
     "Flight",
+    "FlightCounts",
     "Listed",
     "OpenClaim",
     "PublishedWork",
     "RefusedWork",
     "ReworkReason",
+    "counts",
+    "in_flight_items",
     "read_flight",
 ]
 
@@ -54,7 +64,7 @@ _BEFORE_EVERY_COMMIT = datetime.min.replace(tzinfo=UTC)
 class OpenClaim:
     """A claim on a work item: its branch, how many commits it holds and who holds it."""
 
-    item: str
+    item: WorkItemName
     branch: str
     commits: int
     holder: ClaimHolder
@@ -75,7 +85,7 @@ class OpenClaim:
 class PublishedWork:
     """Work published to the gate and not yet judged."""
 
-    item: str
+    item: WorkItemName
     branch: str
     newest_at: datetime
 
@@ -84,7 +94,7 @@ class PublishedWork:
 class RefusedWork:
     """Work the gate kept for rework, with the root it was kept under."""
 
-    item: str
+    item: WorkItemName
     branch: str
     newest_at: datetime
     reason: ReworkReason
@@ -104,30 +114,96 @@ class Listed[Item]:
 
 @dataclass(frozen=True)
 class Flight:
-    """Everything of a topic that is in flight, read from refs at one moment.
-
-    ``refused`` holds every branch under the refused and the failed roots: whether the work
-    still awaits rework is a judgment over these and the other two kinds.
-    """
+    """Everything of a topic that is in flight, read from refs at one moment."""
 
     open_claims: Listed[OpenClaim]
     awaiting_gate: Listed[PublishedWork]
-    refused: Listed[RefusedWork]
+    awaiting_rework: Listed[RefusedWork]
+
+
+@dataclass(frozen=True)
+class FlightCounts:
+    """How many items of each kind a topic has in flight, all of them and not only the listed."""
+
+    open_claims: int
+    awaiting_gate: int
+    awaiting_rework: int
+
+
+class _Named(NamedTuple):
+    """A branch of the topic's work and the item its name reads as."""
+
+    branch: str
+    item: WorkItemName
+
+
+class _Kept(NamedTuple):
+    """A branch kept under a rework root, with the reason that root names."""
+
+    branch: str
+    item: WorkItemName
+    reason: ReworkReason
+
+
+class _Names(NamedTuple):
+    """The topic's work branches read by name alone: no commit has been read."""
+
+    claims: list[_Named]
+    published: list[_Named]
+    kept: list[_Kept]
+
+    def held(self) -> frozenset[str]:
+        """The folded items with an open claim or published work, whose kept work is not awaited."""
+        return frozenset(fold(work.item) for work in (*self.claims, *self.published))
 
 
 def read_flight(vcs: VaultVcs, topic: str) -> Flight:
-    """The topic's open claims, published work and kept work, each kind in its order.
+    """The topic's open claims, published work and refused work awaiting rework, each in its order.
 
     A branch whose name does not read as a work item is skipped. Read-only.
 
     Raises:
         GitError: a listed branch cannot be read.
     """
+    names = _read_names(vcs, topic)
     return Flight(
-        open_claims=_listed(_open_claims(vcs, topic), key=_claim_order),
-        awaiting_gate=_listed(_published_work(vcs, topic), key=_oldest_first),
-        refused=_listed(_refused_work(vcs, topic), key=_oldest_first),
+        open_claims=_listed([_open_claim(vcs, claim) for claim in names.claims], key=_claim_order),
+        awaiting_gate=_listed(
+            [
+                PublishedWork(work.item, work.branch, _newest_at(vcs, work.branch))
+                for work in names.published
+            ],
+            key=_oldest_first,
+        ),
+        awaiting_rework=_listed(_awaiting_rework(vcs, names), key=_oldest_first),
     )
+
+
+def counts(vcs: VaultVcs, topic: str) -> FlightCounts:
+    """The totals ``read_flight`` would list, without reading any claim's commits.
+
+    Raises:
+        GitError: a listed branch cannot be read.
+    """
+    names = _read_names(vcs, topic)
+    return FlightCounts(
+        open_claims=len(names.claims),
+        awaiting_gate=len(names.published),
+        awaiting_rework=len(_awaiting_rework(vcs, names)),
+    )
+
+
+def in_flight_items(vcs: VaultVcs, topic: str) -> frozenset[str]:
+    """The items a recommendation passes over, as ``fold`` keys: every one, not only the listed.
+
+    An item is in flight when it has an open claim, published work awaiting the gate, or refused
+    work awaiting rework. Compare an item with ``fold`` before looking it up here.
+
+    Raises:
+        GitError: a listed branch cannot be read.
+    """
+    names = _read_names(vcs, topic)
+    return names.held() | {fold(work.item) for work in _awaiting_rework(vcs, names)}
 
 
 def _listed[Item](items: Iterable[Item], *, key: Callable[[Item], _Order]) -> Listed[Item]:
@@ -143,41 +219,66 @@ def _oldest_first(work: PublishedWork | RefusedWork) -> _Order:
     return (work.newest_at, work.item, work.branch)
 
 
-def _open_claims(vcs: VaultVcs, topic: str) -> list[OpenClaim]:
-    prefix = f"{WORK_CLAIM_PREFIX}{topic}/"
-    claims: list[OpenClaim] = []
-    for branch, _tip in vcs.list_branch_tips(prefix):
-        item = _item_named(branch.removeprefix(prefix))
-        if item is None:
-            continue
-        work = vcs.branch_work(branch)
-        holder = holder_of(work.first_principal, work.newest_at)
-        claims.append(OpenClaim(item, branch, work.commits, holder))
-    return claims
-
-
-def _published_work(vcs: VaultVcs, topic: str) -> list[PublishedWork]:
-    prefix = f"{CANDIDATE_BRANCH_PREFIX}{topic}/"
-    published: list[PublishedWork] = []
-    for branch, _tip in vcs.list_branch_tips(f"{prefix}{WORK_LEAF_PREFIX}"):
-        item = _item_of_leaf(work_item_from_leaf, branch.removeprefix(prefix))
-        if item is not None:
-            published.append(PublishedWork(item, branch, _newest_at(vcs, branch)))
-    return published
-
-
-def _refused_work(vcs: VaultVcs, topic: str) -> list[RefusedWork]:
-    kept: list[RefusedWork] = []
+def _read_names(vcs: VaultVcs, topic: str) -> _Names:
+    claim_prefix = f"{WORK_CLAIM_PREFIX}{topic}/"
+    published_prefix = f"{CANDIDATE_BRANCH_PREFIX}{topic}/"
+    kept: list[_Kept] = []
     for root, reason in _REWORK_ROOTS:
         prefix = f"{root}{topic}/"
-        for branch, _tip in vcs.list_branch_tips(prefix):
-            item = _item_of_leaf(rework_item_from_leaf, branch.removeprefix(prefix))
-            if item is not None:
-                kept.append(RefusedWork(item, branch, _newest_at(vcs, branch), reason))
-    return kept
+        named = _named(vcs, prefix, prefix, partial(_item_of_leaf, rework_item_from_leaf))
+        kept.extend(_Kept(work.branch, work.item, reason) for work in named)
+    return _Names(
+        claims=_named(vcs, claim_prefix, claim_prefix, _item_named),
+        published=_named(
+            vcs,
+            f"{published_prefix}{WORK_LEAF_PREFIX}",
+            published_prefix,
+            partial(_item_of_leaf, work_item_from_leaf),
+        ),
+        kept=kept,
+    )
 
 
-def _item_of_leaf(read_leaf: Callable[[str], tuple[str, str]], leaf: str) -> str | None:
+def _named(
+    vcs: VaultVcs, listed: str, strip: str, read_item: Callable[[str], WorkItemName | None]
+) -> list[_Named]:
+    """The branches under ``listed`` whose name, less ``strip``, ``read_item`` reads as an item."""
+    named: list[_Named] = []
+    for branch, _tip in vcs.list_branch_tips(listed):
+        item = read_item(branch.removeprefix(strip))
+        if item is not None:
+            named.append(_Named(branch, item))
+    return named
+
+
+def _open_claim(vcs: VaultVcs, claim: _Named) -> OpenClaim:
+    work = vcs.branch_work(claim.branch)
+    holder = holder_of(work.first_principal, work.newest_at)
+    return OpenClaim(claim.item, claim.branch, work.commits, holder)
+
+
+def _awaiting_rework(vcs: VaultVcs, names: _Names) -> list[RefusedWork]:
+    """The newest kept work of each item that has no open claim and no published work.
+
+    Kept work whose tip the default branch already holds was reworked and merged: it awaits
+    nothing. Letter case is folded, so ``G-1`` and ``g-1`` are one item.
+    """
+    held = names.held()
+    newest: dict[str, RefusedWork] = {}
+    for kept in names.kept:
+        key = fold(kept.item)
+        if key in held:
+            continue
+        work = RefusedWork(kept.item, kept.branch, _newest_at(vcs, kept.branch), kept.reason)
+        if key not in newest or _oldest_first(work) > _oldest_first(newest[key]):
+            newest[key] = work
+    if not newest:
+        return []
+    default = vcs.default_branch()
+    return [work for work in newest.values() if not vcs.is_ancestor(work.branch, default)]
+
+
+def _item_of_leaf(read_leaf: Callable[[str], tuple[str, str]], leaf: str) -> WorkItemName | None:
     try:
         item, _sha = read_leaf(leaf)
     except ValueError:
@@ -185,10 +286,10 @@ def _item_of_leaf(read_leaf: Callable[[str], tuple[str, str]], leaf: str) -> str
     return _item_named(item)
 
 
-def _item_named(raw: str) -> str | None:
-    """``raw`` when it is a work item's name, ``None`` when it is not."""
+def _item_named(raw: str) -> WorkItemName | None:
+    """``raw`` as a work item's name, ``None`` when it is not one."""
     try:
-        return str(parse_work_item(raw))
+        return parse_work_item(raw)
     except KnoticaError:
         return None
 

@@ -14,10 +14,13 @@ from knotica.core.principal import Principal
 from knotica.core.session.flight import (
     LISTED_PER_KIND,
     Flight,
+    FlightCounts,
     Listed,
     OpenClaim,
     PublishedWork,
     RefusedWork,
+    counts,
+    in_flight_items,
     read_flight,
 )
 from knotica.core.session.work_item import holder_of
@@ -96,8 +99,16 @@ class World:
     def bare_branch(self, name: str) -> None:
         run_git(self.vault, "branch", name, self.default)
 
+    def merge(self, branch: str) -> None:
+        """Merge ``branch`` into the default branch with a merge commit, as the gate does."""
+        run_git(self.vault, "merge", "-q", "--no-ff", "-m", f"merge {branch}", branch)
+
     def flight(self) -> Flight:
         return read_flight(self.vcs, TOPIC)
+
+    def awaiting_rework(self) -> list[tuple[str, str]]:
+        """The ``(item, reason)`` of every refused work awaiting rework, in the read's order."""
+        return [(work.item, work.reason) for work in self.flight().awaiting_rework.items]
 
 
 @pytest.fixture
@@ -122,11 +133,11 @@ def test_two_open_claims_one_published_and_one_refused_item_list_under_their_kin
 
     assert sorted(claim.item for claim in flight.open_claims.items) == ["g-001", "g-002"]
     assert [work.branch for work in flight.awaiting_gate.items] == [published]
-    assert [work.branch for work in flight.refused.items] == [refused]
+    assert [work.branch for work in flight.awaiting_rework.items] == [refused]
     assert (
         flight.open_claims.total,
         flight.awaiting_gate.total,
-        flight.refused.total,
+        flight.awaiting_rework.total,
     ) == (2, 1, 1)
 
 
@@ -172,13 +183,13 @@ def test_published_and_refused_work_show_the_time_of_their_newest_commit_in_utc(
     flight = world.flight()
 
     assert flight.awaiting_gate.items == (PublishedWork("g-003", published, published_at),)
-    assert flight.refused.items == (RefusedWork("g-004", refused, refused_at, "refused"),)
+    assert flight.awaiting_rework.items == (RefusedWork("g-004", refused, refused_at, "refused"),)
 
 
 def test_work_whose_evaluation_failed_is_listed_with_its_own_reason(world: World) -> None:
     failed, failed_at = world.failed("g-005")
 
-    assert world.flight().refused.items == (
+    assert world.flight().awaiting_rework.items == (
         RefusedWork("g-005", failed, failed_at, "evaluation_failed"),
     )
 
@@ -200,7 +211,7 @@ def test_items_holding_slashes_and_dots_read_back_to_their_names_in_every_kind(
 
     assert [claim.item for claim in flight.open_claims.items] == ["area/sub"]
     assert [work.item for work in flight.awaiting_gate.items] == ["v1.2.3"]
-    assert sorted(work.item for work in flight.refused.items) == ["a.0123456789ab", "x/y.z"]
+    assert sorted(work.item for work in flight.awaiting_rework.items) == ["a.0123456789ab", "x/y.z"]
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +230,7 @@ def test_a_branch_whose_name_does_not_parse_is_skipped_not_an_error(world: World
     flight = world.flight()
 
     assert [claim.item for claim in flight.open_claims.items] == ["g-001"]
-    assert (flight.awaiting_gate.total, flight.refused.total) == (0, 0)
+    assert (flight.awaiting_gate.total, flight.awaiting_rework.total) == (0, 0)
 
 
 def test_the_other_branches_of_the_loop_and_of_other_topics_are_not_in_flight(
@@ -237,14 +248,14 @@ def test_the_other_branches_of_the_loop_and_of_other_topics_are_not_in_flight(
     assert (
         flight.open_claims.total,
         flight.awaiting_gate.total,
-        flight.refused.total,
+        flight.awaiting_rework.total,
     ) == (0, 0, 0)
 
 
 def test_a_topic_with_no_work_in_flight_lists_nothing_and_has_no_more(world: World) -> None:
     flight = world.flight()
 
-    for kind in (flight.open_claims, flight.awaiting_gate, flight.refused):
+    for kind in (flight.open_claims, flight.awaiting_gate, flight.awaiting_rework):
         assert (kind.items, kind.total, kind.has_more) == ((), 0, False)
 
 
@@ -319,3 +330,170 @@ def test_the_read_makes_no_commit_and_moves_no_ref(world: World) -> None:
     world.flight()
 
     assert run_git(world.vault, "for-each-ref") == before
+
+
+# ---------------------------------------------------------------------------
+# Refused work that awaits rework
+# ---------------------------------------------------------------------------
+
+
+def test_refused_work_whose_item_is_claimed_again_stops_awaiting_rework(world: World) -> None:
+    world.refused("g-001")
+    assert world.awaiting_rework() == [("g-001", "refused")]
+
+    world.claim("g-001")
+
+    assert world.awaiting_rework() == []
+    assert [claim.item for claim in world.flight().open_claims.items] == ["g-001"]
+
+
+def test_refused_work_stays_kept_after_its_item_is_claimed_again(world: World) -> None:
+    branch, _ = world.refused("g-001")
+    world.claim("g-001")
+
+    assert run_git(world.vault, "rev-parse", "--verify", "-q", branch).strip()
+
+
+def test_refused_work_whose_rework_was_merged_no_longer_awaits(world: World) -> None:
+    branch, _ = world.refused("g-001")
+    world.refused("g-002")
+
+    world.merge(branch)
+
+    assert world.awaiting_rework() == [("g-002", "refused")]
+
+
+def test_work_refused_again_leaves_only_the_newer_refusal_awaiting_rework(world: World) -> None:
+    older, _ = world.refused("g-001")
+    newer, newer_at = world.refused("g-001")
+
+    flight = world.flight()
+
+    assert flight.awaiting_rework.items == (RefusedWork("g-001", newer, newer_at, "refused"),)
+    assert flight.awaiting_rework.total == 1
+    assert run_git(world.vault, "rev-parse", "--verify", "-q", older).strip()
+
+
+def test_the_newest_kept_work_of_an_item_gives_the_reason_whichever_root_holds_it(
+    world: World,
+) -> None:
+    world.refused("g-001")
+    world.failed("g-001")
+    world.failed("g-002")
+    world.refused("g-002")
+
+    assert sorted(world.awaiting_rework()) == [
+        ("g-001", "evaluation_failed"),
+        ("g-002", "refused"),
+    ]
+
+
+def test_an_item_in_two_cases_of_letter_is_one_item_for_every_rule(world: World) -> None:
+    world.refused("Item-A")
+    world.claim("item-a")
+    world.refused("item-b")
+    world.published("ITEM-B")
+    world.refused("Item-C")
+    newest, newest_at = world.refused("item-c")
+
+    flight = world.flight()
+
+    assert flight.awaiting_rework.items == (RefusedWork("item-c", newest, newest_at, "refused"),)
+
+
+def test_refused_work_whose_item_has_published_work_awaiting_the_gate_does_not_await_rework(
+    world: World,
+) -> None:
+    world.refused("g-001")
+    world.published("g-001")
+
+    flight = world.flight()
+
+    assert flight.awaiting_rework.total == 0
+    assert flight.awaiting_gate.total == 1
+
+
+def test_awaiting_rework_is_listed_oldest_first_and_bounded_with_its_whole_total(
+    world: World,
+) -> None:
+    for number in range(LISTED_PER_KIND + 2):
+        world.refused(f"g-{number:03}")
+
+    awaiting = world.flight().awaiting_rework
+
+    assert (len(awaiting.items), awaiting.total, awaiting.has_more) == (LISTED_PER_KIND, 22, True)
+    assert awaiting.items[0].item == "g-000"
+
+
+# ---------------------------------------------------------------------------
+# The counts, and the items the recommendation passes over
+# ---------------------------------------------------------------------------
+
+
+def _totals(flight: Flight) -> tuple[int, int, int]:
+    return (flight.open_claims.total, flight.awaiting_gate.total, flight.awaiting_rework.total)
+
+
+def test_the_counts_of_a_topic_with_nothing_in_flight_are_zero(world: World) -> None:
+    assert counts(world.vcs, TOPIC) == FlightCounts(0, 0, 0)
+
+
+def test_the_counts_agree_with_the_totals_of_the_lists_in_every_state(world: World) -> None:
+    states: list[Callable[[], object]] = [
+        lambda: world.claim("g-001", commits=2),
+        lambda: world.published("g-002"),
+        lambda: world.refused("g-003"),
+        lambda: world.failed("g-004"),
+        lambda: world.refused("g-003"),
+        lambda: world.claim("G-004"),
+        lambda: world.merge(world.refused("g-005")[0]),
+        lambda: world.published("g-003"),
+        lambda: world.refused("area/sub"),
+        lambda: world.bare_branch("work/claim/agentic-systems/has@sign"),
+    ]
+    for make_state in states:
+        make_state()
+        found = counts(world.vcs, TOPIC)
+        assert (found.open_claims, found.awaiting_gate, found.awaiting_rework) == _totals(
+            world.flight()
+        )
+
+
+def test_the_counts_count_every_item_not_only_the_listed_ones(world: World) -> None:
+    for number in range(LISTED_PER_KIND + 2):
+        world.bare_branch(names.claim_branch(TOPIC, f"g-{number:03}"))
+
+    assert counts(world.vcs, TOPIC).open_claims == LISTED_PER_KIND + 2
+
+
+def test_the_counts_read_no_claims_commits(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.claim("g-001", commits=2)
+    world.refused("g-002")
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the counts walked a claim's commits")
+
+    monkeypatch.setattr(VaultVcs, "branch_work", refuse)
+
+    assert counts(world.vcs, TOPIC).open_claims == 1
+
+
+def test_the_items_in_flight_are_the_claimed_published_and_awaiting_rework_ones_case_folded(
+    world: World,
+) -> None:
+    world.claim("G-001")
+    world.published("g-002")
+    world.refused("Area/Sub")
+    merged, _ = world.refused("g-004")
+    world.merge(merged)
+    world.refused("g-005")
+    world.claim("g-005")
+
+    assert in_flight_items(world.vcs, TOPIC) == {"g-001", "g-002", "area/sub", "g-005"}
+
+
+def test_the_items_in_flight_include_items_beyond_the_twenty_listed(world: World) -> None:
+    for number in range(LISTED_PER_KIND + 2):
+        world.bare_branch(names.claim_branch(TOPIC, f"g-{number:03}"))
+
+    assert len(in_flight_items(world.vcs, TOPIC)) == LISTED_PER_KIND + 2
