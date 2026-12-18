@@ -464,6 +464,7 @@ file_dependencies:
   - "src/knotica/core/vault_metadata_tree.py"
   - "src/knotica/core/vault_scaffold.py"
   - "src/knotica/core/vcs.py"
+  - "src/knotica/core/vcs_branches.py"
   - "src/knotica/core/vcs_history.py"
   - "src/knotica/core/operations/__init__.py"
   - "src/knotica/core/operations/create_topic.py"
