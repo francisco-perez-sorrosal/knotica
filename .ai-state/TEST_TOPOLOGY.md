@@ -1342,7 +1342,7 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_session_claim.py` | 41 | `tests/acceptance/` — claiming a work item and writing on the claim | Outer-loop acceptance tests, same reason: they cross the MCP server, the CLI and two processes, and read the vault's branches from outside. |
 | `test_session_claim_work.py` | 16 | `tests/acceptance/` — reading, storing and reworking on a claim | Outer-loop acceptance tests, same reason: they cross the published write and read tools and the gate. |
 | `test_session_end.py` | 64 | `tests/acceptance/` — ending a session: the unclean exit, the entry, the claim's outcome | Outer-loop acceptance tests, same reason: they read the journal's bytes, the commit and the branches each end leaves. |
-| `test_session_gate_and_surfaces.py` | 16 | `tests/acceptance/` — the gate's judgement of published work, the overview's numbers, the census and the plugin commands | Outer-loop acceptance tests, same reason: they span a loop pass, the overview, `docs/reference.md` and `commands/`. |
+| `test_session_gate_and_surfaces.py` | 19 | `tests/acceptance/` — the gate's judgement of published work, the overview's numbers, the census and the plugin commands | Outer-loop acceptance tests, same reason: they span a loop pass, the overview, `docs/reference.md` and `commands/`. |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing

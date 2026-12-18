@@ -37,8 +37,12 @@ from drivers.session_protocol import (
     frozen_baseline,
     gate_pass,
     in_flight,
+    EVALUATION_FAILED,
+    REFUSED_BY_THE_GATE,
+    gate_pass_failing_on,
     plugin_commands,
     published,
+    refusal_causes,
     spelled,
 )
 from support.vault import run_git
@@ -52,10 +56,6 @@ BASE_COMMAND_NAMES = frozenset({"answer", "desktop", "fill", "home", "improve", 
                                 "mcp", "overview", "prompt", "service", "status", "tend"})  # fmt: skip
 BASE_ERROR_CODES = 21
 BASE_PLUGIN_COMMANDS = 16  # every commands/*.md but the directory guide
-
-
-def _first_parent(vault: Path) -> list[str]:
-    return run_git(vault, "rev-list", "--first-parent", "HEAD").split()
 
 
 def _arena_state(vault: Path) -> bytes | None:
@@ -76,44 +76,85 @@ def three_commits_published(vault_config: Path, template_vault: Path) -> tuple[s
 # --- the gate -----------------------------------------------------------------------------------
 
 
-def test_work_that_is_not_worse_merges_as_one_first_parent_commit_holding_all_three(
+def _changes_a_page_or_source(vault: Path, commit: str) -> bool:
+    """Whether ``commit`` changes a page or a source of the topic (the topic's own records
+    under its ``.knotica`` folder, the gate's loop-state records among them, are neither)."""
+    changed = run_git(vault, "show", "--no-renames", "--name-only", "--format=", commit).split()
+    pages = [p for p in changed if p.startswith(f"{world.TOPIC}/")]
+    return any(not p.startswith(f"{world.TOPIC}/.knotica/") for p in pages) or any(
+        p.startswith(f"sources/{world.TOPIC}/") for p in changed
+    )
+
+
+def _added_to_default(vault: Path, before: str) -> list[str]:
+    return run_git(vault, "rev-list", "--first-parent", f"{before}..HEAD").split()
+
+
+def _is_merge(vault: Path, commit: str) -> bool:
+    return len(run_git(vault, "rev-list", "--parents", "-n", "1", commit).split()) > 2
+
+
+def _resolved(vault: Path, refs: list[str | None]) -> set[str]:
+    return {run_git(vault, "rev-parse", ref).strip() for ref in refs if ref}
+
+
+def test_work_that_is_not_worse_merges_in_exactly_one_merge_commit_holding_all_three(
     three_commits_published: tuple[str, list[str]], template_vault: Path
 ) -> None:
     _, three = three_commits_published
-    line = _first_parent(template_vault)
+    before = head(template_vault)
 
     gate_pass(NOT_WORSE)
 
-    gained = _first_parent(template_vault)[: len(_first_parent(template_vault)) - len(line)]
-    assert len(gained) == 1
-    merged = set(run_git(template_vault, "rev-list", f"{gained[0]}^1..{gained[0]}").split())
-    assert set(three) <= merged
+    added = _added_to_default(template_vault, before)
+    merges = [c for c in added if _is_merge(template_vault, c)]
+    assert len(merges) == 1, added
+    holds = set(run_git(template_vault, "rev-list", f"{merges[0]}^1..{merges[0]}").split())
+    assert set(three) <= holds
+
+
+def test_every_other_commit_a_passing_gate_adds_changes_no_page_or_source_of_the_topic(
+    three_commits_published: tuple[str, list[str]], template_vault: Path
+) -> None:
+    before = head(template_vault)
+
+    gate_pass(NOT_WORSE)
+
+    others = [
+        c for c in _added_to_default(template_vault, before) if not _is_merge(template_vault, c)
+    ]
+    assert [c for c in others if _changes_a_page_or_source(template_vault, c)] == []
 
 
 def test_merged_work_is_not_judged_again_by_a_second_pass(
     three_commits_published: tuple[str, list[str]], template_vault: Path
 ) -> None:
-    _, three = three_commits_published
+    branch, three = three_commits_published
+    tip = run_git(template_vault, "rev-parse", branch).strip()
     gate_pass(NOT_WORSE)
 
     asked = gate_pass(NOT_WORSE)
 
-    assert [ref for ref in asked if ref in three] == []
+    assert tip not in _resolved(template_vault, asked)
 
 
-def test_work_that_is_worse_is_kept_under_a_refused_name_with_its_commits_and_no_arena(
+def test_work_that_is_worse_is_kept_with_its_commits_listed_as_refused_and_no_arena(
     three_commits_published: tuple[str, list[str]], template_vault: Path
 ) -> None:
     _, three = three_commits_published
-    arena, line = _arena_state(template_vault), _first_parent(template_vault)
+    arena, before = _arena_state(template_vault), head(template_vault)
 
     gate_pass(WORSE)
 
-    flight = in_flight(begin())
+    reply = begin()
+    flight = in_flight(reply)
     (kept,) = flight.refused
-    assert flight.published == []
+    assert flight.published == [] and kept.work_item == "three-pages"
     assert set(run_git(template_vault, "rev-list", f"HEAD..{kept.branch}").split()) == set(three)
-    assert (_arena_state(template_vault), _first_parent(template_vault)) == (arena, line)
+    assert refusal_causes(reply) == {"three-pages": REFUSED_BY_THE_GATE}
+    assert _arena_state(template_vault) == arena
+    added = _added_to_default(template_vault, before)
+    assert [c for c in added if _changes_a_page_or_source(template_vault, c)] == []
 
 
 def test_work_changing_the_goal_list_is_refused_by_the_merge_guard_and_kept(
@@ -125,18 +166,46 @@ def test_work_changing_the_goal_list_is_refused_by_the_merge_guard_and_kept(
     _commit_on_branch(
         template_vault, branch, world.GOALS_RECORD_PATH, b"{}\n", "by hand", world.day(9)
     )
-    line = _first_parent(template_vault)
+    work = set(run_git(template_vault, "rev-list", f"HEAD..{branch}").split())
 
-    gate_pass(NOT_WORSE)
+    gate_pass(NOT_WORSE)  # the driver asserts that the pass answered a result, not an error
 
     flight = in_flight(begin())
-    assert _first_parent(template_vault) == line and flight.published == []
+    assert flight.published == []
     (kept,) = flight.refused
     assert kept.work_item == "three-pages"
-    kept_commits = run_git(template_vault, "rev-list", f"HEAD..{kept.branch}").split()
-    assert (
-        set(three) <= set(kept_commits) and len(kept_commits) == 4
-    )  # the three, and the hand commit
+    assert set(run_git(template_vault, "rev-list", f"HEAD..{kept.branch}").split()) == work
+    assert set(three) <= work
+
+
+def test_work_whose_evaluation_raises_is_kept_and_listed_as_refused_for_a_failed_evaluation(
+    three_commits_published: tuple[str, list[str]], template_vault: Path
+) -> None:
+    branch, three = three_commits_published
+    tip = run_git(template_vault, "rev-parse", branch).strip()
+
+    asked = gate_pass_failing_on(template_vault, tip)  # asserts a result, not an error
+
+    reply = begin()
+    flight = in_flight(reply)
+    assert tip in asked and flight.published == []
+    (kept,) = flight.refused
+    assert set(run_git(template_vault, "rev-list", f"HEAD..{kept.branch}").split()) == set(three)
+    assert refusal_causes(reply) == {"three-pages": EVALUATION_FAILED}
+
+
+def test_refused_work_claimed_again_and_published_with_no_new_commit_is_judged_again(
+    three_commits_published: tuple[str, list[str]], template_vault: Path
+) -> None:
+    gate_pass(WORSE)
+    (kept,) = in_flight(begin()).refused
+    refused_tip = run_git(template_vault, "rev-parse", kept.branch).strip()
+    claimed("three-pages")
+    assert not end(work_item="three-pages", outcome=PUBLISH, mode=APPLY).refused
+
+    asked = gate_pass(WORSE)
+
+    assert refused_tip in _resolved(template_vault, asked)
 
 
 # --- nothing but the end ends a claim ------------------------------------------------------------

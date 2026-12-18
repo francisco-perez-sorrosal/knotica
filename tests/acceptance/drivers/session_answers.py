@@ -417,3 +417,17 @@ def flight_counts(row: dict[str, Any]) -> tuple[int, int, int]:
     """An overview topic row's open claims, published work and refused work."""
     counts = _field(row, "work_in_flight")
     return counts["open_claims"], counts["awaiting_gate"], counts["awaiting_rework"]
+
+
+#: The two causes a refused work's listing can give, in the specification's words.
+REFUSED_BY_THE_GATE, EVALUATION_FAILED = "refused", "evaluation failed"
+
+
+_CAUSE_ON_THE_WIRE = {"refused": REFUSED_BY_THE_GATE, "evaluation_failed": EVALUATION_FAILED}
+
+
+def refusal_causes(reply: Reply) -> dict[str, str]:
+    """Each refused work item begin lists as awaiting rework, with its cause:
+    ``REFUSED_BY_THE_GATE`` or ``EVALUATION_FAILED``."""
+    listed = _bearing(reply, "work_in_flight").get("awaiting_rework") or {"items": []}
+    return {item["work_item"]: _CAUSE_ON_THE_WIRE[item["reason"]] for item in listed["items"]}

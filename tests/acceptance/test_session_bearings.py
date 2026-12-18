@@ -33,6 +33,8 @@ from drivers.session_protocol import (
     published,
     recent_commits,
     recommendation,
+    REFUSED_BY_THE_GATE,
+    refusal_causes,
     refused_work,
 )
 from drivers.session_world import Gap, written_state
@@ -399,7 +401,8 @@ def test_the_work_in_flight_lists_each_item_under_its_state_with_its_branch(
     assert [(line.work_item, line.branch) for line in flight.refused] == [
         ("refused-item", work_in_flight["refused-item"])
     ]
-    assert flight.totals == {"open": 2, "published": 1, "refused": 1}  # fmt: skip
+    assert flight.totals == {"open": 2, "published": 1, "refused": 1}
+    assert refusal_causes(_answered(begin())) == {"refused-item": REFUSED_BY_THE_GATE}  # fmt: skip
 
 
 def test_a_claim_holding_commits_shows_its_count_its_first_principal_and_its_newest_time(

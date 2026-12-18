@@ -46,6 +46,8 @@ from drivers.session_answers import (
     Reply as Reply,
     bearings_answered as bearings_answered,
     budget as budget,
+    EVALUATION_FAILED as EVALUATION_FAILED,
+    REFUSED_BY_THE_GATE as REFUSED_BY_THE_GATE,
     copy_named as copy_named,
     ended as ended,
     failing_goals as failing_goals,
@@ -58,6 +60,7 @@ from drivers.session_answers import (
     progress_tail as progress_tail,
     recent_commits as recent_commits,
     recommendation as recommendation,
+    refusal_causes as refusal_causes,
     started_from as started_from,
     unclean_conditions as unclean_conditions,
 )
@@ -476,6 +479,31 @@ def gate_pass(scalar: float) -> list[str | None]:
             "knotica.mcp_server.tools_vault.harness_evaluate",
         ):
             stack.enter_context(patch(seam, _recorded))
+        _confirmed_run_once()
+    return asked
+
+
+def gate_pass_failing_on(vault: Path, commit: str) -> list[str]:
+    """One person's loop pass whose evaluation raises when asked about ``commit`` and answers
+    as the not-worse stand-in otherwise; the commits it was asked to evaluate, resolved.
+
+    ``_confirmed_run_once`` asserts that the pass answered a result, not an error."""
+    asked: list[str] = []
+    stand_in = _fake_evaluate(NOT_WORSE)
+
+    def _failing(topic: str, source_root: Path, ref: str | None) -> Any:
+        resolved = run_git(vault, "rev-parse", ref or "HEAD").strip()
+        asked.append(resolved)
+        if resolved == commit:
+            raise RuntimeError("the evaluation of the published work failed")
+        return stand_in(topic, source_root, ref)
+
+    with ExitStack() as stack:
+        for seam in (
+            "knotica.core.loop.harness_evaluate",
+            "knotica.mcp_server.tools_vault.harness_evaluate",
+        ):
+            stack.enter_context(patch(seam, _failing))
         _confirmed_run_once()
     return asked
 
