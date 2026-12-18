@@ -74,8 +74,9 @@ class Exit:
 class OpenClaim:
     """An open claim as the end reads it, at one moment.
 
-    ``copy`` is the claim's own copy of the vault, ``None`` when it is gone (removed by hand);
-    ``copy_changes`` are its uncommitted paths; ``guarded`` pairs each file the claim's commits
+    ``copy`` is where git has the claim's own copy of the vault registered, ``None`` when none is;
+    its folder may be gone (deleted by hand), and then ``copy_changes``, its uncommitted paths,
+    is empty; ``guarded`` pairs each file the claim's commits
     changed that no merge may bring in with what the guard calls it.
     """
 
@@ -169,18 +170,23 @@ def _apply(
 ) -> dict[str, Any]:
     """End the session: the entry in one commit, then the claim's ref move, under one lock.
 
-    The plan is judged twice. The first look is outside the span because entering a span heals
-    (aborts) a merge in progress, which would lose a person's merge and hide the condition; the
-    second is under the lock, as the last look before anything is written.
+    The plan is judged under the lock, as the last look before anything is written, and the lock
+    is the first thing refused: a lock held past its wait is answered before any condition. One
+    look comes before it, because entering a span heals (aborts) a merge in progress, which
+    would lose a person's merge and hide the condition; it refuses only for that condition. With
+    a merge in progress and the lock held, the merge is what is reported.
 
     The order is the entry's commit, then the claim's copy is removed, then its branch is
     renamed to the published name (or deleted, for a claim holding nothing). Removing the copy
     first is the order any git accepts, and a fault between the steps leaves a recoverable
     state: the entry stands, the branch is still the open claim, and calling ``end`` again
-    finishes the publication.
+    finishes the publication. A copy whose folder a person deleted is still registered with git,
+    which refuses to delete a branch it holds; removing the registration is the same step.
     """
     vcs = VaultVcs(vault_root)
-    _refuse_if_unclean(request.topic, _plan(store, vcs, request))
+    first = _plan(store, vcs, request)
+    if _holds_a_merge(first):
+        _refuse_if_unclean(request.topic, first)
     with vault_mutation_span(vault_root):
         plan = _plan(store, vcs, request)
         _refuse_if_unclean(request.topic, plan)
@@ -207,6 +213,10 @@ def _apply(
             except GitError as failed:
                 raise _claim_left_open(plan.topic, plan.claim, written, failed) from failed
     return _answer(plan, "apply", fate, written)
+
+
+def _holds_a_merge(plan: _Plan) -> bool:
+    return any(found.condition is UncleanCondition.MERGE_IN_PROGRESS for found in plan.exit.unclean)
 
 
 def _refuse_if_unclean(topic: str, plan: _Plan) -> None:
@@ -342,16 +352,16 @@ def _read_claim(vcs: VaultVcs, named: ClaimName, default: str) -> OpenClaim:
 
 
 def _copy_of(vcs: VaultVcs, branch: str) -> Path | None:
-    """The claim's own copy, found by the worktree registry; ``None`` when its folder is gone."""
+    """The claim's own copy as the worktree registry has it, whether or not its folder remains."""
     for worktree in vcs.list_worktrees():
-        if worktree["branch"] == branch and Path(worktree["path"]).is_dir():
+        if worktree["branch"] == branch:
             return Path(worktree["path"])
     return None
 
 
 def _changes_in(copy: Path | None) -> tuple[str, ...]:
     """The copy's changed, deleted and new files that git does not ignore."""
-    if copy is None:
+    if copy is None or not copy.is_dir():
         return ()
     return tuple(str(entry["path"]) for entry in VaultVcs(copy).list_dirty_entries())
 
