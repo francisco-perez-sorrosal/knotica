@@ -5,45 +5,27 @@ reads a topic's progress journal or appends one entry to it. Each verb takes its
 ``<verb>_action`` on the lane, and each is pure routing over what ``core`` already decides: the
 cap and the stamp (:mod:`knotica.core.hot_layer`), the entry grammar and the paging
 (:mod:`knotica.core.progress_journal`), the two writers (:mod:`knotica.core.operations`). What
-this module adds is the call shape, the answers of the two reads, and the edge's time and
-principal.
+this module adds is the call shape and the edge's time and principal.
 
-The reads' answers are public functions because the command line prints the same text.
+The reads' answers are built in :mod:`knotica.core.session.layer_answers` and re-exported here,
+because the command line prints the same text.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any, assert_never
+from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.hot_layer import (
-    HARD_LIMIT_BYTES,
-    SOFT_LIMIT_BYTES,
-    STAMP_AT_FORMAT,
-    Absent,
-    HotStamp,
-    Present,
-    Unreadable,
-    read_hot,
-)
-from knotica.core.operations.hot_write import MODES, held_topic, write_hot
+from knotica.core.hot_layer import HARD_LIMIT_BYTES
+from knotica.core.operations.hot_write import MODES, write_hot
 from knotica.core.operations.progress_append import append_progress
 from knotica.core.principal import Principal
-from knotica.core.progress_journal import (
-    ENTRY_AT_FORMAT,
-    PAGE_DEFAULT,
-    PAGE_MAX,
-    PAGE_MIN,
-    InvalidCursorError,
-    ProgressEntry,
-    journal_path,
-    page,
-    parse_journal,
-)
+from knotica.core.progress_journal import PAGE_DEFAULT, PAGE_MAX, PAGE_MIN
+from knotica.core.session.layer_answers import hot_read_answer, progress_read_answer
 from knotica.mcp_server import tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
@@ -184,105 +166,6 @@ def register_dispatch_progress_tools(mcp: FastMCP) -> None:
                 )
             ),
         )
-
-
-# ---------------------------------------------------------------------------
-# The reads' answers.
-# ---------------------------------------------------------------------------
-
-
-def hot_read_answer(store: VaultStore, topic: str) -> dict[str, Any]:
-    """A topic's hot layer as ``hot_action=read`` answers it.
-
-    Raises:
-        KnoticaError: ``TOPIC_NOT_FOUND`` for a topic the vault does not hold.
-    """
-    name = held_topic(store, topic)
-    layer = read_hot(store, name)
-    match layer:
-        case Absent():
-            return {"topic": name, "state": "absent"}
-        case Unreadable(reason):
-            return {"topic": name, "state": "unreadable", "reason": reason}
-        case Present():
-            return {
-                "topic": name,
-                "state": "present",
-                "hot_text": layer.body,
-                "bytes": layer.size,
-                "limit_bytes": HARD_LIMIT_BYTES,
-                "soft_limit_bytes": SOFT_LIMIT_BYTES,
-                "over_soft_limit": layer.over_soft_limit,
-                "over_limit": layer.over_limit,
-                "truncated": layer.truncated,
-                "written": None if layer.written is None else _stamp(layer.written),
-            }
-        case _:
-            assert_never(layer)
-
-
-def progress_read_answer(store: VaultStore, topic: str, limit: int, cursor: str) -> dict[str, Any]:
-    """One page of a topic's progress entries, newest first, as ``progress_action=read`` answers it.
-
-    An entry read back names its principal's kind and id: the stored heading holds no surface.
-
-    Raises:
-        KnoticaError: ``TOPIC_NOT_FOUND``; ``INVALID_ARGUMENT`` for a ``limit`` outside its
-            range; ``INVALID_CURSOR`` for a cursor that names no entry of the journal.
-    """
-    name = held_topic(store, topic)
-    if not PAGE_MIN <= limit <= PAGE_MAX:
-        raise KnoticaError(
-            ErrorCode.INVALID_ARGUMENT,
-            f"limit must be {PAGE_MIN} to {PAGE_MAX}, got {limit}.",
-            fix=f"Pass limit as a whole number from {PAGE_MIN} to {PAGE_MAX}.",
-        )
-    try:
-        text = store.read_text(journal_path(name))
-    except FileNotFoundError:
-        return {"topic": name, "state": "absent"}
-    except UnicodeDecodeError:
-        return {"topic": name, "state": "unreadable", "reason": "not_utf8"}
-    except OSError:
-        return {"topic": name, "state": "unreadable", "reason": "read_failed"}
-    entries, skipped = parse_journal(text)
-    try:
-        shown = page(entries, limit, cursor or None)
-    except InvalidCursorError as stale:
-        raise KnoticaError(
-            ErrorCode.INVALID_CURSOR, str(stale), fix="Read again without a cursor."
-        ) from stale
-    return {
-        "topic": name,
-        "state": "present",
-        "entries": [_entry(entry) for entry in shown.entries],
-        "total_count": shown.total_count,
-        "has_more": shown.has_more,
-        "next_cursor": shown.next_cursor,
-        "skipped": skipped,
-    }
-
-
-def _entry(entry: ProgressEntry) -> dict[str, Any]:
-    return {
-        "id": entry.id,
-        "at": entry.at.strftime(ENTRY_AT_FORMAT),
-        "principal": {"kind": entry.kind, "id": entry.principal_id},
-        "title": entry.title,
-        "work_item": entry.work_item,
-        "body": entry.body,
-    }
-
-
-def _stamp(stamp: HotStamp) -> dict[str, Any]:
-    return {
-        "at": stamp.at.strftime(STAMP_AT_FORMAT),
-        "principal": {
-            "kind": stamp.principal.kind,
-            "id": stamp.principal.id,
-            "surface": stamp.principal.surface,
-        },
-    }
 
 
 # ---------------------------------------------------------------------------
