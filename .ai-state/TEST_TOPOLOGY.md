@@ -679,6 +679,7 @@ selectors:
       - tests/test_cli_goals.py
       - tests/test_cli_session_layer.py
       - tests/test_cli_work_session.py
+      - tests/test_cli_work_session_acts.py
       - tests/test_status_hot_section.py
 file_dependencies:
   - "src/knotica/cli/**"

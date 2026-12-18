@@ -38,7 +38,7 @@ from knotica.core.operations.hot_write import write_hot
 from knotica.core.progress_journal import PAGE_DEFAULT, PAGE_MAX, PAGE_MIN
 from knotica.store import LocalFSStore
 
-__all__ = ["configure", "run"]
+__all__ = ["configure", "document", "entry_block", "run", "visible"]
 
 _HOT = "hot"
 _PROGRESS = "progress"
@@ -168,7 +168,7 @@ def _print_hot(console: common.Console, args: argparse.Namespace, path: Path) ->
     answer = hot_read_answer(LocalFSStore(path), args.topic)
     topic = answer["topic"]
     if args.json:
-        console.data(_document(answer, _HOT))
+        console.data(document(answer, _HOT))
     match answer["state"]:
         case "absent":
             console.info(f"{topic} has no hot layer.")
@@ -181,7 +181,7 @@ def _print_hot(console: common.Console, args: argparse.Namespace, path: Path) ->
         case _ if args.json:
             console.info(_size_line(answer))
         case _:
-            console.out.write(_visible(answer["hot_text"]))
+            console.out.write(visible(answer["hot_text"]))
             console.info(_size_line(answer))
     return common.EXIT_SUCCESS
 
@@ -215,7 +215,7 @@ def _write_hot(console: common.Console, args: argparse.Namespace, path: Path) ->
     )
     for warning in answer.get("warnings", ()):
         console.warn(warning["message"])
-    console.data(_document(answer, _HOT) if args.json else _write_line(answer))
+    console.data(document(answer, _HOT) if args.json else _write_line(answer))
     return common.EXIT_SUCCESS
 
 
@@ -260,7 +260,7 @@ def _print_progress(console: common.Console, args: argparse.Namespace, path: Pat
     answer = progress_read_answer(LocalFSStore(path), args.topic, args.limit, "")
     topic = answer["topic"]
     if args.json:
-        console.data(_document(answer, _PROGRESS))
+        console.data(document(answer, _PROGRESS))
     match answer["state"]:
         case "absent":
             console.info(f"{topic} has no progress journal.")
@@ -271,18 +271,18 @@ def _print_progress(console: common.Console, args: argparse.Namespace, path: Pat
             return common.EXIT_ERROR
         case _:
             if not args.json:
-                console.data("\n\n".join(_entry_block(entry) for entry in answer["entries"]))
+                console.data("\n\n".join(entry_block(entry) for entry in answer["entries"]))
             _say_what_is_left_out(console, answer)
     return common.EXIT_SUCCESS
 
 
-def _entry_block(entry: dict[str, Any]) -> str:
+def entry_block(entry: dict[str, Any]) -> str:
     who = entry["principal"]
     lines = [f"{entry['at']}  {who['kind']}:{who['id']}  {entry['title']}"]
     if entry["work_item"]:
         lines.append(f"  work item: {entry['work_item']}")
     lines.extend(f"  {line}" for line in entry["body"].splitlines())
-    return _visible("\n".join(lines))
+    return visible("\n".join(lines))
 
 
 def _say_what_is_left_out(console: common.Console, answer: dict[str, Any]) -> None:
@@ -303,7 +303,7 @@ def _say_what_is_left_out(console: common.Console, answer: dict[str, Any]) -> No
 # ---------------------------------------------------------------------------
 
 
-def _document(answer: dict[str, Any], verb: str) -> str:
+def document(answer: dict[str, Any], verb: str) -> str:
     """``answer`` as the tool gives it: the verb's answer plus the lane's ``next_stage`` block."""
     from knotica.mcp_server.lane_next import next_stage
 
@@ -312,7 +312,7 @@ def _document(answer: dict[str, Any], verb: str) -> str:
     return json.dumps(shown, ensure_ascii=False, indent=2)
 
 
-def _visible(text: str) -> str:
+def visible(text: str) -> str:
     """``text`` with each control character but the line break and the tab written as ``\\xNN``.
 
     A CRLF pair is a line break, as a layer an editor saved with CRLF holds it. A lone carriage
