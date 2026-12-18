@@ -1,19 +1,31 @@
-"""A work item's name and the claim made on it: the parse rules and the claim collision rule."""
+"""A work item's name, the claim made on it, and the closed sets a session's answers share."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import NewType
+from types import MappingProxyType
+from typing import Literal, NewType
 
 from knotica.core import progress_journal
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.principal import Principal
 
 __all__ = [
+    "CLEARED_BY",
+    "CheckId",
     "ClaimHandle",
+    "ClaimHolder",
+    "ClearedBy",
     "Collision",
+    "Outcome",
+    "UncleanCondition",
     "WorkItemName",
     "claims_collide",
     "fold",
+    "holder_of",
     "parse_work_item",
 ]
 
@@ -39,6 +51,102 @@ class Collision(StrEnum):
 
     SAME = "same"
     NESTS = "nests"
+
+
+class Outcome(StrEnum):
+    """What ``end`` does with an open claim. No outcome is ``None`` where it is held, never a value."""
+
+    PUBLISH = "publish"
+    KEEP_OPEN = "keep_open"
+
+
+class CheckId(StrEnum):
+    """The health check's twelve checks, in the order the check lists them."""
+
+    OFF_DEFAULT_BRANCH = "off_default_branch"
+    MERGE_IN_PROGRESS = "merge_in_progress"
+    UNCOMMITTED_CHANGES = "uncommitted_changes"
+    BELOW_WRITER_FLOOR = "below_writer_floor"
+    JOURNAL_UNREADABLE = "journal_unreadable"
+    WORK_AWAITING_REWORK = "work_awaiting_rework"
+    REFUSED_REWORK = "refused_rework"
+    ARENA_ABORTED = "arena_aborted"
+    BASELINE_UNREACHABLE = "baseline_unreachable"
+    INSTRUMENT_CHANGED = "instrument_changed"
+    CANARY_ALARM = "canary_alarm"
+    UNATTENDED_COMMITS = "unattended_commits"
+
+
+class UncleanCondition(StrEnum):
+    """What makes an exit unclean. The first three are checks one to three, under the same ids."""
+
+    OFF_DEFAULT_BRANCH = "off_default_branch"
+    MERGE_IN_PROGRESS = "merge_in_progress"
+    UNCOMMITTED_CHANGES = "uncommitted_changes"
+    CLAIM_UNCOMMITTED = "claim_uncommitted"
+    MERGE_GUARDED_FILES = "merge_guarded_files"
+
+
+#: Whose act clears a check: any principal's, or a person's (the principal kind ``human``).
+ClearedBy = Literal["anyone", "human"]
+
+# One entry per line: a test removes a line and expects the import to fail.
+CLEARED_BY: Mapping[CheckId, ClearedBy] = MappingProxyType(
+    {
+        CheckId.OFF_DEFAULT_BRANCH: "anyone",
+        CheckId.MERGE_IN_PROGRESS: "anyone",
+        CheckId.UNCOMMITTED_CHANGES: "anyone",
+        CheckId.BELOW_WRITER_FLOOR: "human",
+        CheckId.JOURNAL_UNREADABLE: "anyone",
+        CheckId.WORK_AWAITING_REWORK: "anyone",
+        CheckId.REFUSED_REWORK: "anyone",
+        CheckId.ARENA_ABORTED: "anyone",
+        CheckId.BASELINE_UNREACHABLE: "human",
+        CheckId.INSTRUMENT_CHANGED: "human",
+        CheckId.CANARY_ALARM: "human",
+        CheckId.UNATTENDED_COMMITS: "human",
+    }
+)
+
+
+def _require_total(keys: Iterable[object]) -> None:
+    """Refuse a table whose keys leave a check out or name something that is not one."""
+    present = set(keys)
+    off = sorted(str(item) for item in set(CheckId).symmetric_difference(present))
+    if off:
+        raise RuntimeError(f"CLEARED_BY must hold exactly the health checks; off by {off}")
+
+
+_require_total(CLEARED_BY)
+
+
+@dataclass(frozen=True)
+class ClaimHolder:
+    """Who holds a claim, as far as git shows: the principal of its first commit, the time of its newest.
+
+    A claim holding no commit has neither. A claim whose first commit carries no principal block
+    holds commits and has no principal.
+    """
+
+    principal: Principal | None
+    newest_at: datetime | None
+
+    def __post_init__(self) -> None:
+        if self.newest_at is None and self.principal is not None:
+            raise ValueError(
+                "a claim with a first principal has no newest commit; it must have one"
+            )
+        if self.newest_at is not None and self.newest_at.utcoffset() != timedelta(0):
+            raise ValueError(f"newest_at must be a UTC time with its zone; got {self.newest_at!r}")
+
+    @property
+    def holds_commits(self) -> bool:
+        return self.newest_at is not None
+
+
+def holder_of(first_principal: Principal | None, newest_at: datetime | None) -> ClaimHolder:
+    """The holder from a branch's first commit's principal and its newest commit's time."""
+    return ClaimHolder(first_principal, newest_at)
 
 
 def parse_work_item(raw: str) -> WorkItemName:
