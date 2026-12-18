@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal
 from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.branch_namespaces import (
     CANDIDATE_BRANCH_PREFIX,
+    failed_branch,
     refused_branch,
     work_item_from_leaf,
 )
@@ -46,9 +47,9 @@ from knotica.core.vcs import GitError
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
-__all__ = ["gate_work_candidate"]
+__all__ = ["gate_work_candidate", "handle_work_eval_failure"]
 
-RefusalReason = Literal["worse", "merge_guarded"]
+RefusalReason = Literal["worse", "merge_guarded", "evaluation_failed"]
 
 
 def gate_work_candidate(
@@ -74,6 +75,21 @@ def gate_work_candidate(
             detail = f"scalar {outcome.scalar:.4f} is worse than the baseline"
             return _keep_refused(runner, stored_now, branch, sha, outcome, "worse", detail)
         return _pass(runner, stored_now, branch, sha, outcome)
+
+
+def handle_work_eval_failure(
+    runner: "LoopRunner", state: LoopState, branch: str, sha: str, exc: BaseException
+) -> LoopCycleResult:
+    """End a publication whose evaluation raised: keep the work under the failed root.
+
+    Left at ``loop/c/`` the branch would be picked first by name on every pass and starve
+    the queue. Kept at ``work/failed/``, it awaits rework, or republication unchanged to be
+    judged again.
+    """
+    with runner._mutation_span():
+        refuse_if_switched_off(runner._vcs, Acting(runner.principal, _topic_of(branch)))
+        stored_now = read_loop_state(runner._store, runner._topic) or state
+        return _keep_refused(runner, stored_now, branch, sha, None, "evaluation_failed", str(exc))
 
 
 def _topic_of(branch: str) -> str:
@@ -131,12 +147,16 @@ def _keep_refused(
     state: LoopState,
     branch: str,
     sha: str,
-    outcome: "EvalOutcome",
+    outcome: "EvalOutcome | None",
     reason: RefusalReason,
     detail: str,
 ) -> LoopCycleResult:
-    """Rename the work to its refused name, every commit kept, and record the one verdict."""
-    kept = refused_branch(_topic_of(branch), _item_of(branch), sha)
+    """Rename the work to its refused or failed name, every commit kept, and record the verdict.
+
+    ``outcome`` is ``None`` when the evaluation produced none.
+    """
+    root = failed_branch if reason == "evaluation_failed" else refused_branch
+    kept = root(_topic_of(branch), _item_of(branch), sha)
     # Nested in the gate's span, which it reuses; the rename stands inside one of its own.
     with runner._mutation_span():
         _require_default_checkout(runner)
@@ -152,7 +172,7 @@ def _keep_refused(
             outcome,
             stage=LoopStage.failed,
             decision=LoopDecision.fail,
-            title=f"work refused ({reason}) {branch} scalar={outcome.scalar:.4f}",
+            title=f"work refused ({reason}) {branch}{_reading_note(outcome)}",
             error=f"{reason}: {detail}",
         )
     return LoopCycleResult(
@@ -160,16 +180,20 @@ def _keep_refused(
         branch=branch,
         sha=sha,
         decision=LoopDecision.fail,
-        scalar=float(outcome.scalar),
+        scalar=None if outcome is None else float(outcome.scalar),
         message=f"work refused ({reason}: {detail}); kept at {kept}",
     )
+
+
+def _reading_note(outcome: "EvalOutcome | None") -> str:
+    return "" if outcome is None else f" scalar={outcome.scalar:.4f}"
 
 
 def _record_verdict(
     runner: "LoopRunner",
     state: LoopState,
     branch: str,
-    outcome: "EvalOutcome",
+    outcome: "EvalOutcome | None",
     *,
     stage: LoopStage,
     decision: LoopDecision,
@@ -178,15 +202,23 @@ def _record_verdict(
 ) -> None:
     """The one loop-state commit of a final verdict: the gate's, with the cursor entry removed."""
     cursors = {name: tip for name, tip in state.cursors.items() if name != branch}
+    # An evaluation that raised leaves the last reading as it was.
+    reading = (
+        {}
+        if outcome is None
+        else {
+            "last_scalar": float(outcome.scalar),
+            "last_generation": int(outcome.generation),
+            "last_harness_version": outcome.harness_version,
+        }
+    )
     write_loop_state(
         runner._store,
         runner._root,
         state.model_copy(
             update={
                 "stage": stage,
-                "last_scalar": float(outcome.scalar),
-                "last_generation": int(outcome.generation),
-                "last_harness_version": outcome.harness_version,
+                **reading,
                 "last_decision": decision,
                 "candidate_branch": None,
                 "candidate_sha": None,

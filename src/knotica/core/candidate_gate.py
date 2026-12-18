@@ -28,6 +28,7 @@ from knotica.core.branch_namespaces import (
     QUARANTINE_BRANCH_PREFIX,
     RESULT_BRANCH_PREFIX,
     WIP_BRANCH_PREFIX,
+    classify_candidate,
 )
 from knotica.core.best_effort import best_effort
 from knotica.core.comparison import Member, passes
@@ -348,9 +349,17 @@ def process_candidate(
         principal=runner.principal,
     )
 
+    # ``work_gate`` imports this module for the merge, so it is imported where it is used.
+    from knotica.core import work_gate
+
+    is_work = classify_candidate(branch) == "work"
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
+        # Published work is kept under its own root, never left at ``loop/c/`` to be picked
+        # first on every pass.
+        if is_work:
+            return work_gate.handle_work_eval_failure(runner, state, branch, sha, exc)
         return _record_eval_failure(runner, state, branch, sha, exc)
 
     with discarded_clone(outcome.clone_root):
@@ -363,6 +372,11 @@ def process_candidate(
 
         if source_gate.classify_candidate(branch) == "source":
             return source_gate.gate_source_candidate(runner, branch, sha, outcome)
+
+        # Published work is judged as one change and kept when refused, never raced or
+        # deleted; it returns before the prompt path's span below, which is prompt-only.
+        if is_work:
+            return work_gate.gate_work_candidate(runner, state, branch, sha, outcome)
 
         # Decide against the baseline stored now, under the lock, not the one read before
         # the evaluation: a person may have set one meanwhile. The refusal, the keep and

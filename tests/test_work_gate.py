@@ -10,18 +10,26 @@ answers a fixed scalar over a real clone, as the landed gate tests do.
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from knotica.core.arena import arena_state_path
-from knotica.core.branch_namespaces import published_branch, refused_branch
+from knotica.core.branch_namespaces import (
+    claim_branch,
+    failed_branch,
+    published_branch,
+    refused_branch,
+)
 from knotica.core.candidate_gate import (
     GuardRefused,
     Merged,
     gate_principal,
     merge_or_refuse,
     next_candidate,
+    process_candidate,
 )
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.goals.record import goals_path
@@ -33,6 +41,7 @@ from knotica.core.vcs import GitError, MachineRecordMergeError, discarded_clone
 from knotica.core.session.flight import read_flight
 from knotica.core.work_gate import gate_work_candidate
 from knotica.evals.harness import EvalRunResult
+from knotica.mcp_server.tools_vault import _execute_run_once
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
 from support.bound import LoopRunner, VaultVcs
@@ -169,17 +178,28 @@ def _stand_in(scalar: float, asked: list[str | None]):
 
 
 def _gate(
-    vault: Path, scalar: float, *, principal: Principal = TEST_PRINCIPAL
+    vault: Path,
+    scalar: float,
+    *,
+    principal: Principal = TEST_PRINCIPAL,
+    arena: Callable[..., float] | None = None,
+    evaluate: Callable[..., object] | None = None,
 ) -> tuple[LoopRunner, list[str | None]]:
     """A runner acting as ``principal`` over a baseline a person froze at 0.80, and the refs
-    its evaluation was asked."""
+    its evaluation was asked. ``arena`` scores a race, which a work item must never enter."""
     asked: list[str | None] = []
-    evaluate = _stand_in(scalar, asked)
+    evaluate = evaluate or _stand_in(scalar, asked)
     LoopRunner(vault, TOPIC, evaluate=evaluate, principal=TEST_PRINCIPAL).set_baseline(
         BASELINE, harness_version=HARNESS
     )
     runner = LoopRunner(
-        vault, TOPIC, evaluate=evaluate, branch_prefix="loop/c/", principal=principal
+        vault,
+        TOPIC,
+        evaluate=evaluate,
+        branch_prefix="loop/c/",
+        principal=principal,
+        arena_enabled=True,
+        arena_score=arena,
     )
     return runner, asked
 
@@ -577,3 +597,176 @@ def test_a_switched_off_topic_refuses_an_unattended_gate_before_it_renames_the_w
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).branch_exists(branch)
+
+
+# --- the loop's own pass over a work item ---------------------------------------------------------
+
+
+def _raced(arena_calls: list[object]) -> Callable[..., float]:
+    def _score(*args: object, **kwargs: object) -> float:
+        arena_calls.append(args)
+        return 0.0
+
+    return _score
+
+
+def _loop_pass(runner: LoopRunner, vault: Path, branch: str):
+    """One pass of the loop over ``branch``: the whole of ``process_candidate``, evaluation and all."""
+    state = read_loop_state(LocalFSStore(vault), TOPIC)
+    return process_candidate(runner, state, branch, _tip(vault, branch))
+
+
+def _loop_picks_next(runner: LoopRunner, vault: Path) -> tuple[str, str] | None:
+    return next_candidate(runner, read_loop_state(LocalFSStore(vault), TOPIC))
+
+
+def _fails(_topic: str, _root: Path, _ref: str | None):
+    raise RuntimeError("the evaluation of the published work failed")
+
+
+def test_a_loop_pass_merges_published_work_as_work_and_never_as_a_prompt_candidate(
+    template_vault: Path,
+) -> None:
+    raced: list[object] = []
+    runner, _ = _gate(template_vault, NOT_WORSE, arena=_raced(raced))
+    branch, three = _publish(template_vault, "three-pages")
+    tip = _tip(template_vault, branch)
+    before = VaultVcs(template_vault).head_sha()
+
+    result = _loop_pass(runner, template_vault, branch)
+
+    (merge,) = [
+        c for c in _first_parent_since(template_vault, before) if _is_merge(template_vault, c)
+    ]
+    assert result.decision is LoopDecision.pass_
+    subject = run_git(template_vault, "log", "-1", "--format=%s", merge).strip()
+    assert subject == f"Merge commit '{tip}'"
+    assert set(three) <= set(run_git(template_vault, "rev-list", f"{merge}^1..{merge}").split())
+    assert list(VaultVcs(template_vault).list_branch_tips("loop/r/")) == []
+    assert raced == []
+
+
+def test_a_loop_pass_over_worse_work_keeps_it_and_never_races_or_deletes_it(
+    template_vault: Path,
+) -> None:
+    raced: list[object] = []
+    runner, _ = _gate(template_vault, WORSE, arena=_raced(raced))
+    branch, three = _publish(template_vault, "three-pages")
+    kept = _refused_name(template_vault, branch, "three-pages")
+
+    result = _loop_pass(runner, template_vault, branch)
+
+    assert result.decision is LoopDecision.fail
+    assert raced == []
+    assert set(three) <= _work_commits(template_vault, kept)
+    assert _loop_picks_next(runner, template_vault) is None
+
+
+def test_a_loop_pass_over_work_the_guard_refuses_answers_a_result_and_keeps_it(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    branch, three = _publish(template_vault, "goal-edit", also=goals_path(TOPIC))
+    kept = _refused_name(template_vault, branch, "goal-edit")
+
+    result = _loop_pass(runner, template_vault, branch)
+
+    assert result.decision is LoopDecision.fail
+    assert set(three) <= _work_commits(template_vault, kept)
+    assert read_loop_state(LocalFSStore(template_vault), TOPIC).stage is LoopStage.failed
+    assert _loop_picks_next(runner, template_vault) is None
+
+
+def test_work_whose_evaluation_fails_is_kept_under_the_failed_name_and_listed_for_rework(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE, evaluate=_fails)
+    branch, three = _publish(template_vault, "three-pages")
+    kept = failed_branch(TOPIC, "three-pages", _tip(template_vault, branch))
+    before = VaultVcs(template_vault).head_sha()
+
+    result = _loop_pass(runner, template_vault, branch)
+
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    flight = read_flight(VaultVcs(template_vault), TOPIC)
+    assert result.decision is LoopDecision.fail
+    assert "the evaluation of the published work failed" in result.message
+    assert set(three) <= _work_commits(template_vault, kept)
+    assert (recorded.stage, recorded.candidate_branch) == (LoopStage.failed, None)
+    assert "the evaluation of the published work failed" in (recorded.last_error or "")
+    assert branch not in recorded.cursors
+    assert flight.awaiting_gate.items == ()
+    (listed,) = flight.awaiting_rework.items
+    assert (listed.item, listed.reason) == ("three-pages", "evaluation_failed")
+    assert [
+        c for c in _first_parent_since(template_vault, before) if _is_merge(template_vault, c)
+    ] == []
+    assert _loop_picks_next(runner, template_vault) is None
+
+
+def test_failed_work_published_again_unchanged_is_picked_and_judged_again(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE, evaluate=_fails)
+    branch, _ = _publish(template_vault, "three-pages")
+    tip = _tip(template_vault, branch)
+    _loop_pass(runner, template_vault, branch)
+
+    run_git(template_vault, "branch", branch, tip)
+
+    assert _loop_picks_next(runner, template_vault) == (branch, tip)
+
+
+def test_a_loop_pass_leaves_an_open_claim_and_kept_work_alone_and_scans_none_of_them(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    older, _ = _publish(template_vault, "older", commits=1)
+    old_tip = _tip(template_vault, older)
+    run_git(template_vault, "branch", claim_branch(TOPIC, "old-claim"), old_tip)
+    run_git(template_vault, "branch", refused_branch(TOPIC, "kept", old_tip), old_tip)
+    run_git(template_vault, "branch", failed_branch(TOPIC, "lost", old_tip), old_tip)
+    claim_tip = _tip(template_vault, claim_branch(TOPIC, "old-claim"))
+    assert _loop_picks_next(runner, template_vault) == (older, old_tip)
+
+    _loop_pass(runner, template_vault, older)
+
+    assert _tip(template_vault, claim_branch(TOPIC, "old-claim")) == claim_tip
+    assert _loop_picks_next(runner, template_vault) is None
+
+
+@pytest.mark.parametrize(
+    ("scalar", "item", "also", "decision", "kept_at"),
+    [
+        (NOT_WORSE, "three-pages", None, "pass", None),
+        (WORSE, "three-pages", None, "fail", refused_branch),
+        (NOT_WORSE, "goal-edit", goals_path(TOPIC), "fail", refused_branch),
+    ],
+    ids=["a pass", "a refusal", "a guard refusal"],
+)
+def test_the_loops_run_once_answers_a_result_for_published_work(
+    vault_config: Path,
+    template_vault: Path,
+    scalar: float,
+    item: str,
+    also: str | None,
+    decision: str,
+    kept_at: Callable[[str, str, str], str] | None,
+) -> None:
+    runner, _ = _gate(template_vault, scalar)
+    branch, three = _publish(template_vault, item, also=also)
+    tip = _tip(template_vault, branch)
+    stand_in = _stand_in(scalar, [])
+
+    with (
+        patch("knotica.core.loop.harness_evaluate", stand_in),
+        patch("knotica.mcp_server.tools_vault.harness_evaluate", stand_in),
+    ):
+        answered = _execute_run_once(runner._store, template_vault, TOPIC, principal=TEST_PRINCIPAL)
+
+    data = answered["data"] if "data" in answered else answered
+    assert (data["acted"], data["decision"], data["sha"]) == (True, decision, tip)
+    if kept_at is None:
+        assert run_git(template_vault, "merge-base", "--is-ancestor", three[-1], "HEAD") == ""
+    else:
+        assert set(three) <= _work_commits(template_vault, kept_at(TOPIC, item, tip))
