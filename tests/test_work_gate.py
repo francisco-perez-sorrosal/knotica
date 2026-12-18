@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.branch_namespaces import published_branch
+from knotica.core.arena import arena_state_path
+from knotica.core.branch_namespaces import published_branch, refused_branch
 from knotica.core.candidate_gate import (
     GuardRefused,
     Merged,
@@ -23,11 +24,13 @@ from knotica.core.candidate_gate import (
     next_candidate,
 )
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.goals.record import goals_path
 from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import GitError, MachineRecordMergeError, discarded_clone
+from knotica.core.session.flight import read_flight
 from knotica.core.work_gate import gate_work_candidate
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
@@ -40,6 +43,7 @@ TOPIC = "agentic-systems"
 HARNESS = "fake-work-gate"
 BASELINE = 0.80
 NOT_WORSE = 0.95
+WORSE = 0.40
 THE_SCHEDULED_LOOP = SCHEDULED_LOOP_PRINCIPAL
 GOLDEN_SET = f"{TOPIC}/.knotica/datasets/golden.jsonl"
 
@@ -180,14 +184,23 @@ def _gate(
     return runner, asked
 
 
-def _publish(vault: Path, item: str, commits: int = 3) -> tuple[str, list[str]]:
-    """Published work of ``commits`` commits: its ``loop/c/`` name and the commits, newest last."""
+def _publish(
+    vault: Path, item: str, commits: int = 3, *, also: str | None = None
+) -> tuple[str, list[str]]:
+    """Published work of ``commits`` commits: its ``loop/c/`` name and the commits, newest last.
+
+    ``also`` is a path the newest commit writes besides its page.
+    """
     default = VaultVcs(vault).default_branch()
     run_git(vault, "checkout", "-q", "-b", "work-in-progress", default)
     for number in range(commits):
         page = vault / TOPIC / f"{item}-{number}.md"
         page.write_text(f"# {item} {number}\n", encoding="utf-8")
         run_git(vault, "add", "--", str(page.relative_to(vault)))
+        if also is not None and number == commits - 1:
+            (vault / also).parent.mkdir(parents=True, exist_ok=True)
+            (vault / also).write_text("{}\n", encoding="utf-8")
+            run_git(vault, "add", "--", also)
         run_git(vault, "commit", "-q", "-m", f"work: {item} {number}")
     tip = run_git(vault, "rev-parse", "HEAD").strip()
     commits_made = run_git(vault, "rev-list", "--reverse", f"{default}..{tip}").split()
@@ -366,3 +379,201 @@ def test_a_conflicting_merge_is_aborted_and_the_work_stays_published(
     assert not vcs.is_merge_in_progress()
     assert vcs.unmerged_paths() == []
     assert vcs.branch_exists(branch)
+
+
+# --- the work kind: a refusal --------------------------------------------------------------------
+
+
+def _tip(vault: Path, ref: str) -> str:
+    return run_git(vault, "rev-parse", ref).strip()
+
+
+def _work_commits(vault: Path, ref: str) -> set[str]:
+    """The commits ``ref`` holds that the default branch does not."""
+    return set(run_git(vault, "rev-list", f"HEAD..{ref}").split())
+
+
+def _arena_state(vault: Path) -> bytes | None:
+    path = vault / arena_state_path(TOPIC)
+    return path.read_bytes() if path.is_file() else None
+
+
+def _refused_name(vault: Path, branch: str, item: str) -> str:
+    return refused_branch(TOPIC, item, _tip(vault, branch))
+
+
+def test_worse_work_is_kept_under_the_refused_name_with_every_commit(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, WORSE)
+    branch, three = _publish(template_vault, "three-pages")
+    kept = _refused_name(template_vault, branch, "three-pages")
+    tip = _tip(template_vault, branch)
+
+    result = _judge(runner, template_vault, branch)
+
+    vcs = VaultVcs(template_vault)
+    assert result.decision is LoopDecision.fail
+    assert result.scalar == WORSE
+    assert not vcs.branch_exists(branch)
+    assert _tip(template_vault, kept) == tip
+    assert set(three) <= _work_commits(template_vault, kept)
+
+
+def test_worse_work_changes_neither_the_arena_nor_a_page_and_merges_nothing(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, WORSE)
+    branch, _ = _publish(template_vault, "three-pages")
+    arena, before = _arena_state(template_vault), VaultVcs(template_vault).head_sha()
+
+    _judge(runner, template_vault, branch)
+
+    added = _first_parent_since(template_vault, before)
+    changed = [
+        path
+        for commit in added
+        for path in run_git(
+            template_vault, "show", "--no-renames", "--name-only", "--format=", commit
+        ).split()
+    ]
+    assert _arena_state(template_vault) == arena
+    assert [c for c in added if _is_merge(template_vault, c)] == []
+    assert len(added) == 1, "one verdict record"
+    assert [path for path in changed if _is_a_page_or_source(path)] == []
+    assert not (template_vault / TOPIC / "three-pages-0.md").exists()
+
+
+def test_worse_work_no_longer_lists_as_published_and_does_as_refused_awaiting_rework(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, WORSE)
+    branch, _ = _publish(template_vault, "three-pages")
+    vcs = VaultVcs(template_vault)
+    assert [w.item for w in read_flight(vcs, TOPIC).awaiting_gate.items] == ["three-pages"]
+
+    _judge(runner, template_vault, branch)
+
+    flight = read_flight(vcs, TOPIC)
+    assert flight.awaiting_gate.items == ()
+    (kept,) = flight.awaiting_rework.items
+    assert (kept.item, kept.reason) == ("three-pages", "refused")
+    assert kept.branch == _refused_name(template_vault, kept.branch, "three-pages")
+
+
+def test_a_refusal_records_the_gates_verdict_and_removes_the_candidates_cursor_entry(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, WORSE)
+    branch, _ = _publish(template_vault, "three-pages")
+    seeded = read_loop_state(LocalFSStore(template_vault), TOPIC).mark_processed(
+        branch, _tip(template_vault, branch)
+    )
+    write_loop_state(
+        runner._store, runner._root, seeded, title="seed a cursor", principal=TEST_PRINCIPAL
+    )
+
+    _judge(runner, template_vault, branch)
+
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert recorded.stage is LoopStage.failed
+    assert recorded.last_decision is LoopDecision.fail
+    assert recorded.last_scalar == WORSE
+    assert recorded.candidate_branch is None and recorded.candidate_sha is None
+    assert branch not in recorded.cursors
+    body = run_git(template_vault, "log", "-1", "--format=%B", "HEAD")
+    assert gate_principal(TEST_PRINCIPAL).id in body
+
+
+def test_the_checkout_stays_on_the_default_branch_after_a_refusal(template_vault: Path) -> None:
+    runner, _ = _gate(template_vault, WORSE)
+    branch, _ = _publish(template_vault, "three-pages")
+    vcs = VaultVcs(template_vault)
+
+    _judge(runner, template_vault, branch)
+
+    assert vcs.current_branch() == vcs.default_branch()
+    assert run_git(template_vault, "status", "--porcelain") == ""
+
+
+def test_work_changing_the_goal_list_is_refused_as_a_result_and_kept_with_every_commit(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    branch, three = _publish(template_vault, "goal-edit", also=goals_path(TOPIC))
+    kept = _refused_name(template_vault, branch, "goal-edit")
+    tip = _tip(template_vault, branch)
+    before = VaultVcs(template_vault).head_sha()
+
+    result = _judge(runner, template_vault, branch)
+
+    vcs = VaultVcs(template_vault)
+    assert result.decision is LoopDecision.fail
+    assert goals_path(TOPIC) in result.message
+    assert not vcs.branch_exists(branch)
+    assert _tip(template_vault, kept) == tip
+    assert set(three) <= _work_commits(template_vault, kept)
+    assert not vcs.is_merge_in_progress()
+    assert [
+        c for c in _first_parent_since(template_vault, before) if _is_merge(template_vault, c)
+    ] == []
+    assert not (template_vault / goals_path(TOPIC)).exists()
+    assert list(vcs.list_branch_tips("loop/r/")) == []
+
+
+def test_a_guard_refusal_is_recorded_with_its_paths_and_lists_as_refused(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    branch, _ = _publish(template_vault, "goal-edit", also=goals_path(TOPIC))
+    seeded = read_loop_state(LocalFSStore(template_vault), TOPIC).mark_processed(
+        branch, _tip(template_vault, branch)
+    )
+    write_loop_state(
+        runner._store, runner._root, seeded, title="seed a cursor", principal=TEST_PRINCIPAL
+    )
+
+    _judge(runner, template_vault, branch)
+
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert recorded.stage is LoopStage.failed
+    assert recorded.last_decision is LoopDecision.fail
+    assert recorded.last_error is not None and goals_path(TOPIC) in recorded.last_error
+    assert "merge_guarded" in recorded.last_error
+    assert branch not in recorded.cursors
+    flight = read_flight(VaultVcs(template_vault), TOPIC)
+    assert flight.awaiting_gate.items == ()
+    (kept,) = flight.awaiting_rework.items
+    assert (kept.item, kept.reason) == ("goal-edit", "refused")
+
+
+def test_work_published_again_unchanged_after_a_refusal_is_refused_again_without_an_error(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, WORSE)
+    branch, three = _publish(template_vault, "three-pages")
+    kept = _refused_name(template_vault, branch, "three-pages")
+    tip = _tip(template_vault, branch)
+    _judge(runner, template_vault, branch)
+    run_git(template_vault, "branch", branch, tip)
+
+    result = _judge(runner, template_vault, branch)
+
+    vcs = VaultVcs(template_vault)
+    assert result.decision is LoopDecision.fail
+    assert not vcs.branch_exists(branch)
+    assert _tip(template_vault, kept) == tip
+    assert set(three) <= _work_commits(template_vault, kept)
+
+
+def test_a_switched_off_topic_refuses_an_unattended_gate_before_it_renames_the_work(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, WORSE, principal=THE_SCHEDULED_LOOP)
+    branch, _ = _publish(template_vault, "three-pages")
+
+    with pytest.raises(KnoticaError) as refused:
+        _judge(runner, template_vault, branch)
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED
+    assert VaultVcs(template_vault).branch_exists(branch)

@@ -10,6 +10,8 @@ judges any candidate, on the evaluation of its tip, and then differs from the ot
   change no page or source of the topic.
 * **never the arena, never a prune.** Content is not prompt-fixable, as for a source
   candidate, and the work's branches live outside every prefix a prune lists.
+* **a refusal keeps the work.** Worse work, and work the merge guard refuses, are renamed to
+  ``work/refused/<topic>/<item>.<sha12>`` with every commit, and answer a result, never an error.
 * **no suggestion and no training set.** A work item is no gap's source: nothing is stamped
   and nothing grows.
 * **always compared.** The reading is judged under the source gate's comparison member through
@@ -21,10 +23,14 @@ records it, so a republication of an unchanged tip, which has the same name, is 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from knotica.core.autonomy import Acting, refuse_if_switched_off
-from knotica.core.branch_namespaces import CANDIDATE_BRANCH_PREFIX
+from knotica.core.branch_namespaces import (
+    CANDIDATE_BRANCH_PREFIX,
+    refused_branch,
+    work_item_from_leaf,
+)
 from knotica.core.candidate_gate import GuardRefused, gate_principal, merge_or_refuse
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
@@ -41,6 +47,8 @@ if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
 __all__ = ["gate_work_candidate"]
+
+RefusalReason = Literal["worse", "merge_guarded"]
 
 
 def gate_work_candidate(
@@ -63,12 +71,18 @@ def gate_work_candidate(
         refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
         stored_now = read_loop_state(runner._store, runner._topic) or state
         if not holds_the_baseline(runner, stored_now, outcome):
-            raise NotImplementedError("the refusal of worse work is the next step's")
+            detail = f"scalar {outcome.scalar:.4f} is worse than the baseline"
+            return _keep_refused(runner, stored_now, branch, sha, outcome, "worse", detail)
         return _pass(runner, stored_now, branch, sha, outcome)
 
 
 def _topic_of(branch: str) -> str:
     return branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")[0]
+
+
+def _item_of(branch: str) -> str:
+    leaf = branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")[2]
+    return work_item_from_leaf(leaf)[0]
 
 
 def _pass(
@@ -87,7 +101,9 @@ def _pass(
                 runner._vcs.abort_merge()
             raise
         if isinstance(merged, GuardRefused):
-            raise merged.error
+            return _keep_refused(
+                runner, state, branch, sha, outcome, "merge_guarded", merged.message
+            )
         # The record commit lands on whichever branch is checked out: fail loud, not misrouted.
         _require_default_checkout(runner)
         runner._safe_delete_branch(branch)
@@ -107,6 +123,45 @@ def _pass(
         decision=LoopDecision.pass_,
         scalar=float(outcome.scalar),
         message=f"passed gate; merged {branch} into {default}",
+    )
+
+
+def _keep_refused(
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    sha: str,
+    outcome: "EvalOutcome",
+    reason: RefusalReason,
+    detail: str,
+) -> LoopCycleResult:
+    """Rename the work to its refused name, every commit kept, and record the one verdict."""
+    kept = refused_branch(_topic_of(branch), _item_of(branch), sha)
+    # Nested in the gate's span, which it reuses; the rename stands inside one of its own.
+    with runner._mutation_span():
+        _require_default_checkout(runner)
+        if runner._vcs.branch_exists(kept):
+            # The same tip was refused before and published again: it is already kept there.
+            runner._safe_delete_branch(branch)
+        else:
+            runner._vcs.publish_branch(branch, kept)
+        _record_verdict(
+            runner,
+            state,
+            branch,
+            outcome,
+            stage=LoopStage.failed,
+            decision=LoopDecision.fail,
+            title=f"work refused ({reason}) {branch} scalar={outcome.scalar:.4f}",
+            error=f"{reason}: {detail}",
+        )
+    return LoopCycleResult(
+        acted=True,
+        branch=branch,
+        sha=sha,
+        decision=LoopDecision.fail,
+        scalar=float(outcome.scalar),
+        message=f"work refused ({reason}: {detail}); kept at {kept}",
     )
 
 
