@@ -454,6 +454,7 @@ file_dependencies:
   - "src/knotica/core/session/"
   - "src/knotica/core/retrieval_diagnostics.py"
   - "src/knotica/core/retrieval_diagnostics_read.py"
+  - "src/knotica/core/run_ceilings.py"
   - "src/knotica/core/schema.py"
   - "src/knotica/core/scrub.py"
   - "src/knotica/core/status.py"
