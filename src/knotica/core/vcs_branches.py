@@ -5,8 +5,10 @@ module keeps its commit and merge surface and this one the branch lifecycle the 
 ingest session drive. ``VaultVcs`` inherits the mixin, so callers see one class. Git runs
 through the host's ``_run``.
 
-It also holds the two reads the session protocol makes of the repository: a topic's recent
-commits on the default branch, and what a branch holds past it.
+It also holds the reads the session protocol makes of the repository: a topic's recent
+commits on the default branch, what a branch holds past it, and, one git process each however
+many branches there are, every head under some prefixes with its tip time and which of them the
+default branch already holds.
 """
 
 from dataclasses import dataclass
@@ -30,6 +32,10 @@ _FIELD_SEPARATOR = "\x1f"
 _RECORD_SEPARATOR = "\x1e"
 _COMMIT_FORMAT = "%x1e%H%x1f%ct%x1f%s%x1f%(trailers:only,unfold)"
 _COMMIT_FIELD_COUNT = 4
+# ``lstrip=2`` drops ``refs/heads/`` exactly, where ``refname:short`` may keep ``heads/`` when a
+# tag has the same short name.
+_HEAD_NAME = "%(refname:lstrip=2)"
+_TIMED_TIP_FORMAT = f"{_HEAD_NAME}\t%(objectname)\t%(committerdate:unix)"
 # Pinned so the trailer paragraph never depends on the user's git configuration.
 _TRAILER_SEPARATORS = ("-c", "trailer.separators=:")
 
@@ -42,6 +48,15 @@ class TopicCommit:
     committed_at: datetime
     subject: str
     principal: Principal | None
+
+
+@dataclass(frozen=True)
+class BranchTip:
+    """A local head: its name, the commit it points at and that commit's committer time (UTC)."""
+
+    name: str
+    sha: str
+    committed_at: datetime
 
 
 @dataclass(frozen=True)
@@ -163,8 +178,8 @@ class VaultBranchOps:
         )
 
     # ------------------------------------------------------------------
-    # The session protocol's two reads. Both read the default branch by its name, never the
-    # checked-out one, and never write.
+    # The session protocol's reads. None writes; the first two read the default branch by its
+    # name, never the checked-out one.
     # ------------------------------------------------------------------
 
     def topic_log(self, paths: "Sequence[str]", limit: int) -> list[TopicCommit]:
@@ -198,6 +213,45 @@ class VaultBranchOps:
             return BranchWork(0, None, None)
         newest, first = commits[0], commits[-1]
         return BranchWork(len(commits), first.principal, newest.committed_at)
+
+    def timed_branch_tips(self, prefixes: "Sequence[str]") -> list[BranchTip]:
+        """Every local head under any of ``prefixes``, with its tip and its committer time.
+
+        One git process whatever the number of heads or prefixes, so a whole vault's work can
+        be read at a cost that does not grow with it. Nested names match, as in
+        :meth:`list_branch_tips`. Empty when ``prefixes`` is.
+
+        Raises:
+            GitError: git cannot list the heads.
+        """
+        if not prefixes:
+            return []
+        result = self._run(
+            ["for-each-ref", f"--format={_TIMED_TIP_FORMAT}", *_head_patterns(prefixes)],
+            optional_locks=False,
+        )
+        tips: list[BranchTip] = []
+        for line in result.stdout.splitlines():
+            name, sha, seconds = line.split("\t")
+            tips.append(BranchTip(name, sha, datetime.fromtimestamp(int(seconds), UTC)))
+        return tips
+
+    def merged_branches(self, prefixes: "Sequence[str]", into: str) -> frozenset[str]:
+        """The local heads under any of ``prefixes`` whose tip ``into`` already holds.
+
+        What :meth:`is_ancestor` answers for one head, answered for all of them by one git
+        process. ``into`` is a branch name or any commit-ish.
+
+        Raises:
+            GitError: git cannot list the heads or ``into`` does not exist.
+        """
+        if not prefixes:
+            return frozenset()
+        result = self._run(
+            ["for-each-ref", f"--format={_HEAD_NAME}", "--merged", into, *_head_patterns(prefixes)],
+            optional_locks=False,
+        )
+        return frozenset(result.stdout.splitlines())
 
     def _commits(self, selection: "Sequence[str]") -> list[TopicCommit]:
         """Run ``git log`` over ``selection`` and read each commit it lists."""
@@ -302,6 +356,10 @@ class VaultBranchOps:
                 another worktree, or ``dest_name`` already exists.
         """
         self._run(["branch", "-m", src_ref, dest_name], retry_index_lock=True)
+
+
+def _head_patterns(prefixes: "Sequence[str]") -> list[str]:
+    return [f"refs/heads/{prefix}**" for prefix in prefixes]
 
 
 def _parse_commit(record: str) -> TopicCommit:

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache
 from typing import Literal, NamedTuple
 
 from knotica.core.branch_namespaces import (
@@ -37,6 +37,7 @@ __all__ = [
     "RefusedWork",
     "ReworkReason",
     "counts",
+    "counts_by_topic",
     "in_flight_items",
     "read_flight",
 ]
@@ -51,10 +52,14 @@ ReworkReason = Literal["refused", "evaluation_failed"]
 type _Order = tuple[datetime, str, str]
 
 #: The roots that keep work for rework, each with the reason it names.
-_REWORK_ROOTS: tuple[tuple[str, ReworkReason], ...] = (
-    (WORK_REFUSED_PREFIX, "refused"),
-    (WORK_FAILED_PREFIX, "evaluation_failed"),
-)
+_REWORK_ROOTS: dict[str, ReworkReason] = {
+    WORK_REFUSED_PREFIX: "refused",
+    WORK_FAILED_PREFIX: "evaluation_failed",
+}
+
+#: Every root a topic's work branch can sit under; the leaf's shape tells the kinds of
+#: ``loop/c/`` apart. Each is followed by the topic and a ``/``.
+_ROOTS: tuple[str, ...] = (WORK_CLAIM_PREFIX, CANDIDATE_BRANCH_PREFIX, *_REWORK_ROOTS)
 
 #: A claim holding no commit has no newest time and sorts before every claim that has one.
 _BEFORE_EVERY_COMMIT = datetime.min.replace(tzinfo=UTC)
@@ -175,7 +180,7 @@ def read_flight(vcs: VaultVcs, topic: str) -> Flight:
             ],
             key=_oldest_first,
         ),
-        awaiting_rework=_listed(_awaiting_rework(vcs, names), key=_oldest_first),
+        awaiting_rework=_listed(_awaiting_rework_of(vcs, names), key=_oldest_first),
     )
 
 
@@ -183,14 +188,41 @@ def counts(vcs: VaultVcs, topic: str) -> FlightCounts:
     """The totals ``read_flight`` would list, without reading any claim's commits.
 
     Raises:
-        GitError: a listed branch cannot be read.
+        GitError: the branches cannot be read.
     """
-    names = _read_names(vcs, topic)
-    return FlightCounts(
-        open_claims=len(names.claims),
-        awaiting_gate=len(names.published),
-        awaiting_rework=len(_awaiting_rework(vcs, names)),
-    )
+    return counts_by_topic(vcs, (topic,))[topic]
+
+
+def counts_by_topic(vcs: VaultVcs, topics: Iterable[str]) -> Mapping[str, FlightCounts]:
+    """The totals ``read_flight`` would list for each of ``topics``, read once for them all.
+
+    Every topic asked for is a key, with three zeros when it has nothing in flight; a branch of
+    any other topic is not counted. Git is started a fixed number of times (the heads of the
+    four roots with their tip times, the default branch's name, and the kept heads it holds), so
+    the cost does not grow with the topics or the branches. The default branch is resolved only
+    when kept work remains to be judged. A topic's name is one path segment.
+
+    Raises:
+        GitError: the branches cannot be read.
+    """
+    tips = vcs.timed_branch_tips(_ROOTS)
+    newest = {tip.name: tip.committed_at for tip in tips}
+
+    @cache
+    def merged() -> frozenset[str]:
+        return vcs.merged_branches(tuple(_REWORK_ROOTS), vcs.default_branch())
+
+    named = _names_by_topic((tip.name for tip in tips), frozenset(topics))
+    return {
+        topic: FlightCounts(
+            open_claims=len(names.claims),
+            awaiting_gate=len(names.published),
+            awaiting_rework=len(
+                _awaiting_rework(names, newest.__getitem__, lambda branch: branch in merged())
+            ),
+        )
+        for topic, names in named.items()
+    }
 
 
 def in_flight_items(vcs: VaultVcs, topic: str) -> frozenset[str]:
@@ -203,7 +235,7 @@ def in_flight_items(vcs: VaultVcs, topic: str) -> frozenset[str]:
         GitError: a listed branch cannot be read.
     """
     names = _read_names(vcs, topic)
-    return names.held() | {fold(work.item) for work in _awaiting_rework(vcs, names)}
+    return names.held() | {fold(work.item) for work in _awaiting_rework_of(vcs, names)}
 
 
 def _listed[Item](items: Iterable[Item], *, key: Callable[[Item], _Order]) -> Listed[Item]:
@@ -220,35 +252,42 @@ def _oldest_first(work: PublishedWork | RefusedWork) -> _Order:
 
 
 def _read_names(vcs: VaultVcs, topic: str) -> _Names:
-    claim_prefix = f"{WORK_CLAIM_PREFIX}{topic}/"
-    published_prefix = f"{CANDIDATE_BRANCH_PREFIX}{topic}/"
-    kept: list[_Kept] = []
-    for root, reason in _REWORK_ROOTS:
-        prefix = f"{root}{topic}/"
-        named = _named(vcs, prefix, prefix, partial(_item_of_leaf, rework_item_from_leaf))
-        kept.extend(_Kept(work.branch, work.item, reason) for work in named)
-    return _Names(
-        claims=_named(vcs, claim_prefix, claim_prefix, _item_named),
-        published=_named(
-            vcs,
-            f"{published_prefix}{WORK_LEAF_PREFIX}",
-            published_prefix,
-            partial(_item_of_leaf, work_item_from_leaf),
-        ),
-        kept=kept,
+    branches = (
+        branch for root in _ROOTS for branch, _tip in vcs.list_branch_tips(f"{root}{topic}/")
     )
+    return _names_by_topic(branches, frozenset((topic,)))[topic]
 
 
-def _named(
-    vcs: VaultVcs, listed: str, strip: str, read_item: Callable[[str], WorkItemName | None]
-) -> list[_Named]:
-    """The branches under ``listed`` whose name, less ``strip``, ``read_item`` reads as an item."""
-    named: list[_Named] = []
-    for branch, _tip in vcs.list_branch_tips(listed):
-        item = read_item(branch.removeprefix(strip))
+def _names_by_topic(branches: Iterable[str], topics: frozenset[str]) -> dict[str, _Names]:
+    """Sort ``branches`` under the roots into each of ``topics``; a name that is no item is skipped."""
+    found = {topic: _Names(claims=[], published=[], kept=[]) for topic in topics}
+    for branch in branches:
+        root = next((root for root in _ROOTS if branch.startswith(root)), None)
+        if root is None:
+            continue
+        topic, _, leaf = branch.removeprefix(root).partition("/")
+        if topic in found:
+            _place(found[topic], root, branch, leaf)
+    return found
+
+
+def _place(names: _Names, root: str, branch: str, leaf: str) -> None:
+    """File ``branch``, whose name under ``root`` and the topic is ``leaf``, as the kind it is."""
+    if root == WORK_CLAIM_PREFIX:
+        item = _item_named(leaf)
         if item is not None:
-            named.append(_Named(branch, item))
-    return named
+            names.claims.append(_Named(branch, item))
+    elif root == CANDIDATE_BRANCH_PREFIX:
+        # Source and prompt candidates share this root; only a ``work-`` leaf is session work.
+        item = (
+            _item_of_leaf(work_item_from_leaf, leaf) if leaf.startswith(WORK_LEAF_PREFIX) else None
+        )
+        if item is not None:
+            names.published.append(_Named(branch, item))
+    else:
+        item = _item_of_leaf(rework_item_from_leaf, leaf)
+        if item is not None:
+            names.kept.append(_Kept(branch, item, _REWORK_ROOTS[root]))
 
 
 def _open_claim(vcs: VaultVcs, claim: _Named) -> OpenClaim:
@@ -257,11 +296,28 @@ def _open_claim(vcs: VaultVcs, claim: _Named) -> OpenClaim:
     return OpenClaim(claim.item, claim.branch, work.commits, holder)
 
 
-def _awaiting_rework(vcs: VaultVcs, names: _Names) -> list[RefusedWork]:
+def _awaiting_rework_of(vcs: VaultVcs, names: _Names) -> list[RefusedWork]:
+    """``_awaiting_rework`` with each branch's time and each merge read from ``vcs`` on its own."""
+
+    @cache
+    def default() -> str:
+        return vcs.default_branch()
+
+    return _awaiting_rework(
+        names,
+        lambda branch: _newest_at(vcs, branch),
+        lambda branch: vcs.is_ancestor(branch, default()),
+    )
+
+
+def _awaiting_rework(
+    names: _Names, newest_at: Callable[[str], datetime], is_merged: Callable[[str], bool]
+) -> list[RefusedWork]:
     """The newest kept work of each item that has no open claim and no published work.
 
     Kept work whose tip the default branch already holds was reworked and merged: it awaits
-    nothing. Letter case is folded, so ``G-1`` and ``g-1`` are one item.
+    nothing, and ``is_merged`` is asked only of the newest work of an item that could await it.
+    Letter case is folded, so ``G-1`` and ``g-1`` are one item.
     """
     held = names.held()
     newest: dict[str, RefusedWork] = {}
@@ -269,13 +325,10 @@ def _awaiting_rework(vcs: VaultVcs, names: _Names) -> list[RefusedWork]:
         key = fold(kept.item)
         if key in held:
             continue
-        work = RefusedWork(kept.item, kept.branch, _newest_at(vcs, kept.branch), kept.reason)
+        work = RefusedWork(kept.item, kept.branch, newest_at(kept.branch), kept.reason)
         if key not in newest or _oldest_first(work) > _oldest_first(newest[key]):
             newest[key] = work
-    if not newest:
-        return []
-    default = vcs.default_branch()
-    return [work for work in newest.values() if not vcs.is_ancestor(work.branch, default)]
+    return [work for work in newest.values() if not is_merged(work.branch)]
 
 
 def _item_of_leaf(read_leaf: Callable[[str], tuple[str, str]], leaf: str) -> WorkItemName | None:
