@@ -326,6 +326,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/core/session/
       - tests/test_access_decision.py
       - tests/test_access_refusal_fix.py
       - tests/test_architecture_boundaries.py
@@ -450,6 +451,7 @@ file_dependencies:
   - "src/knotica/core/process_model.py"
   - "src/knotica/core/prompts.py"
   - "src/knotica/core/records/"
+  - "src/knotica/core/session/"
   - "src/knotica/core/retrieval_diagnostics.py"
   - "src/knotica/core/retrieval_diagnostics_read.py"
   - "src/knotica/core/schema.py"
