@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -18,6 +18,7 @@ from knotica.core.session.health import (
     Failing,
     HealthUnreadable,
     Ok,
+    check_all,
     check_local,
 )
 from knotica.core.session.work_item import CLEARED_BY, CheckId
@@ -230,7 +231,7 @@ def test_an_absent_journal_is_not_a_failure(vault: Path) -> None:
     [(names.refused_branch, "g-001"), (names.failed_branch, "g-002")],
     ids=["refused", "evaluation-failed"],
 )
-def test_work_kept_for_rework_fails_only_check_six_naming_the_item_and_its_claim(
+def test_work_kept_for_rework_fails_only_check_six_with_its_count_and_no_item_named(
     vault: Path, root: Callable[..., str], item: str
 ) -> None:
     keep_refused_work(vault, item, root=root)
@@ -239,20 +240,14 @@ def test_work_kept_for_rework_fails_only_check_six_naming_the_item_and_its_claim
 
     assert failure.check is CheckId.WORK_AWAITING_REWORK
     assert failure.count == 1
-    assert repr(item) in failure.fix
-    assert names.claim_branch(TOPIC, item) in failure.fix
+    assert item not in failure.fix
 
 
-def test_refused_and_failed_work_are_counted_together_and_the_oldest_is_named(
-    vault: Path,
-) -> None:
+def test_refused_and_failed_work_are_counted_together(vault: Path) -> None:
     keep_refused_work(vault, "g-001", root=names.refused_branch)
     keep_refused_work(vault, "g-002", root=names.failed_branch)
 
-    failure = only_failure(vault)
-
-    assert failure.count == 2
-    assert "'g-001'" in failure.fix
+    assert only_failure(vault).count == 2
 
 
 def test_rework_that_the_default_branch_already_holds_awaits_nothing(vault: Path) -> None:
@@ -338,3 +333,60 @@ def test_the_checks_change_nothing_in_the_vault(vault: Path) -> None:
     results_of(vault)
 
     assert state() == before
+
+
+# ---------------------------------------------------------------------------
+# The cost: check six reads the work awaiting rework and nothing else of the flight
+# ---------------------------------------------------------------------------
+
+
+def open_claim(vault: Path, item: str) -> None:
+    """A claim holding one commit, whose commits a full read of the flight would read."""
+    keep_refused_work(vault, item, root=lambda topic, item, _tip: names.claim_branch(topic, item))
+
+
+def publish_work(vault: Path, item: str) -> None:
+    keep_refused_work(vault, item, root=names.published_branch)
+
+
+def git_processes_of_check_all(vault: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    started: list[Sequence[str]] = []
+    real = VaultVcs._run
+
+    def counting(self: VaultVcs, arguments: Sequence[str], **options: object):  # type: ignore[no-untyped-def]
+        started.append(arguments)
+        return real(self, arguments, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(VaultVcs, "_run", counting)
+    answer = check_all(LocalFSStore(vault), VaultVcs(vault), TOPIC)
+    monkeypatch.undo()
+    assert not isinstance(answer, HealthUnreadable), answer
+    return len(started)
+
+
+def test_check_all_starts_no_more_git_processes_for_open_claims_and_published_work(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without = git_processes_of_check_all(vault, monkeypatch)
+    for number in range(1, 6):
+        open_claim(vault, f"g-0{number}")
+        publish_work(vault, f"g-1{number}")
+
+    with_flight = git_processes_of_check_all(vault, monkeypatch)
+
+    assert with_flight == without
+
+
+def test_check_six_does_not_read_a_claims_commits_or_a_published_works_tip(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_claim(vault, "g-001")
+    publish_work(vault, "g-002")
+
+    def refuse(*_arguments: object, **_options: object) -> object:
+        raise AssertionError("check six read a claim's commits or a published work's tip")
+
+    monkeypatch.setattr(VaultVcs, "branch_work", refuse)
+    monkeypatch.setattr(VaultVcs, "tip_committer_iso", refuse)
+
+    assert failing_checks(vault) == []

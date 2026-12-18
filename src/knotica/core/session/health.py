@@ -22,13 +22,12 @@ from typing import NamedTuple
 
 from knotica.core import format_level
 from knotica.core.attention_signals import Signal, SignalKind
-from knotica.core.branch_namespaces import claim_branch
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.kept_whole import Unreadable
 from knotica.core.loop_state import read_loop_state
 from knotica.core.progress_journal import PAGE_MIN
+from knotica.core.session import flight
 from knotica.core.session.checkout import CheckoutFacts, OffDefaultBranch, checkout_facts
-from knotica.core.session.flight import Listed, RefusedWork, read_flight
 from knotica.core.session.layer_answers import progress_read_answer
 from knotica.core.session.work_item import CLEARED_BY, CheckId, ClearedBy
 from knotica.core.status_attention import attention_row
@@ -155,7 +154,7 @@ def check_local(
     except _READ_FAILURES as failure:
         return _unreadable(CheckId.OFF_DEFAULT_BRANCH, failure)
     try:
-        awaiting_rework = read_flight(vcs, topic).awaiting_rework
+        awaiting_rework = flight.counts(vcs, topic).awaiting_rework
     except _READ_FAILURES as failure:
         return _unreadable(CheckId.WORK_AWAITING_REWORK, failure)
     return (
@@ -164,7 +163,7 @@ def check_local(
         _uncommitted(facts),
         _writer_floor(vcs.root),
         _journal(store, topic),
-        _rework(topic, awaiting_rework),
+        _rework(awaiting_rework),
     )
 
 
@@ -253,18 +252,16 @@ def _journal(store: VaultStore, topic: str) -> CheckResult:
     )
 
 
-def _rework(topic: str, awaiting: Listed[RefusedWork]) -> CheckResult:
+def _rework(awaiting: int) -> CheckResult:
     check = CheckId.WORK_AWAITING_REWORK
-    if awaiting.total == 0:
+    if awaiting == 0:
         return Ok(check)
-    first = awaiting.items[0].item
     return Failing(
         check,
-        message=f"{awaiting.total} work item(s) of the topic await rework: the gate refused "
-        "them or their evaluation failed.",
-        fix=f"Claim {first!r} again (claim branch {claim_branch(topic, first)!r}) to rework "
-        "it from the work that came back.",
-        count=awaiting.total,
+        message=f"{awaiting} work item(s) of the topic await rework: the gate refused them or "
+        "their evaluation failed.",
+        fix="Claim each of these work items again to rework it from the work that came back.",
+        count=awaiting,
     )
 
 
