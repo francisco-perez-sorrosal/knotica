@@ -1,12 +1,13 @@
-"""Resolve an optional candidate-ingest handle to its worktree write scope.
+"""Resolve an optional ``candidate`` handle to the private worktree it names.
 
-A mutating operation (``store_source``, ``write_page``) may accept an optional
-``candidate`` handle -- the WIP branch name of an open source-ingest session
-(see :mod:`knotica.core.source_ingest`). When empty, the operation writes to the
-default branch exactly as before -- byte-identical to omitting the argument.
-When set, every read *and* the commit itself must target the ingest session's
-private git worktree, never the canonical vault tree the watcher observes: so
-the operation swaps its store for one rooted at the worktree and passes that
+A handle is the branch name of an open claim (see :mod:`knotica.core.session.claim`) or of an
+open source-ingest session (see :mod:`knotica.core.source_ingest`); each owns a git worktree of
+its own on that branch. A mutating operation (``store_source``, ``write_page``) resolves it with
+:func:`resolve_candidate_scope`, a read (``read_page``) with :func:`resolve_read_scope`; both
+share one lookup of the registered worktree. When the handle is empty the operation works on the
+default branch exactly as before -- byte-identical to omitting the argument. When set, every read
+*and* the commit itself must target the private worktree, never the canonical vault tree the
+watcher observes: so the operation swaps its store for one rooted at the worktree and passes that
 worktree as the transaction's ``work_dir``.
 
 The store and ``work_dir`` returned here are consistent by construction -- the
@@ -24,7 +25,7 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore, VaultStore
 
-__all__ = ["resolve_candidate_scope"]
+__all__ = ["resolve_candidate_scope", "resolve_read_scope"]
 
 
 def resolve_candidate_scope(
@@ -36,39 +37,74 @@ def resolve_candidate_scope(
         store: The canonical vault store the adapter built (used unchanged when
             ``candidate`` is empty).
         vault_root: The already-resolved canonical vault root.
-        candidate: Empty for a normal default-branch write, or the WIP branch
-            name of an open ingest session (from ``source_ingest_open``).
+        candidate: Empty for a normal default-branch write, or the branch name of
+            an open claim or of an open ingest session (from ``source_ingest_open``).
 
     Returns:
         ``(store, None)`` for the default-branch path -- byte-identical to
         omitting the argument. For a non-empty handle, a store rooted at the
-        session's registered worktree plus that worktree path (the
-        transaction's ``work_dir``).
+        registered worktree plus that worktree path (the transaction's ``work_dir``).
 
     Raises:
-        KnoticaError: ``SUGGESTION_NOT_FOUND`` when ``candidate`` does not name
-            an open ingest session's worktree -- the caller must open one first.
+        KnoticaError: ``SUGGESTION_NOT_FOUND`` when ``candidate`` names no open claim and
+            no open ingest session -- an ended claim's handle included.
     """
     if not candidate:
         return store, None
     worktree_path = _open_worktree_path(vault_root, candidate)
+    if worktree_path is None:
+        raise KnoticaError(
+            ErrorCode.SUGGESTION_NOT_FOUND,
+            f"write to candidate {candidate!r} failed because no open claim and no open "
+            "ingest session has that handle.",
+            fix="A claim is how work continues: make one with `improve action=session "
+            "session_action=claim`, or call `fill action=source_ingest_open` first to "
+            "obtain an ingest session's handle, then pass it to `store_source` / `write_page`.",
+        )
     return LocalFSStore(worktree_path), worktree_path
 
 
-def _open_worktree_path(vault_root: str | PurePath, candidate: str) -> Path:
-    """The working directory of the open ingest session checked out on ``candidate``.
+def resolve_read_scope(store: VaultStore, vault_root: str | PurePath, candidate: str) -> VaultStore:
+    """Return the store a read should use for ``candidate``: the same copy a write would target.
+
+    Takes no lock and changes nothing: it only looks the worktree up and roots a store there.
+
+    Args:
+        store: The canonical vault store the adapter built (returned unchanged when
+            ``candidate`` is empty).
+        vault_root: The already-resolved canonical vault root.
+        candidate: Empty for a read of the default branch, or the branch name of an open
+            claim or of an open ingest session.
+
+    Raises:
+        KnoticaError: ``SUGGESTION_NOT_FOUND`` when ``candidate`` names no open claim and
+            no open ingest session -- an ended claim's handle included.
+    """
+    if not candidate:
+        return store
+    worktree_path = _open_worktree_path(vault_root, candidate)
+    if worktree_path is None:
+        raise KnoticaError(
+            ErrorCode.SUGGESTION_NOT_FOUND,
+            f"read of candidate {candidate!r} failed because no open claim or ingest session "
+            "has that handle.",
+            fix="A claim is how work continues: make one with `improve action=session "
+            "session_action=claim`, or call `fill action=source_ingest_open` for an ingest "
+            "session, then pass its handle as `candidate`; with no handle the default "
+            "branch is read.",
+        )
+    return LocalFSStore(worktree_path)
+
+
+def _open_worktree_path(vault_root: str | PurePath, candidate: str) -> Path | None:
+    """The working directory of the open claim or ingest session checked out on ``candidate``.
 
     Matches ``candidate`` against the git worktree registry (the same lookup
-    ``source_ingest`` uses to find a session's worktree). A malformed handle and
-    a session whose worktree was never opened or already published both fail the
-    match identically -- both mean "no open session with this handle".
+    ``source_ingest`` uses to find a session's worktree). A malformed handle, a claim whose copy
+    an ``end`` removed and a session whose worktree was never opened or already published all
+    fail the match identically -- each means "no open copy with this handle".
     """
     for worktree in VaultVcs(vault_root).list_worktrees():
         if worktree.get("branch") == candidate:
             return Path(worktree["path"])
-    raise KnoticaError(
-        ErrorCode.SUGGESTION_NOT_FOUND,
-        f"write to candidate {candidate!r} failed because no open ingest session has that handle.",
-        fix="Call `fill action=source_ingest_open` first to obtain a candidate "
-        "handle, then pass it to `store_source` / `write_page`.",
-    )
+    return None
