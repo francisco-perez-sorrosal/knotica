@@ -1,9 +1,12 @@
 """The session package's layering and lean-path guard, inherited by every module added to it.
 
 ``core/session`` decides from a vault's own state and reaches git only through ``VaultVcs``. It
-sits below every adapter, so it may import none of them, and it stays on the lean path: no
-evaluation package, no program package and no billed model client may load because a session
-began.
+sits below every adapter, so it may import none of them. It stays on the lean path: beginning
+a session loads no package of the ``evals`` extra (``anthropic``, ``dspy``, ``litellm``) and no
+``knotica.programs``. No module here imports ``knotica.evals`` itself; ``health`` reaches the
+attention view through its own seam, which loads that package's data modules exactly as the
+overview does. This test checks the direct imports; what loads is pinned by the health
+checks' tests and by the scenario of the lean installation.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import knotica.core.session
 
 PACKAGE_DIR = Path(knotica.core.session.__file__).resolve().parent
 
-#: The package's ten files, built once so the count a design document publishes stays true.
+#: The package's eleven files, built once so the count a design document publishes stays true.
 MODULES = (
     "__init__",
     "work_item",
@@ -27,6 +30,7 @@ MODULES = (
     "health",
     "recommend",
     "bearings",
+    "bearings_parts",
     "claim",
     "end",
 )
@@ -71,7 +75,7 @@ def test_a_session_module_imports_no_adapter_and_no_billed_client(module: str) -
     assert _forbidden_among(_imported_modules(source)) == []
 
 
-def test_the_package_holds_exactly_the_ten_files_the_design_counts() -> None:
+def test_the_package_holds_exactly_the_eleven_files_the_design_counts() -> None:
     on_disk = sorted(path.stem for path in PACKAGE_DIR.glob("*.py"))
 
     assert on_disk == sorted(MODULES)

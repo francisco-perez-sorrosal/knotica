@@ -32,8 +32,8 @@ from knotica.core.goals.record import Charter
 from knotica.core.operation_classes import render_trailer_block
 from knotica.core.principal import Principal
 from knotica.core.records import GapEvidence, GapRecord
-from knotica.core.session import bearings
-from knotica.core.session.bearings import (
+from knotica.core.session import bearings_parts
+from knotica.core.session.bearings_parts import (
     BudgetNotTracked,
     CommitsPresent,
     CommitsUnreadable,
@@ -205,7 +205,9 @@ def put_goals(vault: Path, *goals: Goal) -> None:
     target.write_text(render_goals(record), encoding="utf-8")
 
 
-def goals_of(vault: Path, *, which: str = "failing", limit: int = 50) -> bearings.GoalsBearing:
+def goals_of(
+    vault: Path, *, which: str = "failing", limit: int = 50
+) -> bearings_parts.GoalsBearing:
     answer = read_goals(LocalFSStore(vault), TOPIC, which=which, limit=limit, cursor="")
     return project_goals(answer)
 
@@ -247,7 +249,7 @@ def test_a_listed_goal_shows_its_rank_its_question_its_checks_and_its_last_verdi
     assert (checked.id, checked.rank, checked.checks_run) == ("g-002", 2, 1)
     assert checked.question == "What does the workflow memory store, case 2?"
     assert checked.must_cite == ("wang2024awm",)
-    assert checked.last_check == bearings.LastCheck("fail", "2026-12-11T10:00:00Z")
+    assert checked.last_check == bearings_parts.LastCheck("fail", "2026-12-11T10:00:00Z")
     assert (never_checked.id, never_checked.checks_run, never_checked.last_check) == (
         "g-003",
         0,
@@ -330,11 +332,11 @@ def _field_names(value: object) -> set[str]:
 @pytest.mark.parametrize(
     "bearing_type",
     [
-        bearings.GoalItem,
-        bearings.GoalsCounted,
-        bearings.GoalsAbsent,
-        bearings.GoalsNoneApproved,
-        bearings.GoalsUnreadable,
+        bearings_parts.GoalItem,
+        bearings_parts.GoalsCounted,
+        bearings_parts.GoalsAbsent,
+        bearings_parts.GoalsNoneApproved,
+        bearings_parts.GoalsUnreadable,
     ],
 )
 def test_no_goals_type_names_a_field_for_a_sibling(bearing_type: type) -> None:
@@ -476,7 +478,7 @@ def test_a_listed_gap_shows_its_id_its_origin_its_question_and_its_detection_tim
 
     (item,) = gaps_of(template_vault).items
 
-    assert item == bearings.GapItem(
+    assert item == bearings_parts.GapItem(
         "gap-rep", "reported", "What does gap-rep lack?", "2026-11-10T00:00:00Z"
     )
 

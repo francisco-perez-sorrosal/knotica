@@ -117,13 +117,13 @@ This section is the design target. The gate-checked counts below change in the c
 
 | Component | Responsibility | Status |
 |---|---|---|
-| `core/session/` (new package: `work_item`, `layer_answers`, `checkout`, `flight`, `health`, `recommend`, `bearings`, `claim`, `end`; `__init__.py` holds no re-exports) | The session protocol: `begin`'s eight bearings and one recommendation, the claim, `end`'s unclean exit and its one commit. Pure types first; git only through `VaultVcs` (`dec-draft-30980460`). `checkout` holds the three checkout facts (on the default branch, no merge in progress, no topic file changed) that `health`'s checks 1 to 3 and `end`'s conditions 1 to 3 both decide from, so the two never copy them | Designed |
+| `core/session/` (new package: `work_item`, `layer_answers`, `checkout`, `flight`, `health`, `recommend`, `bearings_parts`, `bearings`, `claim`, `end`; `__init__.py` holds no re-exports) | The session protocol: `begin`'s eight bearings and one recommendation, the claim, `end`'s unclean exit and its one commit. Pure types first; git only through `VaultVcs` (`dec-draft-30980460`). `checkout` holds the three checkout facts (on the default branch, no merge in progress, no topic file changed) that `health`'s checks 1 to 3 and `end`'s conditions 1 to 3 both decide from, so the two never copy them. `bearings_parts` holds the sum types of the bearings and the readers of the commits, goals, gaps and budget; `bearings` assembles the one answer and spells it on the wire | Designed |
 | `core/work_gate.py` | Judges published work as one change: merges with `--no-ff` on a pass, keeps it under `loop/x/` on a refusal, never prunes, never the arena (`dec-draft-4bbfa52d`) | Designed |
 | `core/vcs_branches.py` | `VaultVcs`'s branch, ref and worktree methods, moved unchanged from `vcs.py` into a mixin, plus the protocol's two reads (`dec-draft-565e3c76`). The name `core/vcs_refs.py` the draft first gave is taken: that module already holds the bundle and the guarded branch move of step 2.4 and stays as it is | Designed |
 | `core/run_ceilings.py` | The per-run token and dollar ceilings, readable on the lean installation; `evals/config.py` re-exports them | Designed |
 | `mcp_server/tools_dispatch_work_session.py`, `cli/work_session.py` | The `session` verb's adapters on the `improve` lane and its command group | Designed |
 
-Planned package counts once built: `core/` +3 (107: `vcs_branches`, `run_ceilings`, `work_gate`), `core/session/` 10 (a new row), `mcp_server/` +1 (53), `cli/` +1 (32).
+Planned package counts once built: `core/` +3 (107: `vcs_branches`, `run_ceilings`, `work_gate`), `core/session/` 11 (a new row), `mcp_server/` +1 (53), `cli/` +1 (32).
 
 ### Package inventory (gate-checked)
 
@@ -149,7 +149,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | `src/knotica/core/notes/` | 8 |
 | `src/knotica/core/operations/` | 23 |
 | `src/knotica/core/records/` | 11 |
-| `src/knotica/core/session/` | 10 |
+| `src/knotica/core/session/` | 11 |
 | `src/knotica/dashboard/` | 1 |
 | `src/knotica/discovery/` | 10 |
 | `src/knotica/evals/` | 15 |
