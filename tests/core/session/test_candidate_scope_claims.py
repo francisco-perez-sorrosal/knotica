@@ -7,6 +7,7 @@ no registered worktree (an unknown branch, a claim an ``end`` has ended) is refu
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -130,6 +131,20 @@ class TestAHandleThatNamesNoOpenCopy:
         ):
             assert _refusal(attempt).code is ErrorCode.SUGGESTION_NOT_FOUND
         assert _refs_and_copies(template_vault) == before
+
+    def test_a_copy_folder_removed_by_hand_names_no_open_copy_though_git_still_lists_it(
+        self, template_vault: Path
+    ) -> None:
+        copy = _open_copy(template_vault, CLAIM)
+        shutil.rmtree(copy)
+        store = LocalFSStore(template_vault)
+
+        assert CLAIM in run_git(template_vault, "worktree", "list", "--porcelain")
+        for attempt in (
+            lambda: resolve_candidate_scope(store, template_vault, CLAIM),
+            lambda: resolve_read_scope(store, template_vault, CLAIM),
+        ):
+            assert _refusal(attempt).code is ErrorCode.SUGGESTION_NOT_FOUND
 
     def test_an_ended_claims_handle_is_refused_by_both_scopes(
         self, template_vault: Path, ended_claim: str

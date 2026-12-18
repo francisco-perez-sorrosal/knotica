@@ -102,9 +102,12 @@ def _open_worktree_path(vault_root: str | PurePath, candidate: str) -> Path | No
     Matches ``candidate`` against the git worktree registry (the same lookup
     ``source_ingest`` uses to find a session's worktree). A malformed handle, a claim whose copy
     an ``end`` removed and a session whose worktree was never opened or already published all
-    fail the match identically -- each means "no open copy with this handle".
+    fail the match identically -- each means "no open copy with this handle". So does a copy whose
+    folder was removed by hand: git keeps it registered until pruned, but nothing can be read or
+    written there.
     """
     for worktree in VaultVcs(vault_root).list_worktrees():
-        if worktree.get("branch") == candidate:
-            return Path(worktree["path"])
+        path = Path(worktree["path"])
+        if worktree.get("branch") == candidate and path.is_dir():
+            return path
     return None

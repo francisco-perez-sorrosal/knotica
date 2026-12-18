@@ -142,23 +142,39 @@ def claim(
 
     Raises:
         KnoticaError: ``INVALID_ARGUMENT`` for another mode or a name that is not a work item;
-            ``TOPIC_NOT_FOUND``; ``WRITER_FLOOR``; ``CLAIM_HELD`` when an open claim holds the
-            item or a name that cannot lie beside the item's; with ``apply`` also ``LOCK_BUSY``
-            and ``GIT_ERROR`` when git cannot make the copy. Each refusal comes before anything is
-            written.
+            ``TOPIC_NOT_FOUND``; ``GIT_ERROR`` when the vault's own checkout has a merge in
+            progress; ``WRITER_FLOOR``; ``CLAIM_HELD`` when an open claim holds the item or a name
+            that cannot lie beside the item's; with ``apply`` also ``LOCK_BUSY`` and ``GIT_ERROR``
+            when git cannot make the copy (the claim's branch is then taken back). Each refusal
+            comes before anything is written.
     """
     asked = parse_mode(mode)
     item = parse_work_item(work_item)
     name = held_topic(store, topic)
     vcs = VaultVcs(vault_root)
+    _refuse_over_a_merge(vcs, name, item)
     if asked == "dry-run":
         writer_floor.admit(vcs.root)
         start, notes = _decide(vcs, name, item)
         return ok(_answer(name, asked, item, start, notes))
-    with vault_mutation_span(vault_root):
-        start, notes = _decide(vcs, name, item)
-        copy = _make_copy(vcs, name, item, start)
+    start, notes, copy = _apply(vcs, vault_root, name, item)
     return ok(_answer(name, asked, item, start, notes, copy=copy))
+
+
+def _refuse_over_a_merge(vcs: VaultVcs, topic: str, item: WorkItemName) -> None:
+    """A person's merge in the vault's own checkout stops the claim, in both modes.
+
+    The span an apply runs in clears a merge in progress as the crash remnant it normally is, which
+    would lose this person's merge; so the claim looks first and leaves the merge to its owner.
+    """
+    if vcs.is_merge_in_progress():
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            f"claim of {item} on {topic} failed because the vault's own checkout has a merge in "
+            "progress, and making a claim would abort it and lose its conflict resolution.",
+            "Finish the merge (resolve the conflicts and commit) or abort it with "
+            "`git merge --abort`, then claim again.",
+        )
 
 
 def _answer(
@@ -199,27 +215,48 @@ def _decide(vcs: VaultVcs, topic: str, item: WorkItemName) -> tuple[Start, list[
     return decision, [_awaiting_gate_note(item, work.branch) for work in published]
 
 
-def _make_copy(vcs: VaultVcs, topic: str, item: WorkItemName, start: Start) -> Path:
-    """The claim's branch and its copy of the vault, made by one ``git worktree add``.
+def _apply(
+    vcs: VaultVcs, vault_root: str | PurePath, topic: str, item: WorkItemName
+) -> tuple[Start, list[dict[str, str]], Path]:
+    """Decide under the lock, then make the claim's branch and its copy by one ``git worktree add``.
 
     Git refuses a branch that exists: when the decision missed a holder (two processes, or names
-    a file system folds), that refusal is the claim being held; any other failure is git's.
+    a file system folds), that refusal is the claim being held. Any other failure is git's, and
+    git then leaves the branch it was making behind (a path it cannot use fails the add after the
+    branch is made), which would hold the item for ever: the claim takes it back, so it is
+    neither made nor refused half way.
     """
-    copy = _copy_path(vcs.root, topic, item)
-    try:
-        vcs.add_worktree(copy, branch=start.candidate, start_ref=start.base_commit)
-    except GitError as refused:
-        if vcs.branch_exists(start.candidate):
-            held = Held(ClaimName(item, start.candidate), Collision.SAME)
-            raise _held(topic, item, held, _holder(vcs, held.claim)) from refused
-        raise KnoticaError(
-            ErrorCode.GIT_ERROR,
-            f"claim of {item} on {topic} failed because git could not make the claim's copy: "
-            f"{refused}.",
-            "Check that the vault's .knotica/worktrees/ folder can be written and holds no "
-            "leftover folder of this claim, then claim again.",
-        ) from refused
-    return copy
+    with vault_mutation_span(vault_root):
+        start, notes = _decide(vcs, topic, item)
+        copy = _copy_path(vcs.root, topic, item)
+        branch_was_there = vcs.branch_exists(start.candidate)
+        try:
+            vcs.add_worktree(copy, branch=start.candidate, start_ref=start.base_commit)
+        except GitError as refused:
+            if not branch_was_there and vcs.branch_exists(start.candidate):
+                vcs.delete_branch(start.candidate)
+            raise _copy_refusal(vcs, topic, item, start, branch_was_there, refused) from refused
+    return start, notes, copy
+
+
+def _copy_refusal(
+    vcs: VaultVcs,
+    topic: str,
+    item: WorkItemName,
+    start: Start,
+    branch_was_there: bool,
+    refused: GitError,
+) -> KnoticaError:
+    if branch_was_there:
+        held = Held(ClaimName(item, start.candidate), Collision.SAME)
+        return _held(topic, item, held, _holder(vcs, held.claim))
+    return KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"claim of {item} on {topic} failed because git could not make the claim's copy: "
+        f"{refused}.",
+        "Check that the vault's .knotica/worktrees/ folder can be written and holds no "
+        "leftover folder of this claim, then claim again; the failed claim left no branch.",
+    )
 
 
 def _copy_path(vault_root: Path, topic: str, item: WorkItemName) -> Path:
