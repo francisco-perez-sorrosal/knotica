@@ -311,6 +311,74 @@ def test_goals_words_that_would_pass_the_80_columns_continue_on_their_own_line_a
     assert indent(lines[head + 1]) == indent(lines[head]) + 18
 
 
+def flight(
+    open_claims: int = 0, awaiting_gate: int = 0, awaiting_rework: int = 0
+) -> dict[str, Any]:
+    return {
+        "open_claims": open_claims,
+        "awaiting_gate": awaiting_gate,
+        "awaiting_rework": awaiting_rework,
+    }
+
+
+def test_a_topic_with_work_in_flight_has_one_line_under_its_own_naming_the_three_counts() -> None:
+    busy = topic("busy", work_in_flight=flight(2, 1, 1))
+
+    lines = table(vault("main", [busy]))
+    at = lines.index(line_with(lines, "busy"))
+
+    assert lines[at + 1].strip() == "in flight: 2 claimed, 1 at the gate, 1 refused"
+    assert indent(lines[at + 1]) == indent(lines[at]) + 18
+
+
+@pytest.mark.parametrize("counts", [flight(1), flight(0, 3), flight(0, 0, 4)])
+def test_one_count_above_zero_is_enough_and_the_zeros_are_named(counts: Mapping[str, int]) -> None:
+    line = line_with(table(vault("main", [topic("busy", work_in_flight=counts)])), "flight:")
+
+    assert line.strip() == (
+        f"in flight: {counts['open_claims']} claimed, "
+        f"{counts['awaiting_gate']} at the gate, {counts['awaiting_rework']} refused"
+    )
+
+
+@pytest.mark.parametrize(
+    "work_in_flight", [flight(), None, "absent"], ids=["three-zeros", "null", "absent"]
+)
+def test_a_topic_with_no_work_in_flight_or_none_known_prints_no_in_flight_line(
+    work_in_flight: Mapping[str, int] | None,
+) -> None:
+    fields = {} if work_in_flight == "absent" else {"work_in_flight": work_in_flight}
+
+    lines = table(vault("main", [topic("quiet", **fields)]))
+
+    assert not any("in flight" in line for line in lines)
+
+
+def test_the_in_flight_line_comes_before_the_needs_line_and_after_the_goals_continuation() -> None:
+    long_topic = topic(
+        "notes",
+        kinds=["compile_ready"],
+        score=score(0.12345),
+        band={"state": "in_use", "spread": 0.5},
+        trend={"direction": "unknown", "reason": "not_comparable"},
+        goals={"state": "counted", "passing": 30, "total": 30},
+        work_in_flight=flight(1, 0, 0),
+    )
+
+    lines = table(vault("main", [long_topic]))
+    head = lines.index(line_with(lines, "notes"))
+
+    assert [line.split()[0] for line in lines[head + 1 : head + 4]] == ["goals", "in", "needs:"]
+    assert {indent(line) for line in lines[head + 1 : head + 4]} == {indent(lines[head]) + 18}
+
+
+def test_the_in_flight_line_stays_within_80_columns_with_five_digit_counts() -> None:
+    lines = table(vault("main", [topic("busy", work_in_flight=flight(12345, 23456, 34567))]))
+
+    assert [line for line in lines if len(line) > MAX_COLUMNS] == []
+    assert any("in flight" in line for line in lines)
+
+
 def test_the_footer_says_a_score_belongs_to_its_topics_own_golden_set() -> None:
     assert any("never compare" in line for line in table(vault("main")))
 

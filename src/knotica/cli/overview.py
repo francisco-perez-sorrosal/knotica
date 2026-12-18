@@ -176,6 +176,7 @@ def _topic_lines(topics: Sequence[Mapping[str, Any]]) -> list[str]:
             head + _score_cell(topic).ljust(SCORE_WIDTH) + _direction(topic["trend"]),
             _goals_words(topic["goals"]),
         )
+        lines += _in_flight_lines(topic.get("work_in_flight"))
         if topic["signals"]:
             lines += _needs_lines([signal["kind"] for signal in topic["signals"]])
     return lines
@@ -219,6 +220,20 @@ def _score_cell(topic: Mapping[str, Any]) -> str:
 def _direction(trend: Mapping[str, Any]) -> str:
     direction = trend["direction"]
     return f"{direction} ({trend['reason']})" if direction == "unknown" else direction
+
+
+def _in_flight_lines(counts: Mapping[str, int] | None) -> list[str]:
+    """The topic's work in flight, when it is known and any of it exists; else no line.
+
+    ``None`` is a vault whose branches could not be read (the JSON ``null``): the three
+    numbers are not known, so the table says nothing rather than a zero.
+    """
+    if counts is None or not any(counts.values()):
+        return []
+    return [
+        f"{' ' * NEEDS_INDENT}in flight: {counts['open_claims']} claimed, "
+        f"{counts['awaiting_gate']} at the gate, {counts['awaiting_rework']} refused"
+    ]
 
 
 def _needs_lines(kinds: Sequence[str]) -> list[str]:
