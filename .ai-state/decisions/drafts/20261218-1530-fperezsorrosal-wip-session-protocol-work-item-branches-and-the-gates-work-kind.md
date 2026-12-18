@@ -66,3 +66,32 @@ The gate spike (`.ai-work/session-protocol-gate/SPIKE_OUTCOME.md`) showed that `
 **The format level (decided).** `FORMAT_LEVEL` stays 1. A build without this step treats published work as a prompt candidate and deletes it on a refusal. But builds before step 2.4 ignore the writer floor, so raising the level protects nothing, and every build from 2.4 on is on this stage branch, which merges whole. The mitigation is operational: no work is published on a vault an older build's loop follows until stage 2 merges and the installed daemon is reloaded.
 
 **Falsifier added:** a source refusal on the same topic deleting any `work/refused/` or `work/failed/` branch, or a work candidate answering `GIT_ERROR`, or one judged twice at one tip without a republication.
+
+## Amendments from the build (2026-12-18)
+
+Two forced reviews of the gate's work kind, read against the code as built, added three things the
+amendments above did not have.
+
+- **A fourth reason, `merge_conflicted`.** Work that is not worse but whose merge conflicts on
+  content with the default branch is aborted and kept under `work/refused/`, with one verdict
+  record. Left at `loop/c/` it was picked first on every pass, evaluated again each time, and
+  held every candidate behind it. The reasons are now `worse`, `merge_guarded`,
+  `merge_conflicted` and `evaluation_failed`; a session reads the first three as `refused`.
+- **A runner judges only its own topic's published work, and only on a vault whose checkout is on
+  the default branch.** The candidate scan lists every tip under `loop/c/`, and the evaluation a
+  pass asks for is the runner's own topic's. Unfiltered, work of topic B was judged by topic A's
+  reading, and work that B's switch then refused, or that could not be recorded on a vault left on
+  a person's branch, stayed published and was evaluated again on every pass. The scan now passes
+  over such work before any record or evaluation (`work_gate.work_turn`), and the gate's own
+  guards stay as the second line. Published work of a topic whose loop does not run waits, and
+  `begin` lists it as awaiting the gate.
+- **A pass pushes the default branch** when the loop runs with a push remote, as the other kinds'
+  keep does.
+
+Not changed, and recorded as debt at the step's closing because they are landed behaviour of the
+other kinds: the scan is vault-wide for source and prompt candidates too, and off the default
+branch the loop writes its `evaluating` record on the checked-out branch.
+
+**Falsifier added:** a pass of one topic's runner asking an evaluation for, or writing a record
+about, another topic's published work; or any evaluation asked for published work while the
+vault's checkout is off its default branch.
