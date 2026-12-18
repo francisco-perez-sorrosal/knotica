@@ -92,6 +92,7 @@ NOT_REF_MOVERS = frozenset(
         "merged_branches",
         "merge_parents",
         "path_commit_shas",
+        "predicted_merge_refusals",
         "push",
         "read_blobs_at",
         "read_file_at",

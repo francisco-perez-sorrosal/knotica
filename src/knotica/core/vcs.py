@@ -411,19 +411,23 @@ class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps):
             self._commit_prepared_merge(render_trailer_block(principal, operation))
         return self.head_sha()
 
-    def _refuse_predicted(self, branch: str) -> None:
-        """Refuse, before git merges anything, a branch whose change since its fork is refused.
+    def predicted_merge_refusals(self, branch: str, into: str = "HEAD") -> list[tuple[str, str]]:
+        """Each file ``branch`` changed since its fork from ``into`` that no merge may leave, with why.
 
-        Exact when the branch and ``HEAD`` share one merge base, and so for a fast-forward,
-        whose one base is ``HEAD``. With several bases (each side merged the other) git
-        diffs against one of them while the merge starts from all of them, so the
-        prediction both misses and over-counts: it stands aside and the staged result is
-        judged alone.
+        Read-only. Exact when the branch and ``into`` share one merge base, and so for a
+        fast-forward, whose one base is ``into``. With several bases (each side merged the
+        other) git diffs against one of them while the merge starts from all of them, so the
+        prediction both misses and over-counts: it stands aside and answers nothing.
         """
-        if len(self.merge_bases("HEAD", branch)) == 1:
-            refused = _refusals(self.incoming_entries("HEAD", branch))
-            if refused:
-                raise MachineRecordMergeError(branch, refused)
+        if len(self.merge_bases(into, branch)) != 1:
+            return []
+        return _refusals(self.incoming_entries(into, branch))
+
+    def _refuse_predicted(self, branch: str) -> None:
+        """Refuse, before git merges anything, a branch whose change since its fork is refused."""
+        refused = self.predicted_merge_refusals(branch)
+        if refused:
+            raise MachineRecordMergeError(branch, refused)
 
     def _refuse_staged_merge(self, branch: str | None = None) -> None:
         """Abort the merge in progress and raise when what it would commit is refused."""
