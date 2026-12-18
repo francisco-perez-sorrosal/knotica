@@ -1,0 +1,144 @@
+"""Work-candidate gate -- judge a session's published work once, at its tip.
+
+A ``work`` candidate is the work of one session, published by ``end`` at
+``loop/c/<topic>/work-<item>.<sha12>``. :func:`gate_work_candidate` judges it as the loop
+judges any candidate, on the evaluation of its tip, and then differs from the other kinds:
+
+* **one merge commit.** A pass merges the published tip with ``--no-ff``, so the first-parent
+  line gains one commit that holds every commit of the work, whether or not a fast-forward was
+  possible. The gate's own loop-state records are the only other commits it adds, and they
+  change no page or source of the topic.
+* **never the arena, never a prune.** Content is not prompt-fixable, as for a source
+  candidate, and the work's branches live outside every prefix a prune lists.
+* **no suggestion and no training set.** A work item is no gap's source: nothing is stamped
+  and nothing grows.
+* **always compared.** The reading is judged under the source gate's comparison member through
+  :func:`~knotica.core.source_gate.holds_the_baseline`: no instrument exemption, no re-freeze.
+
+Every final verdict removes the candidate's cursor entry in the one loop-state commit that
+records it, so a republication of an unchanged tip, which has the same name, is judged again.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from knotica.core.autonomy import Acting, refuse_if_switched_off
+from knotica.core.branch_namespaces import CANDIDATE_BRANCH_PREFIX
+from knotica.core.candidate_gate import GuardRefused, gate_principal, merge_or_refuse
+from knotica.core.loop import LoopCycleResult
+from knotica.core.loop_state import (
+    LoopDecision,
+    LoopStage,
+    LoopState,
+    read_loop_state,
+    write_loop_state,
+)
+from knotica.core.source_gate import _require_default_checkout, holds_the_baseline
+from knotica.core.vcs import GitError
+
+if TYPE_CHECKING:
+    from knotica.core.loop import EvalOutcome, LoopRunner
+
+__all__ = ["gate_work_candidate"]
+
+
+def gate_work_candidate(
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    sha: str,
+    outcome: "EvalOutcome",
+) -> LoopCycleResult:
+    """Judge one already-evaluated work candidate: merge it as one commit when not worse.
+
+    A person may set the baseline by hand while the candidate evaluates, so the gate decides
+    against the state stored now, under the lock; ``state`` is the fallback when none is
+    stored. The merge and the record that follows share one span.
+    """
+    topic = _topic_of(branch)
+    with runner._mutation_span():
+        # The span acted for the runner's topic; the merge and the record that follow change
+        # the candidate's, whose switch is its own.
+        refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
+        stored_now = read_loop_state(runner._store, runner._topic) or state
+        if not holds_the_baseline(runner, stored_now, outcome):
+            raise NotImplementedError("the refusal of worse work is the next step's")
+        return _pass(runner, stored_now, branch, sha, outcome)
+
+
+def _topic_of(branch: str) -> str:
+    return branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")[0]
+
+
+def _pass(
+    runner: "LoopRunner", state: LoopState, branch: str, sha: str, outcome: "EvalOutcome"
+) -> LoopCycleResult:
+    """Merge the evaluated tip, drop its candidate name, and record the one verdict."""
+    # Nested in the gate's span, which it reuses; each ref move stands inside one of its own.
+    with runner._mutation_span():
+        default = runner._vcs.default_branch()
+        runner._vcs.checkout_branch(default)
+        try:
+            merged = merge_or_refuse(runner, sha, no_ff=True, principal=runner.principal)
+        except GitError:
+            # A conflict leaves the merge in progress; no pass may leave the vault that way.
+            if runner._vcs.is_merge_in_progress():
+                runner._vcs.abort_merge()
+            raise
+        if isinstance(merged, GuardRefused):
+            raise merged.error
+        # The record commit lands on whichever branch is checked out: fail loud, not misrouted.
+        _require_default_checkout(runner)
+        runner._safe_delete_branch(branch)
+        _record_verdict(
+            runner,
+            state,
+            branch,
+            outcome,
+            stage=LoopStage.passed,
+            decision=LoopDecision.pass_,
+            title=f"kept {branch} scalar={outcome.scalar:.4f}",
+        )
+    return LoopCycleResult(
+        acted=True,
+        branch=branch,
+        sha=sha,
+        decision=LoopDecision.pass_,
+        scalar=float(outcome.scalar),
+        message=f"passed gate; merged {branch} into {default}",
+    )
+
+
+def _record_verdict(
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    outcome: "EvalOutcome",
+    *,
+    stage: LoopStage,
+    decision: LoopDecision,
+    title: str,
+    error: str | None = None,
+) -> None:
+    """The one loop-state commit of a final verdict: the gate's, with the cursor entry removed."""
+    cursors = {name: tip for name, tip in state.cursors.items() if name != branch}
+    write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": stage,
+                "last_scalar": float(outcome.scalar),
+                "last_generation": int(outcome.generation),
+                "last_harness_version": outcome.harness_version,
+                "last_decision": decision,
+                "candidate_branch": None,
+                "candidate_sha": None,
+                "last_error": error,
+                "cursors": cursors,
+            }
+        ),
+        title=title,
+        principal=gate_principal(runner.principal),
+    )

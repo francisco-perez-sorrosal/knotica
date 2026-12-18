@@ -906,6 +906,7 @@ selectors:
       - tests/test_loop_state_band_fields.py
       - tests/test_loop_state_locked_read.py
       - tests/test_repair_plan.py
+      - tests/test_work_gate.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
       - tests/test_status_canary.py
@@ -935,6 +936,7 @@ file_dependencies:
   - "src/knotica/core/arena.py"
   - "src/knotica/core/arena_resolve.py"
   - "src/knotica/core/candidate_gate.py"
+  - "src/knotica/core/work_gate.py"
   - "src/knotica/core/branch_namespaces.py"
   - "src/knotica/core/branch_scoreboard.py"
   - "src/knotica/core/branch_delete.py"

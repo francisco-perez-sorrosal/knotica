@@ -143,7 +143,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 |---|---|
 | `src/knotica/` | 1 |
 | `src/knotica/cli/` | 32 |
-| `src/knotica/core/` | 106 |
+| `src/knotica/core/` | 107 |
 | `src/knotica/core/gapfill/` | 7 |
 | `src/knotica/core/goals/` | 10 |
 | `src/knotica/core/notes/` | 8 |
