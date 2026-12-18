@@ -1,8 +1,9 @@
 """Branch, ref and worktree operations, as a mixin for ``VaultVcs``.
 
-They moved here from ``core.vcs`` unchanged, so that module keeps its commit and merge surface
-and this one the branch lifecycle the loop and the ingest session drive. ``VaultVcs`` inherits
-the mixin, so callers see one class. Git runs through the host's ``_run``.
+They moved here from ``core.vcs`` unchanged but for one import inside ``add_worktree``, so that
+module keeps its commit and merge surface and this one the branch lifecycle the loop and the
+ingest session drive. ``VaultVcs`` inherits the mixin, so callers see one class. Git runs
+through the host's ``_run``.
 
 It also holds the two reads the session protocol makes of the repository: a topic's recent
 commits on the default branch, and what a branch holds past it.
