@@ -10,8 +10,9 @@ judges any candidate, on the evaluation of its tip, and then differs from the ot
   change no page or source of the topic.
 * **never the arena, never a prune.** Content is not prompt-fixable, as for a source
   candidate, and the work's branches live outside every prefix a prune lists.
-* **a refusal keeps the work.** Worse work, and work the merge guard refuses, are renamed to
-  ``work/refused/<topic>/<item>.<sha12>`` with every commit, and answer a result, never an error.
+* **a refusal keeps the work.** Worse work, work the merge guard refuses and work whose merge
+  conflicts with the default branch are renamed to ``work/refused/<topic>/<item>.<sha12>`` with
+  every commit, and answer a result, never an error.
 * **no suggestion and no training set.** A work item is no gap's source: nothing is stamped
   and nothing grows.
 * **always compared.** The reading is judged under the source gate's comparison member through
@@ -49,7 +50,7 @@ if TYPE_CHECKING:
 
 __all__ = ["gate_work_candidate", "handle_work_eval_failure"]
 
-RefusalReason = Literal["worse", "merge_guarded", "evaluation_failed"]
+RefusalReason = Literal["worse", "merge_guarded", "merge_conflicted", "evaluation_failed"]
 
 
 def gate_work_candidate(
@@ -107,21 +108,12 @@ def _pass(
     """Merge the evaluated tip, drop its candidate name, and record the one verdict."""
     # Nested in the gate's span, which it reuses; each ref move stands inside one of its own.
     with runner._mutation_span():
-        default = runner._vcs.default_branch()
-        runner._vcs.checkout_branch(default)
-        try:
-            merged = merge_or_refuse(runner, sha, no_ff=True, principal=runner.principal)
-        except GitError:
-            # A conflict leaves the merge in progress; no pass may leave the vault that way.
-            if runner._vcs.is_merge_in_progress():
-                runner._vcs.abort_merge()
-            raise
-        if isinstance(merged, GuardRefused):
-            return _keep_refused(
-                runner, state, branch, sha, outcome, "merge_guarded", merged.message
-            )
-        # The record commit lands on whichever branch is checked out: fail loud, not misrouted.
+        # The merge lands on the checked-out branch, and so does the record after it: a vault
+        # a person has moved off the default branch merges nothing.
         _require_default_checkout(runner)
+        refusal = _merge_tip(runner, sha)
+        if refusal is not None:
+            return _keep_refused(runner, state, branch, sha, outcome, *refusal)
         runner._safe_delete_branch(branch)
         _record_verdict(
             runner,
@@ -138,8 +130,28 @@ def _pass(
         sha=sha,
         decision=LoopDecision.pass_,
         scalar=float(outcome.scalar),
-        message=f"passed gate; merged {branch} into {default}",
+        message=f"passed gate; merged {branch} into {runner._vcs.default_branch()}",
     )
+
+
+def _merge_tip(runner: "LoopRunner", sha: str) -> tuple[RefusalReason, str] | None:
+    """Merge the tip as one commit; the reason and detail when it is refused, else ``None``.
+
+    A conflict leaves the merge in progress, and no pass may leave the vault that way.
+    """
+    # Nested in the gate's span, which it reuses; the merge and its abort stand inside one.
+    with runner._mutation_span():
+        try:
+            merged = merge_or_refuse(runner, sha, no_ff=True, principal=runner.principal)
+        except GitError:
+            if not runner._vcs.is_merge_in_progress():
+                raise
+            conflicted = ", ".join(runner._vcs.unmerged_paths())
+            runner._vcs.abort_merge()
+            return "merge_conflicted", f"conflicts with the default branch in {conflicted}"
+    if isinstance(merged, GuardRefused):
+        return "merge_guarded", merged.message
+    return None
 
 
 def _keep_refused(

@@ -37,7 +37,7 @@ from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.records import MetricsComponents, MetricsRecord
-from knotica.core.vcs import GitError, MachineRecordMergeError, discarded_clone
+from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 from knotica.core.session.flight import read_flight
 from knotica.core.work_gate import gate_work_candidate
 from knotica.evals.harness import EvalRunResult
@@ -382,23 +382,30 @@ def test_a_topic_switched_on_lets_an_unattended_gate_merge(template_vault: Path)
     assert result.decision is LoopDecision.pass_
 
 
-def test_a_conflicting_merge_is_aborted_and_the_work_stays_published(
+def test_a_conflicting_merge_is_aborted_and_the_work_is_kept_under_the_refused_name(
     template_vault: Path,
 ) -> None:
     vcs = VaultVcs(template_vault)
     runner, _ = _gate(template_vault, NOT_WORSE)
-    branch, _ = _publish(template_vault, "contested", commits=1)
+    branch, three = _publish(template_vault, "contested", commits=1)
+    kept = refused_branch(TOPIC, "contested", run_git(template_vault, "rev-parse", branch).strip())
     contested = template_vault / TOPIC / "contested-0.md"
     contested.write_text("# written on the default branch\n", encoding="utf-8")
     run_git(template_vault, "add", "--", str(contested.relative_to(template_vault)))
     run_git(template_vault, "commit", "-q", "-m", "a person's page")
 
-    with pytest.raises(GitError):
-        _judge(runner, template_vault, branch)
+    result = _judge(runner, template_vault, branch)
 
+    assert result.decision is LoopDecision.fail
+    assert "merge_conflicted" in result.message
     assert not vcs.is_merge_in_progress()
     assert vcs.unmerged_paths() == []
-    assert vcs.branch_exists(branch)
+    assert run_git(template_vault, "status", "--porcelain") == ""
+    assert not vcs.branch_exists(branch)
+    assert (
+        run_git(template_vault, "rev-parse", kept).strip()
+        == run_git(template_vault, "rev-parse", three[-1]).strip()
+    )
 
 
 # --- the work kind: a refusal --------------------------------------------------------------------
