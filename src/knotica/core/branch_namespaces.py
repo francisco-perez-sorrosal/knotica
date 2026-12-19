@@ -50,6 +50,7 @@ __all__ = [
     "WORK_LEAF_PREFIX",
     "WORK_REFUSED_PREFIX",
     "candidate_branch_name",
+    "candidate_topic",
     "claim_branch",
     "claim_topic",
     "classify_candidate",
@@ -153,6 +154,18 @@ def classify_candidate(branch: str) -> Literal["source", "prompt", "work"] | Non
     if sep and topic and _is_work_leaf(leaf):
         return "work"
     return "prompt"
+
+
+def candidate_topic(branch: str) -> str | None:
+    """The ``<name>`` a candidate ``loop/c/<name>/<leaf>`` carries, or ``None`` when it carries none.
+
+    By name alone: whether ``<name>`` is a topic of the vault is the caller's question. A
+    candidate with no segment before a leaf (``loop/c/<leaf>``) carries none.
+    """
+    if not branch.startswith(CANDIDATE_BRANCH_PREFIX):
+        return None
+    name, slash, leaf = branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")
+    return name if name and slash and leaf else None
 
 
 def claim_branch(topic: str, item: str) -> str:

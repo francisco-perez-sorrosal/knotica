@@ -13,8 +13,10 @@ judges any candidate, on the evaluation of its tip, and then differs from the ot
 * **a refusal keeps the work.** Worse work, work the merge guard refuses and work whose merge
   conflicts with the default branch are renamed to ``work/refused/<topic>/<item>.<sha12>`` with
   every commit, and answer a result, never an error.
-* **only its own topic's, only on the default branch.** :func:`work_turn` says whether a
-  published branch is the runner's to judge now; a pass over any other leaves it unjudged.
+* **only its own topic's, only on the default branch.** The candidate scan passes over another
+  topic's work (:func:`~knotica.core.candidate_gate.belongs_to_another_topic`) and a tick off the
+  default branch declines before it; the guards here are the second line when the gate is
+  called directly.
 * **no suggestion and no training set.** A work item is no gap's source: nothing is stamped
   and nothing grows.
 * **always compared.** The reading is judged under the source gate's comparison member through
@@ -50,26 +52,9 @@ from knotica.core.vcs import GitError
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
-__all__ = ["WorkTurn", "gate_work_candidate", "handle_work_eval_failure", "work_turn"]
-
-#: Whether published work is this runner's to judge now: ``now``, or what it waits for.
-WorkTurn = Literal["now", "another_topic", "default_branch"]
+__all__ = ["gate_work_candidate", "handle_work_eval_failure"]
 
 RefusalReason = Literal["worse", "merge_guarded", "merge_conflicted", "evaluation_failed"]
-
-
-def work_turn(runner: "LoopRunner", branch: str) -> WorkTurn:
-    """Whether the published ``branch`` is this runner's to judge now, by name and checkout alone.
-
-    A runner evaluates only its own topic's work, and records the verdict on the checked-out
-    branch, so the vault must be on its default branch. The guards of the gate stay as the
-    second line when it is called directly.
-    """
-    if _topic_of(branch) != runner._topic:
-        return "another_topic"
-    if runner._vcs.current_branch() != runner._vcs.default_branch():
-        return "default_branch"
-    return "now"
 
 
 def gate_work_candidate(

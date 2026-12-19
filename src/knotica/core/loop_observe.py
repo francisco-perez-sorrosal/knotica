@@ -61,9 +61,11 @@ if TYPE_CHECKING:
 
 __all__ = [
     "cadence_hold",
+    "declined_off_default",
     "heal_prompts_after_regression",
     "observation_hold",
     "observe_default",
+    "off_default_checkout",
 ]
 
 
@@ -83,6 +85,10 @@ def observe_default(
     """
     from knotica.core import loop_gap_redirect
     from knotica.core.loop import LoopCycleResult
+
+    off_default = declined_off_default(runner)
+    if off_default is not None:
+        return off_default
 
     state = read_loop_state(runner._store, runner._topic) or empty_loop_state(runner._topic)
     default = runner._vcs.default_branch()
@@ -452,6 +458,47 @@ def _passes_against(
             reference=baseline,
             golden_in_force=golden_manifest_sha(),
         ),
+    )
+
+
+def off_default_checkout(runner: "LoopRunner") -> str | None:
+    """Why a tick declines on the vault's checkout, or ``None`` when it is the default branch.
+
+    A tick writes its records and merges its measurements on the checked-out branch, and asks a
+    billed evaluation before any later guard could refuse, so it acts only while the vault is on
+    its default branch. Both entries of a tick (:func:`observe_default` and the candidate gate's
+    ``poll_once``) and the billed previews ask this first; it reads git alone, never the loop's
+    state.
+    """
+    default = runner._vcs.default_branch()
+    current = runner._vcs.current_branch()
+    if current == default:
+        return None
+    where = (
+        "the vault's head is detached"
+        if current is None
+        else f"the vault is checked out on {current!r}"
+    )
+    return (
+        f"tick declined: {where}, not on its default branch {default!r}; "
+        f"checking out {default!r} resumes the loop"
+    )
+
+
+def declined_off_default(runner: "LoopRunner") -> "LoopCycleResult | None":
+    """A tick's declined answer when the vault is off its default branch, else ``None``."""
+    from knotica.core.loop import LoopCycleResult
+
+    reason = off_default_checkout(runner)
+    if reason is None:
+        return None
+    return LoopCycleResult(
+        acted=False,
+        branch=None,
+        sha=None,
+        decision=LoopDecision.none,
+        scalar=None,
+        message=reason,
     )
 
 

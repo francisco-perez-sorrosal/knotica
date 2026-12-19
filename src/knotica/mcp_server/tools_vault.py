@@ -34,6 +34,7 @@ from knotica.core.loop_cadence_config import (
     validate_eval_num_threads,
     validate_eval_window,
 )
+from knotica.core.loop_observe import off_default_checkout
 from knotica.core.loop_state import read_loop_state
 from knotica.core.models_config import resolve_models_config
 from knotica.core.operations.doctor_repair import doctor_repair
@@ -248,7 +249,8 @@ def _hold_preview(
 
     Best-effort -- a preview that cannot compute the holds must still quote the
     cost and mint its nonce, so a probe failure degrades to "unknown", never to
-    a failed preview.
+    a failed preview. A vault off its default branch holds both actions, forced
+    or not, in the words the declined tick itself answers.
     """
     preview: dict[str, Any] = {"held": False, "reasons": [], "cadence_remaining_seconds": None}
     with best_effort():
@@ -261,6 +263,9 @@ def _hold_preview(
             principal=principal,
         )
         preview = runner.hold_preview(force=force)
+        off_default = off_default_checkout(runner)
+        if off_default is not None:
+            preview = {**preview, "held": True, "reasons": [off_default, *preview["reasons"]]}
     return preview
 
 
@@ -638,7 +643,8 @@ def _loop_run_eval_payload(
                 f"num_threads={requested_threads} (total calls scale with the "
                 f"topic's golden-set size)"
             ),
-            # `run_eval` forces, so only the non-pacing ingest hold can bite.
+            # `run_eval` forces, so only the holds that are not pacing can bite: a live
+            # ingest, and a vault off its default branch.
             "holds": _hold_preview(store, vault_path, cleaned, force=True, principal=principal),
             "confirm_nonce": nonce,
             "ttl": confirm_nonce.NONCE_TTL_SECONDS,

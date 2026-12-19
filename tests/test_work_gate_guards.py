@@ -28,12 +28,12 @@ from test_work_gate import (
 
 from knotica.core.goals.record import goals_path
 from knotica.core.branch_namespaces import published_branch, refused_branch
-from knotica.core.candidate_gate import next_candidate, poll_once
+from knotica.core.candidate_gate import belongs_to_another_topic, next_candidate, poll_once
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopDecision
 from knotica.core.operations.create_topic import create_topic
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
-from knotica.core.work_gate import handle_work_eval_failure, work_turn
+from knotica.core.work_gate import handle_work_eval_failure
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
 from support.bound import LoopRunner, VaultVcs
@@ -288,20 +288,11 @@ def test_another_topics_work_is_not_reported_as_waiting_for_this_vault_or_as_gat
     _with_topic(template_vault, OTHER_TOPIC)
     other, _ = _runner_of(template_vault, OTHER_TOPIC, NOT_WORSE)
     _publish(template_vault, "three-pages")
-    run_git(
-        template_vault,
-        "checkout",
-        "-q",
-        "-b",
-        PERSON_BRANCH,
-        VaultVcs(template_vault).default_branch(),
-    )
 
     answered = poll_once(other)
 
     assert answered.acted is False
-    assert "default branch" not in answered.message
-    assert "already been gated" not in answered.message
+    assert answered.message == "no pending loop branches"
 
 
 @pytest.mark.parametrize(
@@ -311,16 +302,13 @@ def test_another_topics_work_is_not_reported_as_waiting_for_this_vault_or_as_gat
         f"loop/c/{TOPIC}/a-prompt-change",
         f"loop/c/{OTHER_TOPIC}/a-prompt-change",
     ],
-    ids=["a source", "a prompt", "a prompt of another topic"],
+    ids=["a source", "a prompt", "a prompt naming no topic of the vault"],
 )
-def test_other_kinds_are_listed_as_before_even_off_the_default_branch(
-    template_vault: Path, branch: str
-) -> None:
+def test_other_kinds_are_listed_as_before(template_vault: Path, branch: str) -> None:
+    """The scan reads names alone; a tick off the default branch declines before it."""
     runner, _ = _gate(template_vault, NOT_WORSE)
-    _publish(template_vault, "three-pages")
     tip = _tip(template_vault, VaultVcs(template_vault).default_branch())
     run_git(template_vault, "branch", branch, tip)
-    run_git(template_vault, "checkout", "-q", "-b", PERSON_BRANCH, tip)
 
     assert next_candidate(runner, read_loop_state(LocalFSStore(template_vault), TOPIC)) == (
         branch,
@@ -374,34 +362,18 @@ def test_a_refusal_pushes_nothing(template_vault: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("topic", "off_default", "turn"),
-    [
-        (TOPIC, False, "now"),
-        (TOPIC, True, "default_branch"),
-        (OTHER_TOPIC, False, "another_topic"),
-        (OTHER_TOPIC, True, "another_topic"),
-        (TOPIC, None, "default_branch"),
-    ],
-    ids=[
-        "its own, on the default",
-        "its own, off it",
-        "another's",
-        "another's, off the default",
-        "its own, on a detached head",
-    ],
+    ("topic", "another_topics"),
+    [(TOPIC, False), (OTHER_TOPIC, True)],
+    ids=["its own", "another's"],
 )
-def test_published_work_is_a_runners_to_judge_by_its_topic_and_the_checkout(
-    template_vault: Path, topic: str, off_default: bool | None, turn: str
+def test_published_work_is_a_runners_to_judge_by_its_topic(
+    template_vault: Path, topic: str, another_topics: bool
 ) -> None:
+    """By name alone; the checkout is the tick's entry guard's to answer, for every kind."""
     runner, _ = _gate(template_vault, NOT_WORSE)
     branch = published_branch(topic, "three-pages", _tip(template_vault, "HEAD"))
-    if off_default is None:
-        run_git(template_vault, "checkout", "-q", "--detach")
-    elif off_default:
-        default = VaultVcs(template_vault).default_branch()
-        run_git(template_vault, "checkout", "-q", "-b", PERSON_BRANCH, default)
 
-    assert work_turn(runner, branch) == turn
+    assert belongs_to_another_topic(runner, branch) is another_topics
 
 
 def test_a_scheduled_loop_passes_over_work_of_a_topic_switched_off_without_an_error(

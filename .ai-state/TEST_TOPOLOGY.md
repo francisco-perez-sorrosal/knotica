@@ -910,6 +910,7 @@ selectors:
       - tests/test_repair_plan.py
       - tests/test_work_gate.py
       - tests/test_work_gate_guards.py
+      - tests/test_loop_tick_guards.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
       - tests/test_status_canary.py

@@ -21,10 +21,11 @@ import pytest
 
 from knotica.core import gapfill
 from knotica.core.autonomy import Acting
-from knotica.core.candidate_gate import GATE_ID, gate_principal
+from knotica.core.candidate_gate import GATE_ID, gate_principal, process_candidate
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopRunner, wrap_harness_result
 from knotica.core.loop_promote import loop_promote
+from knotica.core.loop_state import read_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.transaction import VaultTransaction, vault_mutation_span
@@ -582,6 +583,15 @@ def _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
     return runner, f"loop/c/{TOPIC}/source-{suggestion_id[:8]}"
 
 
+def _the_gate_called_directly(runner: LoopRunner, vault: Path, candidate: str) -> object:
+    """The gate over another topic's candidate, which a pass's scan passes over: the switch of
+    the candidate's topic is the second line when the gate is called directly."""
+    state = read_loop_state(LocalFSStore(vault), OTHER_TOPIC)
+    return process_candidate(
+        runner, state, candidate, run_git(vault, "rev-parse", candidate).strip()
+    )
+
+
 def test_an_unattended_gate_merges_no_source_candidate_of_a_topic_that_reads_off(
     template_vault: Path, headless_trainset_grower: None
 ) -> None:
@@ -591,7 +601,7 @@ def test_an_unattended_gate_merges_no_source_candidate_of_a_topic_that_reads_off
     before = git_head_sha(template_vault)
 
     with pytest.raises(KnoticaError) as refused:
-        runner.poll_once()
+        _the_gate_called_directly(runner, template_vault, candidate)
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED and TOPIC in refused.value.message
     assert VaultVcs(template_vault).branch_exists(candidate)
@@ -606,7 +616,7 @@ def test_an_unattended_gate_merges_a_source_candidate_of_a_topic_that_reads_on(
         template_vault, candidate_topic_on=True
     )
 
-    runner.poll_once()
+    _the_gate_called_directly(runner, template_vault, candidate)
 
     assert not VaultVcs(template_vault).branch_exists(candidate)
     assert _last_merge(template_vault)

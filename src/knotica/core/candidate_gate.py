@@ -21,6 +21,7 @@ the run's.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -28,12 +29,14 @@ from knotica.core.branch_namespaces import (
     QUARANTINE_BRANCH_PREFIX,
     RESULT_BRANCH_PREFIX,
     WIP_BRANCH_PREFIX,
+    candidate_topic,
     classify_candidate,
 )
 from knotica.core.best_effort import best_effort
 from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopCycleResult
+from knotica.core.loop_observe import declined_off_default
 from knotica.core.loop_state import (
     LoopDecision,
     LoopStage,
@@ -45,6 +48,7 @@ from knotica.core.loop_state import (
 )
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.principal import Principal
+from knotica.core.topics import is_topic
 from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 
 if TYPE_CHECKING:
@@ -57,6 +61,7 @@ __all__ = [
     "GuardRefused",
     "MergeOutcome",
     "Merged",
+    "belongs_to_another_topic",
     "discard",
     "gate_principal",
     "keep",
@@ -76,7 +81,10 @@ def gate_principal(run: Principal) -> Principal:
 
 
 def poll_once(runner: "LoopRunner") -> LoopCycleResult:
-    """Process at most one unhandled ``loop/*`` tip; no-op when idle."""
+    """Process at most one unhandled ``loop/*`` tip; no-op when idle or off the default branch."""
+    off_default = declined_off_default(runner)
+    if off_default is not None:
+        return off_default
     state = read_loop_state(runner._store, runner._topic) or empty_loop_state(runner._topic)
     if state.baseline_scalar is None:
         return LoopCycleResult(
@@ -309,48 +317,44 @@ def _idle_reason(runner: "LoopRunner", state: LoopState) -> str:
                 "no pending loop branches; a refused candidate is quarantined and awaiting "
                 "rework (re-open it with source_ingest_open to resume, then resubmit)"
             )
-        turns = _turns_of_tips(runner)
-        if "default_branch" in turns:
-            return (
-                "no pending loop branches; published work waits for the vault to return to "
-                f"its default branch ('{runner._vcs.default_branch()}')"
-            )
-        if "now" in turns:
+        if any(True for _ in _own_tips(runner)):
             return "no pending loop branches; every candidate has already been gated"
     return "no pending loop branches"
 
 
-def _turns_of_tips(runner: "LoopRunner") -> set[str]:
-    """What the non-default tips under the prefix are to this runner: ``now`` for any kind but
-    published work, which is ``now``, ``another_topic`` or waits for the ``default_branch``."""
-    from knotica.core import work_gate
-
-    default = runner._vcs.default_branch()
-    return {
-        work_gate.work_turn(runner, branch) if classify_candidate(branch) == "work" else "now"
-        for branch, _sha in runner._vcs.list_branch_tips(runner._prefix)
-        if branch != default
-    }
-
-
 def next_candidate(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | None:
-    """First ``prefix*`` tip whose SHA is not in ``state.cursors``.
+    """First of this runner's own tips (:func:`_own_tips`) whose SHA is not in ``state.cursors``."""
+    for branch, sha in _own_tips(runner):
+        if state.cursors.get(branch) != sha:
+            return branch, sha
+    return None
 
-    Published work is passed over, unrecorded and unevaluated, when it is not this runner's to
-    judge now (see :func:`~knotica.core.work_gate.work_turn`); every other kind is listed.
+
+def _own_tips(runner: "LoopRunner") -> Iterator[tuple[str, str]]:
+    """The tips under the runner's prefix but the default branch's, another topic's passed over.
+
+    Passed over, a candidate is neither recorded nor evaluated: its own topic's runner judges it.
     """
-    from knotica.core import work_gate
-
     default = runner._vcs.default_branch()
     for branch, sha in runner._vcs.list_branch_tips(runner._prefix):
-        if branch == default:
-            continue
-        if state.cursors.get(branch) == sha:
-            continue
-        if classify_candidate(branch) == "work" and work_gate.work_turn(runner, branch) != "now":
-            continue
-        return branch, sha
-    return None
+        if branch != default and not belongs_to_another_topic(runner, branch):
+            yield branch, sha
+
+
+def belongs_to_another_topic(runner: "LoopRunner", branch: str) -> bool:
+    """Whether ``branch`` is a candidate of another topic of the vault than the runner's.
+
+    A runner evaluates only its own topic, so it judges only its own topic's candidates. A source
+    candidate and published work carry their topic by their name's form; any other candidate
+    under ``loop/c/<name>/...`` is another topic's only when ``<name>`` is a topic of the vault.
+    A candidate whose name carries no topic of the vault is the runner's to judge, as before.
+    """
+    named = candidate_topic(branch)
+    if named is None or named == runner._topic:
+        return False
+    if classify_candidate(branch) in ("source", "work"):
+        return True
+    return is_topic(runner._store, named)
 
 
 def process_candidate(
