@@ -22,15 +22,17 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, get_args
 from unittest.mock import patch
 
 from drivers.entry_points import (
+    BASELINE_SCALAR,
     McpClient,
     McpResult,
     _cli_declaration_arguments,
@@ -72,7 +74,8 @@ DRY_RUN, APPLY = "dry-run", "apply"
 PUBLISH, KEEP_OPEN = "publish", "keep open"
 BEGIN, CLAIM, END = "begin", "claim", "end"
 
-#: The evaluation scalars the gate's stand-in answers (the baseline is frozen at 0.80).
+#: What the stand-in reads for the work a pass judges (the baseline, frozen at 0.80, is what
+#: the default branch reads).
 NOT_WORSE, WORSE = 0.95, 0.40
 
 
@@ -463,11 +466,34 @@ def frozen_baseline() -> None:
     _freeze_baseline_over_mcp()
 
 
+def _stand_in(scalar: float) -> Callable[[str, Path, str | None], Any]:
+    """The deterministic evaluation of one pass; no model is called.
+
+    The vault's checked-out commit (what the pass's observe step reads) holds the frozen
+    baseline; every other commit (the work the gate judges) reads ``scalar``. Every reading is
+    taken under the instrument a baseline frozen now records, the build's own, so the gate
+    compares the work's reading with the baseline and the observe step sees no new instrument.
+    """
+    from knotica.core.gate_inputs import current_harness_version
+
+    instrument = current_harness_version()
+    work, default = _fake_evaluate(scalar), _fake_evaluate(BASELINE_SCALAR)
+
+    def _evaluate(topic: str, source_root: Path, ref: str | None) -> Any:
+        checked_out = run_git(source_root, "rev-parse", "HEAD").strip()
+        evaluated = run_git(source_root, "rev-parse", ref or "HEAD").strip()
+        outcome = (default if evaluated == checked_out else work)(topic, source_root, ref)
+        return outcome if instrument is None else replace(outcome, harness_version=instrument)
+
+    return _evaluate
+
+
 def gate_pass(scalar: float) -> list[str | None]:
-    """One person's loop pass (``loop action=run_once``, confirmed) whose every evaluation is
-    the deterministic stand-in answering ``scalar``; the refs it was asked to evaluate."""
+    """One person's loop pass (``loop action=run_once``, confirmed) whose evaluations are the
+    deterministic stand-in, the work it judges reading ``scalar``; the refs it was asked to
+    evaluate."""
     asked: list[str | None] = []
-    stand_in = _fake_evaluate(scalar)
+    stand_in = _stand_in(scalar)
 
     def _recorded(topic: str, source_root: Path, ref: str | None) -> Any:
         asked.append(ref)
@@ -485,11 +511,12 @@ def gate_pass(scalar: float) -> list[str | None]:
 
 def gate_pass_failing_on(vault: Path, commit: str) -> list[str]:
     """One person's loop pass whose evaluation raises when asked about ``commit`` and answers
-    as the not-worse stand-in otherwise; the commits it was asked to evaluate, resolved.
+    as the stand-in otherwise, work reading not worse; the commits it was asked to evaluate,
+    resolved.
 
     ``_confirmed_run_once`` asserts that the pass answered a result, not an error."""
     asked: list[str] = []
-    stand_in = _fake_evaluate(NOT_WORSE)
+    stand_in = _stand_in(NOT_WORSE)
 
     def _failing(topic: str, source_root: Path, ref: str | None) -> Any:
         resolved = run_git(vault, "rev-parse", ref or "HEAD").strip()
