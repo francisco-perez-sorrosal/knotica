@@ -10,11 +10,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from knotica.core.errors import ErrorCode, err, ok
-from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS, LockBusyError, vault_lock
+from knotica.core.autonomy import Acting
+from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS
 from knotica.core.loop import DEFAULT_BRANCH_PREFIX, RESULT_BRANCH_PREFIX
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.principal import Principal
+from knotica.core.transaction import vault_mutation_span
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -134,11 +136,13 @@ def loop_promote(
             }
         )
 
-    lock = vault_lock(vcs.root, timeout=lock_timeout)
+    span = vault_mutation_span(
+        vcs.root, lock_timeout=lock_timeout, acting=Acting(principal, cleaned_topic)
+    )
     try:
-        lock.__enter__()
-    except LockBusyError as error:
-        return err(ErrorCode.LOCK_BUSY, str(error))
+        span.__enter__()
+    except KnoticaError as error:
+        return error.envelope()
 
     try:
         try:
@@ -152,7 +156,7 @@ def loop_promote(
                 fix="Resolve merge conflicts manually or delete the loop/r branch and re-run eval.",
             )
     finally:
-        lock.__exit__(None, None, None)
+        span.__exit__(None, None, None)
 
     return ok(
         {

@@ -142,7 +142,7 @@ def test_the_supplied_reading_typed_with_a_loop_mode_names_its_own_unit_on_the_p
 # --- the table the choice is made from -------------------------------------------------------
 
 
-def test_the_table_holds_the_evaluations_rows_then_the_freezes_then_the_supplied_reading_then_each_loop_mode():
+def test_the_table_holds_the_evaluations_rows_the_freezes_the_supplied_reading_each_loop_mode_and_the_repairs_apply():
     assert MODE_SELECTION == (
         ModeRow("improve eval", ("--canary", "--repeats"), "--canary --repeats"),
         ModeRow("improve eval", ("--canary", "--bootstrap"), "--canary --bootstrap"),
@@ -151,6 +151,7 @@ def test_the_table_holds_the_evaluations_rows_then_the_freezes_then_the_supplied
         ModeRow("improve freeze", ("--canary",), "--canary"),
         ModeRow(LOOP_COMMAND, ("--fake-scalar",), "--fake-scalar"),
         *(ModeRow(LOOP_COMMAND, (flag,), flag) for flag in LOOP_MODE_FLAGS),
+        ModeRow("tend doctor unattended", ("--apply",), "--apply"),
     )
 
 

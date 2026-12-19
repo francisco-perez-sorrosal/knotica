@@ -3,11 +3,20 @@
 ``read_overview`` reads the catalog of configured vaults once and each vault by itself. A vault
 with a problem is a hole and nothing of it is read. Otherwise three guards, each over
 ``READ_FAILURES``, decide what a failure of reading costs: the vault's listing (the vault is a
-hole), the vault's history (its times, and its topics', are unavailable and the rest is read) and
-each topic (the topic is a hole). A vault that cannot be read hides no other.
+hole), the vault's history (its times, and its topics', and the two unattended kinds are
+unavailable, every topic reads ``off``, and the rest is read) and each topic (the topic is a
+hole). A vault that cannot be read hides no other.
 
-A topic is read in two halves. The gathering reads its loop state and the golden set in force
-once each, the metrics window (paged back only when the newest window holds fewer than two
+A vault's history is read once for all its topics: one log gives their times and the two
+unattended kinds, and one batch of blobs gives their autonomy, so the git processes a vault
+costs do not grow with its topics. A topic reads ``on`` only when the default branch's record
+says so; a vault whose history cannot be read has every topic ``off``. The work in flight of
+every topic is read once beside the history, from the vault's branches: when they cannot be
+read, the three numbers are not known and nothing else about a topic changes.
+
+A topic is read in two halves. The gathering reads its loop state (strictly: one this build
+cannot read makes the topic a hole, never an empty state) and the golden set in force once
+each, the metrics window (paged back only when the newest window holds fewer than two
 evaluation records), the dataset digest of the two newest evaluations' manifests, and the
 attention row, which pays the canary's report once; the pure half then builds the score, the
 band, the trend and the topic's activity from those values alone.
@@ -18,8 +27,8 @@ refuses): the topic is then a hole with a reason and nothing else, so no path or
 reach the answer, and the failure goes to the server's log. Any other exception, and any raised
 by the pure half, fails the call, because there it is a defect and not the vault's content.
 
-Nothing is written, locked or kept between calls, and no process is started: the history is read
-by ``last_activity``, which owns its git read.
+Nothing is written, locked or kept between calls, and no process is started here: the history
+is read by ``VaultVcs`` and ``read_vault_history``, which own their git reads.
 """
 
 from __future__ import annotations
@@ -28,10 +37,12 @@ import json
 import logging
 import os
 import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from knotica.core.attention_signals import Signal
+from knotica.core.autonomy import AutonomyReading, Off, On, read_switches
 from knotica.core.band import render_band
 from knotica.core.config import (
     CatalogEntry,
@@ -40,11 +51,16 @@ from knotica.core.config import (
     vault_catalog,
 )
 from knotica.core.gate_inputs import read_golden_manifest_sha
-from knotica.core.last_activity import ActivityRead, ActivityUnavailable, read_last_activity
-from knotica.core.loop_state import LoopState, read_loop_state
+from knotica.core.goals.project import GoalsSummary
+from knotica.core.goals.read import goals_summary, read_goals_files
+from knotica.core.kept_whole import Absent, Unreadable, read_for_rewrite
+from knotica.core.last_activity import ActivityRead, ActivityUnavailable, fold_activity
+from knotica.core.loop_state import LoopState, loop_state_path
 from knotica.core.metrics import MAX_METRICS_LIMIT, read_metrics_window
 from knotica.core.overview import (
     Activity,
+    Autonomy,
+    FlightUnavailable,
     Overview,
     TopicEntry,
     TopicHole,
@@ -52,19 +68,24 @@ from knotica.core.overview import (
     VaultEntry,
     VaultHole,
     VaultRead,
+    WorkInFlight,
     evaluations_newest_first,
     managed_of,
     score_of,
 )
 from knotica.core.records import MetricsRecord
+from knotica.core.session.flight import counts_by_topic
 from knotica.core.status_attention import attention_row
 from knotica.core.status_noise import band_status_of
 from knotica.core.topic_trend import TrendInputs, decide_trend
 from knotica.core.topics import Unlistable, topic_listing
+from knotica.core.unattended_facts import VaultHistoryFacts
+from knotica.core.unattended_read import HistoryUnavailable, read_vault_history
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.vcs_history import ActivityRow, HistoryRow
 from knotica.store import LocalFSStore, VaultStore
 
-__all__ = ["READ_FAILURES", "read_overview", "read_topic"]
+__all__ = ["READ_FAILURES", "VaultReads", "autonomy_of", "read_overview", "read_topic"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,22 +143,44 @@ def _read_vault(entry: CatalogEntry, default: bool) -> VaultEntry:
         )
         return VaultHole(entry.name, default, managed, VaultProblem.UNREADABLE)
     names = [name for name in listing if not isinstance(name, Unlistable)]
-    activity = _read_activity(root, entry.name, names)
+    reads = _read_vault_history(root, entry.name, names)
     topics = tuple(
         _unlistable_hole(entry.name, item)
         if isinstance(item, Unlistable)
-        else read_topic(store, root, entry.name, item, activity)
+        else read_topic(store, root, entry.name, item, reads)
         for item in listing
     )
-    return VaultRead(entry.name, default, managed, _vault_activity(activity), topics)
+    return VaultRead(entry.name, default, managed, _vault_activity(reads.activity), topics)
 
 
-def _read_activity(
-    root: Path, vault_name: str, topic_names: list[str]
-) -> ActivityRead | ActivityUnavailable:
-    """The vault's history, read once; any failure of reading leaves its times unavailable."""
+def autonomy_of(reading: AutonomyReading) -> Autonomy:
+    """The word a surface shows for a reading: ``on`` for ``On`` and ``off`` for every cause."""
+    return "on" if isinstance(reading, On) else "off"
+
+
+@dataclass(frozen=True)
+class VaultReads:
+    """What a vault's git gives for all its topics, read once: their times, the two unattended
+    kinds' facts, each topic's autonomy at the default branch's tip, and each topic's work in
+    flight, which is not known for any topic when the vault's branches could not be read."""
+
+    activity: ActivityRead | ActivityUnavailable
+    history: VaultHistoryFacts | HistoryUnavailable
+    switches: Mapping[str, AutonomyReading]
+    work_in_flight: Mapping[str, WorkInFlight] | FlightUnavailable = FlightUnavailable()
+
+
+def _read_vault_history(root: Path, vault_name: str, topic_names: list[str]) -> VaultReads:
+    """The vault's reads, one history log among them; a failure of reading leaves nothing known.
+
+    Nothing known is the safe answer: no times, neither kind decided, and every topic ``off``,
+    so a vault whose git cannot be read never shows a topic the loop may work on.
+    """
     try:
-        return read_last_activity(VaultVcs(root), topic_names)
+        vcs = VaultVcs(root)
+        default = vcs.default_branch()
+        rows = vcs.history_rows(default)
+        switches = read_switches(vcs, default, topic_names)
     except READ_FAILURES as failure:
         _LOGGER.warning(
             "overview: history of vault %r could not be read: %r",
@@ -145,7 +188,60 @@ def _read_activity(
             failure,
             exc_info=failure,
         )
-        return ActivityUnavailable()
+        return VaultReads(
+            ActivityUnavailable(),
+            HistoryUnavailable(type(failure).__name__),
+            {name: Off("unreadable") for name in topic_names},
+        )
+    history = read_vault_history(vcs, topic_names, rows=rows)
+    if isinstance(history, HistoryUnavailable):
+        _LOGGER.warning(
+            "overview: unattended history of vault %r could not be read: %s",
+            vault_name,
+            history.reason,
+        )
+    return VaultReads(
+        fold_activity(_activity_rows(rows), topic_names),
+        history,
+        switches,
+        _read_work_in_flight(vcs, vault_name, topic_names),
+    )
+
+
+def _read_work_in_flight(
+    vcs: VaultVcs, vault_name: str, topic_names: list[str]
+) -> Mapping[str, WorkInFlight] | FlightUnavailable:
+    """Every topic's work in flight from the vault's branches, one read; unavailable when they fail.
+
+    A failure here costs this field alone: the history is already read and each topic still is.
+    """
+    try:
+        found = counts_by_topic(vcs, topic_names)
+    except READ_FAILURES as failure:
+        _LOGGER.warning(
+            "overview: work in flight of vault %r could not be read: %r",
+            vault_name,
+            failure,
+            exc_info=failure,
+        )
+        return FlightUnavailable()
+    return {
+        topic: WorkInFlight(counts.open_claims, counts.awaiting_gate, counts.awaiting_rework)
+        for topic, counts in found.items()
+    }
+
+
+def _activity_rows(rows: Sequence[HistoryRow]) -> list[ActivityRow]:
+    """The history's rows cut to the top-level names each touched, as ``activity_rows`` cuts them."""
+    return [
+        ActivityRow(
+            row.sha,
+            row.committed_at,
+            row.trailers,
+            frozenset(path.split(b"/", 1)[0] for path in row.paths),
+        )
+        for row in rows
+    ]
 
 
 def _vault_activity(activity: ActivityRead | ActivityUnavailable) -> Activity:
@@ -162,15 +258,16 @@ def read_topic(
     vault_root: Path,
     vault_name: str,
     topic: str,
-    activity: ActivityRead | ActivityUnavailable,
+    reads: VaultReads,
 ) -> TopicEntry:
     """One topic of the vault at ``vault_root``, read, or a hole when a record cannot be read.
 
-    ``activity`` is the vault's history, read once by the caller for every topic; the topic's
-    own times are taken from it. ``vault_name`` names the vault in the log, never in the answer.
+    ``reads`` is the vault's git, read once by the caller for every topic; the topic's own times,
+    unattended facts and autonomy are taken from it. ``vault_name`` names the vault in the log,
+    never in the answer.
     """
     try:
-        gathered = _gather(store, vault_root, topic)
+        gathered = _gather(store, vault_root, topic, reads.history)
     except READ_FAILURES as failure:
         _LOGGER.warning(
             "overview: topic %r of vault %r could not be read: %r",
@@ -180,7 +277,13 @@ def read_topic(
             exc_info=failure,
         )
         return TopicHole(topic)
-    return _topic_read(topic, gathered, _activity_of(topic, activity))
+    return _topic_read(
+        topic,
+        gathered,
+        _activity_of(topic, reads.activity),
+        autonomy_of(reads.switches[topic]),
+        _flight_of(topic, reads.work_in_flight),
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -194,15 +297,23 @@ class _Gathered:
     newest_digest: str | None
     previous_digest: str | None
     signals: tuple[Signal, ...]
+    goals: GoalsSummary
 
 
-def _gather(store: VaultStore, vault_root: Path, topic: str) -> _Gathered:
-    loop_state = read_loop_state(store, topic)
+def _gather(
+    store: VaultStore, vault_root: Path, topic: str, history: VaultHistoryFacts | HistoryUnavailable
+) -> _Gathered:
+    loop_state = _read_loop_state_strictly(store, topic)
     golden_in_force = read_golden_manifest_sha(store, topic)
     newest, previous = _two_newest_evaluations(store, topic)
     newest_digest, previous_digest = _digests(store, topic, newest, previous)
     attention = attention_row(
-        store, vault_root, topic, loop_state=loop_state, golden_in_force=golden_in_force
+        store,
+        vault_root,
+        topic,
+        loop_state=loop_state,
+        golden_in_force=golden_in_force,
+        history=history,
     )
     return _Gathered(
         loop_state=loop_state,
@@ -212,10 +323,29 @@ def _gather(store: VaultStore, vault_root: Path, topic: str) -> _Gathered:
         newest_digest=newest_digest,
         previous_digest=previous_digest,
         signals=attention.signals,
+        goals=goals_summary(read_goals_files(store, topic)),
     )
 
 
-def _topic_read(topic: str, gathered: _Gathered, activity: Activity) -> TopicRead:
+def _read_loop_state_strictly(store: VaultStore, topic: str) -> LoopState | None:
+    """The topic's loop state, ``None`` only when there is none; one this build cannot read raises.
+
+    The lenient reader gives ``None`` for both, and an empty state read in place of a record the
+    build cannot parse would show a band the topic does not have, so the topic is a hole.
+    """
+    stored = read_for_rewrite(store, loop_state_path(topic), LoopState)
+    if isinstance(stored, Unreadable):
+        raise ValueError(f"the loop state cannot be read: {stored.reason}")
+    return None if isinstance(stored, Absent) else stored.value
+
+
+def _topic_read(
+    topic: str,
+    gathered: _Gathered,
+    activity: Activity,
+    autonomy: Autonomy,
+    work_in_flight: WorkInFlight | FlightUnavailable,
+) -> TopicRead:
     band = band_status_of(gathered.loop_state, gathered.golden_in_force)
     trend = decide_trend(
         TrendInputs(
@@ -233,6 +363,18 @@ def _topic_read(topic: str, gathered: _Gathered, activity: Activity) -> TopicRea
         trend=trend,
         last_activity=activity,
         signals=gathered.signals,
+        autonomy=autonomy,
+        goals=gathered.goals,
+        work_in_flight=work_in_flight,
+    )
+
+
+def _flight_of(
+    topic: str, work_in_flight: Mapping[str, WorkInFlight] | FlightUnavailable
+) -> WorkInFlight | FlightUnavailable:
+    """The topic's counts from the vault's, or unavailable with them."""
+    return (
+        work_in_flight if isinstance(work_in_flight, FlightUnavailable) else work_in_flight[topic]
     )
 
 

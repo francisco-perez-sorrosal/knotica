@@ -80,13 +80,21 @@ ALLOWED_KEYS = {
             "trend",
             "last_activity",
             "signals",
+            "autonomy",
+            "goals",
+            "work_in_flight",
         )
+    ),
+    *(
+        ("vaults.topics.work_in_flight", key)
+        for key in ("open_claims", "awaiting_gate", "awaiting_rework")
     ),
     *(
         ("vaults.topics.score", key)
         for key in ("scalar", "generation", "timestamp", "harness_version")
     ),
     *(("vaults.topics.trend", key) for key in ("direction", "reason")),
+    *(("vaults.topics.goals", key) for key in ("state", "passing", "total", "reason")),
     *(
         ("vaults.topics.last_activity", key)
         for key in ("status", "human", "agent", "gate", "policy", "unattributed")
@@ -438,7 +446,18 @@ def test_a_read_vaults_topics_are_knoticas_own_list_of_its_topics_in_that_order(
 def test_a_topic_row_that_was_read_carries_every_field_of_a_read_topic(three_topics: Path) -> None:
     row = topic_rows("main")["omega-topic"]
 
-    assert set(row) == {"name", "status", "score", "band", "trend", "last_activity", "signals"}
+    assert set(row) == {
+        "name",
+        "status",
+        "score",
+        "band",
+        "trend",
+        "last_activity",
+        "signals",
+        "autonomy",
+        "goals",
+        "work_in_flight",
+    }
     assert row["status"] == "read"
 
 

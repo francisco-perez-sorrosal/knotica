@@ -31,7 +31,7 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.status import COMPILE_READY_MIN_EXAMPLES
 from knotica.core.trainset import load_query_train_examples
-from knotica.core.transaction import VaultTransaction
+from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.compiled_runner import CompiledRunner
 from knotica.evals.config import WORKER_SNAPSHOT
@@ -308,18 +308,21 @@ def run_compile(
             cleaned,
             "compiled query artifact",
             principal=principal,
+            clone=True,
         ) as txn:
             txn.write(compiled_artifact_path(cleaned), art_body)
             txn.write(compiled_manifest_path(cleaned), man_body)
 
         short = clone_vcs.head_sha()[:12]
         branch = f"compile/{cleaned}/{short}"
-        # 7. Return branch onto the source vault (never merge to main here)
-        if vcs.branch_exists(branch):
-            vcs.delete_branch(branch, force=True)
-        vcs.fetch_ref_from(clone_dir, "HEAD", branch)
-        head_sha = vcs.ref_sha(branch)
-        base_sha = vcs.ref_sha(vcs.default_branch())
+        # 7. Return branch onto the source vault (never merge to main here). The
+        # span admits the build against the vault's floor before the ref moves.
+        with vault_mutation_span(root):
+            if vcs.branch_exists(branch):
+                vcs.delete_branch(branch, force=True)
+            vcs.fetch_ref_from(clone_dir, "HEAD", branch)
+            head_sha = vcs.ref_sha(branch)
+            base_sha = vcs.ref_sha(vcs.default_branch())
 
         message = (
             f"Compiled artifact ready on branch {branch}. "

@@ -278,9 +278,14 @@ def cites_durable_document(line: str) -> bool:
     return DURABLE_CITATION_TARGETS.search(line) is not None
 
 
-def is_excluded_path(path: Path) -> bool:
-    path_str = str(path).replace("\\", "/")
-    return any(fragment in path_str for fragment in EXCLUDED_PATH_FRAGMENTS)
+def is_excluded_path(rel_path: Path) -> bool:
+    """Whether a path inside the repository lies under an excluded folder.
+
+    Judged on the path relative to the repository root: an absolute path would let a folder
+    *above* the root exclude everything, so a clone under some ``tmp/`` scanned no file.
+    """
+    rel_str = "/" + str(rel_path).replace("\\", "/")
+    return any(fragment in rel_str for fragment in EXCLUDED_PATH_FRAGMENTS)
 
 
 def is_exempt_by_path(rel_path: Path) -> bool:
@@ -310,7 +315,7 @@ def iter_code_files(repo_root: Path) -> list[Path]:
                 rel = path.relative_to(repo_root)
             except ValueError:
                 continue
-            if is_exempt_by_path(rel) or is_baseline_exempt(rel) or is_excluded_path(path):
+            if is_exempt_by_path(rel) or is_baseline_exempt(rel) or is_excluded_path(rel):
                 continue
             files.append(path)
 
@@ -327,7 +332,7 @@ def iter_code_files(repo_root: Path) -> list[Path]:
             rel = path.relative_to(repo_root)
         except ValueError:
             continue
-        if is_exempt_by_path(rel) or is_baseline_exempt(rel) or is_excluded_path(path):
+        if is_exempt_by_path(rel) or is_baseline_exempt(rel) or is_excluded_path(rel):
             continue
         if not os.access(path, os.X_OK):
             continue
@@ -374,7 +379,7 @@ def filter_files(explicit_files: list[Path], repo_root: Path) -> list[Path]:
             rel = abs_path.relative_to(repo_root)
         except ValueError:
             continue
-        if is_exempt_by_path(rel) or is_baseline_exempt(rel) or is_excluded_path(abs_path):
+        if is_exempt_by_path(rel) or is_baseline_exempt(rel) or is_excluded_path(rel):
             continue
         out.append(abs_path)
     return out

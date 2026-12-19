@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -43,6 +44,10 @@ HUMAN_DECISIONS = frozenset(
         "note-archive",
         "gap-review",
         "suggestion-review",
+        "autonomy",
+        "unattended-revert",
+        "goals-approve",
+        "hot-write",
     }
 )
 RECORDS = frozenset(
@@ -67,6 +72,8 @@ RECORDS = frozenset(
         "migrate",
         "repair",
         "vault-init",
+        "goal-verdict",
+        "progress-append",
     }
 )
 ALL_OPERATIONS: tuple[CommitOperation, ...] = (
@@ -75,6 +82,7 @@ ALL_OPERATIONS: tuple[CommitOperation, ...] = (
     *InitOperation,
 )
 
+REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "reference.md"
 PRINCIPAL = Principal("agent", "worker-7", "mcp")
 OTHER_PRINCIPAL = Principal("human", "owner", "cli")
 OPERATION = TransactionOperation.WRITE_PAGE
@@ -96,9 +104,47 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_forty_values():
+def test_the_closed_set_equals_the_frozen_set_of_forty_six_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 40
+    assert len(OPERATION_BY_TRAILER) == 46
+
+
+def test_the_goals_and_session_operations_carry_their_tables():
+    assert [
+        (member.trailer, member.subject_op, member.cls)
+        for member in (
+            TransactionOperation.GOALS_APPROVE,
+            TransactionOperation.HOT_WRITE,
+            TransactionOperation.GOAL_VERDICT,
+            TransactionOperation.PROGRESS_APPEND,
+        )
+    ] == [
+        ("goals-approve", "goals_approve", "decision"),
+        ("hot-write", "hot_write", "decision"),
+        ("goal-verdict", "goal_verdict", "record"),
+        ("progress-append", "progress_append", "record"),
+    ]
+
+
+def test_the_autonomy_and_unattended_revert_operations_carry_their_tables():
+    assert (
+        TransactionOperation.AUTONOMY.trailer,
+        TransactionOperation.AUTONOMY.subject_op,
+        TransactionOperation.AUTONOMY.cls,
+    ) == ("autonomy", "autonomy", "decision")
+    assert (
+        TransactionOperation.UNATTENDED_REVERT.trailer,
+        TransactionOperation.UNATTENDED_REVERT.subject_op,
+        TransactionOperation.UNATTENDED_REVERT.cls,
+    ) == ("unattended-revert", "unattended_revert", "decision")
+
+
+def test_the_reference_lists_exactly_the_closed_set_of_trailer_values():
+    text = REFERENCE.read_text(encoding="utf-8")
+    start = text.index("- **Decisions**:")
+    listed = re.findall(r"`([a-z][a-z-]*)`", text[start : text.index("A commit without", start)])
+
+    assert sorted(listed) == sorted(OPERATION_BY_TRAILER)
 
 
 def test_every_member_is_registered_under_its_own_trailer():

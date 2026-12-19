@@ -14,7 +14,7 @@ test seam), never the process's real home directory.
 Design under test: **one supervised process iterating all configured
 topics** (not one unit per topic) -- ``install()`` writes a single unit
 running ``python -m knotica.service``; the watched-topic set is resolved
-fresh every supervision cycle via ``resolve_watched_topics()``, never baked
+fresh every supervision cycle via ``configured_topics()``, never baked
 into the unit file. Two characterization tests at the end pin two
 shipped-but-noteworthy behaviors (a failed register command is not wrapped
 into a typed error, and does not roll back the unit file it already wrote)
@@ -27,12 +27,19 @@ pre-implementation.
 
 from __future__ import annotations
 
+import logging
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from knotica.core.autonomy import Off, On
 from knotica.core.errors import ErrorCode, KnoticaError
+from support.vault import run_git
+
+TOPIC = "agentic-systems"
 
 
 # ---------------------------------------------------------------------------
@@ -40,22 +47,30 @@ from knotica.core.errors import ErrorCode, KnoticaError
 # ---------------------------------------------------------------------------
 
 
+SERVICE_MANAGER_PROGRAMS = frozenset({"launchctl", "systemctl"})
+
+
 @pytest.fixture(autouse=True)
 def _forbid_real_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail loudly if any code path under test reaches a real subprocess.
+    """Fail loudly if any code path under test reaches a real service manager.
 
     Individual tests that exercise ``install``/``uninstall`` pass their own
     ``_FakeRunner`` explicitly (the module's own injection seam), which never
-    touches this patched ``subprocess.run`` at all.
+    touches this patched ``subprocess.run`` at all. Any other program (the
+    ``git`` that commits a scratch vault's switch) runs as it always does.
     """
+    real_run = subprocess.run
 
-    def _forbidden(*args: object, **kwargs: object) -> None:
-        raise AssertionError(
-            "real subprocess.run reached from a service-manager test -- pass "
-            "a _FakeRunner via install(runner=...)/uninstall(runner=...) instead"
-        )
+    def _guarded(args: object, *rest: object, **kwargs: object) -> object:
+        program = args[0] if isinstance(args, (list, tuple)) and args else args
+        if program in SERVICE_MANAGER_PROGRAMS:
+            raise AssertionError(
+                "real subprocess.run reached from a service-manager test -- pass "
+                "a _FakeRunner via install(runner=...)/uninstall(runner=...) instead"
+            )
+        return real_run(args, *rest, **kwargs)  # type: ignore[call-overload]
 
-    monkeypatch.setattr(subprocess, "run", _forbidden)
+    monkeypatch.setattr(subprocess, "run", _guarded)
 
 
 class _FakeRunner:
@@ -220,44 +235,6 @@ def test_systemd_unit_path_lives_under_systemd_user_in_the_given_home(tmp_path: 
 
 
 # ---------------------------------------------------------------------------
-# resolve_watched_topics() -- config-resolved, fresh every call (not cached)
-# ---------------------------------------------------------------------------
-
-
-def test_resolve_watched_topics_lists_the_seeded_topic(vault_config: Path) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    topics = resolve_watched_topics(config_path=vault_config)
-
-    assert "agentic-systems" in topics
-
-
-def test_resolve_watched_topics_reflects_a_topic_added_between_two_calls(
-    vault_config: Path, template_vault: Path
-) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    before = resolve_watched_topics(config_path=vault_config)
-    assert "second-topic" not in before
-
-    new_topic_dir = template_vault / "second-topic"
-    new_topic_dir.mkdir()
-    (new_topic_dir / "index.md").write_text("# second-topic\n", encoding="utf-8")
-
-    after = resolve_watched_topics(config_path=vault_config)
-
-    assert "second-topic" in after
-
-
-def test_resolve_watched_topics_excludes_reserved_top_level_names(vault_config: Path) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    topics = resolve_watched_topics(config_path=vault_config)
-
-    assert "sources" not in topics
-
-
-# ---------------------------------------------------------------------------
 # supervise() -- the daemon body: one process, every configured topic, fresh
 # topic resolution between cycles
 # ---------------------------------------------------------------------------
@@ -282,9 +259,12 @@ def test_install_creates_the_log_directory_launchd_will_write_to(
     )
 
 
-def test_supervise_ticks_every_configured_topic_per_cycle(vault_config: Path) -> None:
+def test_supervise_ticks_every_configured_topic_per_cycle(
+    vault_config: Path, template_vault: Path
+) -> None:
     from knotica.service.manager import supervise
 
+    _switch(template_vault, TOPIC, "on")
     ticks: list[str] = []
 
     supervise(
@@ -305,6 +285,7 @@ def test_supervise_reresolves_topics_between_cycles(
 ) -> None:
     from knotica.service.manager import supervise
 
+    _switch(template_vault, TOPIC, "on")
     ticks: list[str] = []
 
     def add_topic_after_first_cycle(seconds: float) -> None:
@@ -312,6 +293,7 @@ def test_supervise_reresolves_topics_between_cycles(
             new_topic_dir = template_vault / "second-topic"
             new_topic_dir.mkdir()
             (new_topic_dir / "index.md").write_text("# second-topic\n", encoding="utf-8")
+            _switch(template_vault, "second-topic", "on")
 
     supervise(
         config_path=vault_config,
@@ -324,16 +306,6 @@ def test_supervise_reresolves_topics_between_cycles(
         "a topic added between two supervision cycles must be picked up on the "
         "next cycle -- the watched set resolves fresh per cycle, never cached"
     )
-
-
-def test_resolve_watched_topics_is_empty_when_nothing_is_configured(unconfigured_env: Path) -> None:
-    from knotica.service.manager import resolve_watched_topics
-
-    topics = resolve_watched_topics(
-        config_path=unconfigured_env / ".config" / "knotica" / "config.toml"
-    )
-
-    assert topics == ()
 
 
 # ---------------------------------------------------------------------------
@@ -593,3 +565,193 @@ def test_uninstall_cleans_up_a_unit_file_left_by_a_failed_install(tmp_path: Path
     uninstall(home=home, platform=plat, runner=_FakeRunner())
 
     assert not stray_unit.exists()
+
+
+# ---------------------------------------------------------------------------
+# The daemon works on the topics a person switched on, in every configured vault
+# ---------------------------------------------------------------------------
+
+
+def _switch(vault: Path, topic: str, state: str) -> None:
+    """Commit the topic's stored switch the way a person's switch leaves it."""
+    record = vault / topic / ".knotica" / "autonomy.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(f'{{"schema_version": 1, "state": "{state}"}}\n', encoding="utf-8")
+    run_git(vault, "add", "--", str(record.relative_to(vault)))
+    run_git(vault, "commit", "-q", "-m", f"switch {topic} {state}")
+
+
+def _configure(config: Path, default: str, **vaults: Path) -> None:
+    tables = "".join(f'\n[vaults.{name}]\npath = "{path}"\n' for name, path in vaults.items())
+    config.write_text(
+        f'schema_version = 1\ndefault_vault = "{default}"\n{tables}', encoding="utf-8"
+    )
+
+
+@pytest.fixture
+def two_vaults(
+    vault_config: Path, template_vault: Path, vault_seed: Path, tmp_path: Path
+) -> tuple[Path, Path]:
+    """``main`` (the default, its topic off) and ``other`` (its topic on)."""
+    other = tmp_path / "other"
+    shutil.copytree(vault_seed, other)
+    _switch(other, TOPIC, "on")
+    _configure(vault_config, "main", main=template_vault, other=other)
+    return template_vault, other
+
+
+def test_configured_topics_lists_every_topic_of_every_vault_with_its_autonomy(
+    vault_config: Path, two_vaults: tuple[Path, Path]
+) -> None:
+    from knotica.service.manager import configured_topics
+
+    found = configured_topics(vault_config)
+
+    assert {(item.vault, item.topic): item.autonomy for item in found} == {
+        ("main", TOPIC): Off("absent"),
+        ("other", TOPIC): On(),
+    }
+    assert {item.vault: item.root for item in found} == {
+        "main": two_vaults[0],
+        "other": two_vaults[1],
+    }
+
+
+def test_configured_topics_leaves_out_the_vaults_reserved_top_level_names(
+    vault_config: Path, two_vaults: tuple[Path, Path]
+) -> None:
+    from knotica.service.manager import configured_topics
+
+    assert (two_vaults[0] / "sources").is_dir()
+
+    found = configured_topics(vault_config)
+
+    assert "sources" not in {item.topic for item in found}
+
+
+def test_configured_topics_skips_a_vault_it_cannot_read_with_a_warning_and_keeps_the_others(
+    vault_config: Path,
+    two_vaults: tuple[Path, Path],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from knotica.service.manager import configured_topics
+
+    main, other = two_vaults
+    _configure(vault_config, "main", main=main, other=other, gone=tmp_path / "gone")
+
+    with caplog.at_level(logging.WARNING):
+        found = configured_topics(vault_config)
+
+    assert {item.vault for item in found} == {"main", "other"}
+    assert any("gone" in record.getMessage() for record in caplog.records)
+
+
+def test_configured_topics_skips_a_vault_whose_history_cannot_be_read(
+    vault_config: Path,
+    two_vaults: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from knotica.core.autonomy import read_switches
+    from knotica.core.vcs import GitError
+    from knotica.service import manager
+
+    def read_unless_main(vcs: object, ref: str, topics: list[str]) -> object:
+        if Path(vcs.root) == two_vaults[0]:  # type: ignore[attr-defined]
+            raise GitError("cannot read")
+        return read_switches(vcs, ref, topics)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(manager, "read_switches", read_unless_main)
+
+    with caplog.at_level(logging.WARNING):
+        found = manager.configured_topics(vault_config)
+
+    assert {item.vault for item in found} == {"other"}
+    assert any("main" in record.getMessage() for record in caplog.records)
+
+
+def test_configured_topics_reads_each_vaults_switches_once_per_call(
+    vault_config: Path, two_vaults: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from knotica.core.autonomy import read_switches
+    from knotica.service import manager
+
+    reads: list[list[str]] = []
+
+    def counting(vcs: object, ref: str, topics: list[str]) -> object:
+        reads.append(list(topics))
+        return read_switches(vcs, ref, topics)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(manager, "read_switches", counting)
+
+    manager.configured_topics(vault_config)
+
+    assert reads == [[TOPIC], [TOPIC]]
+
+
+def test_configured_topics_is_empty_when_nothing_is_configured(unconfigured_env: Path) -> None:
+    from knotica.service.manager import configured_topics
+
+    assert configured_topics(unconfigured_env / ".config" / "knotica" / "config.toml") == ()
+
+
+def _run(
+    config: Path, *, cycles: int, sleep: Callable[[float], None] = lambda _seconds: None
+) -> list[tuple[Path, str]]:
+    """The ticks a bounded daemon gave over ``cycles`` cycles."""
+    from knotica.service.manager import supervise
+
+    ticks: list[tuple[Path, str]] = []
+    supervise(
+        config_path=config,
+        run_topic=lambda root, topic: ticks.append((root, topic)),
+        sleep=sleep,
+        max_cycles=cycles,
+    )
+    return ticks
+
+
+def test_supervise_ticks_the_topic_switched_on_in_a_vault_that_is_not_the_default_and_no_other(
+    vault_config: Path, two_vaults: tuple[Path, Path]
+) -> None:
+    assert _run(vault_config, cycles=2) == [(two_vaults[1], TOPIC)] * 2
+
+
+def test_supervise_reads_the_switch_afresh_each_cycle(
+    vault_config: Path, two_vaults: tuple[Path, Path]
+) -> None:
+    main, other = two_vaults
+    states = iter(["on", "off"])
+
+    ticks = _run(vault_config, cycles=3, sleep=lambda _seconds: _switch(main, TOPIC, next(states)))
+
+    # cycle 1: only ``other``; cycle 2: ``main`` was switched on; cycle 3: ``main`` is off again.
+    assert ticks == [(other, TOPIC), (main, TOPIC), (other, TOPIC), (other, TOPIC)]
+
+
+# ---------------------------------------------------------------------------
+# status() lists every topic of every vault it can read, with its autonomy
+# ---------------------------------------------------------------------------
+
+
+def test_status_lists_every_topic_of_every_vault_with_its_autonomy_and_liveness(
+    vault_config: Path, two_vaults: tuple[Path, Path], tmp_path: Path
+) -> None:
+    from knotica.service.manager import detect_platform, status
+
+    def listed(**narrowed: str) -> dict[tuple[str, str], dict[str, object]]:
+        found = status(
+            home=tmp_path / "home",
+            config_path=vault_config,
+            platform=detect_platform("darwin"),
+            **narrowed,
+        )
+        return {(entry["vault"], entry["topic"]): entry for entry in found.topics}
+
+    entries = listed()
+    assert set(entries) == {("main", TOPIC), ("other", TOPIC)}
+    assert entries[("main", TOPIC)]["autonomy"] == "off"
+    assert entries[("other", TOPIC)]["autonomy"] == "on"
+    assert all(entry["alive"] is False for entry in entries.values())
+    assert set(listed(vault="other")) == {("other", TOPIC)}

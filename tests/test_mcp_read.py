@@ -403,6 +403,113 @@ def test_search_malformed_cursor_returns_invalid_cursor(vault_config: Path) -> N
 
 
 # ---------------------------------------------------------------------------
+# A claim's handle: read_page reads the claim's copy instead of the default branch.
+# ---------------------------------------------------------------------------
+
+CLAIM_HANDLE = "work/claim/agentic-systems/g-003"
+CLAIM_MARKER = "Revised on the claim only."
+CLAIM_ONLY_PAGE = "claim-only-page"
+
+
+def _open_claim_copy(vault: Path) -> Path:
+    """A copy of the vault on the claim's branch, holding one revised and one new page."""
+    from knotica.core.vcs import VaultVcs
+
+    copy = vault / ".knotica" / "worktrees" / "claim-g-003"
+    VaultVcs(vault).add_worktree(copy, branch=CLAIM_HANDLE)
+    revised = copy / TOPIC / f"{KNOWN_PAGE}.md"
+    revised.write_text(revised.read_text() + f"\n{CLAIM_MARKER}\n")
+    (copy / TOPIC / f"{CLAIM_ONLY_PAGE}.md").write_text("# Claim only\n\nFound on the claim.\n")
+    run_git(copy, "add", "-A")
+    run_git(copy, "commit", "-m", "work on the claim")
+    return copy
+
+
+def test_read_page_with_a_claims_handle_reads_the_claims_version(
+    vault_config: Path, template_vault: Path
+) -> None:
+    """A page kept on a claim reads as the claim's version; with no handle, the default branch's."""
+    _open_claim_copy(template_vault)
+    args = {"topic": TOPIC, "page": KNOWN_PAGE}
+
+    on_claim = assert_success(call_tool("read_page", {**args, "candidate": CLAIM_HANDLE}))
+    on_default = assert_success(call_tool("read_page", args))
+
+    assert CLAIM_MARKER in on_claim["body"]
+    assert CLAIM_MARKER not in on_default["body"]
+
+
+def test_read_page_with_a_claims_handle_finds_a_page_only_the_claim_holds(
+    vault_config: Path, template_vault: Path
+) -> None:
+    _open_claim_copy(template_vault)
+    args = {"topic": TOPIC, "page": CLAIM_ONLY_PAGE}
+
+    found = assert_success(call_tool("read_page", {**args, "candidate": CLAIM_HANDLE}))
+    missing = call_tool("read_page", args)
+
+    assert "Found on the claim." in found["body"]
+    assert_error_shape(error_of(missing), code="PAGE_NOT_FOUND")
+
+
+def test_read_page_with_an_empty_handle_is_byte_for_byte_the_call_without_one(
+    vault_config: Path, template_vault: Path
+) -> None:
+    _open_claim_copy(template_vault)
+    args = {"topic": TOPIC, "page": KNOWN_PAGE}
+
+    assert payload_of(call_tool("read_page", {**args, "candidate": ""})) == payload_of(
+        call_tool("read_page", args)
+    )
+
+
+@pytest.mark.parametrize("handle", ["work/claim/agentic-systems/no-such-claim", "not a branch"])
+def test_read_page_with_a_handle_that_names_no_open_copy_is_refused_and_writes_nothing(
+    handle: str, vault_config: Path, template_vault: Path
+) -> None:
+    _open_claim_copy(template_vault)
+    before = (run_git(template_vault, "for-each-ref"), run_git(template_vault, "worktree", "list"))
+
+    err = error_of(
+        call_tool("read_page", {"topic": TOPIC, "page": KNOWN_PAGE, "candidate": handle})
+    )
+
+    assert err["code"] == "SUGGESTION_NOT_FOUND"
+    assert handle in err["message"]
+    after = (run_git(template_vault, "for-each-ref"), run_git(template_vault, "worktree", "list"))
+    assert after == before
+
+
+def test_read_page_with_an_ended_claims_handle_is_refused(
+    vault_config: Path, template_vault: Path
+) -> None:
+    from knotica.core.vcs import VaultVcs
+
+    copy = _open_claim_copy(template_vault)
+    VaultVcs(template_vault).remove_worktree(copy)
+
+    err = error_of(
+        call_tool("read_page", {"topic": TOPIC, "page": KNOWN_PAGE, "candidate": CLAIM_HANDLE})
+    )
+
+    assert err["code"] == "SUGGESTION_NOT_FOUND"
+
+
+def test_read_page_with_a_claims_handle_makes_no_commit_and_leaves_the_vault_alone(
+    vault_config: Path, template_vault: Path
+) -> None:
+    _open_claim_copy(template_vault)
+    before = (run_git(template_vault, "for-each-ref"), run_git(template_vault, "status", "--short"))
+
+    call_tool("read_page", {"topic": TOPIC, "page": KNOWN_PAGE, "candidate": CLAIM_HANDLE})
+
+    assert (
+        run_git(template_vault, "for-each-ref"),
+        run_git(template_vault, "status", "--short"),
+    ) == before
+
+
+# ---------------------------------------------------------------------------
 # REQ-TOOL-02 -- reads make zero commits and take no lock.
 # ---------------------------------------------------------------------------
 

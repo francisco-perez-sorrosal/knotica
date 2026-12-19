@@ -61,7 +61,15 @@ TOPIC_INDENT = 2
 #: The ``needs`` lines sit under the score column, deeper than the topic's own line.
 NEEDS_INDENT = TOPIC_INDENT + NAME_WIDTH
 DECIMALS = 4
+#: The goals words follow the direction after this much space.
+GOALS_GAP = "  "
 
+#: What the table says of a goals state that carries no numbers.
+_GOALS_WORDS = {
+    "absent": "no goals",
+    "none_approved": "no approved goals",
+    "unreadable": "goals unreadable",
+}
 _COUNTS = ("blocked", "waiting", "running")
 #: The author kinds a vault line names, as the answer spells them and as a reader says them.
 _PEOPLE = (("human", "person"), ("agent", "agent"))
@@ -164,10 +172,30 @@ def _topic_lines(topics: Sequence[Mapping[str, Any]]) -> list[str]:
         if topic["status"] != "read":
             lines.append(head + _unavailable(topic["reason"]))
             continue
-        lines.append(head + _score_cell(topic).ljust(SCORE_WIDTH) + _direction(topic["trend"]))
+        lines += _topic_head(
+            head + _score_cell(topic).ljust(SCORE_WIDTH) + _direction(topic["trend"]),
+            _goals_words(topic["goals"]),
+        )
+        lines += _in_flight_lines(topic.get("work_in_flight"))
         if topic["signals"]:
             lines += _needs_lines([signal["kind"] for signal in topic["signals"]])
     return lines
+
+
+def _topic_head(head: str, goals_words: str) -> list[str]:
+    """The topic's line ending in its goals, or the goals under it when the line would pass 80."""
+    joined = f"{head}{GOALS_GAP}{goals_words}"
+    if len(joined) <= TABLE_WIDTH:
+        return [joined]
+    return [head, " " * NEEDS_INDENT + goals_words]
+
+
+def _goals_words(goals: Mapping[str, Any]) -> str:
+    """The pass rate in words; a state this build does not know is shown as itself, spaced."""
+    state = goals["state"]
+    if state == "counted":
+        return f"goals {goals['passing']} of {goals['total']} passing"
+    return _GOALS_WORDS.get(state) or str(state).replace("_", " ")
 
 
 def _name_cell(name: str) -> str:
@@ -192,6 +220,20 @@ def _score_cell(topic: Mapping[str, Any]) -> str:
 def _direction(trend: Mapping[str, Any]) -> str:
     direction = trend["direction"]
     return f"{direction} ({trend['reason']})" if direction == "unknown" else direction
+
+
+def _in_flight_lines(counts: Mapping[str, int] | None) -> list[str]:
+    """The topic's work in flight, when it is known and any of it exists; else no line.
+
+    ``None`` is a vault whose branches could not be read (the JSON ``null``): the three
+    numbers are not known, so the table says nothing rather than a zero.
+    """
+    if counts is None or not any(counts.values()):
+        return []
+    return [
+        f"{' ' * NEEDS_INDENT}in flight: {counts['open_claims']} claimed, "
+        f"{counts['awaiting_gate']} at the gate, {counts['awaiting_rework']} refused"
+    ]
 
 
 def _needs_lines(kinds: Sequence[str]) -> list[str]:

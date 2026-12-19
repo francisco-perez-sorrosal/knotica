@@ -9,8 +9,9 @@ through :class:`HarnessConfig` (a frozen dataclass) and its
 :meth:`~HarnessConfig.with_overrides` path; the resolved config is then recorded
 per run so a stored scalar stays reproducible.
 
-**Import stays cheap.** This module pulls only stdlib and the pure
-:mod:`knotica.evals.scalar` leaf -- never ``anthropic`` or ``dspy``. The installed
+**Import stays cheap.** This module pulls only stdlib, the pure
+:mod:`knotica.evals.scalar` leaf and the stdlib-only :mod:`knotica.core.run_ceilings`
+-- never ``anthropic`` or ``dspy``. The installed
 ``dspy`` version that folds into the fingerprint is resolved *lazily* from
 distribution metadata (:func:`_installed_dspy_version`) at call time, so importing
 ``knotica.evals.config`` costs nothing near the ~1-2s ``dspy`` import and cannot
@@ -83,6 +84,7 @@ from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, version
 from typing import TypedDict, Unpack
 
+from knotica.core.run_ceilings import MAX_TOTAL_TOKENS_PER_RUN, MAX_USD_PER_RUN
 from knotica.evals.scalar import LAMBDA, SCALAR_FORMULA_VERSION, W_LINT
 
 __all__ = [
@@ -183,26 +185,6 @@ MAX_NUM_THREADS = 8
 #: ``dspy.Evaluate`` (the Evaluate ``failure_score`` policy). ``0.0`` matches dspy's
 #: own default; folded into the fingerprint so a change rotates ``harness_version``.
 FAILURE_SCORE = 0.0
-
-# --------------------------------------------------------------------------- #
-# Per-run spend ceilings (hard-abort; the harness enforces, config owns the
-# numbers + validation). A cache-keying bug or an oversized golden set could
-# otherwise run up a surprise API bill with no ceiling.
-# --------------------------------------------------------------------------- #
-
-#: Per-run total-token hard-abort ceiling. Sized to fit a legitimate reference-topic
-#: run with headroom, not to trip a normal one: the first full live eval -- 25 golden
-#: questions over a real topic with large pages -- measured ~2.14M tokens cold, so the
-#: former 2M default aborted a legitimate reference-topic run. Raised to 5M so such a
-#: run fits comfortably while a genuine runaway loop still trips it; the USD ceiling
-#: (:data:`MAX_USD_PER_RUN`) remains the tighter, mode-independent guard. Enforced by
-#: the harness; a non-positive override is rejected by validation.
-MAX_TOTAL_TOKENS_PER_RUN = 5_000_000
-
-#: Per-run USD hard-abort ceiling. Same intent as :data:`MAX_TOTAL_TOKENS_PER_RUN`
-#: on the cost axis -- a normal run stays well under it; a runaway trips it and
-#: aborts. Enforced by the harness; a non-positive override is rejected.
-MAX_USD_PER_RUN = 10.0
 
 
 def _reject_even_or_nonpositive_samples(n: int) -> None:

@@ -21,12 +21,14 @@ the run's.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from knotica.core.branch_namespaces import (
     QUARANTINE_BRANCH_PREFIX,
     RESULT_BRANCH_PREFIX,
     WIP_BRANCH_PREFIX,
+    classify_candidate,
 )
 from knotica.core.best_effort import best_effort
 from knotica.core.comparison import Member, passes
@@ -48,8 +50,13 @@ from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
+# ``merge_or_refuse`` is public but not listed: the writer-floor census reads a helper's name in
+# a string as a reference to it, and a listing is not a call that holds the span.
 __all__ = [
     "GATE_ID",
+    "GuardRefused",
+    "MergeOutcome",
+    "Merged",
     "discard",
     "gate_principal",
     "keep",
@@ -96,6 +103,57 @@ def poll_once(runner: "LoopRunner") -> LoopCycleResult:
     return process_candidate(runner, state, branch, sha)
 
 
+@dataclass(frozen=True)
+class Merged:
+    """The gate's merge landed; ``commit`` is the default branch's new tip."""
+
+    commit: str
+
+
+@dataclass(frozen=True)
+class GuardRefused:
+    """The merge guard refused the branch, and no merge is in progress.
+
+    ``paths`` are the protected locations the branch would have changed and ``message``
+    says what each is (``<path> (<what>)``, joined by ``; ``). ``error`` is the guard's
+    own exception, kept so a caller that raises can chain it as the cause.
+    """
+
+    paths: tuple[str, ...]
+    message: str
+    error: MachineRecordMergeError
+
+
+MergeOutcome = Merged | GuardRefused
+
+
+def merge_or_refuse(
+    runner: "LoopRunner", ref: str, *, no_ff: bool, principal: Principal
+) -> MergeOutcome:
+    """Merge ``ref`` onto the checked-out default branch as the gate; answer a guard refusal.
+
+    The merge commit names the gate, not ``principal``, the run's. ``no_ff`` forces a merge
+    commit even where a fast-forward would do. A refusal by the merge guard is a result, so
+    a caller that must keep its branch can; a conflict is not, and raises as the vcs does,
+    with the merge left in progress for the caller to abort.
+    """
+    try:
+        commit = runner._vcs.merge_branch(
+            ref,
+            principal=gate_principal(principal),
+            operation=MergeOperation.GATE_MERGE,
+            ff_only=False,
+            no_ff=no_ff,
+        )
+    except MachineRecordMergeError as exc:
+        return GuardRefused(exc.paths, _refused_text(exc), exc)
+    return Merged(commit)
+
+
+def _refused_text(refusal: MachineRecordMergeError) -> str:
+    return "; ".join(f"{path} ({what})" for path, what in refusal.refused)
+
+
 def _merge_or_leave_clean(
     runner: "LoopRunner",
     state: LoopState,
@@ -129,17 +187,8 @@ def _merge_or_leave_clean(
     The merge is the gate's verdict and names the gate; the failure record names
     ``principal``, the run's.
     """
-    gate = gate_principal(principal)
     try:
-        runner._vcs.merge_branch(
-            result_branch,
-            principal=gate,
-            operation=MergeOperation.GATE_MERGE,
-            ff_only=False,
-        )
-        return
-    except MachineRecordMergeError as exc:
-        raise _record_refusal(runner, state, branch, exc, principal=principal) from exc
+        outcome = merge_or_refuse(runner, result_branch, no_ff=False, principal=principal)
     except Exception as exc:
         conflicted = _abort_and_report(runner)
         write_loop_state(
@@ -167,6 +216,10 @@ def _merge_or_leave_clean(
                 "default branch and re-submit."
             ),
         ) from exc
+    if isinstance(outcome, GuardRefused):
+        raise _record_refusal(
+            runner, state, branch, outcome.error, principal=principal
+        ) from outcome.error
 
 
 #: The way out of a guard refusal, recorded in the loop state and raised alike.
@@ -190,7 +243,7 @@ def _record_refusal(
     A refused merge is never left in progress (the guard aborts any merge it began), so
     there is nothing to abort here.
     """
-    refused = "; ".join(f"{path} ({what})" for path, what in refusal.refused)
+    refused = _refused_text(refusal)
     write_loop_state(
         runner._store,
         runner._root,
@@ -256,21 +309,45 @@ def _idle_reason(runner: "LoopRunner", state: LoopState) -> str:
                 "no pending loop branches; a refused candidate is quarantined and awaiting "
                 "rework (re-open it with source_ingest_open to resume, then resubmit)"
             )
-        if any(
-            branch != runner._vcs.default_branch()
-            for branch, _sha in runner._vcs.list_branch_tips(runner._prefix)
-        ):
+        turns = _turns_of_tips(runner)
+        if "default_branch" in turns:
+            return (
+                "no pending loop branches; published work waits for the vault to return to "
+                f"its default branch ('{runner._vcs.default_branch()}')"
+            )
+        if "now" in turns:
             return "no pending loop branches; every candidate has already been gated"
     return "no pending loop branches"
 
 
+def _turns_of_tips(runner: "LoopRunner") -> set[str]:
+    """What the non-default tips under the prefix are to this runner: ``now`` for any kind but
+    published work, which is ``now``, ``another_topic`` or waits for the ``default_branch``."""
+    from knotica.core import work_gate
+
+    default = runner._vcs.default_branch()
+    return {
+        work_gate.work_turn(runner, branch) if classify_candidate(branch) == "work" else "now"
+        for branch, _sha in runner._vcs.list_branch_tips(runner._prefix)
+        if branch != default
+    }
+
+
 def next_candidate(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | None:
-    """First ``prefix*`` tip whose SHA is not in ``state.cursors``."""
+    """First ``prefix*`` tip whose SHA is not in ``state.cursors``.
+
+    Published work is passed over, unrecorded and unevaluated, when it is not this runner's to
+    judge now (see :func:`~knotica.core.work_gate.work_turn`); every other kind is listed.
+    """
+    from knotica.core import work_gate
+
     default = runner._vcs.default_branch()
     for branch, sha in runner._vcs.list_branch_tips(runner._prefix):
         if branch == default:
             continue
         if state.cursors.get(branch) == sha:
+            continue
+        if classify_candidate(branch) == "work" and work_gate.work_turn(runner, branch) != "now":
             continue
         return branch, sha
     return None
@@ -296,9 +373,18 @@ def process_candidate(
         principal=runner.principal,
     )
 
+    # Both gates import this module (for the merge, the principal), so they are imported where
+    # they are used.
+    from knotica.core import source_gate, work_gate
+
+    is_work = classify_candidate(branch) == "work"
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
+        # Published work is kept under its own root, never left at ``loop/c/`` to be picked
+        # first on every pass.
+        if is_work:
+            return work_gate.handle_work_eval_failure(runner, state, branch, sha, exc)
         return _record_eval_failure(runner, state, branch, sha, exc)
 
     with discarded_clone(outcome.clone_root):
@@ -307,10 +393,13 @@ def process_candidate(
         # through the arena: content dilution is not prompt-fixable, and racing
         # could surface a prompt that masks it. The orchestration lives in
         # ``source_gate`` to keep it out of this file.
-        from knotica.core import source_gate
-
         if source_gate.classify_candidate(branch) == "source":
             return source_gate.gate_source_candidate(runner, branch, sha, outcome)
+
+        # Published work is judged as one change and kept when refused, never raced or
+        # deleted; it returns before the prompt path's span below, which is prompt-only.
+        if is_work:
+            return work_gate.gate_work_candidate(runner, state, branch, sha, outcome)
 
         # Decide against the baseline stored now, under the lock, not the one read before
         # the evaluation: a person may have set one meanwhile. The refusal, the keep and

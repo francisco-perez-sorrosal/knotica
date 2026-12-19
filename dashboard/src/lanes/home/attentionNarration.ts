@@ -5,6 +5,9 @@ const WHAT_TO_DO_LABEL = "What to do next:";
 
 const SCALAR_DIGITS = 4;
 
+/** The one command that previews the repair of either unattended-writer kind. */
+const PREVIEW_COMMAND = "knotica tend doctor unattended";
+
 type CountedKind = Extract<
   AttentionKind,
   | "refused_rework"
@@ -13,9 +16,14 @@ type CountedKind = Extract<
   | "gaps_answered_in_vault"
 >;
 
+type RepairKind = Extract<
+  AttentionKind,
+  "instrument_changed" | "unattended_commits"
+>;
+
 type PlainKind = Exclude<
   AttentionKind,
-  CountedKind | "baseline_unreachable" | "canary_alarm"
+  CountedKind | RepairKind | "baseline_unreachable" | "canary_alarm"
 >;
 
 /**
@@ -26,6 +34,7 @@ type PlainKind = Exclude<
  */
 export type Grounded =
   | { kind: CountedKind; count: number }
+  | { kind: RepairKind; count: number; vault: string }
   | { kind: PlainKind }
   | { kind: "baseline_unreachable"; baseline: number; lastScalar: number }
   | { kind: "canary_alarm"; message: string; fix: string };
@@ -36,6 +45,13 @@ const COUNTED_WORDS: Record<CountedKind, (count: number) => string> = {
   gaps_awaiting_discovery: (n) => `${n} open gap(s), no discovery run yet.`,
   gaps_answered_in_vault: (n) =>
     `${n} open gap(s) whose sources the vault already stores — retrieval or linking, not acquisition.`,
+};
+
+const REPAIR_WORDS: Record<RepairKind, (count: number) => string> = {
+  instrument_changed: (n) =>
+    `${n} part(s) of the instrument (band, baseline, golden set, canary) changed without a person's act.`,
+  unattended_commits: (n) =>
+    `${n} unpushed commit(s) made while no switch allowed the loop to write.`,
 };
 
 const PLAIN_WORDS: Record<PlainKind, string> = {
@@ -57,6 +73,9 @@ export function narrate(grounded: Grounded): string {
     // learn what to do. The table keeps a narration's line breaks.
     case "canary_alarm":
       return `${grounded.message}\n${WHAT_TO_DO_LABEL} ${grounded.fix}`;
+    case "instrument_changed":
+    case "unattended_commits":
+      return `${REPAIR_WORDS[grounded.kind](grounded.count)} Preview the repair: ${PREVIEW_COMMAND} --vault ${grounded.vault}`;
     case "arena_aborted":
     case "compile_ready":
     case "runner_active":

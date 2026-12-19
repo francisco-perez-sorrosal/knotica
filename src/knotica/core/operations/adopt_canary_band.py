@@ -15,7 +15,10 @@ was typed (its flags as typed, its ids as given), built from closed values only:
 ids, flags and the ids the person typed. It never carries an exception's text, a path the
 person did not type or anything of a question. The one write is one ``band-adopt`` commit of
 the state file (and the log entry the house writes), which the vault's writer refuses to
-anyone but a person. The main band, baseline, policy and loop state are never read or touched.
+anyone but a person. The state is rewritten whole: every field a newer build stored, in the
+band and the baseline too, is kept, and a stored state this build cannot read is refused with
+``RECORD_UNREADABLE`` rather than replaced. The main band, baseline, policy and loop state are
+never read or touched.
 """
 
 import random
@@ -34,12 +37,19 @@ from knotica.core.band import (
     CanaryState,
     MultipleName,
     canary_band_status,
-    parse_canary_state,
 )
 from knotica.core.canary_band_stats import bootstrap_seed, spread_upper
 from knotica.core.canary_words import COMMIT_DIGITS
 from knotica.core.comparison import MAX_MULTIPLE, MIN_MULTIPLE
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.kept_whole import (
+    Absent,
+    Parsed,
+    Unreadable,
+    document,
+    read_for_rewrite,
+    record_unreadable,
+)
 from knotica.core.noise_stats import (
     DEFAULT_RESAMPLES,
     RepeatScores,
@@ -142,7 +152,8 @@ def adopt_canary_band(
     """
     cleaned = _existing_topic(store, topic)
     with vault_mutation_span(vault_root):
-        stored = _stored_state(store, cleaned)
+        record = _stored_record(store, cleaned)
+        stored = CanaryState(topic=cleaned) if isinstance(record, Absent) else record.value
         if not ids:
             _refuse("no measurement was named", "name the canary measurements to put into use")
         if OUT_OF_USE in ids:
@@ -155,7 +166,7 @@ def adopt_canary_band(
             store, vault_root, TransactionOperation.BAND_ADOPT, cleaned, _title(state),
             principal=principal,
         ) as transaction:  # fmt: skip
-            transaction.write(canary_state_path(cleaned), state.model_dump_json(indent=2) + "\n")
+            transaction.write(canary_state_path(cleaned), document(record, state))
     return state
 
 
@@ -173,19 +184,15 @@ def _existing_topic(store: VaultStore, topic: str) -> str:
     return cleaned
 
 
-def _stored_state(store: VaultStore, topic: str) -> CanaryState:
-    """The stored state; a malformed file is read as none, a file that cannot be read refuses."""
+def _stored_record(store: VaultStore, topic: str) -> Absent | Parsed[CanaryState]:
+    """The stored state as the rewrite must see it; a state it cannot read, or not this topic's, refuses."""
     path = canary_state_path(topic)
-    if not store.exists(path):
-        return CanaryState(topic=topic)
-    try:
-        text = store.read_text(path)
-    except (OSError, UnicodeDecodeError):
-        _refuse(
-            f"the canary's state file of topic {topic} is unreadable",
-            "make the file readable in the vault, then put the measurements into use again",
-        )
-    return parse_canary_state(text, topic=topic)
+    stored = read_for_rewrite(store, path, CanaryState)
+    if isinstance(stored, Unreadable):
+        record_unreadable(path, stored.reason)
+    if isinstance(stored, Parsed) and stored.value.topic != topic:
+        record_unreadable(path, "it holds the state of another topic")
+    return stored
 
 
 def _title(state: CanaryState) -> str:

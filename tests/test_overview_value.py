@@ -23,12 +23,15 @@ import pytest
 from knotica.core import overview
 from knotica.core.attention_signals import Signal, SignalKind
 from knotica.core.config import CatalogEntry, VaultProblem
+from knotica.core.goals.project import Counted, NoneApproved
+from knotica.core.goals.record import Absent, Unreadable
 from knotica.core.last_activity import ActivityUnavailable, Times
 from knotica.core.metrics import (
     BASELINE_PROBE_HARNESS_VERSION,
     LEGACY_BASELINE_PROBE_HARNESS_VERSIONS,
 )
 from knotica.core.overview import (
+    FlightUnavailable,
     Managed,
     Overview,
     Score,
@@ -36,6 +39,7 @@ from knotica.core.overview import (
     TopicRead,
     VaultHole,
     VaultRead,
+    WorkInFlight,
     evaluations_newest_first,
     is_evaluation,
     managed_of,
@@ -57,12 +61,25 @@ BAND_IN_USE: dict[str, object] = {
 
 VAULT_KEYS = {"name", "default", "managed", "status", "last_activity", "attention", "topics"}
 HOLE_KEYS = {"name", "default", "managed", "status", "reason"}
-TOPIC_KEYS = {"name", "status", "score", "band", "trend", "last_activity", "signals"}
+TOPIC_KEYS = {
+    "name",
+    "status",
+    "score",
+    "band",
+    "trend",
+    "last_activity",
+    "signals",
+    "autonomy",
+    "goals",
+    "work_in_flight",
+}
 TOPIC_HOLE_KEYS = {"name", "status", "reason"}
 ACTIVITY_KEYS = {"status", "human", "agent", "gate", "policy", "unattributed"}
 SCORE_KEYS = {"scalar", "generation", "timestamp", "harness_version"}
 SIGNAL_KEYS = {"kind", "urgency", "lane", "count"}
 ATTENTION_KEYS = {"blocked", "waiting", "running"}
+GOALS_KEYS = {"state", "passing", "total", "reason"}
+FLIGHT_KEYS = {"open_claims", "awaiting_gate", "awaiting_rework"}
 
 
 def _record(
@@ -102,6 +119,9 @@ def _topic(name: str = "notes", **overrides: Any) -> TopicRead:
         "trend": Unknown(TrendReason.NO_BAND),
         "last_activity": _times(agent=datetime(2026, 12, 14, 17, 40, 5, tzinfo=UTC)),
         "signals": (),
+        "autonomy": "off",
+        "goals": Counted(1, 3),
+        "work_in_flight": WorkInFlight(0, 0, 0),
     }
     return TopicRead(**{**fields, **overrides})
 
@@ -168,6 +188,55 @@ def test_a_read_topic_holds_exactly_its_fields() -> None:
     assert (set(row), row["status"]) == (TOPIC_KEYS, "read")
 
 
+@pytest.mark.parametrize(
+    ("goals", "rendered"),
+    [
+        (Absent(), {"state": "absent"}),
+        (NoneApproved(), {"state": "none_approved"}),
+        (Counted(0, 6), {"state": "counted", "passing": 0, "total": 6}),
+        (Unreadable("malformed", "x"), {"state": "unreadable", "reason": "malformed"}),
+        (Unreadable("read_failed", "x"), {"state": "unreadable", "reason": "read_failed"}),
+    ],
+)
+def test_a_read_topic_renders_its_goals_as_the_pass_rate_shape_and_never_the_detail(
+    goals: Any, rendered: dict[str, Any]
+) -> None:
+    row = _rendered(_vault(topics=(_topic(goals=goals),)))["vaults"][0]["topics"][0]
+
+    assert row["goals"] == rendered
+
+
+@pytest.mark.parametrize(
+    ("work_in_flight", "rendered"),
+    [
+        (WorkInFlight(0, 0, 0), {"open_claims": 0, "awaiting_gate": 0, "awaiting_rework": 0}),
+        (WorkInFlight(2, 1, 3), {"open_claims": 2, "awaiting_gate": 1, "awaiting_rework": 3}),
+        (FlightUnavailable(), None),
+    ],
+)
+def test_a_read_topic_renders_its_work_in_flight_as_three_integers_or_null_when_unread(
+    work_in_flight: Any, rendered: dict[str, Any] | None
+) -> None:
+    row = _rendered(_vault(topics=(_topic(work_in_flight=work_in_flight),)))["vaults"][0]["topics"][
+        0
+    ]
+
+    assert row["work_in_flight"] == rendered
+
+
+def test_a_read_topics_work_in_flight_comes_after_its_goals() -> None:
+    row = _rendered(_vault(topics=(_topic(),)))["vaults"][0]["topics"][0]
+
+    assert list(row)[-2:] == ["goals", "work_in_flight"]
+
+
+@pytest.mark.parametrize("autonomy", ["on", "off"])
+def test_a_read_topic_renders_its_autonomy_as_given(autonomy: str) -> None:
+    row = _rendered(_vault(topics=(_topic(autonomy=autonomy),)))["vaults"][0]["topics"][0]
+
+    assert row["autonomy"] == autonomy
+
+
 def test_a_topic_that_could_not_be_read_holds_only_its_name_status_and_reason() -> None:
     row = _rendered(_vault(topics=(TopicHole("locked"),)))["vaults"][0]["topics"][0]
 
@@ -196,6 +265,8 @@ def test_a_walk_over_a_full_answer_finds_no_key_outside_the_specification() -> N
         | SCORE_KEYS
         | SIGNAL_KEYS
         | ATTENTION_KEYS
+        | GOALS_KEYS
+        | FLIGHT_KEYS
     )
     assert set(_keys_in(answer)) <= allowed
 
@@ -252,6 +323,17 @@ def test_a_vaults_attention_counts_the_rows_of_its_topics_by_urgency() -> None:
     attention = _vault(topics=topics).attention
 
     assert (attention.blocked, attention.waiting, attention.running) == (1, 2, 1)
+
+
+def test_a_vaults_attention_counts_the_two_unattended_kinds_by_their_urgency() -> None:
+    topics = (
+        _topic("a", signals=(_signal(SignalKind.INSTRUMENT_CHANGED, 2),)),
+        _topic("b", signals=(_signal(SignalKind.UNATTENDED_COMMITS, 5),)),
+    )
+
+    attention = _vault(topics=topics).attention
+
+    assert (attention.blocked, attention.waiting, attention.running) == (1, 1, 0)
 
 
 def test_a_vault_with_no_topic_needs_no_attention() -> None:
@@ -498,6 +580,7 @@ def test_the_rendered_band_is_a_copy_so_a_caller_cannot_reach_the_value_through_
 ALLOWED_KNOTICA_IMPORTS = {
     "knotica.core.attention_signals",
     "knotica.core.config",
+    "knotica.core.goals.project",
     "knotica.core.last_activity",
     "knotica.core.metrics",
     "knotica.core.records",

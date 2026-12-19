@@ -51,6 +51,7 @@ from knotica.core.branch_namespaces import (
     quarantine_branch_name,
     suggestion_id_from_branch,
 )
+from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.best_effort import best_effort
 from knotica.core.candidate_gate import gate_principal
 from knotica.core.comparison import Member, passes
@@ -81,6 +82,8 @@ __all__ = [
     "gate_source_candidate",
     "handle_source_pass",
     "handle_source_refuse",
+    "holds_the_baseline",
+    "require_default_checkout",
     "suggestion_id_from_branch",
 ]
 
@@ -123,10 +126,13 @@ def gate_source_candidate(
     """
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
+        # The span acted for the runner's topic; the merge or the quarantine and the stamp
+        # that follow change the candidate's, whose switch is its own.
+        refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
         stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
             runner._topic
         )
-        if not _holds_the_baseline(runner, stored_now, outcome):
+        if not holds_the_baseline(runner, stored_now, outcome):
             return handle_source_refuse(runner, stored_now, branch, sha, outcome)
         # The default branch's tip before the merge: what the grower diffs from.
         merge_base = runner._vcs.ref_sha(runner._vcs.default_branch())
@@ -135,7 +141,7 @@ def gate_source_candidate(
     return result
 
 
-def _holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
+def holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
     """Whether the source's reading is not worse than the stored baseline.
 
     Any reading is compared, whatever its instrument: unlike the prompt candidate's gate,
@@ -191,7 +197,7 @@ def handle_source_pass(
         result = runner._keep(state, branch, sha, outcome)
         # ``_keep`` checks out the default branch (or raises); re-verify before
         # the load-bearing record commit so it can never land on the wrong branch.
-        _require_default_checkout(runner)
+        require_default_checkout(runner)
         gate_outcome = {
             "verdict": GATE_VERDICT_MERGED,
             "scalar": float(outcome.scalar),
@@ -244,7 +250,7 @@ def handle_source_refuse(
         # The diff commit above briefly checked out the quarantine branch; verify
         # the checkout is back on default before the load-bearing record commit so
         # a failed restore fails loud rather than misrouting the commit onto loop/x.
-        _require_default_checkout(runner)
+        require_default_checkout(runner)
         apply_gate_outcome(
             runner._store,
             runner._root,
@@ -565,7 +571,7 @@ def _commit_quarantine_diff(
         runner._vcs.checkout_branch(default)
 
 
-def _require_default_checkout(runner: "LoopRunner") -> None:
+def require_default_checkout(runner: "LoopRunner") -> None:
     """Assert the live checkout is on the default branch before a load-bearing commit.
 
     The gate-outcome record commit uses a ``VaultTransaction`` with no

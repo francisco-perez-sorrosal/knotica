@@ -47,6 +47,11 @@ class ErrorCode(StrEnum):
     NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
     ANCHOR_DEGRADED = "ANCHOR_DEGRADED"
     ACCESS_DENIED = "ACCESS_DENIED"
+    WRITER_FLOOR = "WRITER_FLOOR"
+    RECORD_UNREADABLE = "RECORD_UNREADABLE"
+    GOAL_NOT_FOUND = "GOAL_NOT_FOUND"
+    CLAIM_HELD = "CLAIM_HELD"
+    UNCLEAN_EXIT = "UNCLEAN_EXIT"
 
 
 class NotConfiguredCause(StrEnum):
@@ -110,6 +115,22 @@ DEFAULT_FIX: Mapping[ErrorCode, str] = MappingProxyType(
         ErrorCode.ACCESS_DENIED: (
             "The call needs a principal that has been granted this capability class;"
             " ask a principal that holds it to make the call."
+        ),
+        ErrorCode.WRITER_FLOOR: (
+            "Run a build at or above the vault's writer floor; this build may read the"
+            " vault and may not change it."
+        ),
+        ErrorCode.RECORD_UNREADABLE: (
+            "Restore the record from the vault's history, or remove it by hand, then call again."
+        ),
+        ErrorCode.GOAL_NOT_FOUND: (
+            "Call `improve action=goals goals_action=read` for this topic to see current goal ids."
+        ),
+        ErrorCode.CLAIM_HELD: (
+            "Choose another work item, or continue the open claim on its candidate."
+        ),
+        ErrorCode.UNCLEAN_EXIT: (
+            "Fix each condition the message names, then call end again; a dry run lists them."
         ),
     }
 )

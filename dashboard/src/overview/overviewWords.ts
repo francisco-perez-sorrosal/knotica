@@ -7,10 +7,12 @@ import type { IconName } from "../icons";
 import type { SectionTone } from "../SectionCard";
 import type {
   ActivityKind,
+  GoalsSummary,
   OverviewBand,
   OverviewScore,
   Signal,
   Trend,
+  WorkInFlight,
 } from "./types";
 
 export type WordTone = SectionTone | "muted" | "running";
@@ -102,6 +104,14 @@ const SIGNAL_WORDS = new Map<string, (n: number) => string>([
   ["canary_alarm", () => "canary alarm fired"],
   ["compile_ready", () => "ready to compile"],
   ["runner_active", () => "runner running"],
+  [
+    "instrument_changed",
+    (n) => `${plural(n, "instrument part")} changed without a person`,
+  ],
+  [
+    "unattended_commits",
+    (n) => `${plural(n, "unpushed commit")} made while switched off`,
+  ],
 ]);
 
 export function signalWords({ kind, urgency, count }: Signal): SignalWords {
@@ -109,6 +119,117 @@ export function signalWords({ kind, urgency, count }: Signal): SignalWords {
   return {
     text: words ? words(count) : `${spaced(kind)} (${count})`,
     ...(URGENCY_LOOK[urgency] ?? URGENCY_LOOK.blocked),
+  };
+}
+
+/** A topic's autonomy as words: the table's cell, and the sentence the lane tells. */
+export interface AutonomyWords {
+  text: string;
+  /** What it means for the loop; null for a value not known, which claims nothing. */
+  sentence: string | null;
+  tone: WordTone;
+}
+
+const AUTONOMY_WORDS = new Map<string, Omit<AutonomyWords, "text">>([
+  [
+    "on",
+    {
+      sentence:
+        "The loop works on this topic from its next cycle, and its passes may bill.",
+      tone: "neutral",
+    },
+  ],
+  ["off", { sentence: "The loop leaves this topic alone.", tone: "muted" }],
+]);
+
+/** An absent autonomy reads `off`, as an absent record does: never permission. */
+export function autonomyWords(autonomy: string | undefined): AutonomyWords {
+  const value = autonomy ?? "off";
+  const known = AUTONOMY_WORDS.get(value);
+  return known
+    ? { text: value, ...known }
+    : { text: spaced(value), sentence: null, tone: "neutral" };
+}
+
+/** Where a goals state is told: the overview's cell, or the Observe stage's stat. */
+export type GoalsPlace = "cell" | "stat";
+
+/** The pass rate as words, with a sentence only where a reason can be told. */
+export interface GoalsWords {
+  text: string;
+  tone: WordTone;
+  hint: string | null;
+}
+
+const GOALS_UNREADABLE_HINTS = new Map([
+  [
+    "malformed",
+    "The goals record was changed outside knotica and cannot be read. Ask the owner to restore it from the vault's history.",
+  ],
+  ["read_failed", "The file could not be read; try again."],
+]);
+
+// A rate is a measurement, never a verdict: no state is `good` or `bad`, and an
+// absence is muted rather than neutral so it never reads as a count of zero.
+const goalsWord = (place: GoalsPlace, cell: string, stat: string): string =>
+  place === "cell" ? cell : stat;
+
+/** A state this build does not know is shown as itself, spaced. */
+export function goalsWords(goals: GoalsSummary, place: GoalsPlace): GoalsWords {
+  switch (goals.state) {
+    case "absent":
+      return { text: "no goals", tone: "muted", hint: null };
+    case "none_approved":
+      return {
+        text: goalsWord(place, "no approved goals", "none approved"),
+        tone: "neutral",
+        hint: null,
+      };
+    case "counted":
+      return {
+        text: `${goals.passing} of ${goals.total} passing`,
+        tone: "neutral",
+        hint: null,
+      };
+    case "unreadable":
+      return {
+        text: goalsWord(place, "goals unreadable", "unreadable"),
+        tone: "neutral",
+        hint: GOALS_UNREADABLE_HINTS.get(goals.reason) ?? null,
+      };
+    default:
+      return {
+        text: spaced((goals as { state: string }).state),
+        tone: "neutral",
+        hint: null,
+      };
+  }
+}
+
+/** The work in flight as words, with the sentence that names its three terms. */
+export interface InFlightWords {
+  text: string;
+  tone: WordTone;
+  hint: string | null;
+}
+
+const IN_FLIGHT_HINT =
+  "Work in flight on this topic: open claims are sessions' branches, open until a session publishes them; at the gate is published work waiting to be judged; refused is work the gate kept for rework.";
+
+/** Absent (a server before the field) or null (branches not read) claims nothing,
+ *  so it is a muted dash and never a zero; refused work is the one thing to warn of. */
+export function inFlightWords(
+  counts: WorkInFlight | null | undefined,
+): InFlightWords {
+  if (counts === undefined || counts === null)
+    return { text: "—", tone: "muted", hint: null };
+  const { open_claims, awaiting_gate, awaiting_rework } = counts;
+  if (open_claims + awaiting_gate + awaiting_rework === 0)
+    return { text: "none", tone: "muted", hint: IN_FLIGHT_HINT };
+  return {
+    text: `${open_claims} claimed · ${awaiting_gate} at the gate · ${awaiting_rework} refused`,
+    tone: awaiting_rework > 0 ? "warn" : "neutral",
+    hint: IN_FLIGHT_HINT,
   };
 }
 

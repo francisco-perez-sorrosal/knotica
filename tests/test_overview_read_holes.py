@@ -205,7 +205,14 @@ def test_a_vault_with_a_problem_is_a_hole_with_its_reason_and_nothing_of_it_is_r
     root = _a_vault_with(problem, tmp_path, vault_seed, held)
     config = write_config(tmp_path, {"broken": root}, default="broken")
     _fail_if_called(
-        monkeypatch, "LocalFSStore", "VaultVcs", "topic_listing", "read_last_activity", "read_topic"
+        monkeypatch,
+        "LocalFSStore",
+        "VaultVcs",
+        "topic_listing",
+        "fold_activity",
+        "read_switches",
+        "read_vault_history",
+        "read_topic",
     )
 
     assert _overview(config).vaults == (VaultHole("broken", True, Managed.STANDALONE, problem),)
@@ -295,8 +302,8 @@ def test_a_reading_failure_of_the_vault_makes_it_a_hole_and_hides_no_other(
 
 
 @pytest.mark.parametrize("failure", FAILURES, ids=FAILURE_IDS)
-@pytest.mark.parametrize("reader", ["VaultVcs", "read_last_activity"])
-def test_a_failure_of_the_history_leaves_its_times_unavailable_and_the_rest_read(
+@pytest.mark.parametrize("reader", ["VaultVcs", "read_switches"])
+def test_a_failure_of_the_history_leaves_its_times_unavailable_every_topic_off_and_the_rest_read(
     tmp_path: Path,
     template_vault: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -313,6 +320,7 @@ def test_a_failure_of_the_history_leaves_its_times_unavailable_and_the_rest_read
     (topic,) = vault.topics
     assert isinstance(topic, TopicRead)
     assert topic.last_activity == ActivityUnavailable()
+    assert topic.autonomy == "off"
 
 
 @pytest.mark.parametrize("failure", FAILURES, ids=FAILURE_IDS)
@@ -323,7 +331,7 @@ def test_a_reading_failure_of_a_topic_makes_the_topic_a_hole_and_the_vault_is_re
     failure: BaseException,
 ) -> None:
     config = write_config(tmp_path, {"alpha": template_vault}, default="alpha")
-    _raising_for(monkeypatch, "read_loop_state", template_vault, failure)
+    _raising_for(monkeypatch, "read_for_rewrite", template_vault, failure)
 
     (vault,) = _overview(config).vaults
 
@@ -331,10 +339,10 @@ def test_a_reading_failure_of_a_topic_makes_the_topic_a_hole_and_the_vault_is_re
     assert vault.topics == (TopicHole(TOPIC),)
 
 
-GUARDED_READERS = ["LocalFSStore", "topic_listing", "VaultVcs", "read_last_activity"]
+GUARDED_READERS = ["LocalFSStore", "topic_listing", "VaultVcs", "read_switches"]
 
 
-@pytest.mark.parametrize("reader", [*GUARDED_READERS, "read_loop_state"])
+@pytest.mark.parametrize("reader", [*GUARDED_READERS, "read_for_rewrite"])
 @pytest.mark.parametrize("failure", FAILURES, ids=FAILURE_IDS)
 def test_no_path_and_no_text_of_a_failure_reaches_the_answer_and_the_log_names_the_vault(
     tmp_path: Path,

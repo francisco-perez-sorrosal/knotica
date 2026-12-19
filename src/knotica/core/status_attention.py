@@ -3,7 +3,7 @@
 Pulled out of :mod:`knotica.core.status` so the cross-topic inbox has one home
 that the dashboard's Home rail and ``knotica status --nudge`` both read through
 the served payload. Pure reads over a :class:`~knotica.store.VaultStore`: small
-file reads per topic, one git history read per vault, no lock, no mutation.
+file reads per topic, a fixed set of git reads per vault, no lock, no mutation.
 
 What needs a person is decided here, once per topic, by the rule of
 :mod:`knotica.core.attention_signals` over the very fields the row answers.
@@ -25,7 +25,7 @@ from knotica.core.attention_signals import AttentionFacts, Signal, render_signal
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.lint import LOG_PATH
 from knotica.core.loop_heartbeat import read_runner_liveness
-from knotica.core.loop_state import LoopState, read_loop_state
+from knotica.core.loop_state import LoopState, loop_state_path, read_loop_state
 from knotica.core.metrics import last_eval_summary, read_last_metrics
 from knotica.core import status_canary
 from knotica.core.records import parse_log_entries
@@ -39,6 +39,14 @@ from knotica.core.status_noise import _baseline_unreachable
 from knotica.core.topics import topic_directories
 from knotica.core.touch_metric import read_touch_metric, touch_metric_payload
 from knotica.core.trainset import count_query_train_examples
+from knotica.core.unattended_facts import (
+    LoopStateDrift,
+    TopicUnattended,
+    VaultHistoryFacts,
+    flagged_by_topic,
+    instrument_drift,
+)
+from knotica.core.unattended_read import HistoryUnavailable, read_vault_history
 from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
 
@@ -87,8 +95,10 @@ def attention_status(
       lint date and whether it has gone stale; no ``lint_vault`` pass runs.
     * **No note-anchor resolution.** The drift row is a marker only, with no
       computed count -- it pays for itself on expansion, not on every poll.
-    * **One git subprocess, whatever the topic count**: the single history read
-      behind ``human_touch``. Every other field is a small file read, so the
+    * **A fixed number of git subprocesses, whatever the topic count**: the history
+      read behind ``human_touch`` and the vault's history read once for the two
+      unattended kinds (:func:`~knotica.core.unattended_read.read_vault_history`, at
+      most eight processes). Every other field is a small file read, so the
       whole-vault cost grows only in the number of topics, never in git spawns.
 
     Runner liveness reads :func:`~knotica.core.loop_heartbeat.read_runner_liveness`
@@ -100,6 +110,9 @@ def attention_status(
     need me?" has no single-topic reading. ``schema_version`` is the envelope's
     version, which the dispatcher in :mod:`knotica.core.status` owns.
     """
+    vcs = VaultVcs(vault_path)
+    names = topic_directories(store)
+    history = read_vault_history(vcs, names)
     rows = [
         attention_row(
             store,
@@ -107,8 +120,9 @@ def attention_status(
             name,
             loop_state=read_loop_state(store, name),
             golden_in_force=read_golden_manifest_sha(store, name),
+            history=history,
         ).rendered
-        for name in topic_directories(store)
+        for name in names
     ]
     return {
         "schema_version": schema_version,
@@ -124,7 +138,7 @@ def attention_status(
             "runners_alive": sum(1 for row in rows if row["runner"]["alive"]),
         },
         "last_lint": last_lint_status(store),
-        "human_touch": touch_metric_payload(read_touch_metric(VaultVcs(vault_path))),
+        "human_touch": touch_metric_payload(read_touch_metric(vcs)),
         # Marker, never a count: resolving drift means resolving every note's
         # anchor, which is exactly the cost this view exists to avoid.
         "drift": {"default_collapsed": True, "count": None},
@@ -138,11 +152,14 @@ def attention_row(
     *,
     loop_state: LoopState | None,
     golden_in_force: str | None,
+    history: VaultHistoryFacts | HistoryUnavailable,
 ) -> AttentionReading:
     """One topic's attention row -- small file reads only, no git, no lint.
 
-    ``loop_state`` and ``golden_in_force`` are read once per topic by the caller
-    and handed in, so the row spends no read of its own on either.
+    ``loop_state``, ``golden_in_force`` and ``history`` (the vault's, read once for all its
+    topics) are handed in by the caller, so the row spends no read of its own on any of them.
+    A ``loop_state`` of ``None`` is an absent file or one that cannot be parsed, and the row
+    tells them apart by one ``exists`` only when that decides whether the loop state moved.
 
     Counted at the store's read methods (``exists``, ``read_text``, ``list_dir``), a vault
     costs 3 reads and a topic with no canary 12, the canary folder's ``exists`` among them,
@@ -199,7 +216,32 @@ def attention_row(
             status_canary.canary_report(store, topic, loop_state)
         ),
     }
-    return AttentionReading.of(fields)
+    return AttentionReading.of(fields, _unattended_of(store, topic, loop_state, history))
+
+
+def _unattended_of(
+    store: VaultStore,
+    topic: str,
+    head: LoopState | None,
+    history: VaultHistoryFacts | HistoryUnavailable,
+) -> TopicUnattended:
+    """The two counts of the unattended kinds; both zero when the vault's history was not read.
+
+    A head loop state that cannot be parsed is not an absent one: read as empty it would look
+    like a band removed, so it raises no part of the loop state.
+    """
+    if isinstance(history, HistoryUnavailable):
+        return TopicUnattended(drift_parts=0, flagged=0)
+    parts = instrument_drift(history, topic, head)
+    if (
+        head is None
+        and any(isinstance(part, LoopStateDrift) for part in parts)
+        and store.exists(loop_state_path(topic))
+    ):
+        parts = frozenset(part for part in parts if not isinstance(part, LoopStateDrift))
+    return TopicUnattended(
+        drift_parts=len(parts), flagged=len(flagged_by_topic(history).get(topic, ()))
+    )
 
 
 @dataclass(frozen=True)
@@ -208,7 +250,7 @@ class AttentionReading:
 
     ``rendered`` is the row the view answers: every field it held before the
     rule moved to the server, then ``signals``. Build it with :meth:`of`, which
-    takes the facts from those fields themselves.
+    takes the facts from those fields themselves and the two unattended counts beside them.
     """
 
     facts: AttentionFacts
@@ -216,14 +258,14 @@ class AttentionReading:
     rendered: dict[str, Any]
 
     @classmethod
-    def of(cls, fields: Mapping[str, Any]) -> AttentionReading:
-        facts = _facts_of(fields)
+    def of(cls, fields: Mapping[str, Any], unattended: TopicUnattended) -> AttentionReading:
+        facts = _facts_of(fields, unattended)
         signals = signals_of(facts)
         return cls(facts, signals, {**fields, "signals": render_signals(signals)})
 
 
-def _facts_of(fields: Mapping[str, Any]) -> AttentionFacts:
-    """The facts the rule reads, as the row's own fields hold them."""
+def _facts_of(fields: Mapping[str, Any], unattended: TopicUnattended) -> AttentionFacts:
+    """The facts the rule reads: the row's own fields, and the history's two counts."""
     suggestions, gaps = fields["suggestions"], fields["gaps"]
     return AttentionFacts(
         refused_awaiting_rework=suggestions["refused_awaiting_rework"],
@@ -237,6 +279,8 @@ def _facts_of(fields: Mapping[str, Any]) -> AttentionFacts:
         canary_alarm=fields["canary_alarm"],
         compile_ready=fields["compile_ready"],
         runner_alive=fields["runner"]["alive"],
+        instrument_drift_parts=unattended.drift_parts,
+        flagged_commits=unattended.flagged,
     )
 
 

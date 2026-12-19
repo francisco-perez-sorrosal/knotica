@@ -32,11 +32,12 @@ from typing import Any
 
 import pytest
 
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gap_classifier import gaps_path
 from support.bound import apply_gap_decision, suggestions_path
 from knotica.store import LocalFSStore
 from support.bound import VaultTransaction
-from support.vault import git_commit_count, git_status_porcelain, run_git
+from support.vault import git_commit_count, git_head_sha, git_status_porcelain, run_git
 
 TOPIC = "agentic-systems"
 
@@ -461,3 +462,83 @@ def test_a_failing_cascade_write_leaves_the_gap_open_too(
     assert _suggestions_of(store)["sug-survives"].status == "approved"
     assert git_commit_count(template_vault) == before
     assert git_status_porcelain(template_vault) == ""
+
+
+# ---------------------------------------------------------------------------
+# A gaps file that does not parse: every rewriter refuses, nothing is written
+# ---------------------------------------------------------------------------
+
+_STORED_VALUE = "stored-value-7"
+
+
+def _seed_unreadable_gaps(store, root: Path) -> str:
+    """A gaps file whose second line cannot be read; returns the bytes stored."""
+    stored = _gap_record(gap_id="gap-fine").to_json_line() + f'\n{{"gap_id": "{_STORED_VALUE}"}}\n'
+    with VaultTransaction(store, root, "test_seed", TOPIC, "seed an unreadable file") as txn:
+        txn.write(gaps_path(TOPIC), stored)
+    return stored
+
+
+def _assert_refused_unreadable(error: KnoticaError, store, root: Path, stored: str, head: str):
+    assert error.code is ErrorCode.RECORD_UNREADABLE
+    assert gaps_path(TOPIC) in error.message
+    assert "line 2" in error.message
+    assert _STORED_VALUE not in error.message, "a refusal never repeats a stored value"
+    assert store.read_text(gaps_path(TOPIC)) == stored
+    assert git_head_sha(root) == head
+    assert git_status_porcelain(root) == ""
+
+
+def test_a_gap_decision_over_a_gaps_file_that_does_not_parse_is_refused(
+    template_vault: Path,
+) -> None:
+    store = LocalFSStore(template_vault)
+    stored = _seed_unreadable_gaps(store, template_vault)
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        apply_gap_decision(
+            store, template_vault, TOPIC, "gap-fine", decision="dismiss", reason="stale"
+        )
+
+    _assert_refused_unreadable(refused.value, store, template_vault, stored, head)
+
+
+def test_a_drain_over_a_gaps_file_that_does_not_parse_is_refused(template_vault: Path) -> None:
+    from support.bound import refresh_suggestions_for_gaps
+
+    store = LocalFSStore(template_vault)
+    stored = _seed_unreadable_gaps(store, template_vault)
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        refresh_suggestions_for_gaps(
+            store,
+            template_vault,
+            TOPIC,
+            service=_FakeDiscoveryService([_candidate("https://arxiv.org/abs/2302.01318")]),
+        )
+
+    _assert_refused_unreadable(refused.value, store, template_vault, stored, head)
+
+
+def test_a_merged_gate_stamp_over_a_gaps_file_that_does_not_parse_is_refused(
+    template_vault: Path,
+) -> None:
+    from support.bound import apply_gate_outcome
+
+    store = LocalFSStore(template_vault)
+    _seed_suggestions(
+        store, template_vault, [_suggestion_record(suggestion_id="sug-gate", gap_id="gap-fine")]
+    )
+    stored = _seed_unreadable_gaps(store, template_vault)
+    head = git_head_sha(template_vault)
+    outcome = {"verdict": "merged", "scalar": 0.97, "baseline_scalar": 0.96, "ref": "loop/x/y"}
+
+    with pytest.raises(KnoticaError) as refused:
+        apply_gate_outcome(
+            store, template_vault, TOPIC, "sug-gate", verdict="merged", gate_outcome=outcome
+        )
+
+    _assert_refused_unreadable(refused.value, store, template_vault, stored, head)
+    assert _suggestions_of(store)["sug-gate"].status == "approved"

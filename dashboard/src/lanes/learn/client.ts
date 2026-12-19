@@ -24,7 +24,7 @@ export interface LearnToolCalls {
    * `vault action=create` seeds at most one topic, so every topic after the
    * first comes from here. The vault is required: a topic is written where the
    * person is looking, and an empty name would fall to the configured default,
-   * which a billed loop follows.
+   * the vault an act acts on when it names none.
    *
    * Deterministic and unbilled -- no server-side model -- so it keeps the
    * default request timeout rather than the LLM deadline.

@@ -290,12 +290,18 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_file_size_ratchet.py
+      - tests/test_format_level.py
+      - tests/test_kept_whole.py
       - tests/test_query_retrieval.py
       - tests/test_search.py
       - tests/test_search_in_process.py
       - tests/test_store.py
       - tests/test_store_links.py
+      - tests/test_store_read_as_stored.py
       - tests/test_vault_layout.py
+      - tests/test_vcs_refs.py
+      - tests/test_writer_floor.py
+      - tests/test_writer_floor_census.py
 file_dependencies:
   - "src/knotica/store/**"
   - "src/knotica/search/**"
@@ -320,6 +326,7 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/core/session/
       - tests/test_access_decision.py
       - tests/test_access_refusal_fix.py
       - tests/test_architecture_boundaries.py
@@ -353,6 +360,7 @@ selectors:
       - tests/test_overview_value.py
       - tests/test_overview_read.py
       - tests/test_overview_read_holes.py
+      - tests/test_overview_read_flight.py
       - tests/test_links.py
       - tests/test_lint.py
       - tests/test_lint_citation_wikilinks.py
@@ -402,6 +410,24 @@ selectors:
       - tests/test_vcs_history.py
       - tests/test_vcs_history_canary.py
       - tests/test_vcs_trailers.py
+      - tests/test_goals_approval.py
+      - tests/test_goals_check_core.py
+      - tests/test_goals_check_run.py
+      - tests/test_goals_pre_canary_rows.py
+      - tests/test_goals_project.py
+      - tests/test_goals_read.py
+      - tests/test_goals_record_operation.py
+      - tests/test_goals_record_refusals.py
+      - tests/test_goals_record_types.py
+      - tests/test_goals_source_names.py
+      - tests/test_goals_status_field.py
+      - tests/test_goals_verdict.py
+      - tests/test_golden_review_revealed.py
+      - tests/test_hot_layer.py
+      - tests/test_hot_print.py
+      - tests/test_hot_write.py
+      - tests/test_progress_append.py
+      - tests/test_progress_journal.py
 file_dependencies:
   - "src/knotica/core/__init__.py"
   - "src/knotica/core/baseline_probe.py"
@@ -426,8 +452,10 @@ file_dependencies:
   - "src/knotica/core/process_model.py"
   - "src/knotica/core/prompts.py"
   - "src/knotica/core/records/"
+  - "src/knotica/core/session/"
   - "src/knotica/core/retrieval_diagnostics.py"
   - "src/knotica/core/retrieval_diagnostics_read.py"
+  - "src/knotica/core/run_ceilings.py"
   - "src/knotica/core/schema.py"
   - "src/knotica/core/scrub.py"
   - "src/knotica/core/status.py"
@@ -440,6 +468,7 @@ file_dependencies:
   - "src/knotica/core/vault_metadata_tree.py"
   - "src/knotica/core/vault_scaffold.py"
   - "src/knotica/core/vcs.py"
+  - "src/knotica/core/vcs_branches.py"
   - "src/knotica/core/vcs_history.py"
   - "src/knotica/core/operations/__init__.py"
   - "src/knotica/core/operations/create_topic.py"
@@ -449,7 +478,7 @@ file_dependencies:
   - "src/knotica/core/operations/reflow_sources.py"
   - "src/knotica/core/operations/store_source.py"
   - "src/knotica/core/operations/write_page.py"
-integration_boundaries: ["mcp-surface", "cli-surface", "service-lifecycle", "loop-runtime"]   # planner-owned; core/process_model.py is projected by the lane dispatchers (mcp-surface) and by `knotica lane` (cli-surface) — process-swimlanes M1/M2; wiki_status view="attention" reads service.manager.status()/resolve_watched_topics() (service-lifecycle) and read_runner_liveness (loop-runtime) for cross-topic runner liveness — process-swimlanes M2/2.1
+integration_boundaries: ["mcp-surface", "cli-surface", "service-lifecycle", "loop-runtime"]   # planner-owned; core/process_model.py is projected by the lane dispatchers (mcp-surface) and by `knotica lane` (cli-surface) — process-swimlanes M1/M2; wiki_status view="attention" reads service.manager.status() (service-lifecycle) and read_runner_liveness (loop-runtime) for cross-topic runner liveness — process-swimlanes M2/2.1
 parallel_safe: true
 shared_fixture_scope: per-suite
 shared_state: tmp_path
@@ -579,6 +608,11 @@ selectors:
       - tests/test_wiki_status_gaps.py
       - tests/test_wiki_status_scope_view.py
       - tests/test_wiki_status_suggestions.py
+      - tests/test_mcp_goals_charter.py
+      - tests/test_mcp_goals_check.py
+      - tests/test_mcp_goals_read.py
+      - tests/test_mcp_session_layer.py
+      - tests/test_mcp_work_session.py
 file_dependencies:
   - "src/knotica/mcp_server/**"
   - "src/knotica/dashboard/**"
@@ -642,6 +676,12 @@ selectors:
       - tests/test_file_size_ratchet.py
       - tests/test_status_nudge.py
       - tests/test_status_nudge_canary.py
+      - tests/test_cli_goals.py
+      - tests/test_cli_session_layer.py
+      - tests/test_cli_work_session.py
+      - tests/test_cli_work_session_acts.py
+      - tests/test_cli_work_session_wiring.py
+      - tests/test_status_hot_section.py
 file_dependencies:
   - "src/knotica/cli/**"
 integration_boundaries: ["mcp-surface", "plugin-layer"]   # planner-owned; COMMAND_NAMES is gated against docs/reference.md and hooks/session_start.sh — process-swimlanes M0/P5,P8
@@ -667,6 +707,7 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_architecture_boundaries.py
+      - tests/test_canary_state_kept_whole.py
       - tests/test_evals_cache.py
       - tests/test_evals_citations.py
       - tests/test_evals_config.py
@@ -712,6 +753,7 @@ selectors:
       - tests/test_canary_scored.py
       - tests/test_canary_look.py
       - tests/test_canary_look_why.py
+      - tests/test_canary_look_plan_records.py
       - tests/test_canary_measure.py
       - tests/test_canary_shared_accounting.py
       - tests/test_canary_interrupt.py
@@ -802,10 +844,12 @@ selectors:
   - strategy: pytest-globs
     arg:
       - tests/test_arena.py
+      - tests/test_arena_compile_kept_whole.py
       - tests/test_arena_eval_scorer.py
       - tests/test_arena_race_characterization.py
       - tests/test_arena_leaves_no_clone.py
       - tests/test_arena_scorer_provenance.py
+      - tests/test_autonomy.py
       - tests/test_best_effort_characterization.py
       - tests/test_branch_namespaces_characterization.py
       - tests/test_branch_scoreboard.py
@@ -863,6 +907,9 @@ selectors:
       - tests/test_loop_state_additive_fields.py
       - tests/test_loop_state_band_fields.py
       - tests/test_loop_state_locked_read.py
+      - tests/test_repair_plan.py
+      - tests/test_work_gate.py
+      - tests/test_work_gate_guards.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
       - tests/test_status_canary.py
@@ -870,7 +917,12 @@ selectors:
       - tests/test_canary_main_history.py
       - tests/test_canary_report_contract.py
       - tests/test_metrics_read_band.py
+      - tests/test_switch_autonomy.py
       - tests/test_td011_eval_rearm.py
+      - tests/test_unattended_facts.py
+      - tests/test_unattended_read.py
+      - tests/test_unattended_repair.py
+      - tests/test_unattended_repair_read.py
 file_dependencies:
   - "src/knotica/core/loop.py"
   - "src/knotica/core/loop_observe.py"
@@ -887,6 +939,7 @@ file_dependencies:
   - "src/knotica/core/arena.py"
   - "src/knotica/core/arena_resolve.py"
   - "src/knotica/core/candidate_gate.py"
+  - "src/knotica/core/work_gate.py"
   - "src/knotica/core/branch_namespaces.py"
   - "src/knotica/core/branch_scoreboard.py"
   - "src/knotica/core/branch_delete.py"
@@ -1074,12 +1127,13 @@ selectors:
     arg:
       - tests/test_access_edges_scheduled.py
       - tests/test_cli_service.py
+      - tests/test_code_freshness.py
       - tests/test_file_size_ratchet.py
       - tests/test_service_daemon_env.py
       - tests/test_service_manager.py
 file_dependencies:
   - "src/knotica/service/**"
-integration_boundaries: ["vault-semantics"]   # planner-owned; wiki_status view="attention" (core/status.py) calls service.manager.status()/resolve_watched_topics() for cross-topic runner liveness — process-swimlanes M2/2.1
+integration_boundaries: ["vault-semantics"]   # planner-owned; wiki_status view="attention" (core/status.py) calls service.manager.status() for cross-topic runner liveness — process-swimlanes M2/2.1
 parallel_safe: true
 shared_fixture_scope: per-suite
 shared_state: tmp_path
@@ -1113,6 +1167,7 @@ selectors:
       - tests/test_packaging_evals_extra.py
       - tests/test_plugin_manifest.py
       - tests/test_referential_integrity_gate.py
+      - tests/test_id_citation_gate_paths.py
       - tests/test_surface_consistency_gate.py
       - tests/test_template.py
 file_dependencies:
@@ -1283,6 +1338,24 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_canary_named_paths.py` | 10 | `tests/acceptance/` — existing readers of a named path reading no dot folder | Outer-loop acceptance tests, same reason: they start the MCP server as a child process and compare its answers over stdio. |
 | `test_canary_contamination.py` | 5 | `tests/acceptance/` — what a canary act lets out of its process: its output, its logs and the processes it starts | Outer-loop acceptance tests, same reason: they run the command as a child process with the model SDK's real client against a loopback server. |
 | `test_portability_scan.py` | 124 | `tests/support/portability.py` — the scan that finds process and OS coupling in a package's own source | Test infrastructure; no group's `file_dependencies` covers `tests/support/` (Note 3). Runs on sample packages in `tmp_path`, so it is cheap (about 1 s). |
+| `test_unattended_autonomy_switch.py` | 35 | `tests/acceptance/` — a topic's autonomy, read on every surface, and the person's switch | Outer-loop acceptance tests: they cross the MCP server (in process and over stdio), the CLI, the daemon and the vault's history, so no single subsystem group owns them. |
+| `test_unattended_scheduled_writers.py` | 22 | `tests/acceptance/` — the daemon and the watcher held to the switch, the refusal where commits are made, the restart on new code | Outer-loop acceptance tests, same reason: they drive the supervised loop and the watcher over scratch configurations. |
+| `test_unattended_signals.py` | 35 | `tests/acceptance/` — the two attention kinds for unattended writes, their census and operations | Outer-loop acceptance tests, same reason: they build histories with a bare upstream and read every attention surface. |
+| `test_unattended_records_and_floor.py` | 29 | `tests/acceptance/` — unknown fields kept on rewrite, unreadable records, the writer floor | Outer-loop acceptance tests, same reason: they cross every write entry point and read the vault's history. |
+| `test_unattended_incident_replay.py` | 27 | `tests/acceptance/` — the incident of 2026-12-16 replayed on a scratch vault and repaired with one confirm | Outer-loop acceptance tests, same reason: they replay the incident against a bare upstream and apply the plan. |
+| `test_goals_charter.py` | 44 | `tests/acceptance/` — drafting and approving a topic's charter and goal list | Outer-loop acceptance tests: they cross the MCP server, the CLI and the vault's history, so no single subsystem group owns them. |
+| `test_goals_check.py` | 41 | `tests/acceptance/` — a goal check from its preview to the recorded verdict and the sibling | Outer-loop acceptance tests, same reason: they drive the check against a scripted model and read the commit it leaves. |
+| `test_goals_records_and_guard.py` | 40 | `tests/acceptance/` — reading goals, the sealed sibling, records from a later build or by hand, the merge guard | Outer-loop acceptance tests, same reason: they cross every surface that answers a goal and every merge entry point. |
+| `test_goals_surfaces.py` | 31 | `tests/acceptance/` — the goals on every surface, their classes and census, and what the answer path never reads | Outer-loop acceptance tests, same reason: they span the status views, the overview, the census in `docs/reference.md` and the answer path. |
+| `test_hot_layer_and_progress.py` | 35 | `tests/acceptance/` — the hot layer and the progress journal | Outer-loop acceptance tests, same reason: they cross the MCP server, the CLI and the vault's history. |
+| `test_session_start_hot_layers.py` | 12 | `tests/acceptance/` — the hot layers printed at session start | Outer-loop acceptance tests, same reason: they run the nudge the session-start hook calls, over scratch configurations. |
+| `test_pre_canary_membership.py` | 4 | `tests/acceptance/` — the pre-canary goal set, read from the sources' history | Outer-loop acceptance tests, same reason: they read a vault's history from outside and name no canary path. |
+| `test_session_bearings.py` | 42 | `tests/acceptance/` — the bearings a session's start answers | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI and read the vault's refs and files from outside. |
+| `test_session_health_and_recommendation.py` | 86 | `tests/acceptance/` — the quick health check and the one recommended work item | Outer-loop acceptance tests, same reason: they build each vault state from outside and read the answer on the published surface. |
+| `test_session_claim.py` | 41 | `tests/acceptance/` — claiming a work item and writing on the claim | Outer-loop acceptance tests, same reason: they cross the MCP server, the CLI and two processes, and read the vault's branches from outside. |
+| `test_session_claim_work.py` | 16 | `tests/acceptance/` — reading, storing and reworking on a claim | Outer-loop acceptance tests, same reason: they cross the published write and read tools and the gate. |
+| `test_session_end.py` | 64 | `tests/acceptance/` — ending a session: the unclean exit, the entry, the claim's outcome | Outer-loop acceptance tests, same reason: they read the journal's bytes, the commit and the branches each end leaves. |
+| `test_session_gate_and_surfaces.py` | 19 | `tests/acceptance/` — the gate's judgement of published work, the overview's numbers, the census and the plugin commands | Outer-loop acceptance tests, same reason: they span a loop pass, the overview, `docs/reference.md` and `commands/`. |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing

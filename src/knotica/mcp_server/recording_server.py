@@ -52,7 +52,13 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, ContentBlock
 
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, decide
-from knotica.core.capabilities import CADENCE_CHANGE, CADENCE_READ, McpUnit
+from knotica.core.capabilities import (
+    CADENCE_CHANGE,
+    CADENCE_READ,
+    UNATTENDED_APPLY,
+    UNATTENDED_PLAN,
+    McpUnit,
+)
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.process_model import LANES
 from knotica.mcp_server import envelope
@@ -62,6 +68,7 @@ from knotica.mcp_server.tools_dispatch_lane_common import (
     route,
     verb_handler,
 )
+from knotica.mcp_server.tools_dispatch_vault_health import names_a_plan
 from knotica.mcp_server.tools_vault import CADENCE_CHANGE_ARGUMENTS
 from knotica.mcp_server.vault_ctx import resolve_principal
 
@@ -72,6 +79,7 @@ _SELECTOR = "action"
 #: A lane renames the action parameter of the verb it routes to, so two verbs' actions never collide.
 _OWN_ACTION_SUFFIX = "_action"
 _CADENCE = ("loop", "cadence")
+_UNATTENDED = ("vault_health", "unattended")
 #: The three parameters a caller declares itself with, in the order ``resolve_principal`` takes them.
 _DECLARATION = ("principal_kind", "principal_id", "principal_surface")
 
@@ -181,14 +189,26 @@ def _unit_of_verb(
     action = raw.strip().lower() if isinstance(raw, str) else ""
     if action not in actions:
         return None
-    form = _cadence_form(arguments) if (verb, action) == _CADENCE else None
-    return McpUnit(verb, action, form)
+    form_of = _FORM_OF.get((verb, action))
+    return McpUnit(verb, action, form_of(arguments) if form_of is not None else None)
 
 
 def _cadence_form(arguments: Mapping[str, Any]) -> str:
     """``change`` when any argument that writes the cadence is set, else ``read``."""
     changes = any(arguments.get(name) is not None for name in CADENCE_CHANGE_ARGUMENTS)
     return CADENCE_CHANGE if changes else CADENCE_READ
+
+
+def _unattended_form(arguments: Mapping[str, Any]) -> str:
+    """``apply`` when the call names a plan, else ``plan``."""
+    return UNATTENDED_APPLY if names_a_plan(arguments.get("plan_id")) else UNATTENDED_PLAN
+
+
+#: The actions whose arguments select the act, each with how the form is read from them.
+_FORM_OF: Mapping[tuple[str, str], Callable[[Mapping[str, Any]], str]] = {
+    _CADENCE: _cadence_form,
+    _UNATTENDED: _unattended_form,
+}
 
 
 def _record(name: str, arguments: Mapping[str, Any] | None, outcome: str) -> None:

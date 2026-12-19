@@ -4,7 +4,8 @@ Each tool resolves ``config.toml`` -> vault root *per call* (so ``/knotica:setup
 takes effect with no restart), then delegates to the ``knotica.core`` read
 functions and wraps the outcome via :mod:`knotica.mcp_server.envelope`. An
 unconfigured vault returns the ``NOT_CONFIGURED`` envelope rather than raising.
-Reads never write, never take the vault lock, and never touch git.
+Reads never write and never take the vault lock; they touch git only to look up the copy a
+``candidate`` handle names, and with no handle not at all.
 
 Tool descriptions are the executable interface for the model and are copied
 **verbatim** from the interface design's tool-schema section -- do not paraphrase
@@ -32,6 +33,7 @@ from knotica.core.config import resolve
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.links import Link, inbound_links, outbound_links
 from knotica.core.lint import lint_vault
+from knotica.core.operations.candidate_scope import resolve_read_scope
 from knotica.core.page import (
     PageNotFoundError,
     TopicNotFoundError,
@@ -159,12 +161,18 @@ def register_read_tools(mcp: FastMCP) -> None:
     def read_page(
         topic: tool_params.Topic,
         page: tool_params.Page,
+        candidate: tool_params.Candidate = "",
         vault: tool_params.Vault = "",
         principal_kind: tool_params.PrincipalKind = "",
         principal_id: tool_params.PrincipalId = "",
         principal_surface: tool_params.PrincipalSurface = "",
     ) -> ToolResult:
-        return _read(lambda store, _root: _read_one_page(store, topic, page), vault_name=vault)
+        return _read(
+            lambda store, root: _read_one_page(
+                resolve_read_scope(store, root, candidate), topic, page
+            ),
+            vault_name=vault,
+        )
 
     @mcp.tool(name="search", description=_SEARCH_DESCRIPTION)
     def search(

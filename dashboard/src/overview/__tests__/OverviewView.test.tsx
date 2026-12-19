@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolClient } from "../../toolClient";
 import { ToolRefusal } from "../../toolClientCore";
 import { OverviewView } from "../OverviewView";
-import type { OverviewVault, VaultOverview } from "../types";
+import type {
+  OverviewTopicRead,
+  OverviewVault,
+  OverviewVaultRead,
+  VaultOverview,
+} from "../types";
 
 /**
  * The overview level reads every vault once when shown, then again 10 s after
@@ -563,3 +568,62 @@ describe("OverviewView onRead", () => {
     expect(reads(calls)).toBe(1);
   });
 });
+
+describe("OverviewView tells the two unattended kinds and each topic's autonomy", () => {
+  const withTopics: VaultOverview = {
+    vaults: [
+      {
+        ...(readVault("decision-making", true) as OverviewVaultRead),
+        topics: [
+          topicRow("tuned", "on", [
+            {
+              kind: "instrument_changed",
+              urgency: "blocked",
+              lane: "improve",
+              count: 1,
+            },
+          ]),
+          topicRow("fresh", "off", [
+            {
+              kind: "unattended_commits",
+              urgency: "waiting",
+              lane: "tend",
+              count: 16,
+            },
+          ]),
+        ],
+      },
+    ],
+  };
+
+  it("says each topic's autonomy and both rows in words", async () => {
+    const { client } = stubClient(() => Promise.resolve(withTopics));
+    const { container } = mount(client);
+    await elapse(0);
+
+    const rows = Array.from(container.querySelectorAll("tbody tr")).map(
+      (row) => row.textContent ?? "",
+    );
+    expect(rows[0]).toContain("on");
+    expect(rows[0]).toContain("1 instrument part changed without a person");
+    expect(rows[1]).toContain("off");
+    expect(rows[1]).toContain("16 unpushed commits made while switched off");
+  });
+});
+
+function topicRow(
+  name: string,
+  autonomy: string,
+  signals: OverviewTopicRead["signals"],
+): OverviewTopicRead {
+  return {
+    name,
+    status: "read",
+    score: null,
+    band: { state: "none" },
+    trend: { direction: "level" },
+    last_activity: { status: "unavailable" },
+    signals,
+    autonomy,
+  };
+}

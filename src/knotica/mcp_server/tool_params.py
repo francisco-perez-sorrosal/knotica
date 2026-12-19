@@ -57,8 +57,12 @@ from pydantic import Field
 
 from knotica.core.band import Multiples
 from knotica.core.comparison import MAX_MULTIPLE, MIN_MULTIPLE
+from knotica.core.goals.read import WHICH_VALUES as GOALS_WHICH_VALUES
+from knotica.core.hot_layer import HARD_LIMIT_BYTES as HOT_LIMIT_BYTES
 from knotica.core.operations.adopt_band import OUT_OF_USE
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
+from knotica.core.progress_journal import BODY_MAX_BYTES, TITLE_MAX_CHARS, WORK_ITEM_MAX_CHARS
+from knotica.core.session.work_item import Outcome
 
 __all__ = [
     "BASELINE_FROM_VALUES",
@@ -69,10 +73,18 @@ __all__ = [
     "BetterMultiple",
     "Branch",
     "Candidate",
+    "CharterDraft",
+    "ClaimOutcome",
     "CitationKey",
     "Confirm",
     "Content",
     "Cursor",
+    "EntryBody",
+    "EntryTitle",
+    "GoalId",
+    "GoalList",
+    "GoalsWhich",
+    "HotText",
     "Intent",
     "Limit",
     "Measurements",
@@ -86,12 +98,14 @@ __all__ = [
     "Question",
     "Quote",
     "Reason",
+    "RetireIds",
     "RunId",
     "SuggestionId",
     "Title",
     "Topic",
     "Vault",
     "Verdict",
+    "WorkItem",
     "WorseMultiple",
     "grounded",
 ]
@@ -265,8 +279,9 @@ Branch = Annotated[
 Candidate = Annotated[
     str,
     grounded(
-        "Candidate worktree to write into instead of the live vault; empty (the "
-        "default) writes to the live vault."
+        "The handle to write on instead of the live vault's default branch: an open claim's "
+        "candidate (improve action=session session_action=claim) or an open ingest session's "
+        "(fill action=source_ingest_open). Empty (the default) writes to the default branch."
     ),
 ]
 
@@ -362,5 +377,96 @@ AlarmMultiple = Annotated[
     float | None,
     _multiple(
         "alarm", _MULTIPLE_DEFAULTS.alarm, "the margin of the comparisons made on every pass"
+    ),
+]
+
+# ---------------------------------------------------------------------------
+# The parameters of the session layer: the hot layer and the progress journal.
+# ---------------------------------------------------------------------------
+
+HotText = Annotated[
+    str,
+    grounded(
+        f"The whole text of the topic's hot layer, at most {HOT_LIMIT_BYTES:,} bytes of UTF-8; "
+        "it replaces the stored layer. An empty text removes the layer. Required by "
+        "hot_action=write."
+    ),
+]
+
+EntryTitle = Annotated[
+    str,
+    grounded(
+        f"One line of 1 to {TITLE_MAX_CHARS} characters naming what this session did. Required "
+        "by progress_action=append and session_action=end."
+    ),
+]
+
+EntryBody = Annotated[
+    str,
+    grounded(
+        f"What happened, 1 to {BODY_MAX_BYTES:,} bytes of UTF-8, with no line that starts like "
+        "an entry's heading ('## ' and a date). Required by progress_action=append and "
+        "session_action=end."
+    ),
+]
+
+WorkItem = Annotated[
+    str,
+    grounded(
+        f"A work item's name, up to {WORK_ITEM_MAX_CHARS} characters of letters, digits and "
+        ". _ / -; a goal's id or a gap's id names that goal or gap. progress_action=append and "
+        "session_action=end file the entry under it; session_action=claim requires it and claims "
+        "it; session_action=end also acts on its open claim. Empty (the default) names none."
+    ),
+]
+
+ClaimOutcome = Annotated[
+    str,
+    grounded(
+        "What session_action=end does with work_item's open claim: 'publish' hands its commits "
+        "to the gate as one change, or removes the claim when it holds none; 'keep_open' leaves "
+        "it exactly as it is for a later session. Required when work_item has an open claim, "
+        "refused when it has none. Empty (the default) gives none: end never chooses for you.",
+        [outcome.value for outcome in Outcome],
+    ),
+]
+
+# ---------------------------------------------------------------------------
+# The parameters of the goals verb. The last three are structured on purpose: the lane's
+# generated call shape has to carry an object and two arrays to the handler as such.
+# ---------------------------------------------------------------------------
+
+GoalsWhich = Annotated[
+    str,
+    grounded(
+        "Which of the topic's current goals to list: 'all' (the default), 'failing' (not yet "
+        "passing) or 'passing'.",
+        GOALS_WHICH_VALUES,
+    ),
+]
+
+GoalId = Annotated[str, grounded("A goal's id in the topic, such as g-001.")]
+
+CharterDraft = Annotated[
+    dict[str, Any],
+    grounded(
+        "The topic's charter as an object with 'summary', 'covers', 'leaves_out' and "
+        "'owner_words'; omitted keeps the stored charter."
+    ),
+]
+
+GoalList = Annotated[
+    list[dict[str, Any]],
+    grounded(
+        "The full ordered list of the topic's current goals, highest priority first; each item "
+        "is an object with 'question', 'must_cite' and 'sibling', plus the 'id' of a goal kept "
+        "unchanged; omitted keeps the stored goals."
+    ),
+]
+
+RetireIds = Annotated[
+    list[str],
+    grounded(
+        'Ids of current goals to retire, such as ["g-004"]; empty (the default) retires none.'
     ),
 ]

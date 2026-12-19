@@ -79,11 +79,17 @@ from knotica.mcp_server.tools_dispatch_arena import register_dispatch_arena_tool
 from knotica.mcp_server.tools_dispatch_branches import register_dispatch_branches_tools
 from knotica.mcp_server.tools_dispatch_compile import register_dispatch_compile_tools
 from knotica.mcp_server.tools_dispatch_datasets import register_dispatch_datasets_tools
+from knotica.mcp_server.tools_dispatch_goals import register_dispatch_goals_tools
 from knotica.mcp_server.tools_dispatch_golden import register_dispatch_golden_tools
 from knotica.mcp_server.tools_dispatch_loop import register_dispatch_loop_tools
 from knotica.mcp_server.tools_dispatch_notes import register_dispatch_notes_tools
+from knotica.mcp_server.tools_dispatch_session import (
+    register_dispatch_hot_tools,
+    register_dispatch_progress_tools,
+)
 from knotica.mcp_server.tools_dispatch_vault import register_dispatch_vault_tools
 from knotica.mcp_server.tools_dispatch_vault_health import register_dispatch_vault_health_tools
+from knotica.mcp_server.tools_dispatch_work_session import register_dispatch_work_session_tools
 from knotica.mcp_server.tools_gaps import register_gaps_lane_tools, register_gaps_tools
 from knotica.mcp_server.tools_ingest import register_ingest_lane_tools, register_ingest_tools
 from knotica.mcp_server.tools_notes import register_notes_tools
@@ -140,6 +146,10 @@ _FLAT_REGISTRARS: tuple[Callable[[FastMCP], None], ...] = (
     register_dispatch_notes_tools,
     register_dispatch_golden_tools,
     register_dispatch_vault_health_tools,
+    register_dispatch_hot_tools,
+    register_dispatch_progress_tools,
+    register_dispatch_goals_tools,
+    register_dispatch_work_session_tools,
 )
 
 
@@ -515,7 +525,17 @@ def _run_verb(
     result = _with_ignored_arguments(handler(**forwarded), ignored)
     # The one seam every lane inherits `next` through: routing already knows
     # which lane and which verb, which is exactly what the projection needs.
+    # An action of an advancing verb that only reads is named by the action,
+    # which `next_stage` cannot see, so it is asked here first.
+    if (verb, _verb_action(verb, arguments)) in lane_next.READ_ACTIONS:
+        return result
     return envelope.with_next_stage(result, lane_next.next_stage(lane, verb))
+
+
+def _verb_action(verb: str, arguments: Mapping[str, Any]) -> str:
+    """The wrapped verb's own action, spelled the one way its dispatcher compares it."""
+    raw = arguments.get(_lane_parameter_name(verb, _SELECTOR))
+    return raw.strip().lower() if isinstance(raw, str) else ""
 
 
 def _ignored_arguments(verb: str, arguments: Mapping[str, Any]) -> list[str]:

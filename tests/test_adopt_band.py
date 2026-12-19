@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha, run_git
 
 from knotica.core.errors import ErrorCode
@@ -204,6 +205,7 @@ def _newest_reading(vault: Path, scalar: float) -> None:
 @pytest.fixture
 def vault(template_vault: Path) -> Path:
     """The golden set in force, two measurements of it and a stored one-run baseline."""
+    switch_topic_on(template_vault, TOPIC)
     _commit_file(template_vault, golden_manifest_path(TOPIC), json.dumps({"sha256": GOLDEN}))
     _record(template_vault, _measurement(FIRST_ID, FIRST_SCALARS, FIRST_QUALITIES))
     _record(template_vault, _measurement(SECOND_ID, SECOND_SCALARS, SECOND_QUALITIES))

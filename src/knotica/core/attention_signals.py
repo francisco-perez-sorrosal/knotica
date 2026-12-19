@@ -40,7 +40,7 @@ __all__ = [
 #: which this module must not import, and a test holds the two words equal.
 ARENA_ABORTED = "aborted"
 
-Lane = Literal["fill", "improve"]
+Lane = Literal["fill", "improve", "tend"]
 
 
 class SignalKind(StrEnum):
@@ -55,6 +55,8 @@ class SignalKind(StrEnum):
     CANARY_ALARM = "canary_alarm"
     COMPILE_READY = "compile_ready"
     RUNNER_ACTIVE = "runner_active"
+    INSTRUMENT_CHANGED = "instrument_changed"
+    UNATTENDED_COMMITS = "unattended_commits"
 
 
 class Urgency(StrEnum):
@@ -75,6 +77,8 @@ SIGNAL_RULES: Mapping[SignalKind, tuple[Urgency, Lane]] = MappingProxyType(
         SignalKind.CANARY_ALARM: (Urgency.WAITING, "improve"),
         SignalKind.COMPILE_READY: (Urgency.WAITING, "improve"),
         SignalKind.RUNNER_ACTIVE: (Urgency.RUNNING, "improve"),
+        SignalKind.INSTRUMENT_CHANGED: (Urgency.BLOCKED, "improve"),
+        SignalKind.UNATTENDED_COMMITS: (Urgency.WAITING, "tend"),
     }
 )
 
@@ -123,7 +127,10 @@ class AttentionFacts:
 
     Every field is required: a fact a caller forgets to read is a type error, not a quiet
     topic. ``canary_alarm`` is the alarm's object when the canary's alarm is fired and
-    ``None`` otherwise.
+    ``None`` otherwise. ``instrument_drift_parts`` is how many of the instrument's three
+    parts moved without a person's act, and ``flagged_commits`` how many of the topic's
+    unpushed commits no switch permitted: each a count the caller decided from the vault's
+    history, which this module never sees.
     """
 
     refused_awaiting_rework: int
@@ -136,6 +143,8 @@ class AttentionFacts:
     canary_alarm: Mapping[str, object] | None
     compile_ready: bool
     runner_alive: bool
+    instrument_drift_parts: int
+    flagged_commits: int
 
 
 def signals_of(facts: AttentionFacts) -> tuple[Signal, ...]:
@@ -167,6 +176,10 @@ def _count(kind: SignalKind, facts: AttentionFacts) -> int:
             return int(facts.compile_ready)
         case SignalKind.RUNNER_ACTIVE:
             return int(facts.runner_alive)
+        case SignalKind.INSTRUMENT_CHANGED:
+            return facts.instrument_drift_parts
+        case SignalKind.UNATTENDED_COMMITS:
+            return facts.flagged_commits
         case _:
             assert_never(kind)
 

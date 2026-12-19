@@ -134,6 +134,12 @@ interface ObserveClientFixture {
     vault?: string,
   ) => Promise<LoopRunEvalResultFixture>;
   diagnosticsRead: (topic: string, vault?: string) => Promise<unknown>;
+  /** The GOALS card's one read; these cases are about the other cards. */
+  goalsRead: (
+    topic: string,
+    vault?: string,
+    limit?: number,
+  ) => Promise<unknown>;
 }
 
 type ObserveStageComponent = (props: {
@@ -264,6 +270,7 @@ function makeClient(overrides: Partial<ObserveClientFixture> = {}) {
     diagnosticsRead: vi
       .fn()
       .mockResolvedValue({ topic: "agentic-systems", generations: [] }),
+    goalsRead: vi.fn().mockReturnValue(new Promise(() => {})),
     ...overrides,
   };
 }
@@ -390,6 +397,11 @@ describe("focus-mounting the real stage writes nothing", () => {
       diagnosticsRead: vi
         .fn()
         .mockImplementation(record("diagnosticsRead", { generations: [] })),
+      goalsRead: vi
+        .fn()
+        .mockImplementation(
+          record("goalsRead", { goals: { state: "absent" } }),
+        ),
     };
 
     render(
@@ -402,9 +414,10 @@ describe("focus-mounting the real stage writes nothing", () => {
       />,
     );
 
-    await vi.waitFor(() => expect(calls).toHaveLength(2));
-    expect(calls.map((call) => call.method)).toEqual([
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls.map((call) => call.method).sort()).toEqual([
       "diagnosticsRead",
+      "goalsRead",
       "loopCadenceRead",
     ]);
     // `(topic, vault)` and nothing else: no third slot an override could

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import git_head_sha, git_status_porcelain, run_git
 from test_canary_in_force import QUESTIONS, write_canary
 from test_canary_records import reading
@@ -210,6 +211,7 @@ def build_world(
     """A frozen canary, a main baseline at ``OTHER_COMMIT`` and two measurements of ``rows``."""
     write_canary(vault, QUESTIONS, topic=TOPIC)
     sha = in_force_sha(vault)
+    switch_topic_on(vault, TOPIC)
     with VaultTransaction(
         LocalFSStore(vault),
         vault,
@@ -503,15 +505,6 @@ def test_none_takes_the_band_out_of_use_and_leaves_the_baseline(world: Path) -> 
 # --- a stored state that cannot be read, and a seal that is broken -----------------------
 
 
-def test_a_malformed_stored_state_is_read_as_none_and_replaced(world: Path) -> None:
-    (world / STATE_PATH).write_text("not json at all", encoding="utf-8")
-    settle(world)
-
-    state = adopt(world)
-
-    assert stored(world) == state
-
-
 def test_a_canary_whose_seal_is_broken_adopts_on_the_set_its_manifest_names(
     template_vault: Path,
 ) -> None:
@@ -625,8 +618,13 @@ class _FailingStore(LocalFSStore):
         return super().read_text(path)
 
 
-@pytest.mark.parametrize("failing", [f"{FIRST_ID}.json", "state.json"])
-def test_a_store_that_raises_leaves_its_message_in_no_refusal(world: Path, failing: str) -> None:
+@pytest.mark.parametrize(
+    ("failing", "said"),
+    [(f"{FIRST_ID}.json", "unreadable"), ("state.json", "cannot be read as text")],
+)
+def test_a_store_that_raises_leaves_its_message_in_no_refusal(
+    world: Path, failing: str, said: str
+) -> None:
     (world / STATE_PATH).write_text(
         adopt(world).model_dump_json(), encoding="utf-8"
     )  # a stored state to fail on
@@ -645,7 +643,7 @@ def test_a_store_that_raises_leaves_its_message_in_no_refusal(world: Path, faili
             now=NOW,
         )
 
-    assert "unreadable" in refused.value.message
+    assert said in refused.value.message
     assert MARKER not in refused.value.message + refused.value.fix
     assert "/somewhere" not in refused.value.message + refused.value.fix
     assert snapshot(world) == before

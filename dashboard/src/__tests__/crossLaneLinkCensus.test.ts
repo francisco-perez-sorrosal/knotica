@@ -63,6 +63,12 @@ beforeAll(async () => {
   );
 });
 
+/** Whether `file` is under `dashboard/src/lanes`, judged from `src` down so that
+ *  a checkout kept in a folder named `lanes` does not put every file in a lane. */
+function isInLanes(file: string): boolean {
+  return file.slice(srcDir.length).includes("/lanes/");
+}
+
 /** Walks `dashboard/src`, skipping `__tests__`, returning every `.ts`/`.tsx` file. */
 function collectSourceFiles(dir: string): string[] {
   const entries = fsModule.readdirSync(dir);
@@ -138,7 +144,7 @@ const CROSS_LANE_PROPS = [
 describe("no survivor outside VaultLevel.tsx/lanes declares a retiring cross-lane onOpen* prop", () => {
   it("finds zero occurrences of the four retiring prop names", () => {
     const files = collectSourceFiles(srcDir).filter(
-      (file) => !file.endsWith("/VaultLevel.tsx") && !file.includes("/lanes/"),
+      (file) => !file.endsWith("/VaultLevel.tsx") && !isInLanes(file),
     );
     const offenders: string[] = [];
     for (const file of files) {
@@ -199,7 +205,7 @@ describe("navigation has exactly one owner and no ad-hoc destinations", () => {
     // that resolved a pane itself would be navigating around the contract.
     const offenders: string[] = [];
     for (const file of collectSourceFiles(srcDir)) {
-      if (!file.includes("/lanes/")) continue;
+      if (!isInLanes(file)) continue;
       const content = code(file);
       for (const symbol of ["resolvePane", "resolveAnchor", "PANE_BY_PARAM"]) {
         if (new RegExp(`\\b${symbol}\\b`).test(content)) {

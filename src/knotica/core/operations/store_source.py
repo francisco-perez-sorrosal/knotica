@@ -75,7 +75,7 @@ def store_source(
         secret-scrub warnings), or a ``SOURCE_EXISTS`` failure envelope.
     """
     try:
-        write_store, work_dir = resolve_candidate_scope(store, vault_root, candidate)
+        write_store, work_dir = resolve_candidate_scope(store, vault_root, candidate, topic=topic)
         commit_root = work_dir if work_dir is not None else vault_root
         path = _source_path(topic, citation_key)
         prepared_body = _prepare_source_body(content, source_type)

@@ -51,6 +51,26 @@ export interface Signal {
   count: number;
 }
 
+/**
+ * A topic's pass rate over its current goals, as the server states it: no goals
+ * at all, a charter with none approved, a count, or a record that cannot be
+ * read (`malformed` or `read_failed`). The words module shows a state or reason
+ * it does not know as itself.
+ */
+export type GoalsSummary =
+  | { state: "absent" }
+  | { state: "none_approved" }
+  | { state: "counted"; passing: number; total: number }
+  | { state: "unreadable"; reason: string };
+
+/** A topic's work in flight: open claims, published work awaiting the gate, and
+ *  refused work awaiting rework. */
+export interface WorkInFlight {
+  open_claims: number;
+  awaiting_gate: number;
+  awaiting_rework: number;
+}
+
 export interface OverviewTopicRead {
   name: string;
   status: "read";
@@ -59,6 +79,15 @@ export interface OverviewTopicRead {
   trend: Trend;
   last_activity: OverviewActivity;
   signals: Signal[];
+  /** Whether the loop works on the topic: `on` or `off`, a closed set the server
+   *  may grow. Absent on a server that predates it: read it as `off`, as an
+   *  absent record is. A hole has none. */
+  autonomy?: string;
+  /** The topic's pass rate. Absent on a server that predates it: claim nothing. */
+  goals?: GoalsSummary;
+  /** The topic's work in flight. `null` when the vault's branches could not be
+   *  read, absent on a server that predates the field: either way, claim nothing. */
+  work_in_flight?: WorkInFlight | null;
 }
 
 export interface OverviewTopicHole {
@@ -78,7 +107,7 @@ export interface OverviewAttention {
 
 interface OverviewVaultIdentity {
   name: string;
-  /** The configured default, which the billed loop follows. */
+  /** The configured default: the vault an act acts on when it names none. */
   default: boolean;
   managed: string;
 }

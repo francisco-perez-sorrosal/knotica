@@ -30,6 +30,7 @@ import type {
   SuggestionStatusSummary,
 } from "./lanes/fill/types";
 import type { NotesStatusSummary } from "./lanes/tend/types";
+import type { GoalsSummary } from "./overview/types";
 
 /**
  * The panes the dashboard can show — six process lanes and nothing else.
@@ -110,6 +111,8 @@ export interface WikiStatus {
     /** The canary's report. Absent on a server that predates it: read it as
      *  `{ state: "none" }`. */
     canary?: CanaryReport;
+    /** The pass rate over the topic's goals. Absent on a server that predates it. */
+    goals?: GoalsSummary;
     suggestions?: SuggestionStatusSummary;
     gaps?: GapStatusSummary;
     notes?: NotesStatusSummary;
@@ -335,6 +338,7 @@ export type {
 } from "./lanes/home/types";
 export type {
   ActivityKind,
+  GoalsSummary,
   OverviewActivity,
   OverviewScore,
   OverviewBand,

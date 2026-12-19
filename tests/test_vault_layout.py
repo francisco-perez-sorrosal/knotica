@@ -53,6 +53,7 @@ from knotica.core.vault_layout import (
     is_canary_location,
     is_dot_location,
     is_protected_machine_record,
+    machine_record_kind,
     merge_refusal,
     topic_of,
 )
@@ -447,6 +448,123 @@ def test_a_merge_may_not_change_a_topics_reviewed_golden_candidates(landing: Lan
     reviewed = reviewed_relative_path("agentic-systems")
     assert merge_refusal(reviewed.upper(), landing) == REVIEWED_REFUSAL
     assert merge_refusal(reviewed, landing) == REVIEWED_REFUSAL
+
+
+# ---------------------------------------------------------------------------
+# A topic's autonomy switch and the vault's format record: only a person's switch writes
+# the first and only a build's first write on the default branch writes the second, so no
+# merge may change either. The format record is the first record kind at the vault's root.
+# ---------------------------------------------------------------------------
+
+AUTONOMY_REFUSAL = "a topic's autonomy switch"
+FORMAT_REFUSAL = "the vault's format record"
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize(
+    ("rel_path", "kind", "refusal"),
+    (
+        pytest.param(
+            "agentic-systems/.knotica/autonomy.json", "autonomy", AUTONOMY_REFUSAL, id="a-switch"
+        ),
+        pytest.param(
+            "new-topic/.KNOTICA/Autonomy.JSON", "autonomy", AUTONOMY_REFUSAL, id="case-folded"
+        ),
+        pytest.param(".knotica/format.json", "format", FORMAT_REFUSAL, id="the-format-record"),
+        pytest.param(".KNOTICA/Format.JSON", "format", FORMAT_REFUSAL, id="case-folded-format"),
+        pytest.param(
+            f".{KELVIN_SIGN}notica/format.json", "format", FORMAT_REFUSAL, id="kelvin-sign-for-k"
+        ),
+    ),
+)
+def test_a_merge_may_not_change_an_autonomy_switch_or_the_format_record(
+    rel_path: str, kind: str, refusal: str, landing: Landing
+) -> None:
+    assert machine_record_kind(rel_path) == kind
+    assert is_protected_machine_record(rel_path)
+    assert merge_refusal(rel_path, landing) == refusal
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/autonomy.json", id="a-switch-at-the-root"),
+        pytest.param("agentic-systems/.knotica/format.json", id="a-format-record-in-a-topic"),
+        pytest.param("agentic-systems/autonomy.json", id="a-page-named-like-the-switch"),
+        pytest.param("agentic-systems/format.json", id="a-page-named-like-the-format-record"),
+        pytest.param("format.json", id="a-file-at-the-top-level"),
+        pytest.param(".knotica/prompts/format.json", id="deeper-in-the-roots-machine-folder"),
+        pytest.param("agentic-systems/.knotica/autonomy.json/x", id="below-a-switch"),
+        pytest.param("agentic-systems/sub/.knotica/autonomy.json", id="nested-below-a-topic"),
+        pytest.param(".knotica/format.jsonl", id="a-longer-name"),
+    ),
+)
+def test_what_only_resembles_a_switch_or_the_format_record_is_not_one(rel_path: str) -> None:
+    assert machine_record_kind(rel_path) is None
+
+
+def test_the_switch_a_writer_stores_is_the_one_a_merge_may_not_change() -> None:
+    from knotica.core.autonomy import autonomy_path
+
+    assert machine_record_kind(autonomy_path("agentic-systems")) == "autonomy"
+
+
+# ---------------------------------------------------------------------------
+# A topic's goals and its charter: each is written by the one writer of the pair, on the
+# default branch, so no merge may add, change, delete or link either.
+# ---------------------------------------------------------------------------
+
+GOALS_REFUSAL = "a topic's goals record"
+CHARTER_REFUSAL = "a topic's charter"
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize(
+    ("rel_path", "kind", "refusal"),
+    (
+        pytest.param("agentic-systems/.knotica/goals.json", "goals", GOALS_REFUSAL, id="goals"),
+        pytest.param("new-topic/.KNOTICA/Goals.JSON", "goals", GOALS_REFUSAL, id="goals-folded"),
+        pytest.param(
+            f"agentic-systems/.{KELVIN_SIGN}notica/goals.json", "goals", GOALS_REFUSAL, id="kelvin"
+        ),
+        pytest.param(
+            "agentic-systems/.knotica/charter.json", "charter", CHARTER_REFUSAL, id="charter"
+        ),
+        pytest.param(
+            "new-topic/.KNOTICA/Charter.JSON", "charter", CHARTER_REFUSAL, id="charter-folded"
+        ),
+    ),
+)
+def test_a_merge_may_not_change_a_topics_goals_or_its_charter(
+    rel_path: str, kind: str, refusal: str, landing: Landing
+) -> None:
+    assert machine_record_kind(rel_path) == kind
+    assert is_protected_machine_record(rel_path)
+    assert merge_refusal(rel_path, landing) == refusal
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/goals.json", id="goals-at-the-root"),
+        pytest.param(".knotica/charter.json", id="charter-at-the-root"),
+        pytest.param("agentic-systems/goals.json", id="a-page-named-like-the-goals"),
+        pytest.param("agentic-systems/charter.json", id="a-page-named-like-the-charter"),
+        pytest.param("agentic-systems/.knotica/goals.json/x", id="below-the-goals"),
+        pytest.param("agentic-systems/.knotica/charter.jsonl", id="a-longer-name"),
+        pytest.param("agentic-systems/sub/.knotica/goals.json", id="nested-below-a-topic"),
+        pytest.param("agentic-systems/.knotica/datasets/goals.json", id="in-the-datasets-folder"),
+    ),
+)
+def test_what_only_resembles_the_goals_or_the_charter_is_not_one(rel_path: str) -> None:
+    assert machine_record_kind(rel_path) is None
+
+
+def test_the_paths_the_goals_writer_stores_are_the_ones_a_merge_may_not_change() -> None:
+    from knotica.core.goals.record import charter_path, goals_path
+
+    assert machine_record_kind(goals_path("agentic-systems")) == "goals"
+    assert machine_record_kind(charter_path("agentic-systems")) == "charter"
 
 
 # ---------------------------------------------------------------------------

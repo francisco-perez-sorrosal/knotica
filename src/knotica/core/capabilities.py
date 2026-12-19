@@ -3,16 +3,19 @@
 A *unit* is what an access decision is made about: a published MCP tool that takes no
 action, an action of a tool or of a lane-routed verb, a form of one action whose
 arguments select acts of different classes, a command of the command line, a mode of
-``improve loop``, ``improve eval`` or ``improve freeze``, or the loop pass on its schedule. A lane tool is
-not a unit: a call through it is the unit it routes to, so a unit's class never depends
+``improve loop``, ``improve eval``, ``improve freeze`` or ``tend doctor unattended``, or the
+loop pass on its schedule. A lane tool is not a unit: a call through it is the unit it routes to, so a unit's class never depends
 on the surface or the lane it came through.
 
 Every unit has exactly one class, that of its strongest effect, from the weakest to the
 strongest: ``read`` (no change, no spending), ``write`` (any other change), ``operate``
 (spending money or running a loop pass), ``admin`` (which vaults knotica knows, how it
-is set up on the machine) and ``instrument`` (what knowledge is measured against: a
-baseline set by hand, the golden set). A dry run shares its apply's class and both
-phases of a two-phase call share the second's.
+is set up on the machine) and ``instrument`` (what knowledge is measured against, and
+whether the loop may act on it unattended: a baseline set by hand, the golden set, a
+topic's autonomy switch). A dry run shares its apply's class and both phases of a
+two-phase call share the second's, with one exception: the plan form of the unattended
+revert is a read, because it only reports what the apply would undo, while its apply is
+``instrument``.
 
 The module is standard library plus ``core.operation_classes``; nothing in it reads a
 file, a clock or a vault. A test compares the keys of ``CLASSIFICATION`` with the live
@@ -46,6 +49,11 @@ CANARY_MEASUREMENT_MODE = "--canary --repeats"
 #: The forms of ``loop cadence``: reading the setting, changing it.
 CADENCE_READ = "read"
 CADENCE_CHANGE = "change"
+#: The forms of ``vault_health unattended``: the plan of the repair, and its apply.
+UNATTENDED_PLAN = "plan"
+UNATTENDED_APPLY = "apply"
+#: The mode of ``tend doctor unattended`` that applies a plan.
+UNATTENDED_APPLY_MODE = "--apply"
 
 
 @dataclass(frozen=True)
@@ -86,6 +94,9 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
         TransactionOperation.CANARY_FREEZE,
         TransactionOperation.CANARY_RECORD,
         TransactionOperation.CANARY_NOISE_RECORD,
+        TransactionOperation.AUTONOMY,
+        TransactionOperation.UNATTENDED_REVERT,
+        TransactionOperation.GOALS_APPROVE,
     }
 )
 
@@ -133,33 +144,49 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
         "branches": ("scoreboard",),
         "compile": ("status",),
         "datasets": ("inventory", "records"),
+        "goals": ("read",),
         "golden": ("load",),
+        "hot": ("read",),
         "notes": ("list", "read", "drift"),
+        "progress": ("read",),
+        "session": ("begin",),
         "vault_health": ("doctor", "okf_check", "lint", "metadata_tree"),
         "vault": ("list", "overview", "status"),
     },
     "write": {
         "branches": ("promote", "promote_loop", "delete"),
         "compile": ("promote",),
+        "hot": ("write",),
         "notes": ("reanchor", "detach", "promote", "archive"),
+        "progress": ("append",),
+        "session": ("claim", "end"),
         "vault_health": ("repair", "okf_repair"),
         "suggestions_review": ("approve", "reject", "defer", "mark_ingested", "withdraw"),
     },
     "operate": {
         "compile": ("run",),
         "datasets": ("bootstrap", "bootstrap_train"),
+        "goals": ("check",),
         "loop": ("run_once", "run_eval"),
     },
     "admin": {"vault": ("use", "add", "create")},
     "instrument": {
         "datasets": ("freeze",),
+        "goals": ("charter",),
         "golden": ("save",),
-        "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band"),
+        "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band", "autonomy"),
     },
 }
 
 # ``loop cadence`` reads with none of its change arguments and is an admin act with any.
 _CADENCE: Mapping[str, CapabilityClass] = {CADENCE_READ: "read", CADENCE_CHANGE: "admin"}
+
+# The plan of the unattended repair only reports what the apply would do; the apply moves a branch
+# and commits as the person, so a person's confirm is the one thing that makes it.
+_UNATTENDED: Mapping[str, CapabilityClass] = {
+    UNATTENDED_PLAN: "read",
+    UNATTENDED_APPLY: "instrument",
+}
 
 # A bare lane or group (``knotica improve``) prints its help or its rail: it reads.
 _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
@@ -167,6 +194,10 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "desktop",
         "improve",
         "improve diagnose",
+        "improve goals",
+        "improve hot",
+        "improve progress",
+        "improve session",
         "tend",
         "fill",
         "service",
@@ -180,10 +211,14 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "learn",
         "answer",
         "tend doctor",
+        "tend doctor unattended",
         "tend okf check",
         "service status",
     ),
     "write": (
+        "improve hot write",
+        "improve session claim",
+        "improve session end",
         "improve promote",
         "tend doctor repair",
         "tend okf export",
@@ -191,7 +226,13 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "tend migrate",
         "tend guillotine",
     ),
-    "operate": ("improve eval", "improve compile", "improve bootstrap-train", "fill discover"),
+    "operate": (
+        "improve eval",
+        "improve compile",
+        "improve bootstrap-train",
+        "improve goals check",
+        "fill discover",
+    ),
     "admin": ("init", "desktop install", "service install", "service uninstall"),
     "instrument": ("improve freeze",),
 }
@@ -205,9 +246,15 @@ _IMPROVE_LOOP_MODES: Mapping[str, CapabilityClass] = {
     "--rebaseline": "instrument",
     "--baseline-policy": "instrument",
     "--adopt-band": "instrument",
+    # Switching a topic's autonomy lets the loop act on it unattended, and a person alone may.
+    "--autonomy": "instrument",
     # The pass's reading is the caller's, so a baseline it freezes is a value the caller chose.
     "--fake-scalar": "instrument",
 }
+
+
+# Without ``--apply`` the command prints the plan, which is a read.
+_TEND_DOCTOR_UNATTENDED_MODES: Mapping[str, CapabilityClass] = {UNATTENDED_APPLY_MODE: "instrument"}
 
 
 # A repeat run evaluates the topic several times: more spend than the command's one evaluation.
@@ -252,6 +299,15 @@ CANARY_UNITS: frozenset[str] = frozenset(
     }
 )
 
+#: The census names of the units that switch a topic's autonomy. A refusal of one of them says the
+#: switch is a person's to make (see ``core.access.Refusal.fix``).
+AUTONOMY_UNITS: frozenset[str] = frozenset(
+    {
+        census_name(McpUnit("loop", "autonomy")),
+        census_name(CommandUnit("improve loop", "--autonomy")),
+    }
+)
+
 
 def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
     for cls, verbs in _FLAT.items():
@@ -260,10 +316,17 @@ def _declared() -> Iterable[tuple[Unit, CapabilityClass]]:
         for verb, actions in by_verb.items():
             yield from ((McpUnit(verb, action), cls) for action in actions)
     yield from ((McpUnit("loop", "cadence", form), cls) for form, cls in _CADENCE.items())
+    yield from (
+        (McpUnit("vault_health", "unattended", form), cls) for form, cls in _UNATTENDED.items()
+    )
     for cls, commands in _COMMANDS.items():
         yield from ((CommandUnit(command), cls) for command in commands)
     yield from (
         (CommandUnit("improve loop", mode), cls) for mode, cls in _IMPROVE_LOOP_MODES.items()
+    )
+    yield from (
+        (CommandUnit("tend doctor unattended", mode), cls)
+        for mode, cls in _TEND_DOCTOR_UNATTENDED_MODES.items()
     )
     yield from (
         (CommandUnit("improve eval", mode), cls) for mode, cls in _IMPROVE_EVAL_MODES.items()

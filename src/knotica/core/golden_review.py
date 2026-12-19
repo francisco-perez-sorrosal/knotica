@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.goals.read import revealed_siblings
 from knotica.core.named_paths import named_exists, read_named
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
@@ -71,6 +72,7 @@ def load_golden_review(
         )
 
     candidates = _read_jsonl(store.read_text(source))
+    candidates.extend(_unlisted_siblings(store, cleaned, candidates))
     _enrich_support_offsets(store, vault_path, cleaned, candidates)
     sources_dir = vault_path / "sources" / cleaned
     source_keys = sorted(p.stem for p in sources_dir.glob("*.md")) if sources_dir.is_dir() else []
@@ -139,6 +141,18 @@ def save_golden_review(
         if probe is not None:
             payload["baseline_probe"] = probe.render()
     return payload
+
+
+def _unlisted_siblings(
+    store: VaultStore, topic: str, candidates: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The revealed siblings whose question is not already a candidate of this review."""
+    listed = {str(row.get("question", "")).strip() for row in candidates}
+    return [
+        dict(sibling)
+        for sibling in revealed_siblings(store, topic)
+        if str(sibling["question"]).strip() not in listed
+    ]
 
 
 def _read_jsonl(text: str) -> list[dict[str, Any]]:

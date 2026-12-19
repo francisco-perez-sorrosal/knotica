@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from typing import Any
 
 from knotica.cli.common import (
@@ -35,6 +36,7 @@ from knotica.cli.common import (
 from knotica.core.attention_signals import SignalKind
 from knotica.core.canary_words import nudge_clause
 from knotica.core.config import ConfigState, ResolvedVault, diagnose
+from knotica.core.hot_print import PRINT_BUDGET_BYTES, gather_layers, render_hot_section
 from knotica.core.page import TopicNotFoundError
 from knotica.core.status import (
     COMPILE_READY_MIN_EXAMPLES,
@@ -149,6 +151,10 @@ def _cli_json(payload: dict[str, Any]) -> str:
     return json.dumps(cli_payload, ensure_ascii=False, indent=2)
 
 
+#: The command that previews the repair of the two unattended kinds; ``{vault}`` is the vault's
+#: name, quoted for the shell when the clause is worded.
+_PREVIEW_REPAIR = "knotica tend doctor unattended --vault {vault}"
+
 #: The nudge's clauses on either side of the canary's, in the order they are said. A clause is
 #: a signal kind and its words; the count is the kind's ``count`` summed over the topics.
 _CLAUSES_BEFORE_CANARY: tuple[tuple[SignalKind, str], ...] = (
@@ -168,6 +174,14 @@ _CLAUSES_AFTER_CANARY: tuple[tuple[SignalKind, str], ...] = (
     ),
     (SignalKind.COMPILE_READY, "{count} topic(s) compile-ready"),
     (SignalKind.RUNNER_ACTIVE, "{count} runner(s) running"),
+    (
+        SignalKind.INSTRUMENT_CHANGED,
+        "{count} instrument change(s) no person made -- preview the repair: " + _PREVIEW_REPAIR,
+    ),
+    (
+        SignalKind.UNATTENDED_COMMITS,
+        "{count} unattended commit(s) not pushed -- preview the repair: " + _PREVIEW_REPAIR,
+    ),
 )
 
 
@@ -196,24 +210,28 @@ def _fired_canary_alarms(topics: list[dict[str, Any]]) -> tuple[int, int]:
 
 
 def _clauses(
-    topics: list[dict[str, Any]], clauses: tuple[tuple[SignalKind, str], ...]
+    topics: list[dict[str, Any]], clauses: tuple[tuple[SignalKind, str], ...], vault: str
 ) -> list[str]:
     """The words of each kind of ``clauses`` that some topic carries, in their order."""
     totals = ((template, _signal_total(topics, kind)) for kind, template in clauses)
-    return [template.format(count=total) for template, total in totals if total]
+    return [
+        template.format(count=total, vault=shlex.quote(vault))
+        for template, total in totals
+        if total
+    ]
 
 
-def _attention_items(topics: list[dict[str, Any]]) -> list[str]:
+def _attention_items(topics: list[dict[str, Any]], vault: str) -> list[str]:
     """Every clause of the ``Needs attention:`` line, from the server's ``signals`` alone."""
-    items = _clauses(topics, _CLAUSES_BEFORE_CANARY)
+    items = _clauses(topics, _CLAUSES_BEFORE_CANARY, vault)
     rose, held = _fired_canary_alarms(topics)
     if rose or held:
         items.append(nudge_clause(rose, held))
-    return items + _clauses(topics, _CLAUSES_AFTER_CANARY)
+    return items + _clauses(topics, _CLAUSES_AFTER_CANARY, vault)
 
 
 def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault) -> None:
-    """Print the SessionStart nudge: active KB, topic list, then attention items.
+    """Print the SessionStart nudge: active KB, topic list, attention items, then hot layers.
 
     Leads with the active knowledge base (name + path) so every session states
     which vault is live -- the honest, ground-truth answer to "which KB am I on?"
@@ -224,6 +242,9 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     and worded here and decided nowhere here: a row without ``signals`` says nothing,
     however its other fields read. The canary clause counts the topics carrying a
     ``canary_alarm`` signal by that row's ``canary_alarm.word``, never by its message.
+
+    The hot layers of the vault's topics follow every base line, quoted and cut to what those
+    lines leave of ``PRINT_BUDGET_BYTES``; their failure costs the section only.
 
     Two ``attention``-only fields are read defensively via ``.get`` so a
     ``summary`` payload (which never computes them) renders without them
@@ -236,25 +257,53 @@ def render_nudge(console: Console, payload: dict[str, Any], vault: ResolvedVault
     a clause reading it could never fire and would document a signal the
     nudge cannot deliver.
     """
-    console.data(f"Active KB: {vault.name} ({vault.path})")
+    lines = _base_lines(payload, vault)
+    for line in lines:
+        console.data(line)
+    _render_hot_section(console, payload, vault, lines)
+
+
+def _base_lines(payload: dict[str, Any], vault: ResolvedVault) -> list[str]:
+    """The lines the nudge printed before it carried the hot section, in their order."""
+    lines = [f"Active KB: {vault.name} ({vault.path})"]
     topics = payload["topics"]
     names = [t["topic"] for t in topics]
     if names:
-        console.data(f"This vault covers topics: {', '.join(names)}")
+        lines.append(f"This vault covers topics: {', '.join(names)}")
 
-    items = _attention_items(topics)
+    items = _attention_items(topics, vault.name)
     if items:
-        console.data("Needs attention: " + ", ".join(items))
-    _render_human_touch(console, payload)
+        lines.append("Needs attention: " + ", ".join(items))
+    lines.extend(_human_touch_lines(payload))
 
     last_lint = payload.get("last_lint")
     if isinstance(last_lint, dict) and last_lint.get("stale"):
-        console.data(
+        lines.append(
             f"Last lint recorded {last_lint['date']} is stale ({last_lint['age_days']} day(s) old)."
         )
 
     if payload.get("drift") is not None:
-        console.data("Drift: not checked from the CLI -- expand it in the dashboard.")
+        lines.append("Drift: not checked from the CLI -- expand it in the dashboard.")
+    return lines
+
+
+def _render_hot_section(
+    console: Console, payload: dict[str, Any], vault: ResolvedVault, base_lines: list[str]
+) -> None:
+    """Print the vault's hot layers within what the base lines leave of the output's budget.
+
+    Guarded on its own: whatever goes wrong reading or rendering the layers omits the section
+    and nothing else, so the session start never loses the lines it always had nor its exit status.
+    """
+    budget = PRINT_BUDGET_BYTES - sum(len(line.encode("utf-8")) + 1 for line in base_lines)
+    try:
+        layers = gather_layers(LocalFSStore(vault.path), (t["topic"] for t in payload["topics"]))
+        section = render_hot_section(vault.name, layers, budget)
+    except Exception as error:  # the section is an extra; it must never cost the base
+        console.debug(f"hot layers not printed: {error}")
+        return
+    for line in section:
+        console.data(line)
 
 
 def _render_table(console: Console, payload: dict[str, Any], wide: bool) -> None:
@@ -303,8 +352,13 @@ def _render_footer(console: Console, payload: dict[str, Any]) -> None:
     _render_human_touch(console, payload)
 
 
-def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
-    """Print the metric line; a payload without the block (an older shape) prints none."""
+def _human_touch_lines(payload: dict[str, Any]) -> list[str]:
+    """The metric line; a payload without the block (an older shape) has none."""
     block = payload.get("human_touch")
-    if block is not None:
-        console.data(render_touch_metric(touch_metric_from_payload(block)))
+    return [] if block is None else [render_touch_metric(touch_metric_from_payload(block))]
+
+
+def _render_human_touch(console: Console, payload: dict[str, Any]) -> None:
+    """Print the metric line, when the payload has one."""
+    for line in _human_touch_lines(payload):
+        console.data(line)

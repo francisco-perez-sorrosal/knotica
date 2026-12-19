@@ -11,10 +11,13 @@ from knotica.core.loop_state import (
     compute_gate,
     empty_loop_state,
     read_loop_state,
+    write_baseline_policy,
 )
 from knotica.core.status import gather_wiki_status
 from knotica.store import LocalFSStore
 from support.bound import CompileStage, CompileState, seed_baseline, write_compile_state
+from support.principal import TEST_PRINCIPAL
+from support.vault import git_commit_count, git_commit_subjects
 
 TOPIC = "agentic-systems"
 
@@ -146,3 +149,51 @@ def test_wiki_status_falls_back_to_compile_scalar_without_baseline(template_vaul
     assert payload["gate"]["last_scalar"] == pytest.approx(0.55)
     assert payload["loop"]["baseline_frozen"] is False
     assert payload["compile"]["scalar_after"] == pytest.approx(0.55)
+
+
+def test_the_baseline_policy_is_written_without_a_runner(template_vault: Path) -> None:
+    store = LocalFSStore(template_vault)
+    before = git_commit_count(template_vault)
+
+    written = write_baseline_policy(store, template_vault, TOPIC, "best", TEST_PRINCIPAL)
+
+    assert written.baseline_policy == "best"
+    stored = read_loop_state(store, TOPIC)
+    assert stored is not None
+    assert stored.baseline_policy == "best"
+    assert git_commit_count(template_vault) == before + 1
+    assert "baseline policy best" in git_commit_subjects(template_vault)[0]
+
+
+def test_the_baseline_policy_is_cleaned_before_it_is_checked(template_vault: Path) -> None:
+    store = LocalFSStore(template_vault)
+
+    written = write_baseline_policy(store, template_vault, TOPIC, "  BEST ", TEST_PRINCIPAL)
+
+    assert written.baseline_policy == "best"
+
+
+def test_a_baseline_policy_keeps_the_baseline_already_stored(template_vault: Path) -> None:
+    store = LocalFSStore(template_vault)
+    seeded = empty_loop_state(TOPIC).model_copy(
+        update={"baseline_scalar": 0.5707, "baseline_harness_version": "h1"}
+    )
+    seed_baseline(store, template_vault, seeded, title="seed baseline")
+
+    written = write_baseline_policy(store, template_vault, TOPIC, "best", TEST_PRINCIPAL)
+
+    assert written.baseline_scalar == 0.5707
+    assert written.baseline_harness_version == "h1"
+
+
+def test_a_policy_that_is_neither_latest_nor_best_is_refused_and_writes_nothing(
+    template_vault: Path,
+) -> None:
+    store = LocalFSStore(template_vault)
+    before = git_commit_count(template_vault)
+
+    with pytest.raises(ValueError, match="'latest' or 'best'"):
+        write_baseline_policy(store, template_vault, TOPIC, "worst", TEST_PRINCIPAL)
+
+    assert git_commit_count(template_vault) == before
+    assert read_loop_state(store, TOPIC) is None

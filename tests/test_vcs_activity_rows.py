@@ -395,3 +395,125 @@ def test_a_merge_record_for_a_commit_nobody_asked_about_is_refused(
 
     with pytest.raises(ValueError, match="malformed merge change"):
         vcs.activity_rows("main")
+
+
+# --- history_rows: the same read, keeping full paths and parents, in topological order ------
+
+
+def test_a_history_row_keeps_the_full_paths_a_commit_changed(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    sha = _commit(repo, "alpha/deep/page.md")
+
+    row = VaultVcs(repo).history_rows("main")[0]
+
+    assert (row.sha, row.parents) == (sha, ())
+    assert row.paths == {b"alpha/deep/page.md"}
+
+
+def test_a_history_row_carries_the_committer_time_and_the_trailer_paragraph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-03-01T12:00:00+0000")
+    _commit(repo, "a.md", f"subject\n\n{BLOCK}")
+
+    row = VaultVcs(repo).history_rows("main")[0]
+
+    assert row.committed_at == NOON_UTC
+    assert row.trailers.splitlines() == BLOCK.splitlines()
+
+
+def test_a_rename_lists_both_full_paths(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, "old/page.md")
+    (repo / "new").mkdir()
+    run_git(repo, "mv", "old/page.md", "new/page.md")
+    run_git(repo, "commit", "-q", "-m", "move")
+
+    assert VaultVcs(repo).history_rows("main")[0].paths == {b"old/page.md", b"new/page.md"}
+
+
+def test_a_merge_row_names_both_parents_and_the_full_paths_against_the_first(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    side, main, merge = _branch_and_merge(repo, "side/deep/page.md", "main/page.md")
+
+    rows = {row.sha: row for row in VaultVcs(repo).history_rows("main")}
+
+    assert rows[merge].parents == (main, side)
+    assert rows[merge].paths == {b"side/deep/page.md"}
+    assert rows[side].paths == {b"side/deep/page.md"}
+
+
+def test_a_full_path_with_awkward_characters_reads_back_as_the_bytes_git_stored(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, f"{AWKWARD_FOLDER}/page.md")
+
+    row = VaultVcs(repo).history_rows("main")[0]
+
+    assert row.paths == {os.fsencode(f"{AWKWARD_FOLDER}/page.md")}
+
+
+def test_no_row_precedes_a_commit_that_has_it_as_a_parent_whatever_the_dates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    for day, name in ((9, "base.md"), (1, "old-clock-one.md"), (5, "old-clock-two.md")):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-03-0{day}T12:00:00+0000")
+        _commit(repo, name)
+    run_git(repo, "checkout", "-q", "-b", "side", "HEAD~1")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-03-02T12:00:00+0000")
+    _commit(repo, "side.md")
+    run_git(repo, "checkout", "-q", "main")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-03-03T12:00:00+0000")
+    run_git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    rows = VaultVcs(repo).history_rows("main")
+
+    position = {row.sha: index for index, row in enumerate(rows)}
+    assert all(position[parent] > position[row.sha] for row in rows for parent in row.parents)
+
+
+def test_the_activity_rows_are_the_first_segments_of_the_history_rows(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _branch_and_merge(repo, "side/deep/page.md", "main/page.md")
+    vcs = VaultVcs(repo)
+
+    history = {row.sha: row for row in vcs.history_rows("main")}
+    activity = {row.sha: row for row in vcs.activity_rows("main")}
+
+    assert set(activity) == set(history)
+    for sha, row in activity.items():
+        assert row.touched == {path.split(b"/", 1)[0] for path in history[sha].paths}
+        assert (row.committed_at, row.trailers) == (
+            history[sha].committed_at,
+            history[sha].trailers,
+        )
+
+
+def test_the_history_read_costs_one_process_and_a_second_only_for_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, "a/page.md")
+    vcs = VaultVcs(repo)
+    started = _count_git(monkeypatch)
+    vcs.history_rows("main")
+    assert len(started) == 1
+
+    _branch_and_merge(repo, "side/page.md", "main/page.md")
+    started.clear()
+    vcs.history_rows("main")
+
+    assert len(started) == 2
+
+
+def test_a_missing_ref_raises_the_git_error_for_the_history_read(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, "a.md")
+
+    with pytest.raises(GitError):
+        VaultVcs(repo).history_rows("nope")

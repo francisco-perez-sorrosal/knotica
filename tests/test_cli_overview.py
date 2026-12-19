@@ -64,6 +64,7 @@ def topic(name: str, *, kinds: Sequence[str] = (), **fields: Any) -> dict[str, A
         "signals": [
             {"kind": kind, "urgency": "waiting", "lane": "tend", "count": 1} for kind in kinds
         ],
+        "goals": {"state": "absent"},
         **fields,
     }
 
@@ -184,7 +185,7 @@ def test_a_topic_line_holds_the_score_to_four_decimals_and_the_spread_of_a_band_
 
     line = line_with(table(vault("main", [scored])), "memory-core")
 
-    assert line.split() == ["memory-core", "0.9000", "±0.0156", "rising"]
+    assert line.split() == ["memory-core", "0.9000", "±0.0156", "rising", "no", "goals"]
 
 
 def test_a_topic_whose_band_is_not_in_use_prints_no_plus_minus() -> None:
@@ -199,7 +200,7 @@ def test_a_topic_with_no_score_prints_a_dash_and_an_unknown_trend_prints_its_rea
 
     line = line_with(table(vault("main", [unscored])), "fresh")
 
-    assert line.split() == ["fresh", "-", "unknown", "(not_comparable)"]
+    assert line.split() == ["fresh", "-", "unknown", "(not_comparable)", "no", "goals"]
 
 
 def test_a_topic_that_is_a_hole_shows_unavailable_and_its_reason() -> None:
@@ -263,6 +264,119 @@ def test_no_line_passes_80_columns_with_the_longest_cells() -> None:
     lines = table(vault("v" * 40, [long_topic], default=True, last_activity=dated))
 
     assert [line for line in lines if len(line) > MAX_COLUMNS] == []
+
+
+@pytest.mark.parametrize(
+    ("goals", "words"),
+    [
+        ({"state": "counted", "passing": 0, "total": 6}, "goals 0 of 6 passing"),
+        ({"state": "counted", "passing": 6, "total": 6}, "goals 6 of 6 passing"),
+        ({"state": "absent"}, "no goals"),
+        ({"state": "none_approved"}, "no approved goals"),
+        ({"state": "unreadable", "reason": "malformed"}, "goals unreadable"),
+        ({"state": "unreadable", "reason": "read_failed"}, "goals unreadable"),
+        ({"state": "from_a_newer_build"}, "from a newer build"),
+    ],
+)
+def test_a_topic_line_ends_with_its_goals_in_words_after_the_direction(
+    goals: Mapping[str, Any], words: str
+) -> None:
+    lines = table(vault("main", [topic("notes", goals=goals, trend={"direction": "rising"})]))
+
+    assert line_with(lines, "notes").split("rising", 1)[1].strip() == words
+
+
+def test_a_topic_that_could_not_be_read_prints_no_goals_words() -> None:
+    hole = {"name": "gone", "status": "unavailable", "reason": "unreadable"}
+
+    assert "goals" not in line_with(table(vault("main", [hole])), "gone")
+
+
+def test_goals_words_that_would_pass_the_80_columns_continue_on_their_own_line_at_the_needs_indent() -> (
+    None
+):
+    long_topic = topic(
+        "notes",
+        score=score(0.12345),
+        band={"state": "in_use", "spread": 0.5},
+        trend={"direction": "unknown", "reason": "not_comparable"},
+        goals={"state": "counted", "passing": 30, "total": 30},
+    )
+
+    lines = table(vault("main", [long_topic]))
+
+    head = lines.index(line_with(lines, "notes"))
+    assert "goals" not in lines[head]
+    assert lines[head + 1].strip() == "goals 30 of 30 passing"
+    assert indent(lines[head + 1]) == indent(lines[head]) + 18
+
+
+def flight(
+    open_claims: int = 0, awaiting_gate: int = 0, awaiting_rework: int = 0
+) -> dict[str, Any]:
+    return {
+        "open_claims": open_claims,
+        "awaiting_gate": awaiting_gate,
+        "awaiting_rework": awaiting_rework,
+    }
+
+
+def test_a_topic_with_work_in_flight_has_one_line_under_its_own_naming_the_three_counts() -> None:
+    busy = topic("busy", work_in_flight=flight(2, 1, 1))
+
+    lines = table(vault("main", [busy]))
+    at = lines.index(line_with(lines, "busy"))
+
+    assert lines[at + 1].strip() == "in flight: 2 claimed, 1 at the gate, 1 refused"
+    assert indent(lines[at + 1]) == indent(lines[at]) + 18
+
+
+@pytest.mark.parametrize("counts", [flight(1), flight(0, 3), flight(0, 0, 4)])
+def test_one_count_above_zero_is_enough_and_the_zeros_are_named(counts: Mapping[str, int]) -> None:
+    line = line_with(table(vault("main", [topic("busy", work_in_flight=counts)])), "flight:")
+
+    assert line.strip() == (
+        f"in flight: {counts['open_claims']} claimed, "
+        f"{counts['awaiting_gate']} at the gate, {counts['awaiting_rework']} refused"
+    )
+
+
+@pytest.mark.parametrize(
+    "work_in_flight", [flight(), None, "absent"], ids=["three-zeros", "null", "absent"]
+)
+def test_a_topic_with_no_work_in_flight_or_none_known_prints_no_in_flight_line(
+    work_in_flight: Mapping[str, int] | None,
+) -> None:
+    fields = {} if work_in_flight == "absent" else {"work_in_flight": work_in_flight}
+
+    lines = table(vault("main", [topic("quiet", **fields)]))
+
+    assert not any("in flight" in line for line in lines)
+
+
+def test_the_in_flight_line_comes_before_the_needs_line_and_after_the_goals_continuation() -> None:
+    long_topic = topic(
+        "notes",
+        kinds=["compile_ready"],
+        score=score(0.12345),
+        band={"state": "in_use", "spread": 0.5},
+        trend={"direction": "unknown", "reason": "not_comparable"},
+        goals={"state": "counted", "passing": 30, "total": 30},
+        work_in_flight=flight(1, 0, 0),
+    )
+
+    lines = table(vault("main", [long_topic]))
+    head = lines.index(line_with(lines, "notes"))
+
+    assert [line.split()[0] for line in lines[head + 1 : head + 4]] == ["goals", "in", "needs:"]
+    assert {indent(line) for line in lines[head + 1 : head + 4]} == {indent(lines[head]) + 18}
+
+
+def test_the_in_flight_line_stays_within_80_columns_with_five_digit_counts() -> None:
+    lines = table(vault("main", [topic("busy", work_in_flight=flight(12345, 23456, 34567))]))
+
+    assert [line for line in lines if len(line) > MAX_COLUMNS] == []
+    assert any("in flight" in line for line in lines)
 
 
 def test_the_footer_says_a_score_belongs_to_its_topics_own_golden_set() -> None:

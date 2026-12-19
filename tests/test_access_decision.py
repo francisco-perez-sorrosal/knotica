@@ -6,6 +6,7 @@ import ast
 import warnings
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
 
@@ -30,10 +31,14 @@ from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.loop import LoopRunner
 from knotica.core.loop_state import LoopState, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
+from knotica.core.operations.goals_record import approve_goals
+from knotica.core.operations.switch_autonomy import switch_autonomy
+from knotica.core.operations.unattended_repair import revert
 from knotica.core.principal import Principal, PrincipalKind
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.evals.golden import GoldenSetFloorWarning, freeze
 from knotica.store import LocalFSStore
+from support.autonomy import switch_topic_on
 from support.bound import VaultTransaction
 from support.vault import git_head_sha, git_status_porcelain, run_git
 
@@ -345,6 +350,16 @@ def test_an_instrument_commit_by_a_non_person_is_refused_before_anything_is_touc
     assert not (template_vault / LOCK_RELATIVE_PATH).exists()
 
 
+@pytest.mark.parametrize(
+    "operation", [TransactionOperation.AUTONOMY, TransactionOperation.UNATTENDED_REVERT]
+)
+def test_the_switch_and_the_revert_are_instrument_commits_a_person_alone_makes(
+    operation: TransactionOperation,
+) -> None:
+    assert operation in INSTRUMENT_OPERATIONS
+    assert operation.cls == "decision"
+
+
 @pytest.mark.parametrize("principal_id", ["alice", "owner"])
 @pytest.mark.parametrize("operation", INSTRUMENT_MEMBERS, ids=lambda member: member.trailer)
 def test_an_instrument_commit_by_a_person_proceeds_whatever_their_id(
@@ -362,8 +377,9 @@ def test_an_instrument_commit_by_a_person_proceeds_whatever_their_id(
 
 
 def test_the_loops_own_bookkeeping_by_a_policy_principal_proceeds(template_vault: Path) -> None:
-    head = git_head_sha(template_vault)
     scheduled = Principal("policy", "loop", "loop")
+    switch_topic_on(template_vault, TOPIC)
+    head = git_head_sha(template_vault)
 
     with open_transaction(template_vault, TransactionOperation.LOOP_STATE, scheduled) as txn:
         txn.write(PAGE, "# The bookkeeping\n")
@@ -442,17 +458,59 @@ def _adopt_band(vault: Path) -> None:
     )
 
 
+def _switch_autonomy(vault: Path) -> None:
+    # The act's own writer: the one commit it makes is what the class stands for.
+    switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state="on", principal=OWNER)
+
+
+def _approve_the_goals(vault: Path) -> None:
+    # The act's own writer: the one commit it makes is what the class stands for.
+    approval = {
+        "charter": {
+            "summary": "What agents keep between sessions.",
+            "covers": ["workflow memory"],
+            "leaves_out": [],
+            "owner_words": "I want this topic to say what an agent should remember.",
+        },
+        "goal_list": [
+            {
+                "question": "What does the workflow memory paper store?",
+                "must_cite": ["wang2024awm"],
+                "sibling": "Which part of a session does the paper keep?",
+            }
+        ],
+    }
+    approve_goals(
+        LocalFSStore(vault),
+        vault,
+        TOPIC,
+        approval,
+        mode="apply",
+        clock=lambda: datetime(2026, 12, 17, tzinfo=UTC),
+        principal=OWNER,
+    )
+
+
+def _apply_the_unattended_repair(vault: Path) -> None:
+    # The apply's one commit is its revert; the other acts it makes are the band's and the switch's.
+    head = git_head_sha(vault)
+    revert(LocalFSStore(vault), vault, restore={}, base=head, principal=OWNER)
+
+
 def _mark_observed(vault: Path) -> None:
     _runner(vault).mark_observed()
 
 
 INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("datasets", "freeze"): _freeze_golden,
+    McpUnit("goals", "charter"): _approve_the_goals,
     McpUnit("golden", "save"): _review_golden,
     McpUnit("loop", "set_baseline"): _set_baseline,
     McpUnit("loop", "rebaseline"): _rebaseline,
     McpUnit("loop", "baseline_policy"): _set_baseline_policy,
     McpUnit("loop", "adopt_band"): _adopt_band,
+    McpUnit("loop", "autonomy"): _switch_autonomy,
+    McpUnit("vault_health", "unattended", "apply"): _apply_the_unattended_repair,
 }
 
 

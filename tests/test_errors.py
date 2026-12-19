@@ -73,6 +73,21 @@ RETRYABLE_BY_CODE = {
     # Capability seam: the call's principal lacks the class the operation needs --
     # final, retrying the same call as the same principal can never succeed.
     "ACCESS_DENIED": False,
+    # Writer floor: this build's format level is below the vault's recorded floor
+    # (or the floor record cannot be read) -- final, only a newer build clears it.
+    "WRITER_FLOOR": False,
+    # A machine record stored in the vault cannot be read by this build, so a rewrite
+    # is refused rather than built fresh over it -- final, a person repairs the record.
+    "RECORD_UNREADABLE": False,
+    # Goals: a call named a goal id the topic does not hold, or the topic has no goals --
+    # final, the caller must read the topic's goals to find a real id.
+    "GOAL_NOT_FOUND": False,
+    # Session protocol: a claim named a work item that already has an open claim -- final,
+    # the caller chooses another item or continues the open claim.
+    "CLAIM_HELD": False,
+    # Session protocol: an apply of end met an unclean exit -- final until the caller fixes
+    # each condition the message names.
+    "UNCLEAN_EXIT": False,
 }
 
 ERROR_CODE_NAMES = frozenset(RETRYABLE_BY_CODE)
@@ -361,6 +376,59 @@ def test_the_documented_access_denied_fix_cell_is_the_default_fix_of_the_code():
         if cells[0] == "`ACCESS_DENIED`" and len(cells) >= 3:
             documented = cells[2]
     assert documented == errors.DEFAULT_FIX[_code(errors, "ACCESS_DENIED")]
+
+
+def test_the_writer_floor_fix_says_to_run_a_build_at_or_above_the_floor():
+    errors = _errors_module()
+    err = _make_error(errors, "WRITER_FLOOR", "write_page failed because the build is below.")
+    assert "build" in err.fix
+    assert "floor" in err.fix
+    assert err.retryable is False
+
+
+def test_the_record_unreadable_fix_says_to_restore_the_record_or_remove_it_by_hand():
+    errors = _errors_module()
+    err = _make_error(errors, "RECORD_UNREADABLE", "loop state failed because it is not JSON.")
+    assert "history" in err.fix
+    assert "remove" in err.fix
+    assert err.retryable is False
+
+
+def test_the_goal_not_found_fix_names_the_call_that_lists_the_goal_ids():
+    errors = _errors_module()
+    err = _make_error(errors, "GOAL_NOT_FOUND", "memory-core has no goal g-009.")
+    assert err.fix == (
+        "Call `improve action=goals goals_action=read` for this topic to see current goal ids."
+    )
+    assert err.retryable is False
+
+
+def test_the_claim_held_fix_says_to_choose_another_item_or_continue_the_open_claim():
+    errors = _errors_module()
+    err = _make_error(errors, "CLAIM_HELD", "claim of g-002 failed because it has an open claim.")
+    assert err.fix == "Choose another work item, or continue the open claim on its candidate."
+    assert err.retryable is False
+
+
+def test_the_unclean_exit_fix_says_to_fix_each_condition_then_call_end_again():
+    errors = _errors_module()
+    err = _make_error(errors, "UNCLEAN_EXIT", "end failed because 2 conditions hold.")
+    assert err.fix == (
+        "Fix each condition the message names, then call end again; a dry run lists them."
+    )
+    assert err.retryable is False
+
+
+@pytest.mark.parametrize("code_name", ["CLAIM_HELD", "UNCLEAN_EXIT"])
+def test_the_documented_fix_cell_of_each_session_code_is_its_default_fix(code_name):
+    """The reference's error table and the code's default fix are one text, row by row."""
+    errors = _errors_module()
+    cells_by_code = {}
+    for line in REFERENCE.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and cells[0] == f"`{code_name}`":
+            cells_by_code[code_name] = cells[2]
+    assert cells_by_code.get(code_name) == errors.DEFAULT_FIX[_code(errors, code_name)]
 
 
 # ---------------------------------------------------------------------------

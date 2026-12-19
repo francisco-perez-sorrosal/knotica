@@ -49,6 +49,7 @@ from knotica.core.capabilities import (
     CANARY_FREEZE_MODE,
     CANARY_GENERATION_MODE,
     CANARY_MEASUREMENT_MODE,
+    UNATTENDED_APPLY_MODE,
     WATCH_MODE,
     CommandUnit,
 )
@@ -108,6 +109,7 @@ LOOP_MODE_FLAGS: tuple[str, ...] = (
     "--rebaseline",
     "--mark-observed",
     "--adopt-band",
+    "--autonomy",
 )
 #: The command whose ``--repeats`` flag makes it a different act: a measurement that bills
 #: several evaluations, which is a unit of its own (``--confirm-usd`` alone is a misuse).
@@ -121,6 +123,9 @@ BOOTSTRAP_FLAG = "--bootstrap"
 #: The hidden flag that replaces a pass's evaluation with a reading the caller supplies. It
 #: names the unit whatever mode flag it travels with: it is checked before them.
 SUPPLIED_READING_FLAG = "--fake-scalar"
+#: The command that prints the unattended repair's plan, and applies it with ``--apply``.
+UNATTENDED_COMMAND = "tend doctor unattended"
+APPLY_FLAG = "--apply"
 
 
 class ModeRow(NamedTuple):
@@ -142,6 +147,7 @@ MODE_SELECTION: tuple[ModeRow, ...] = (
     ModeRow(FREEZE_COMMAND, (CANARY_FLAG,), CANARY_FREEZE_MODE),
     ModeRow(LOOP_COMMAND, (SUPPLIED_READING_FLAG,), SUPPLIED_READING_FLAG),
     *(ModeRow(LOOP_COMMAND, (flag,), flag) for flag in LOOP_MODE_FLAGS),
+    ModeRow(UNATTENDED_COMMAND, (APPLY_FLAG,), UNATTENDED_APPLY_MODE),
 )
 
 

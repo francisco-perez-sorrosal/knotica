@@ -44,6 +44,8 @@ SPECIFIED: tuple[tuple[str, str, str], ...] = (
     ("canary_alarm", "waiting", "improve"),
     ("compile_ready", "waiting", "improve"),
     ("runner_active", "running", "improve"),
+    ("instrument_changed", "blocked", "improve"),
+    ("unattended_commits", "waiting", "tend"),
 )
 
 FIRED = {"state": "fired", "message": "the canary fell beyond its noise"}
@@ -59,6 +61,8 @@ QUIET = AttentionFacts(
     canary_alarm=None,
     compile_ready=False,
     runner_alive=False,
+    instrument_drift_parts=0,
+    flagged_commits=0,
 )
 
 #: For each kind, the facts built for it alone and the count its row carries.
@@ -72,6 +76,8 @@ BUILT_FOR: tuple[tuple[str, dict[str, Any], int], ...] = (
     ("canary_alarm", {"canary_alarm": FIRED}, 1),
     ("compile_ready", {"compile_ready": True}, 1),
     ("runner_active", {"runner_alive": True}, 1),
+    ("instrument_changed", {"instrument_drift_parts": 2}, 2),
+    ("unattended_commits", {"flagged_commits": 16}, 16),
 )
 
 EVERYTHING = dataclasses.replace(
@@ -86,6 +92,8 @@ EVERYTHING = dataclasses.replace(
     canary_alarm=FIRED,
     compile_ready=True,
     runner_alive=True,
+    instrument_drift_parts=3,
+    flagged_commits=16,
 )
 # Open gaps raise their own row only while no suggestion was ever proposed.
 EVERYTHING = dataclasses.replace(EVERYTHING, suggestions_total=0)
@@ -100,7 +108,7 @@ def facts(**changes: Any) -> AttentionFacts:
 # ---------------------------------------------------------------------------
 
 
-def test_the_kinds_are_the_specifications_nine_in_its_order() -> None:
+def test_the_kinds_are_the_specifications_eleven_in_its_order() -> None:
     assert [kind.value for kind in SignalKind] == [kind for kind, _, _ in SPECIFIED]
 
 
@@ -175,6 +183,18 @@ def test_the_facts_must_all_be_given() -> None:
         AttentionFacts(pending=1)  # type: ignore[call-arg]
 
 
+@pytest.mark.parametrize("left_out", ["instrument_drift_parts", "flagged_commits"])
+def test_facts_built_without_either_unattended_count_are_refused(left_out: str) -> None:
+    given = {
+        field.name: getattr(QUIET, field.name)
+        for field in dataclasses.fields(QUIET)
+        if field.name != left_out
+    }
+
+    with pytest.raises(TypeError, match=left_out):
+        AttentionFacts(**given)
+
+
 # ---------------------------------------------------------------------------
 # Each kind arises from the facts built for it, and not on its edges
 # ---------------------------------------------------------------------------
@@ -239,7 +259,7 @@ def test_a_flag_raises_one_row_of_count_one_however_the_other_facts_stand() -> N
 # ---------------------------------------------------------------------------
 
 
-def test_every_kind_at_once_gives_the_nine_rows_in_the_specifications_order() -> None:
+def test_every_kind_at_once_gives_the_eleven_rows_in_the_specifications_order() -> None:
     assert [row.kind.value for row in signals_of(EVERYTHING)] == [k for k, _, _ in SPECIFIED]
 
 
@@ -268,13 +288,28 @@ def test_a_subset_keeps_the_specifications_order_whatever_order_the_facts_were_s
 def test_a_rendered_row_is_four_plain_values_that_survive_json() -> None:
     rendered = render_signals(signals_of(EVERYTHING))
 
-    assert [set(row) for row in rendered] == [{"kind", "urgency", "lane", "count"}] * 9
+    assert [set(row) for row in rendered] == [{"kind", "urgency", "lane", "count"}] * len(SPECIFIED)
     assert all(type(value) in (str, int) for row in rendered for value in row.values())
     assert json.loads(json.dumps(rendered)) == rendered
 
 
 def test_no_row_renders_to_an_empty_list() -> None:
     assert render_signals(()) == []
+
+
+def test_the_unattended_rows_count_by_their_own_urgency() -> None:
+    rows = [Signal(SignalKind.INSTRUMENT_CHANGED, 3), Signal(SignalKind.UNATTENDED_COMMITS, 16)]
+
+    assert attention_counts(rows) == AttentionCounts(blocked=1, waiting=1, running=0)
+
+
+def test_the_unattended_rows_render_with_the_tend_lane_beside_the_improve_one() -> None:
+    rendered = render_signals(signals_of(facts(instrument_drift_parts=1, flagged_commits=4)))
+
+    assert rendered == [
+        {"kind": "instrument_changed", "urgency": "blocked", "lane": "improve", "count": 1},
+        {"kind": "unattended_commits", "urgency": "waiting", "lane": "tend", "count": 4},
+    ]
 
 
 def test_the_counts_are_the_number_of_rows_of_each_urgency_not_their_counts() -> None:
@@ -321,6 +356,8 @@ def _expected_counts(f: AttentionFacts) -> dict[str, int]:
         "canary_alarm": int(f.canary_alarm is not None),
         "compile_ready": int(f.compile_ready),
         "runner_active": int(f.runner_alive),
+        "instrument_changed": f.instrument_drift_parts,
+        "unattended_commits": f.flagged_commits,
     }
     return {kind: count for kind, count in wanted.items() if count > 0}
 
@@ -340,6 +377,8 @@ def _generated_facts(generator: random.Random) -> AttentionFacts:
         canary_alarm=generator.choice([None, FIRED]),
         compile_ready=generator.random() < 0.5,
         runner_alive=generator.random() < 0.5,
+        instrument_drift_parts=generator.choice([0, 0, 1, 2, 3]),
+        flagged_commits=number(),
     )
 
 

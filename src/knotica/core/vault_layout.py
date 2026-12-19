@@ -45,6 +45,7 @@ __all__ = [
     "SCORED_FAMILIES",
     "SOURCES_DIR",
     "TOP_LEVEL_FAMILY_DIRS",
+    "WORKTREES_FOLDER",
     "Family",
     "Landing",
     "MachineRecord",
@@ -123,12 +124,15 @@ def topic_of(rel_path: str) -> str:
     return _classify(rel_path)[1]
 
 
-#: A topic's machine folder, and the records in it that only knotica writes on the
-#: default branch -- each by its own writer, under the vault lock. If either name
-#: moves, ``core.loop_state`` moves with it; every reader of the measurement records
-#: reads :data:`NOISE_RECORDS_FOLDER`.
+#: A topic's machine folder, and the records in it that only knotica writes on the default
+#: branch -- each by its own writer, under the vault lock. If a name moves, its writer moves
+#: with it (``core.loop_state``, ``core.autonomy``, ``core.goals.record``; the tests pin each
+#: against this table); every reader of the measurement records reads
+#: :data:`NOISE_RECORDS_FOLDER`.
 _MACHINE_DIR = ".knotica"
-_LOOP_STATE_FILENAME = "loop-state.json"
+#: The vault's format record, in the vault root's own machine folder: the one record kind
+#: that is not a topic's.
+_FORMAT_FILENAME = "format.json"
 _NOISE_DIR = "noise"
 #: The name of a topic's canary folder, below its machine folder: the one name every
 #: reader of the canary imports.
@@ -146,24 +150,51 @@ _GOLDEN_REVIEWED_FILENAME = "golden.staging.reviewed.jsonl"
 #: Where a topic's measurement records live, relative to the topic's folder.
 NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
+#: Where every copy of the vault that a session or an ingest works in lies, relative to the
+#: vault's root: inside the vault and gitignored, so a copy shows no new file in the vault's own
+#: checkout. A copy is ``<topic>/<folder>`` below it.
+WORKTREES_FOLDER = f"{_MACHINE_DIR}/worktrees"
+
 
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,
-#: one of the two files of its frozen golden set, the golden review's reviewed file, or a
-#: file of its canary folder.
-MachineRecord = Literal["loop-state", "measurement", "golden-set", "golden-review", "canary"]
+#: one of the two files of its frozen golden set, the golden review's reviewed file, a file
+#: of its canary folder, its autonomy switch, its goals, its charter, or the vault's format
+#: record.
+MachineRecord = Literal[
+    "loop-state",
+    "measurement",
+    "golden-set",
+    "golden-review",
+    "canary",
+    "autonomy",
+    "goals",
+    "charter",
+    "format",
+]
+
+#: The record files of a topic's machine folder, by their case-folded names: one row each.
+_TOPIC_RECORD_FILES: dict[str, MachineRecord] = {
+    "loop-state.json": "loop-state",
+    "autonomy.json": "autonomy",
+    "goals.json": "goals",
+    "charter.json": "charter",
+}
 
 
 def is_protected_machine_record(rel_path: str) -> bool:
     """Return whether ``rel_path`` is one of the records only knotica writes (:data:`MachineRecord`).
 
-    ``<topic>/.knotica/loop-state.json``, any path under ``<topic>/.knotica/noise/`` or
-    ``<topic>/.knotica/canary/``, and ``golden.jsonl``, ``MANIFEST.json`` and
-    ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``. No merge may bring
-    one in: a branch built outside knotica could otherwise carry a baseline, a band or a
-    measurement past every writer's guard, replace the golden set a band in use was
-    measured on (which takes that band out of use with no person's act), or write the
-    canary or the review a person signed. The other files of the datasets folder (the
-    review's staging file, the training set) are not protected.
+    ``<topic>/.knotica/loop-state.json``, ``autonomy.json``, ``goals.json`` and
+    ``charter.json``, any path under ``<topic>/.knotica/noise/`` or
+    ``<topic>/.knotica/canary/``, ``golden.jsonl``, ``MANIFEST.json`` and
+    ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``, and the vault's own
+    ``.knotica/format.json``. No merge may bring one in: a branch built outside knotica could
+    otherwise carry a baseline, a band or a measurement past every writer's guard, replace the
+    golden set a band in use was measured on (which takes that band out of use with no
+    person's act), write the canary or the review a person signed, switch a topic's autonomy
+    on, forge an approval of its goals or a verdict on one, or lower the floor a vault's newer
+    writers raised. The other files of the datasets folder (the review's staging file, the
+    training set) are not protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -180,8 +211,10 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
     """
     parts = tuple(part.casefold() for part in _vault_relative_parts(rel_path))
     match parts:
-        case (_, folder, name) if folder == _MACHINE_DIR and name == _LOOP_STATE_FILENAME:
-            return "loop-state"
+        case (folder, name) if folder == _MACHINE_DIR and name == _FORMAT_FILENAME:
+            return "format"
+        case (_, folder, name) if folder == _MACHINE_DIR and name in _TOPIC_RECORD_FILES:
+            return _TOPIC_RECORD_FILES[name]
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
             return "measurement"
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == CANARY_DIR:
@@ -239,6 +272,10 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
     "golden-set": "a topic's frozen golden set",
     "golden-review": "a topic's reviewed golden candidates",
     "canary": "a file of a topic's canary folder",
+    "autonomy": "a topic's autonomy switch",
+    "goals": "a topic's goals record",
+    "charter": "a topic's charter",
+    "format": "the vault's format record",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"

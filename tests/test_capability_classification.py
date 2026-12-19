@@ -48,11 +48,15 @@ REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "reference.md"
 
 INSTRUMENT_UNITS = {
     "datasets.freeze",
+    "goals.charter",
     "golden.save",
     "loop.set_baseline",
     "loop.rebaseline",
     "loop.baseline_policy",
     "loop.adopt_band",
+    "loop.autonomy",
+    "vault_health.unattended (apply)",
+    "cli: tend doctor unattended --apply",
     "cli: improve freeze",
     "cli: improve freeze --canary",
     "cli: improve eval --canary",
@@ -62,6 +66,7 @@ INSTRUMENT_UNITS = {
     "cli: improve loop --rebaseline",
     "cli: improve loop --baseline-policy",
     "cli: improve loop --adopt-band",
+    "cli: improve loop --autonomy",
     "cli: improve loop --fake-scalar",
 }
 
@@ -84,6 +89,12 @@ CLASS_BY_NAME = [
     ("cli: improve loop --mark-observed", "write"),
     ("cli: improve loop --fake-scalar", "instrument"),
     ("cli: improve loop --adopt-band", "instrument"),
+    ("loop.autonomy", "instrument"),
+    ("cli: improve loop --autonomy", "instrument"),
+    ("vault_health.unattended (plan)", "read"),
+    ("vault_health.unattended (apply)", "instrument"),
+    ("cli: tend doctor unattended", "read"),
+    ("cli: tend doctor unattended --apply", "instrument"),
     ("cli: improve loop (watch)", "operate"),
     ("loop.run_once", "operate"),
     ("loop.run_eval", "operate"),
@@ -100,6 +111,9 @@ CLASS_BY_NAME = [
     ("cli: tend migrate", "write"),
     ("cli: tend guillotine", "write"),
     ("cli: tend okf export", "write"),
+    ("session.begin", "read"),
+    ("session.claim", "write"),
+    ("session.end", "write"),
 ]
 
 SPELLINGS = [
@@ -107,11 +121,16 @@ SPELLINGS = [
     (McpUnit("loop", "set_baseline"), "loop.set_baseline"),
     (McpUnit("loop", "cadence", "read"), "loop.cadence (read)"),
     (McpUnit("loop", "cadence", "change"), "loop.cadence (change)"),
+    (McpUnit("vault_health", "unattended", "plan"), "vault_health.unattended (plan)"),
+    (McpUnit("vault_health", "unattended", "apply"), "vault_health.unattended (apply)"),
+    (CommandUnit("tend doctor unattended"), "cli: tend doctor unattended"),
+    (CommandUnit("tend doctor unattended", "--apply"), "cli: tend doctor unattended --apply"),
     (CommandUnit("improve freeze"), "cli: improve freeze"),
     (CommandUnit("improve eval", "--repeats"), "cli: improve eval --repeats"),
     (CommandUnit("improve loop", "--once"), "cli: improve loop --once"),
     (CommandUnit("improve loop", "--fake-scalar"), "cli: improve loop --fake-scalar"),
     (CommandUnit("improve loop", "--adopt-band"), "cli: improve loop --adopt-band"),
+    (CommandUnit("improve loop", "--autonomy"), "cli: improve loop --autonomy"),
     (CommandUnit("improve loop", "watch"), "cli: improve loop (watch)"),
     (SCHEDULED_PASS, "loop pass on its schedule"),
 ]
@@ -123,6 +142,7 @@ IMPROVE_LOOP_MODES = {
     "--baseline-policy",
     "--mark-observed",
     "--adopt-band",
+    "--autonomy",
     "--fake-scalar",
     "watch",
 }
@@ -176,7 +196,7 @@ def test_suggestions_review_is_keyed_by_its_five_actions_each_a_write():
     assert actions == dict.fromkeys(SUGGESTION_ACTIONS, "write")
 
 
-def test_improve_loop_has_eight_modes_each_on_its_own():
+def test_improve_loop_has_nine_modes_each_on_its_own():
     modes = {
         u.mode for u in CLASSIFICATION if isinstance(u, CommandUnit) and u.command == "improve loop"
     }
@@ -242,7 +262,7 @@ def test_census_name_spells_each_variant_as_the_reference_reader_does(unit: Unit
 # --- the instrument operations --------------------------------------------------
 
 
-def test_the_instrument_operations_are_exactly_the_eight_hand_set_commits():
+def test_the_instrument_operations_are_exactly_the_eleven_hand_set_commits():
     assert INSTRUMENT_OPERATIONS == frozenset(
         {
             TransactionOperation.REBASELINE,
@@ -253,6 +273,9 @@ def test_the_instrument_operations_are_exactly_the_eight_hand_set_commits():
             TransactionOperation.CANARY_FREEZE,
             TransactionOperation.CANARY_RECORD,
             TransactionOperation.CANARY_NOISE_RECORD,
+            TransactionOperation.AUTONOMY,
+            TransactionOperation.UNATTENDED_REVERT,
+            TransactionOperation.GOALS_APPROVE,
         }
     )
 
@@ -402,6 +425,7 @@ ACTION_MODULES = [
     ("vault_health", "tools_dispatch_vault_health"),
     ("vault", "tools_dispatch_vault"),
     ("suggestions_review", "tools_suggestions"),
+    ("session", "tools_dispatch_work_session"),
 ]
 
 
@@ -438,6 +462,16 @@ def test_the_loop_cadence_is_offered_in_both_forms_and_no_other_way(server):
     forms = {u.form for u in live_mcp_units(server) if (u.verb, u.action) == ("loop", "cadence")}
 
     assert forms == {"read", "change"}
+
+
+def test_the_unattended_repair_is_offered_as_a_plan_and_an_apply_and_no_other_way(server):
+    forms = {
+        u.form
+        for u in live_mcp_units(server)
+        if (u.verb, u.action) == ("vault_health", "unattended")
+    }
+
+    assert forms == {"plan", "apply"}
 
 
 def test_a_lane_tool_is_offered_as_the_units_it_routes_to_and_home_as_itself(server):
@@ -558,6 +592,7 @@ def test_a_bare_lane_or_group_is_a_command_that_only_reads(command: str):
 
 LOOP = ["improve", "loop", "--topic", "t"]
 EVAL = ["improve", "eval", "--topic", "t"]
+UNATTENDED = ["tend", "doctor", "unattended", "--vault", "main"]
 
 INVOCATIONS = [
     (["status"], CommandUnit("status")),
@@ -599,6 +634,11 @@ INVOCATIONS = [
     ([*LOOP, "--adopt-band", "a-measurement"], CommandUnit("improve loop", "--adopt-band")),
     ([*LOOP, "--adopt-band", "a", "b"], CommandUnit("improve loop", "--adopt-band")),
     ([*LOOP, "--adopt-band", "none"], CommandUnit("improve loop", "--adopt-band")),
+    ([*LOOP, "--autonomy", "on"], CommandUnit("improve loop", "--autonomy")),
+    ([*LOOP, "--autonomy", "off"], CommandUnit("improve loop", "--autonomy")),
+    (UNATTENDED, CommandUnit("tend doctor unattended")),
+    ([*UNATTENDED, "--json"], CommandUnit("tend doctor unattended")),
+    ([*UNATTENDED, "--apply", "a-plan"], CommandUnit("tend doctor unattended", "--apply")),
     # A reading the caller supplies is its own act, whatever mode flag it travels with.
     ([*LOOP, "--fake-scalar", "0.9"], CommandUnit("improve loop", "--fake-scalar")),
     ([*LOOP, "--once", "--fake-scalar", "0.9"], CommandUnit("improve loop", "--fake-scalar")),

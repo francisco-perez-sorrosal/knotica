@@ -2,8 +2,9 @@
 
 An overview lists every configured vault. A vault is read or it is a hole, and so is each of
 its topics, so a hole is its own type: a topic that could not be read has a name and a reason
-and nothing else, and cannot be handed a score. A vault's ``attention`` is computed from its
-topics' signals each time it is asked for and is never stored, so it cannot disagree with them.
+and nothing else, and cannot be handed a score or an autonomy. A vault's ``attention`` is computed
+from its topics' signals each time it is asked for and is never stored, so it cannot disagree
+with them.
 
 A score is the newest *evaluation* record's, and an evaluation record is one a person can read
 as the topic's own: not a baseline probe's fixed zero, with examples behind it, and a finite
@@ -29,6 +30,7 @@ from knotica.core.attention_signals import (
     render_signals,
 )
 from knotica.core.config import CatalogEntry, VaultProblem
+from knotica.core.goals.project import GoalsSummary, summary_dict
 from knotica.core.last_activity import ActivityUnavailable, Times
 from knotica.core.metrics import (
     BASELINE_PROBE_HARNESS_VERSION,
@@ -39,6 +41,8 @@ from knotica.core.topic_trend import Trend, render_trend
 
 __all__ = [
     "Activity",
+    "Autonomy",
+    "FlightUnavailable",
     "Managed",
     "Overview",
     "Score",
@@ -48,6 +52,7 @@ __all__ = [
     "VaultEntry",
     "VaultHole",
     "VaultRead",
+    "WorkInFlight",
     "evaluations_newest_first",
     "is_evaluation",
     "managed_of",
@@ -62,6 +67,10 @@ _PROBE_HARNESS_VERSIONS = frozenset(
 
 #: When and by whom a vault or a topic was last touched, or that the history could not be read.
 Activity = Times | ActivityUnavailable
+
+
+#: Whether the loop may work on a topic: ``on`` only when its person switched it on.
+Autonomy = Literal["on", "off"]
 
 
 class Managed(StrEnum):
@@ -111,6 +120,20 @@ def evaluations_newest_first(records: Iterable[MetricsRecord]) -> list[MetricsRe
 
 
 @dataclass(frozen=True)
+class WorkInFlight:
+    """How many items of a topic are in flight: open claims, work at the gate, work to rework."""
+
+    open_claims: int
+    awaiting_gate: int
+    awaiting_rework: int
+
+
+@dataclass(frozen=True)
+class FlightUnavailable:
+    """The vault's branches could not be read, so a topic's work in flight is not known."""
+
+
+@dataclass(frozen=True)
 class TopicRead:
     """A topic that was read. ``band`` is the rendered mapping ``metrics_read`` answers, kept as
     it is so the two cannot differ."""
@@ -121,6 +144,9 @@ class TopicRead:
     trend: Trend
     last_activity: Activity
     signals: tuple[Signal, ...]
+    autonomy: Autonomy
+    goals: GoalsSummary
+    work_in_flight: WorkInFlight | FlightUnavailable
 
 
 @dataclass(frozen=True)
@@ -213,6 +239,19 @@ def _render_topic(topic: TopicEntry) -> dict[str, object]:
         "trend": render_trend(topic.trend),
         "last_activity": _render_activity(topic.last_activity),
         "signals": render_signals(topic.signals),
+        "autonomy": topic.autonomy,
+        "goals": summary_dict(topic.goals),
+        "work_in_flight": _render_flight(topic.work_in_flight),
+    }
+
+
+def _render_flight(flight: WorkInFlight | FlightUnavailable) -> dict[str, int] | None:
+    if isinstance(flight, FlightUnavailable):
+        return None
+    return {
+        "open_claims": flight.open_claims,
+        "awaiting_gate": flight.awaiting_gate,
+        "awaiting_rework": flight.awaiting_rework,
     }
 
 

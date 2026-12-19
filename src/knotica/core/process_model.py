@@ -319,6 +319,59 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
             ("golden", None): frozenset(
                 {("improve", "instrument", "load and save the sealed golden set")}
             ),
+            ("goals", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "instrument",
+                        "draft and approve, with the owner, the topic's charter and the goals "
+                        "its bar is held to",
+                    ),
+                    (
+                        "improve",
+                        "observe",
+                        "read the topic's goals: its pass rate, its charter and the questions "
+                        "its owner approved",
+                    ),
+                    (
+                        "improve",
+                        "prove",
+                        "check a goal: ask the wiki its question and record whether it cites "
+                        "the sources it must (billed, two-phase)",
+                    ),
+                }
+            ),
+            ("hot", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "read or rewrite the topic's hot layer: what every session must know, "
+                        "capped",
+                    )
+                }
+            ),
+            ("progress", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "read the topic's progress journal, or append this session's entry",
+                    )
+                }
+            ),
+            ("session", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "begin a working session on the topic: its bearings and one recommended "
+                        "work item (begin); claim that item as a branch to write on (claim); end "
+                        "the session with one journal entry, publishing the claim to the gate or "
+                        "keeping it open (end)",
+                    )
+                }
+            ),
             ("baseline_probe", None): frozenset(
                 {
                     (

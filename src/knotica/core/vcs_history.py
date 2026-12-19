@@ -29,12 +29,22 @@ _ROW_FIELD_COUNT = 3
 #: and the trailer paragraph, each ended by ``%x1f``, then the names ``--name-only`` lists.
 _ADDED_FORMAT = "%x1e%H%x1f%cs%x1f%(trailers:only,unfold)%x1f"
 _ADDED_FIELD_COUNT = 4
-#: One record per commit for the activity read: the id, the committer's date as seconds since
+#: One record per commit for the history read: the id, the committer's date as seconds since
 #: the epoch (one instant whatever zone the commit was made in), the parents and the trailer
 #: paragraph, each ended by ``%x1f``, then the names ``--name-only`` lists.
-_ACTIVITY_FORMAT = "%x1e%H%x1f%ct%x1f%P%x1f%(trailers:only,unfold)%x1f"
-_ACTIVITY_FIELD_COUNT = 5
+_HISTORY_FORMAT = "%x1e%H%x1f%ct%x1f%P%x1f%(trailers:only,unfold)%x1f"
+_HISTORY_FIELD_COUNT = 5
 _PATH_SEPARATOR = b"/"
+#: ``rev-parse --verify --quiet`` answers 1 for a ref that does not resolve (no upstream
+#: configured); any other failure is git unable to answer.
+_UPSTREAM_NOT_RESOLVED = 1
+
+#: ``git cat-file --batch`` answers a found object ``<id> <type> <size>`` (size in bytes) then
+#: the content and a line feed, and a missing one ``<request> missing``.
+_BATCH_FOUND_HEADER = re.compile(rb"[0-9a-f]{40,64} (?:blob|tree|commit|tag) [0-9]+\n")
+_BATCH_HEADER_FIELDS = 3
+_BATCH_MISSING = b"missing"
+_LINE_BREAK = b"\n"
 
 #: What ``git diff --raw`` reports a path's new mode as, read as what the branch leaves
 #: there: a removed entry has the null mode; a symbolic link (120000) and a gitlink
@@ -126,6 +136,22 @@ class AddedRecord:
 
 
 @dataclass(frozen=True)
+class HistoryRow:
+    """One commit of the history read: when, who declared it, its parents and every path it changed.
+
+    ``paths`` holds each full path the commit's change touches, as the bytes git stored (never
+    decoded, so a name that is not UTF-8 reads like any other). The change of a merge is taken
+    against its first parent; ``parents`` lists them all, the first one first.
+    """
+
+    sha: str
+    committed_at: int
+    parents: tuple[str, ...]
+    trailers: str
+    paths: frozenset[bytes]
+
+
+@dataclass(frozen=True)
 class ActivityRow:
     """One commit of the activity read: when, who declared it and which top-level names it touched.
 
@@ -172,14 +198,24 @@ class VaultHistoryQueries:
         return [_parse_row(record) for record in _records(result.stdout)]
 
     def activity_rows(self, ref: str) -> list[ActivityRow]:
-        """Return every commit reachable from ``ref``, newest first, in at most two git calls.
+        """Return every commit reachable from ``ref`` with the top-level names it touched.
 
-        One ``git log`` lists the commits with the names each changes (a merge lists none); a
-        second call, made only when the history holds a merge, takes the change of every merge
-        against its first parent. A merged branch's own commits are rows too. Names are read
-        with ``--no-renames``, so both sides of a rename count, and quoted by git (ASCII
-        output), then unquoted to bytes. Raises ``GitError`` when ``ref`` cannot be read and
-        ``ValueError`` when git's output does not split into records.
+        The history read (:meth:`history_rows`), each row cut to the first segment of its paths.
+        """
+        return [
+            ActivityRow(row.sha, row.committed_at, row.trailers, _first_segments(row.paths))
+            for row in self.history_rows(ref)
+        ]
+
+    def history_rows(self, ref: str) -> list[HistoryRow]:
+        """Return every commit reachable from ``ref``, no parent before its children, in two git calls at most.
+
+        One ``git log --topo-order`` lists the commits with the names each changes (a merge lists
+        none); a second call, made only when the history holds a merge, takes the change of every
+        merge against its first parent. A merged branch's own commits are rows too. Names are read
+        with ``--no-renames``, so both sides of a rename count, and quoted by git (ASCII output),
+        then unquoted to bytes. Raises ``GitError`` when ``ref`` cannot be read and ``ValueError``
+        when git's output does not split into records.
         """
         result = self._run(
             [
@@ -187,24 +223,25 @@ class VaultHistoryQueries:
                 "-c",
                 "trailer.separators=:",
                 "log",
+                "--topo-order",
                 "--no-renames",
                 "--name-only",
-                f"--format={_ACTIVITY_FORMAT}",
+                f"--format={_HISTORY_FORMAT}",
                 ref,
                 "--",
             ],
             optional_locks=False,
         )
-        parsed = [_parse_activity(record) for record in _records(result.stdout)]
-        first_parents = {row.sha: parents[0] for row, parents in parsed if len(parents) > 1}
+        rows = [_parse_history(record) for record in _records(result.stdout)]
+        first_parents = {row.sha: row.parents[0] for row in rows if len(row.parents) > 1}
         if not first_parents:
-            return [row for row, _ in parsed]
+            return rows
         merge_changes = self._first_parent_changes(first_parents)
         return [
-            replace(row, touched=merge_changes.get(row.sha, frozenset()))
+            replace(row, paths=merge_changes.get(row.sha, frozenset()))
             if row.sha in first_parents
             else row
-            for row, _ in parsed
+            for row in rows
         ]
 
     def incoming_entries(self, base: str, head: str) -> list[IncomingEntry]:
@@ -276,7 +313,7 @@ class VaultHistoryQueries:
             merge, _, listing = record.partition("\n")
             if merge not in first_parents:
                 raise ValueError(f"malformed merge change: {record[:80]!r}")
-            changes[merge] = _top_level_names(listing)
+            changes[merge] = _paths(listing)
         return changes
 
     def _unmerged_entries(self) -> list[IncomingEntry]:
@@ -413,6 +450,30 @@ class VaultHistoryQueries:
             )
         return result.returncode == _IGNORED
 
+    def upstream_sha(self, branch: str) -> str | None:
+        """The commit ``branch``'s upstream is at, or ``None`` when it tracks no upstream.
+
+        Read-only. Raises ``GitError`` when git cannot answer for any other reason.
+        """
+        answer = self._run(
+            ["rev-parse", "--verify", "--quiet", f"{branch}@{{upstream}}"],
+            check=False,
+            optional_locks=False,
+        )
+        if answer.returncode == 0 and answer.stdout.strip():
+            return answer.stdout.strip()
+        if answer.returncode == _UPSTREAM_NOT_RESOLVED:
+            return None
+        # Imported here: ``core.vcs`` declares the error and imports this module.
+        from knotica.core.vcs import GitError
+
+        raise GitError(f"git could not resolve {branch}'s upstream: {answer.stderr.strip()}")
+
+    def commits_beyond(self, branch: str, base: str) -> list[str]:
+        """The ids of the commits ``branch`` holds that ``base`` (a commit id) lacks (read-only)."""
+        result = self._run(["rev-list", branch, f"^{base}", "--"], optional_locks=False)
+        return result.stdout.split()
+
     def commit_present(self, ref: str) -> bool:
         """Return whether ``ref`` names a commit git can read; any failure answers false.
 
@@ -445,6 +506,30 @@ class VaultHistoryQueries:
             [*prefix, "cat-file", "blob", f"{ref}:{path}"], check=False, optional_locks=False
         )
         return result.stdout if result.returncode == 0 else None
+
+    def read_blobs_at(self, requests: "Sequence[tuple[str, str]]") -> list[str | None]:
+        """Return the file at each ``(ref, path)``, in request order, from one ``git cat-file --batch``.
+
+        An answer is ``None`` where the ref or the path does not exist, and a file reads as
+        :meth:`read_file_at` reads it: UTF-8 text with line endings normalised to line feeds.
+        No request starts no process. Raises ``ValueError`` for a request holding a line
+        break (the batch takes one request a line), output that does not parse, and any
+        answer that is not UTF-8 text -- a folder's listing or a binary blob -- which fails
+        the whole batch (``_run`` decodes strictly), and ``GitError`` when git fails.
+        """
+        if not requests:
+            return []
+        names = [f"{ref}:{path}" for ref, path in requests]
+        if any("\n" in name for name in names):
+            raise ValueError("a blob request cannot hold a line break")
+        result = self._run(
+            [*_EXACT_UNICODE, "cat-file", "--batch"],
+            input_text="".join(f"{name}\n" for name in names),
+            optional_locks=False,
+        )
+        return _batch_answers(
+            result.stdout.encode("utf-8"), [name.encode("utf-8") for name in names]
+        )
 
     def diff_between(
         self,
@@ -579,20 +664,67 @@ def _parse_added(record: str) -> list[AddedRecord]:
     ]
 
 
-def _parse_activity(record: str) -> tuple[ActivityRow, tuple[str, ...]]:
-    """Read one commit's record of ``_ACTIVITY_FORMAT`` and the names it changes."""
+def _batch_answers(output: bytes, names: list[bytes]) -> list[str | None]:
+    """Read the answers of ``cat-file --batch`` to ``names``: a file's text, ``None`` for the rest."""
+    answers: list[str | None] = []
+    position = 0
+    for index, name in enumerate(names):
+        line_end = output.find(_LINE_BREAK, position)
+        header = output[position:line_end]
+        position = line_end + 1
+        if line_end < 0:
+            raise ValueError(f"malformed batch answer: {output[:80]!r}")
+        if header == name + b" " + _BATCH_MISSING:
+            answers.append(None)
+            continue
+        fields = header.split(b" ")
+        if len(fields) != _BATCH_HEADER_FIELDS or not fields[2].isdigit():
+            raise ValueError(f"malformed batch header: {header[:80]!r}")
+        following = names[index + 1] if index + 1 < len(names) else None
+        end = _content_end(output, position, int(fields[2]), following)
+        answers.append(output[position:end].decode("utf-8") if fields[1] == b"blob" else None)
+        position = end + 1
+    return answers
+
+
+def _content_end(output: bytes, start: int, size: int, following: bytes | None) -> int:
+    """Where the content that begins at ``start`` ends: the index of the line feed git adds.
+
+    ``size`` counts the bytes git read, but the text ``_run`` returns has every carriage return
+    turned into a line feed, so the content may be shorter. The end is the last line feed, no
+    later than ``start + size``, that the next answer's header follows (or that ends the output).
+    """
+    if following is None:
+        end = len(output) - 1
+        if end >= start and output[end:] == _LINE_BREAK:
+            return end
+        raise ValueError(f"malformed batch answer: {output[start : start + 80]!r}")
+    for end in range(min(start + size, len(output) - 1), start - 1, -1):
+        at = end + 1
+        if output[end:at] == _LINE_BREAK and (
+            output.startswith(following + b" " + _BATCH_MISSING + _LINE_BREAK, at)
+            or _BATCH_FOUND_HEADER.match(output, at)
+        ):
+            return end
+    raise ValueError(f"malformed batch answer: {output[start : start + 80]!r}")
+
+
+def _parse_history(record: str) -> HistoryRow:
+    """Read one commit's record of ``_HISTORY_FORMAT`` and the names it changes."""
     fields = record.split(_FIELD_SEPARATOR)
-    if len(fields) != _ACTIVITY_FIELD_COUNT:
+    if len(fields) != _HISTORY_FIELD_COUNT:
         raise ValueError(f"malformed history record: {record[:80]!r}")
     sha, committed_at, parents, trailers, listing = fields
-    row = ActivityRow(sha, int(committed_at), trailers, _top_level_names(listing))
-    return row, tuple(parents.split())
+    return HistoryRow(sha, int(committed_at), tuple(parents.split()), trailers, _paths(listing))
 
 
-def _top_level_names(listing: str) -> frozenset[bytes]:
-    """The first path segment of each name in a quoted listing, one name to a line."""
-    names = (_unquoted_bytes(name) for name in listing.split("\n") if name)
-    return frozenset(name.split(_PATH_SEPARATOR, 1)[0] for name in names)
+def _paths(listing: str) -> frozenset[bytes]:
+    """The full path of each name in a quoted listing, one name to a line, as git stored it."""
+    return frozenset(_unquoted_bytes(name) for name in listing.split("\n") if name)
+
+
+def _first_segments(paths: frozenset[bytes]) -> frozenset[bytes]:
+    return frozenset(path.split(_PATH_SEPARATOR, 1)[0] for path in paths)
 
 
 def _parse_entry(meta: str, path: str) -> IncomingEntry:

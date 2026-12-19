@@ -28,7 +28,9 @@ from pathlib import Path
 import pytest
 
 from knotica.core.compile_promote import compile_promote
+from knotica.core.autonomy import autonomy_path
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.goals.record import charter_path, goals_path
 from knotica.core.loop import LoopRunner, wrap_harness_result
 from knotica.core.loop_promote import loop_promote
 from knotica.core.loop_state import loop_state_path, read_loop_state
@@ -47,6 +49,15 @@ HARNESS = "fake-merge-guard"
 BASELINE = 0.50
 LOOP_STATE = loop_state_path(TOPIC)
 NOISE_RECORD = f"{TOPIC}/.knotica/noise/20261208T101500Z-0a1b2c3d.json"
+AUTONOMY = autonomy_path(TOPIC)
+AUTONOMY_REFUSAL = "a topic's autonomy switch"
+GOALS_RECORDS = (
+    pytest.param(goals_path(TOPIC), "a topic's goals record", id="goals"),
+    pytest.param(charter_path(TOPIC), "a topic's charter", id="charter"),
+)
+APPROVED = json.dumps({"schema_version": 1, "goals": []})
+SWITCHED_ON = json.dumps({"schema_version": 1, "state": "on"})
+SWITCHED_OFF = json.dumps({"schema_version": 1, "state": "off"})
 CONTENT_PAGE = f"{TOPIC}/forged-branch-page.md"
 SIDE = "outside/forged"
 RESULT_BRANCH = "loop/r/0123456789ab"
@@ -124,6 +135,113 @@ def test_merging_a_branch_that_carries_a_noise_record_is_refused_naming_the_file
         vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
 
     assert _head_and_file(template_vault, NOISE_RECORD) == (before, False)
+
+
+def test_merging_a_branch_that_switches_a_topics_autonomy_on_is_refused_naming_it_and_its_kind(
+    template_vault: Path,
+) -> None:
+    _branch_carrying(template_vault, SIDE, AUTONOMY, SWITCHED_ON)
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError, match=AUTONOMY) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
+
+    assert refused.value.refused == ((AUTONOMY, AUTONOMY_REFUSAL),)
+    assert _head_and_file(template_vault, AUTONOMY) == (before, False)
+    assert not vcs.is_merge_in_progress()
+
+
+def _rewrite_the_switch(root: Path) -> None:
+    _stage(root, AUTONOMY, SWITCHED_OFF)
+
+
+def _delete_the_switch(root: Path) -> None:
+    run_git(root, "rm", "-q", "--", AUTONOMY)
+
+
+@pytest.mark.parametrize("change", (_rewrite_the_switch, _delete_the_switch))
+def test_a_branch_that_rewrites_or_deletes_a_switch_a_person_made_is_refused(
+    template_vault: Path, change: Callable[[Path], None]
+) -> None:
+    _commit_file(template_vault, AUTONOMY, SWITCHED_ON, "test: a person switched it on")
+    _branch_doing(template_vault, SIDE, change)
+    vcs = VaultVcs(template_vault)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.refused == ((AUTONOMY, AUTONOMY_REFUSAL),)
+    assert (template_vault / AUTONOMY).read_text(encoding="utf-8") == SWITCHED_ON
+
+
+@pytest.mark.parametrize(("record", "refusal"), GOALS_RECORDS)
+def test_merging_a_branch_that_forges_a_goals_record_is_refused_naming_it_and_its_kind(
+    template_vault: Path, record: str, refusal: str
+) -> None:
+    _branch_carrying(template_vault, SIDE, record, APPROVED)
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError, match=record) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
+
+    assert refused.value.refused == ((record, refusal),)
+    assert _head_and_file(template_vault, record) == (before, False)
+    assert not vcs.is_merge_in_progress()
+
+
+@pytest.mark.parametrize(("record", "refusal"), GOALS_RECORDS)
+@pytest.mark.parametrize("change", ("rewrite", "delete"))
+def test_a_branch_that_rewrites_or_deletes_a_goals_record_a_person_approved_is_refused(
+    template_vault: Path, record: str, refusal: str, change: str
+) -> None:
+    _commit_file(template_vault, record, APPROVED, "test: an approval")
+    act = (
+        (lambda root: _stage(root, record, "{}"))
+        if change == "rewrite"
+        else (lambda root: run_git(root, "rm", "-q", "--", record))
+    )
+    _branch_doing(template_vault, SIDE, act)
+    vcs = VaultVcs(template_vault)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.refused == ((record, refusal),)
+    assert (template_vault / record).read_text(encoding="utf-8") == APPROVED
+
+
+@pytest.mark.parametrize(("record", "refusal"), GOALS_RECORDS)
+def test_a_branch_that_stands_a_link_in_for_a_goals_record_is_refused_as_a_link(
+    template_vault: Path, record: str, refusal: str
+) -> None:
+    _branch_doing(template_vault, SIDE, lambda root: _link(root, record, "../agent-memory.md"))
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.refused == ((record, refusal),)
+    assert (vcs.head_sha(), vcs.is_merge_in_progress()) == (before, False)
+
+
+@pytest.mark.parametrize(
+    "record", (goals_path(TOPIC), charter_path(TOPIC)), ids=("goals", "charter")
+)
+def test_a_branch_changing_neither_goals_record_merges_beside_a_person_approval(
+    template_vault: Path, record: str
+) -> None:
+    _commit_file(template_vault, record, APPROVED, "test: an approval")
+    _branch_carrying(template_vault, SIDE, f"{TOPIC}/.knotica/metrics.jsonl", "{}\n")
+
+    VaultVcs(template_vault).merge_branch(
+        SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE
+    )
+
+    assert (template_vault / record).read_text(encoding="utf-8") == APPROVED
+    assert (template_vault / CONTENT_PAGE).exists()
 
 
 def test_a_branch_carrying_the_loop_state_under_another_case_is_refused(

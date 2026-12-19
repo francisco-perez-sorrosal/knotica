@@ -35,6 +35,7 @@ from test_merge_guard import (
     SIDE,
     TOPIC,
     _branch_doing,
+    _commit_file,
     _evaluate,
     _stage,
 )
@@ -42,6 +43,9 @@ from test_merge_guard_golden_set import _band_in_use
 from test_merge_guard_history_shapes import CALLERS
 
 JOURNAL = ".knotica/ingest-activity.jsonl"
+FORMAT_RECORD = ".knotica/format.json"
+FORMAT_REFUSAL = "the vault's format record"
+RAISED_FLOOR = '{"writer_floor": 2}\n'
 LOCKS = ".knotica/locks"
 ROOT_PROMPTS = ".knotica/prompts"
 NONCE = f"{LOCKS}/run_once-nonce-{TOPIC}.json"
@@ -198,6 +202,53 @@ def test_an_ordinary_change_to_a_root_prompt_still_merges(template_vault: Path) 
 
     assert tip == vcs.ref_sha(SIDE)
     assert (template_vault / prompt).read_text(encoding="utf-8") == "# a better query\n"
+
+
+def _add_the_format_record(root: Path) -> None:
+    _stage(root, FORMAT_RECORD, RAISED_FLOOR)
+
+
+def _rewrite_the_format_record(root: Path) -> None:
+    _stage(root, FORMAT_RECORD, '{"writer_floor": 0}\n')
+
+
+def _delete_the_format_record(root: Path) -> None:
+    run_git(root, "rm", "-q", "--", FORMAT_RECORD)
+
+
+def _link_for_the_format_record(root: Path) -> None:
+    run_git(root, "rm", "-q", "--", FORMAT_RECORD)
+    _force_link(root, FORMAT_RECORD, "../agentic-systems/agent-memory.md")
+
+
+FORMAT_RECORD_CHANGES = (
+    pytest.param(_add_the_format_record, False, id="added"),
+    pytest.param(_rewrite_the_format_record, True, id="rewritten"),
+    pytest.param(_delete_the_format_record, True, id="deleted"),
+    pytest.param(_link_for_the_format_record, True, id="a-link"),
+)
+
+
+@pytest.mark.parametrize("operation", (MergeOperation.GATE_MERGE, MergeOperation.LOOP_PROMOTE))
+@pytest.mark.parametrize(("change", "already_there"), FORMAT_RECORD_CHANGES)
+def test_a_branch_that_changes_the_vaults_format_record_is_refused_naming_it_and_its_kind(
+    template_vault: Path,
+    change: Callable[[Path], None],
+    already_there: bool,
+    operation: MergeOperation,
+) -> None:
+    if already_there:
+        _commit_file(template_vault, FORMAT_RECORD, '{"writer_floor": 1}\n', "test: a floor")
+    _branch_doing(template_vault, SIDE, change)
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=operation)
+
+    assert refused.value.refused == ((FORMAT_RECORD, FORMAT_REFUSAL),)
+    assert (vcs.head_sha(), vcs.is_merge_in_progress()) == (before, False)
+    assert not (template_vault / CONTENT_PAGE).exists()
 
 
 def _merge_refused(vault: Path, branch: str) -> bool:

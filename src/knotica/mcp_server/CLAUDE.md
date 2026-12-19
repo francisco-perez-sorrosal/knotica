@@ -23,7 +23,7 @@ The package is named `mcp_server`, not `mcp`, to avoid shadowing the `mcp` SDK (
 
 1. Extend that dispatcher's `_ACTIONS` tuple — it is the single declaration, and the dispatcher validates `action` against it, returning `INVALID_ARGUMENT` for anything else.
 2. Classify it in `core/capabilities.py`; an action with no class is refused to every principal, and `tests/test_capability_classification.py` fails until it has one.
-3. Mutating actions take `mode=dry-run|apply`. Dry-run must be genuinely side-effect-free.
+3. Mutating actions take `mode=dry-run|apply`. Dry-run must be genuinely side-effect-free. The one exception is `vault_health unattended`: its apply takes the `plan_id` its preview returned and refuses a plan the vault no longer matches.
 4. Telemetry needs nothing from you. `recording_server.py` overrides `call_tool`, so every tool and every action is recorded automatically, *after* the handler, with the real outcome — do **not** add a `record_dispatch` call, it would double-count and `tests/test_dispatch_telemetry_census.py` will fail. The one thing still wired by hand is `record_rejected_action`, because only your validator knows the valid set.
 5. If the action spends money, it is **two-phase**: a bare call mints a single-use nonce and returns a preview; only a second call passing that nonce as `confirm` executes. Nonces are per-action and the nonce file is deleted unconditionally on read, so one action's nonce can never confirm another's. Do not add a billed action without this.
 
@@ -37,7 +37,7 @@ Phase 1 must be genuinely free. It may *construct* whatever it needs to quote an
 
 ## Which tools call a model
 
-`query` (flat), plus the dispatcher actions `compile action=run`, `datasets action=bootstrap|bootstrap_train`, and `loop action=run_eval|run_once`. All of them run **in the server process** — there is no subprocess boundary. Everything else on the surface is deterministic. The arena is not a model-calling path.
+`query` (flat), plus the dispatcher actions `compile action=run`, `datasets action=bootstrap|bootstrap_train`, `goals action=check`, and `loop action=run_eval|run_once`. All of them run **in the server process** — there is no subprocess boundary. Everything else on the surface is deterministic. The arena is not a model-calling path.
 
 When you add a model-calling path, construct the client lazily so the lean launch (`uvx --from <root> knotica mcp`, no `evals` extra) still imports cleanly and fails with a typed `NOT_CONFIGURED` rather than an `ImportError`.
 

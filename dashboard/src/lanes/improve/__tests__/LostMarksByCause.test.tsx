@@ -330,6 +330,7 @@ function stageClient() {
     loopCadenceRead: vi.fn().mockReturnValue(new Promise(() => {})),
     loopCadence: vi.fn(),
     loopRunEval: vi.fn(),
+    goalsRead: vi.fn().mockReturnValue(new Promise(() => {})),
   };
 }
 
@@ -362,11 +363,12 @@ describe("inside the observe stage", () => {
     );
     expect(titles).toEqual([
       "MEASUREMENT",
+      "GOALS",
       "EVAL RUN",
       "SCALAR TREND",
       "Lost marks by cause",
     ]);
-    const lostMarks = cards[3];
+    const lostMarks = cards[4];
     expect(lostMarks.getAttribute("aria-label")).toBe("Lost marks by cause");
     expect(lostMarks.querySelector(".section-card-head-actions")).toBeNull();
   });

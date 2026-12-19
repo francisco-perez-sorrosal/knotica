@@ -23,7 +23,14 @@ from support.dispatch import (
     rendered_error_text,
 )
 
-VALID_ACTIONS = {"run_once", "set_baseline", "baseline_policy", "rebaseline", "adopt_band"}
+VALID_ACTIONS = {
+    "run_once",
+    "set_baseline",
+    "baseline_policy",
+    "rebaseline",
+    "adopt_band",
+    "autonomy",
+}
 
 
 def _dispatch_server() -> object:
@@ -78,3 +85,20 @@ def test_baseline_policy_missing_policy_is_rejected_naming_it(
     text = rendered_error_text(result)
     assert "INVALID_ARGUMENT" in text
     assert "policy" in text
+
+
+def test_autonomy_missing_state_is_rejected_naming_it(
+    vault_config: Path, template_vault: Path
+) -> None:
+    del vault_config
+    result = call_tool(_dispatch_server(), "loop", {"action": "autonomy", "topic": TOPIC})
+    assert result.isError
+    text = rendered_error_text(result)
+    assert "INVALID_ARGUMENT" in text
+    assert "state" in text
+
+
+def test_autonomy_state_is_published_with_its_two_values() -> None:
+    tools = {tool.name: tool for tool in list_tools(_dispatch_server())}
+    state = tools["loop"].inputSchema["properties"]["state"]
+    assert state["enum"] == ["on", "off"]

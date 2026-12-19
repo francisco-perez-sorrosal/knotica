@@ -6,6 +6,9 @@ import { TermHint } from "../TermHint";
 import { ActivityHint, type ReadActivity } from "./ActivityHint";
 import {
   ACTIVITY_WORDS,
+  autonomyWords,
+  goalsWords,
+  inFlightWords,
   relativeTime,
   scoreHint,
   scoreWords,
@@ -16,11 +19,13 @@ import {
 } from "./overviewWords";
 import type {
   ActivityKind,
+  GoalsSummary,
   OverviewActivity,
   OverviewTopic,
   OverviewTopicRead,
   Signal,
   Trend,
+  WorkInFlight,
 } from "./types";
 
 // A table of scores, never a ranking: no bar, no sort, no colour by value.
@@ -35,7 +40,15 @@ export interface TopicTableProps {
   base: string;
 }
 
-const COLUMNS = ["score", "trend", "last activity", "needs you"] as const;
+const COLUMNS = [
+  "autonomy",
+  "score",
+  "trend",
+  "goals",
+  "in flight",
+  "last activity",
+  "needs you",
+] as const;
 
 // A person's or an agent's commit says more than a gate's or the loop's, so
 // the cell names the newest of the first pair and falls back to the rest.
@@ -112,6 +125,9 @@ function ReadRow({
       <th scope="row">
         <a href={href}>{topic.name}</a>
       </th>
+      <td data-label="autonomy">
+        <AutonomyCell autonomy={topic.autonomy} />
+      </td>
       <td data-label="score" class="topic-score">
         <Worded
           id={id("score")}
@@ -123,6 +139,12 @@ function ReadRow({
       <td data-label="trend">
         <TrendCell id={id("trend")} trend={topic.trend} />
       </td>
+      <td data-label="goals">
+        <GoalsCell id={id("goals")} goals={topic.goals} />
+      </td>
+      <td data-label="in flight">
+        <InFlightCell id={id("in-flight")} counts={topic.work_in_flight} />
+      </td>
       <td data-label="last activity">
         {lastActivity(id("activity"), topic.last_activity, now)}
       </td>
@@ -130,6 +152,43 @@ function ReadRow({
         <SignalList signals={topic.signals} />
       </td>
     </tr>
+  );
+}
+
+function AutonomyCell({ autonomy }: { autonomy: string | undefined }) {
+  const { text, tone } = autonomyWords(autonomy);
+  return <span data-tone={tone}>{text}</span>;
+}
+
+function GoalsCell({
+  id,
+  goals,
+}: {
+  id: string;
+  goals: GoalsSummary | undefined;
+}) {
+  // A server that predates the field says nothing, so nothing is claimed.
+  if (goals === undefined) return <span data-tone="muted">—</span>;
+  const { text, tone, hint } = goalsWords(goals, "cell");
+  return (
+    <span data-tone={tone}>
+      <Worded id={id} title="Goals" words={text} hint={hint} />
+    </span>
+  );
+}
+
+function InFlightCell({
+  id,
+  counts,
+}: {
+  id: string;
+  counts: WorkInFlight | null | undefined;
+}) {
+  const { text, tone, hint } = inFlightWords(counts);
+  return (
+    <span data-tone={tone}>
+      <Worded id={id} title="In flight" words={text} hint={hint} />
+    </span>
   );
 }
 

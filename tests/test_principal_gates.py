@@ -7,6 +7,9 @@ recording a rejected one on its quarantine branch (``quarantine-record``) carry 
 home (``observe-merge``) and the bookkeeping around a verdict carry the run's own
 principal; a person promoting a loop result (``loop-promote``) carries that person. Commit
 subjects are git's or the transaction's: the outcome stamp keeps the review's subject.
+
+Where a commit or merge is made, an unattended principal (surface ``loop``) is refused for a
+topic that does not read ``on``; an attended one is not held to the switch.
 """
 
 from __future__ import annotations
@@ -17,15 +20,20 @@ from pathlib import Path
 import pytest
 
 from knotica.core import gapfill
+from knotica.core.autonomy import Acting
 from knotica.core.candidate_gate import GATE_ID, gate_principal
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopRunner, wrap_harness_result
 from knotica.core.loop_promote import loop_promote
-from knotica.core.principal import Principal
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
+from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness import EvalRunResult
 from knotica.mcp_server.tools_dispatch_branches import _dispatch_payload
 from knotica.store import LocalFSStore
+from support.autonomy import switch_topic_on
 from support.principal import TEST_PRINCIPAL
 from support.source_candidate import approved_suggestion, publish_source_candidate
 from support.vault import git_head_sha, run_git
@@ -392,3 +400,239 @@ def test_the_branches_dispatcher_records_the_declared_principal_on_a_loop_promot
     )
 
     assert _trailers(template_vault) == _block(DECLARED_AGENT, "loop-promote")
+
+
+# --- the switch, where the commit or the merge is made --------------------------------
+
+LOOP = SCHEDULED_LOOP_PRINCIPAL
+PAGE = f"{TOPIC}/an-unattended-page.md"
+ON = '{"schema_version": 1, "state": "on"}'
+NO_WAIT = 0.0
+
+
+def _switch_on(vault: Path) -> None:
+    _commit_file(vault, f"{TOPIC}/.knotica/autonomy.json", ON, "test: a person switches on")
+
+
+def _write(vault: Path, principal: Principal, *, topic: str = TOPIC, **kwargs: object) -> None:
+    with VaultTransaction(
+        LocalFSStore(vault),
+        vault,
+        TransactionOperation.LOOP_STATE,
+        topic,
+        "a write",
+        principal=principal,
+        lock_timeout=NO_WAIT,
+        **kwargs,  # type: ignore[arg-type]
+    ) as txn:
+        txn.write(PAGE if topic == TOPIC else "a-root-note.md", "written\n")
+
+
+def test_an_unattended_transaction_for_a_topic_that_reads_off_is_refused_and_writes_nothing(
+    template_vault: Path,
+) -> None:
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        _write(template_vault, LOOP)
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED and TOPIC in refused.value.message
+    assert git_head_sha(template_vault) == head and not (template_vault / PAGE).exists()
+
+
+def test_a_refused_unattended_transaction_releases_the_lock(template_vault: Path) -> None:
+    with pytest.raises(KnoticaError):
+        _write(template_vault, LOOP)
+
+    _write(template_vault, TEST_PRINCIPAL)
+
+    assert (template_vault / PAGE).exists()
+
+
+def test_an_unattended_transaction_for_a_topic_that_reads_on_is_made(template_vault: Path) -> None:
+    _switch_on(template_vault)
+    head = git_head_sha(template_vault)
+
+    _write(template_vault, LOOP)
+
+    assert git_head_sha(template_vault) != head and (template_vault / PAGE).exists()
+
+
+def test_an_unattended_transaction_reads_the_switch_at_the_default_tip_not_at_head(
+    template_vault: Path,
+) -> None:
+    vcs = VaultVcs(template_vault)
+    default = vcs.default_branch()
+    vcs.create_branch("loop/c/before-the-switch", default)
+    _switch_on(template_vault)
+    vcs.checkout_branch("loop/c/before-the-switch")
+
+    _write(template_vault, LOOP)
+
+    assert (template_vault / PAGE).exists()
+
+
+def test_an_attended_transaction_for_a_topic_that_reads_off_is_made(template_vault: Path) -> None:
+    _write(template_vault, TEST_PRINCIPAL)
+
+    assert (template_vault / PAGE).exists()
+
+
+def test_an_unattended_transaction_in_a_clone_is_not_held_to_the_live_vaults_switch(
+    template_vault: Path,
+) -> None:
+    _write(template_vault, LOOP, clone=True)
+
+    assert (template_vault / PAGE).exists()
+
+
+def test_an_unattended_transaction_for_a_slot_that_names_no_topic_is_not_refused(
+    template_vault: Path,
+) -> None:
+    _write(template_vault, LOOP, topic="no-such-topic")
+
+    assert (template_vault / "a-root-note.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("acting", "refused"),
+    [
+        pytest.param(Acting(LOOP, TOPIC), True, id="unattended-off"),
+        pytest.param(Acting(TEST_PRINCIPAL, TOPIC), False, id="attended-off"),
+        pytest.param(None, False, id="no-acting"),
+    ],
+)
+def test_a_span_that_carries_acting_refuses_an_unattended_merge_for_a_topic_that_reads_off(
+    template_vault: Path, acting: Acting | None, refused: bool
+) -> None:
+    ran: list[bool] = []
+
+    def enter() -> None:
+        with vault_mutation_span(template_vault, lock_timeout=NO_WAIT, acting=acting):
+            ran.append(True)
+
+    if refused:
+        with pytest.raises(KnoticaError) as raised:
+            enter()
+        assert raised.value.code is ErrorCode.ACCESS_DENIED
+    else:
+        enter()
+
+    assert ran == ([] if refused else [True])
+    with vault_mutation_span(template_vault, lock_timeout=NO_WAIT):
+        pass  # the lock was released either way
+
+
+def test_a_runners_span_acts_as_the_runner_so_an_unattended_pass_for_an_off_topic_is_refused(
+    template_vault: Path,
+) -> None:
+    attended = LoopRunner(
+        template_vault, TOPIC, evaluate=_fake_evaluate(1.0), principal=TEST_PRINCIPAL
+    )
+    unattended = LoopRunner(template_vault, TOPIC, evaluate=_fake_evaluate(1.0), principal=LOOP)
+
+    with attended._mutation_span():
+        pass
+    with pytest.raises(KnoticaError) as refused, unattended._mutation_span():
+        pass
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED
+
+
+def test_an_unattended_loop_promote_for_a_topic_that_reads_off_merges_nothing(
+    template_vault: Path,
+) -> None:
+    _result_branch_beside_the_default(template_vault)
+    head = git_head_sha(template_vault)
+
+    result = loop_promote(
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        RESULT_BRANCH,
+        apply=True,
+        principal=LOOP,
+    )
+
+    assert result["error"]["code"] == "ACCESS_DENIED", result
+    assert git_head_sha(template_vault) == head
+
+
+# --- the switch of the topic a merge changes, and of a default that cannot be told ---
+
+OTHER_TOPIC = "second-topic"
+
+
+def _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
+    vault: Path, *, candidate_topic_on: bool
+) -> tuple[LoopRunner, str]:
+    """A runner of ``OTHER_TOPIC`` (switched on) beside a source candidate of ``TOPIC``."""
+    suggestion_id = _approved_suggestion(vault)
+    _publish_source_candidate(vault, suggestion_id)
+    _commit_file(vault, f"{OTHER_TOPIC}/readme.md", "# second\n", "test: a second topic")
+    switch_topic_on(vault, OTHER_TOPIC)
+    if candidate_topic_on:
+        switch_topic_on(vault, TOPIC)
+    LoopRunner(
+        vault, OTHER_TOPIC, evaluate=_fake_evaluate(0.6), principal=TEST_PRINCIPAL
+    ).set_baseline(BASELINE, harness_version=HARNESS)
+    runner = LoopRunner(
+        vault, OTHER_TOPIC, evaluate=_fake_evaluate(0.6), branch_prefix="loop/c/", principal=LOOP
+    )
+    return runner, f"loop/c/{TOPIC}/source-{suggestion_id[:8]}"
+
+
+def test_an_unattended_gate_merges_no_source_candidate_of_a_topic_that_reads_off(
+    template_vault: Path, headless_trainset_grower: None
+) -> None:
+    runner, candidate = _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
+        template_vault, candidate_topic_on=False
+    )
+    before = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        runner.poll_once()
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED and TOPIC in refused.value.message
+    assert VaultVcs(template_vault).branch_exists(candidate)
+    assert run_git(template_vault, "rev-list", "--merges", f"{before}..HEAD").strip() == ""
+    assert run_git(template_vault, "diff", "--stat", before, "HEAD", "--", TOPIC) == ""
+
+
+def test_an_unattended_gate_merges_a_source_candidate_of_a_topic_that_reads_on(
+    template_vault: Path, headless_trainset_grower: None
+) -> None:
+    runner, candidate = _a_source_candidate_of_a_topic_beside_a_topic_switched_on(
+        template_vault, candidate_topic_on=True
+    )
+
+    runner.poll_once()
+
+    assert not VaultVcs(template_vault).branch_exists(candidate)
+    assert _last_merge(template_vault)
+
+
+def test_an_unattended_write_is_refused_when_the_default_branch_cannot_be_told_from_a_work_branch(
+    template_vault: Path,
+) -> None:
+    run_git(template_vault, "branch", "-m", "trunk")  # neither main nor master, no origin
+    run_git(template_vault, "checkout", "-b", CANDIDATE)
+    _switch_on(template_vault)  # a person's commit on a work branch is not the default's tip
+    head = git_head_sha(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        _write(template_vault, LOOP)
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED
+    assert git_head_sha(template_vault) == head
+
+
+def test_an_unattended_write_is_made_when_a_default_named_otherwise_is_checked_out_and_on(
+    template_vault: Path,
+) -> None:
+    run_git(template_vault, "branch", "-m", "trunk")
+    _switch_on(template_vault)
+
+    _write(template_vault, LOOP)
+
+    assert (template_vault / PAGE).exists()

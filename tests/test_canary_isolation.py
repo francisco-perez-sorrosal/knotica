@@ -336,6 +336,16 @@ def test_no_module_of_the_tree_reaches_the_canary_beyond_what_the_list_allows() 
     assert violations(SRC_ROOT) == []
 
 
+#: Scripts outside the package that read a vault and must reach nothing of the canary; the list
+#: above is the package's, so a script is held to the same rule with no entry at all.
+SCANNED_SCRIPTS = (SRC_ROOT.parents[1] / "scripts" / "goals_pre_canary.py",)
+
+
+@pytest.mark.parametrize("script", SCANNED_SCRIPTS, ids=lambda script: script.name)
+def test_a_script_that_reads_a_vault_reaches_nothing_of_the_canary(script: Path) -> None:
+    assert reaches_of(_parse(script)) == {}
+
+
 def test_every_listed_module_is_in_the_tree_or_waiting_to_merge() -> None:
     present, absent = listed_modules(SRC_ROOT)
 

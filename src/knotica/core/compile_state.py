@@ -6,10 +6,11 @@ import json
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
+from knotica.core.kept_whole import Unreadable, document, read_for_rewrite, record_unreadable
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
@@ -42,6 +43,10 @@ class CompileStage(StrEnum):
 
 class CompileHistoryEntry(BaseModel):
     """One finished compile run — survives branch deletion for scoreboard + diffs."""
+
+    #: A rewrite matches a stored entry to this one by ``history_id``, so a field a newer
+    #: build stored on it comes back with it (see :mod:`knotica.core.kept_whole`).
+    KEEP_IDENTITY: ClassVar[str] = "history_id"
 
     history_id: str
     branch: str
@@ -129,11 +134,15 @@ def write_compile_state(
     title: str = "compile state",
     principal: Principal,
 ) -> CompileState:
-    """Persist compile state under the vault lock (one commit) as ``principal``."""
+    """Persist compile state under the vault lock (one commit) as ``principal``.
+
+    Fields a newer build stored are written back; a stored state this build cannot read is
+    refused with ``RECORD_UNREADABLE`` and left as it is.
+    """
     stamped = state.model_copy(
         update={"updated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
     )
-    body = json.dumps(stamped.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
+    path = compile_state_path(stamped.topic)
     with VaultTransaction(
         store,
         Path(vault_root),
@@ -142,7 +151,11 @@ def write_compile_state(
         title,
         principal=principal,
     ) as txn:
-        txn.write(compile_state_path(stamped.topic), body)
+        # Read under the lock, so no other writer's fields are lost between read and commit.
+        stored = read_for_rewrite(store, path, CompileState)
+        if isinstance(stored, Unreadable):
+            record_unreadable(path, stored.reason)
+        txn.write(path, document(stored, stamped))
     return stamped
 
 

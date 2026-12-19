@@ -81,9 +81,10 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.4 | Canary holdout | PR 2 | yes | landed | `c1f7545`..`d2af4f8` | `dec-138`..`dec-142` |
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | `dec-133`..`dec-137` |
 | 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | `dec-143`..`dec-149` |
-| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | planned | | |
-| 2.2 | Session protocol | PR 4 | no | planned | | |
+| 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | landed | `788683a`..`fadfcbb` | 8 drafts, numbered at stage 2's merge |
+| 2.2 | Session protocol | PR 4 | no | landed | `49631e0`..`2d3f79d` | 4 drafts, numbered at stage 2's merge |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
+| 2.4 | Unattended writers | — | no | landed | `a3a55ef`..`7d21fcd` | 8 drafts, numbered at stage 2's merge |
 | 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | planned | | |
 | 3.2 | Real arena | PR 5 | yes | planned | | |
 | 3.3 | Budgets and adaptive depth | — | no | planned | | |
@@ -193,13 +194,27 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-15 | The overview's time bound on the owner's three vaults is 3 seconds, changed from 2 by the measurement the specification left it to (`.ai-state/measurements/CONTROL_CENTER.md`): all eighteen calls measured were within 2 seconds, but the slowest, the first call of a session with the file cache cold, by 33 milliseconds. The verifier judged the change supported and noted that the record would also have confirmed 2. The owner kept it at 3 seconds the same day |
 | 2026-12-15 | Stage 1 merges into `main`, at the owner's word, as a fast-forward of `main` to the integration branch; the finalize hook on `main` numbers its 26 decision drafts `dec-124` to `dec-149`. Seventeen architectural drafts were first given the dissent a numbered record must carry, each from its own considered options, since a draft is not checked for it and the health check refuses a numbered record without one. The tracker's ADR column names each step's records |
 | 2026-12-15 | Step 1.6's falsifier, first reading, on the day stage 1 merged into `main` and the overview landed: to "Since the overview landed, did you open vaults in turn to learn their state?" the owner answered "No"; to "What was missing?", "Nothing was missing". Not fired. The second reading is due fourteen days after this one, on 2026-12-29, or at the owner's first session after that day |
+| 2026-12-16 | Step 2.1's intake. O-3 is closed: `HOT.md` is not scored. It serves sessions only, printed at session start and returned by step 2.2's `begin`, never read by `query`'s answer path, refused above a hard cap at write, and its edits pass no gate. A goal closes only by its check: no unit sets `passes`; the check's own verdict does, recorded as the gate in the same commit as the check's evidence, and requesting a check is an `operate` act, previewed and confirmed. This replaces the block's "one operation that only the gate principal may call": principal kinds are self-declared, so any caller that declared `gate` could have closed a goal with no check behind it. The step is built at the Full tier in two parts, goals and the session layer, from one specification and one design |
+| 2026-12-16 | At 00:18 PST the owner made `knotica-memory` the default from the dashboard. The loop daemon works on every topic of the default vault, and its process had loaded its code before stage 1 reached `main`; it followed within seconds. In eight minutes it made 16 commits on `knotica-memory`, none pushed: an evaluation of `memory-core` at 0.9633 that it called a regression below 0.9641, though the band in use put it inside noise; a billed arena race of four prompts that promoted one as the topic's own `query.md`; and a rewrite of the loop state that dropped the band, the baseline's run count and its measurements. About $12 to $15 at list prices, $2.98 of it recorded. The canary was not touched. The owner unloaded the daemon, put the default back on `decision-making`, reloaded the daemon on the current build, and chose to reset `knotica-memory` by hand to its pushed state, keeping the 16 commits in a bundle |
+| 2026-12-16 | Step 2.4, "Unattended writers", is added to stage 2 from the incident of the same day. The owner asked whether reset and repair could be automated. The answer, accepted: prevent and detect automatically, and repair by a plan prepared per scenario that a person applies with one confirm. Fully automatic repair was set aside because every change to the instrument is a person's act (the decisions of 2026-12-07 and 2026-12-13). The step bills nothing and runs as a lane beside step 2.1; the files both steps touch are edited in sequence |
+| 2026-12-16 | Choices at the review of the specifications of steps 2.1 and 2.4, each as recommended. Step 2.1's falsifier is read by the sibling gap: each goal carries a held-out sibling question drafted with the charter and sealed until the goal first closes; the reading fires when at least half the siblings of closed goals fail, reads not fired when at most a fifth fail, and cannot tell below five closures or in between; one paired look of the canary serves as a harm alarm. The canary as the primary test was set aside: at 0.9825 on 42 questions one question is worth 0.024 and the headroom is 0.0175, so it can show harm but not gain. The rule is fixed in `.ai-state/measurements/GOALS_FALSIFIER.md` before the first billed look and read after the step lands, once five goals have closed, and the session that drafts the siblings does no goal work. Revealed siblings are offered to the golden review; only a person's freeze adds them. Approving a goal list and switching a topic's autonomy are both `instrument` acts, a person's alone. Autonomy is on or off per topic, off when no record says on, and the loop daemon works on every topic switched on in every configured vault instead of following the configured default |
+| 2026-12-16 | Choices at the review of the designs of steps 2.1 and 2.4. The owner approved step 2.4's six amendments of `DESIGN.md` § 7: the checks inside `core` grow from two to four (the writer floor, and the per-topic switch for an unattended principal); the repair's undo is a second exception to one commit per operation, a branch move backed by a bundle verified first and made only on a person's confirm; whole-file rewrites keep the fields they do not know and never replace a record they cannot read, and each vault records its lowest allowed writer; the merge guard protects `autonomy.json` and `.knotica/format.json`; `instrument` widens to whether the loop may act unattended; the daemon ticks only topics switched on. The owner accepted step 2.1's four choices beyond its specification: its writers refuse a vault off its default branch, a check whose model or runner changed since its preview re-previews, a stored answer is capped at 2,000 characters and marked when cut, and a fallback for structured parameters (not needed: the lane carries them) |
+| 2026-12-17 | Step 2.4's build, at the owner's review of its verification. The owner accepted two rules the forced reviews drove beyond the specification: a revert never restores six records (each loop state, golden set, golden review and canary folder, the autonomy record and `.knotica/format.json`), and it restores each path to the parent of the oldest flagged commit that changed that path, keeping any path an attended commit or another machine's pushed commit changed later. Neither touches how a switched-on topic learns; a repair leaves more for a person to settle. The falsifier's reading in the block is corrected to the specification's words (the overview read-only, by the owner; prevention against older builds is not what is falsified), since nothing had been read. Three forced reviews found ref moves outside the writer floor's admission, a cross-topic merge of a source candidate, and a revert rewinding a person's page, each closed before the step's end; the final verification passed with findings, none blocking |
+| 2026-12-17 | `memory-core` is restored, at the owner's word. The coordinator saved the old daemon's 16 commits in a verified bundle and reset `knotica-memory` to its pushed state (`ed134d1`); the overview reads the band in use again (± 0.0029 from 10 repeats), the score 0.9644, no signal. The daemon was reloaded by the owner on 2026-12-16 on the current build, following `decision-making`; it reaches step 2.4's build only at stage 2's merge, after its unload |
+| 2026-12-17 | Vault pushes. The coordinator has pushed the evidence base by hand after each journal write; the owner asked for it to be automated. The journal tool now pushes after it stores, and step 3.7 gains a knotica push after a write, switched on per vault with a remote by a person |
+| 2026-12-17 | Choices after step 2.1 landed, put as a questionnaire, each as recommended. A renamed source counts as stored from its rename when a goal's pre-canary membership is reported: the rule the specification left provisional stands, so no goal is reported pre-canary on the strength of a name the cut never held (reading B reports the column and does not use it). The canary's look plan no longer counts a folder named like a source record as that record (`td-128`, the shape step 2.1 fixed in the goals' listing); the fix can change which measurements refuse for missing records and no score, and the instrument's version does not depend on that file. The owner's acts of step 2.1 on `memory-core` come before stage 2's merge, from the stage branch's build, after a rehearsal of the goal check on a copy of `knotica-memory`; each billed run still waits for the owner's yes with its cost. Step 2.2's intake starts in the same session |
+| 2026-12-17 | Step 2.2's intake, four choices put as a questionnaire, each as recommended. A work item's claim creates its work-in-progress branch and refuses a second claimant; a session may put its page edits on that branch through the write path that exists, and `end` publishes it for the gate, while edits made as today still commit to the default branch: every edit on the branch stays step 3.7's. The one recommended work item follows one order: an item claimed and never ended, then a blocking condition the caller may act on, then the first failing goal, then the first open gap, then "nothing to do" as an answer; what only a person may do is reported and never recommended to a caller that is not a person. `begin` says that no budget is tracked yet and gives the per-run ceilings as facts; step 3.3 fills the field. The first real sessions are the coordinator's on `build-journal` of `knotica-memory`, declared `agent` / `coordinator`, from the step's closing onward. No goal list or journal exists yet on the owner's vaults, so each criterion is verified on a scratch vault |
+| 2026-12-17 | Choices at the review of step 2.2's specification, put as a questionnaire, each as the coordinator recommended. The gate's kind for published session work comes forward from step 3.1 into step 2.2, without 3.1's floors: judged as a source candidate is, kept when refused, never raced through the arena; step 3.1 then adds its floors to that kind. This is a change of plan (§ 2). `end` takes an outcome, against the architect's first recommendation: a session publishes its claim or keeps it open, so an item that spans sessions is judged once, when it is published, and a session that stops partway names its item in its entry and hands nothing half-done to the gate. The falsifier is read from committed journal entries: each entry made through `end` on `build-journal` carries one fixed line saying what the session needed beyond the bearings, the first ten such entries within 60 days of landing are counted whatever their principal, and the reading is fired at five or more needing something, not fired at two or fewer, and cannot tell otherwise; the rule is committed under `.ai-state/measurements/` before the first real session. A person's `begin` is recommended all five checks only a person can clear (the writer floor, an unreachable baseline, a changed instrument, a fired canary alarm, flagged unattended commits) ahead of failing goals. The specification makes three acts of the two the roadmap names: `begin` reads, the claim is its own write, and `end` writes, so each unit keeps one capability class. After the specification the estimate is 40 to 50 agent runs, up from the intake's 32 to 40 |
+| 2026-12-18 | Step 2.2, the claim's branch as a place to work. The interface design showed three holes that follow from the two choices above (edits may go on the claim; a session may end and keep its claim open): `write_page` replaces a page whole while `read_page` read only the default branch, so a session continuing a kept-open claim would overwrite the earlier session's edit unseen; a gap's source would land off the claim that holds its pages; and a claim on an item whose work the gate refused would start from the default branch, blind. The owner chose to fix all three in this step: `read_page` reads a claim's branch when given its handle and the default branch exactly as before without one, `store_source` stores on a claim, and a claim on refused work starts from that work. One optional argument on a published tool, no new tool and no new unit. Stepping back to a claim that is only a marker was offered and not taken. The estimate is 45 to 55 agent runs |
+| 2026-12-18 | Choices at the review of step 2.2's design, put as a questionnaire, each as recommended. The owner approved two amendments of `DESIGN.md` § 7, each one added sentence and no change of meaning: to one commit per mutating operation, that a ref move (creating, publishing or removing a work item's claim) is not a commit, is made inside the vault's mutation span, and that `end` is one operation making one commit and at most one ref move, a failure between the two leaving the entry committed and the claim open; to loops working on a clone, that a claim and its copy are on the live vault as an ingest session's are, are not a loop, and that the gate still judges published work on a clone. The surface is one verb, `session`, on the `improve` lane with the actions `begin`, `claim` and `end`; `knotica improve session` reads the bearings and `session claim` and `session end` act; `end` takes `claim_outcome` of `publish` or `keep_open` with no default; the new codes are `CLAIM_HELD` and `UNCLEAN_EXIT`; the plugin commands are `/knotica:begin` and `/knotica:end`. Claims are named outside every sweep; refused work is kept and never pruned until a later step adds a person's prune; `td-127` stays open and seven census and field pins of landed steps move. Production code may start |
+| 2026-12-18 | Step 2.2, the gate after a trial. Before any gate code, one work branch was published by hand on a scratch vault and the loop run once with a stand-in evaluation, for a pass, a refusal, a failed evaluation and a merge the guard refuses. It showed five places where the design did not match the code, and the owner adopted four amendments. Published work whose evaluation fails is kept as work that failed evaluation, listed by `begin` with that reason, and judged again when republished; it was stranded before. Refused and failed work are kept under names of their own (`work/refused/`, `work/failed/`) and claims under `work/claim/`: the quarantine's prune keeps only the newest five branches of a topic, with no filter, and would have deleted refused session work. Republishing unchanged work is judged again, at one more evaluation when the gate runs. "Exactly one commit" is reworded to what is true: one merge commit holding the work's commits, beside the gate's own records, which change no page or source. A merge the guard refuses now ends as refused work with a result, where it stayed published and was evaluated again at every pass. The build's format level stays 1: a build without this step deletes refused published work, but no deployed build both honours the writer floor and lacks the new kind, so until stage 2's merge no work is published on a vault that an older build's loop follows |
+| 2026-12-18 | Step 2.2, choices during the build. Three were the owner's, by questionnaire, each as recommended. A claim takes writes of its own topic only: `write_page` and `store_source` refuse a page or a source of another topic on a claim's handle, because at the gate a claim's work is judged and merged as its own topic's; a commit made by hand inside the claim's copy is not stopped, which is a stated limit with a debt row for a check at the gate. Two behaviours of the landed loop that the gate's reviews found (its candidate scan covers the whole vault, so one topic's runner can judge another topic's source or prompt candidate with its own billed evaluation; and on a vault left on a person's branch it writes its `evaluating` record there and can repeat an evaluation at every pass) are fixed in this step for published work only, and get two debt rows and a small step of their own inside stage 2, before the daemon is reloaded. The run count, quoted at 45 to 55, was taken to 62 to 66 with one run that removes the duplication the parallel lanes left. Four were the coordinator's, each reported and open to the owner's reversal. When a vault's branches cannot be read the overview's row carries `null` for the work in flight and every topic is still read, as it is when the history cannot be read; the interface design had made the topic a hole, which would have taken a landed guarantee away. The overview reads the work in flight once per vault, at a git cost that does not grow with its topics, which a landed test requires. A claim that holds no commit is listed before every claim that holds one. The commits bearing of `begin` carries its ten newest and whether there are more, and no total, which would cost a second read of the whole history |
 
 ### Open
 
 | Id | Question | Recommendation | Needed by |
 |---|---|---|---|
 | O-1 | Install Praxion on the second machine, and by which route? The laptop already has it | Yes — at least a checkout that `scripts/install_git_hooks.sh` can find, so ADR drafts get numbered | the first ADR written on that machine |
-| O-3 | Is `HOT.md` a scored file? | Yes if the answer path reads it; then edits go through the gate | 2.1 |
 | O-4 | Do golden and canary freezes keep a human signature when a screener pre-sorts? | Yes — the instrument stays out of the improver's reach. Step 1.4 answered it for the canary: a model reviewer pre-sorts inside generation and a person signs the freeze | 4.3 |
 | O-5 | Who is the first consumer of the memory profile? | Claude Code sessions through the plugin hooks, then any agent over MCP | 5.1 |
 | O-6 | Are episodes captured on every `query`, or only on an explicit call? | Explicit — `query` commits nothing today and should stay a read. Batched where episodes are files in the vault, unbatched where they are rows in the database tier | 5.1 |
@@ -713,7 +728,7 @@ No behavior changes.
   reason otherwise. The dashboard opens one level above the lanes, on a card per vault; selecting a
   vault only changes what is shown, topics and knowledge bases are created in the vault shown, a
   handoff names it, and one control, in two steps with its consequence shown, is the only act that
-  moves the configured default, which the billed loop follows. With no usable configuration the
+  moves the configured default, which the loop does not follow (step 2.4 switches the loop per topic). With no usable configuration the
   refusal names its cause from a closed set of four, and the command line and the dashboard choose
   their words from it. Measured on the owner's three vaults
   (`.ai-state/measurements/CONTROL_CENTER.md`): about half a second a call in a running server, 1.97
@@ -733,17 +748,30 @@ Still client-driven. No invariant changes.
 - **Why.** A goal list turns the loop from defending a baseline into closing named goals; a handoff
   file lets a fresh session get its bearings; a small injected layer carries what every session
   must know.
-- **Lands.** `<topic>/.knotica/goals.json` as a versioned record family, with one operation that
-  flips `passes` and that only the gate principal may call. `progress.md`, one entry per session.
-  `HOT.md` with a hard cap (open decision O-3). A charter step, client-driven: the owner writes a few
+- **Lands.** `<topic>/.knotica/goals.json` as a versioned record family, whose `passes` only the
+  goal check's own verdict sets, recorded as the gate. `progress.md`, one entry per session.
+  `HOT.md` with a hard cap, not scored (O-3, closed on 2026-12-16). A charter step, client-driven: the owner writes a few
   sentences, the client drafts goals and coverage areas, the owner approves the list. The charter is
   also the topic's self-description — what it covers and what it leaves out — which step 2.3 reads.
   The goal check defined by an ADR: answered through the real `query` path, citing a source that matches
-  `must_cite`, with full citation validity. A rule that a closed goal proposes a sibling held-out
-  question into the instrument's staging area.
+  `must_cite`, with full citation validity. Each goal carries a sibling held-out question, sealed
+  until the goal first closes and then offered to the golden review.
 - **See.** A goal pass rate starting at 0 of N; the hot layer printed at session start.
 - **Falsifier.** If goals close while the canary does not move, goals are being answered by rote and
-  the check is too weak.
+  the check is too weak. Read by the sibling gap, with the canary as a harm alarm (decision of
+  2026-12-16).
+- **Landed.** Built on the stage branch on 2026-12-17 and not yet merged to `main`. A topic's charter and
+  goals are two records with one writer; the owner approves them together through `/knotica:charter`, an
+  `instrument` act. A goal closes only by its check (`improve action=goals goals_action=check`, two-phase and
+  billed; `knotica improve goals check` runs a capped batch), which answers through `query`'s own path,
+  decides by exact citation keys, records its verdict as the gate, and at a goal's first close answers its
+  sealed sibling and offers it to the golden review. The pass rate shows on `status`, the overview and the
+  dashboard (a column, a stat and a read-only GOALS card). The hot layer (2,048 bytes at most) prints at
+  session start, and the progress journal is append-only to the byte. The census grows by twelve units, to
+  142. Not done, each the owner's: the charter on `memory-core` of `knotica-memory`, the pre-canary goal set
+  for it in `.ai-state/measurements/GOALS_FALSIFIER.md`, the billed goal checks and the one paired canary
+  look, and the falsifier's reading once five goals have closed. A rehearsal on a copy of the vault comes
+  before the first billed act.
 
 #### 2.2 Session protocol
 
@@ -760,6 +788,34 @@ Still client-driven. No invariant changes.
 - **See.** One `progress.md` entry per working session on the evidence base — the build journal of
   this feature.
 - **Falsifier.** Sessions that routinely need information the bearings do not carry.
+- **Landed.** Built on the stage branch on 2026-12-18 and not yet merged to `main`. A session starts
+  with `begin` (`improve action=session session_action=begin`, `knotica improve session`,
+  `/knotica:begin`): one read that writes nothing, asks no model, and answers one recommendation and
+  eight bearings, each with a stated state: the work in flight, a health check of twelve checks in a
+  fixed order, the failing goals, the open gaps, the hot layer, the journal's tail, the topic's ten
+  newest commits, and a budget that says it is not tracked and gives one run's ceilings. The
+  recommendation follows the owner's order: an open claim, a failing check the caller may clear, the
+  first failing goal not in flight, the first open gap not in flight, or nothing. A claim is a
+  branch, `work/claim/<topic>/<item>`, with a copy of the vault of its own; a second claim of the
+  item is refused and names the holder git shows; `write_page`, `store_source` and `read_page` take
+  the claim's handle, for the claim's own topic only. `end` refuses an unclean exit by five named
+  conditions, appends one journal entry in one commit, and then publishes the claim to the gate or
+  keeps it open, as the session says. The gate judges published work as a kind of its own: one merge
+  commit when it is not worse; otherwise the work is kept whole under `work/refused/` or
+  `work/failed/` for a later claim to rework, never raced and never pruned. A runner judges only its
+  own topic's published work, on a vault whose checkout is on its default branch. The overview's row
+  and the dashboard show each topic's work in flight. The census grew by six units to 148 and the
+  error codes by two; no tool and no top-level command was added. Measured on 10,000 pages and 1,000
+  commits, `begin` answers in 0.8 s, and in 2.5 s with 60 items in flight. Verified by 16,808 tests
+  under the whole verify chain at the last checkpoint before the landing records, eight forced
+  reviews at step boundaries (four asked for a revision) and the verifier's pass with four findings,
+  each fixed. The falsifier's record, `.ai-state/measurements/SESSION_FALSIFIER.md`, fixes its rule
+  and its window; from this landing every coordinator session on `build-journal` begins with `begin`
+  and ends with `end`. Until stage 2's merge, no session work is published on a vault that an older
+  build's loop follows. Debt: td-132 and td-133, the landed loop's vault-wide candidate scan and its
+  writes off the default branch, to be fixed in a step of their own before the daemon is reloaded;
+  td-134 and td-135. The specification is archived in
+  `.ai-state/specs/SPEC_session-protocol_2026-12-18.md`.
 
 #### 2.3 Charters and the vault catalog
 
@@ -778,6 +834,39 @@ Still client-driven. No invariant changes.
 - **Falsifier.** If routing through the catalog is no more accurate than searching every vault
   directly at the sizes of step 3.6, the catalog is overhead and only the shared list of vaults
   should be kept.
+
+#### 2.4 Unattended writers
+
+- **Why.** On 2026-12-16 the loop daemon followed a change of the default vault onto the evidence
+  base, ran code older than the vault's records, dropped `memory-core`'s band from its loop state and
+  promoted a prompt on a reading inside noise. Three causes, each in the code: the scheduled loop
+  works on every topic of whichever vault is the default; a whole-file rewrite drops the fields its
+  writer does not know; a long-running daemon keeps the code it loaded at start.
+- **Lands.** Prevent: a per-topic autonomy record, off when absent and switched only by a person,
+  read by every unattended pass and again where its commits are made, with the daemon working on the
+  topics switched on in every configured vault instead of following the default; whole-file
+  rewriters that keep unknown fields and never replace a record they cannot read; a writer floor per
+  vault, raised by a newer build's first write, refusing an older build at every commit and ref move;
+  a daemon that restarts when its code on disk changes. Detect: two signals in the one attention
+  rule, an instrument changed by something other than a person's act and unattended commits on a
+  topic switched off. Repair: a plan prepared per scenario from a closed table and applied by one
+  person's confirm; unpushed unattended commits at the tip are undone with a verified bundle kept,
+  anything else is reverted forward, and the instrument comes back only by its own person's acts.
+- **See.** The incident of 2026-12-16, replayed on a scratch vault, raises both signals and is
+  repaired to the state before it with one confirm; making a vault the default starts no loop work.
+- **Falsifier.** If, in the 14 days after the owner switches on the topic of `decision-making`, the
+  loop works on a topic of the owner's vaults that no person switched on, or one of this step's two
+  signals names a commit on the owner's vaults that no unattended writer made, then the switch or the
+  signals' predicates are wrong.
+- **How the falsifier is read.** By two questions to the owner, fixed here: "Since step 2.4 landed,
+  did the loop work on any topic you had not switched on?" and "Did `instrument_changed` or
+  `unattended_commits` name a commit that no unattended writer made?" The coordinator asks both, in
+  this wording, 14 days after the migration act (or at the owner's first session after that day), with
+  the overview's answer for the owner's vaults at hand (read-only, by the owner). The reading is a dated
+  row of § 4 quoting both questions, the owner's answers and the verdict: fired when either answer is
+  yes. Prevention against a build older than this step is not what is falsified: the scope's first limit
+  states it cannot be.
+- **Landed.** Built on the stage branch on 2026-12-17 and not yet merged to `main`: the switch and its record, the writer floor and the format level, the daemon and the watcher held to the switch and ending on a code change, the two signal kinds, the repair's plan with its preview and its apply on the command line and over MCP, and the make-default control's words, which now say that the loop works only on topics switched on. Not done: the migration act on `decision-making` (the owner's, with the daemon's unload and reload, recorded in § 4); the falsifier's reading, 14 days after that act. Until the owner's act the daemon on this build idles and the overview shows the topic `off`. A daemon running a build before this one is stopped by the owner's unload, since this build cannot stop it, and `unattended_commits` names its commits on any `off` topic until then.
 
 ### Stage 3 — Generate and evaluate
 
@@ -881,7 +970,8 @@ Still client-driven. No invariant changes.
   unique ids, so a repeated upload changes nothing. The vault's `index.md` is regenerated at merge
   rather than edited page by page. Every edit takes this path, interactive ones included; the
   deterministic floors of step 3.1 and the adaptive depth of step 3.3 keep a small edit from
-  costing a full evaluation.
+  costing a full evaluation. For a vault with a remote, the push that follows a write is knotica's,
+  switched on per vault by a person: a person writing on one machine no longer pushes by hand.
 - **Amends.** "One git commit per mutating vault operation" holds on the work-item branch. The
   main line of a shared vault gains one rule: only the gate writes it.
 - **See.** Two machines edit the same vault in the same hour, and both changes reach both machines

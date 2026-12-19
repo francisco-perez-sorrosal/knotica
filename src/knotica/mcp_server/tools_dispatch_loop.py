@@ -23,6 +23,8 @@ from knotica.core.band import MultipleName
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
 from knotica.core.operations.adopt_band import adopt_band
+from knotica.core.operations.switch_autonomy import STATES as AUTONOMY_STATES
+from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.principal import Principal
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.envelope import raise_if_error
@@ -54,6 +56,7 @@ _ACTIONS = (
     "cadence",
     "run_eval",
     "adopt_band",
+    "autonomy",
 )
 
 _BASELINE_POLICIES: tuple[str, ...] = ("latest", "best")
@@ -81,6 +84,15 @@ _Policy = Annotated[
     tool_params.grounded(
         "Which run loop_action=baseline_policy pins the gate to: 'latest' or 'best'.",
         _BASELINE_POLICIES,
+    ),
+]
+
+_AutonomyState = Annotated[
+    str,
+    tool_params.grounded(
+        "Whether the loop daemon may work on the topic unattended: 'on' or 'off'. "
+        "Required by loop_action=autonomy.",
+        AUTONOMY_STATES,
     ),
 ]
 
@@ -158,6 +170,11 @@ _LOOP_DISPATCH_DESCRIPTION = (
     "'keep') says which baseline stays, and `better_multiple`, `worse_multiple` and "
     "`alarm_multiple` set the band's multiples. It is a person's act: it is refused "
     "to a declared agent, gate or policy. "
+    "`loop_action=autonomy` switches the topic's unattended work `state` ('on'|'off'): "
+    "the loop daemon and the watcher act on a topic only while it reads 'on', and a topic "
+    "reads 'off' until a person switches it on. Switching on bills nothing itself, but the "
+    "daemon's passes on the topic may. It is a person's act: it is refused to a declared "
+    "agent, gate or policy, and asking for the state a topic already reads as changes nothing. "
     "Does NOT: compile a new prompt when the gate refuses (`improve "
     "action=compile` does), and does NOT touch the live vault — the cycle works "
     "on a clone and returns branches for review. "
@@ -195,6 +212,7 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
         eval_window: _EvalWindow = None,
         eval_num_threads: _EvalNumThreads = None,
         arena_scorer: _ArenaScorer = None,
+        state: _AutonomyState = "",
         confirm: tool_params.Confirm = "",
         num_threads: _NumThreads = None,
         vault: tool_params.Vault = "",
@@ -225,6 +243,7 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
                 eval_window=eval_window,
                 eval_num_threads=eval_num_threads,
                 arena_scorer=arena_scorer,
+                state=state,
                 confirm=confirm,
                 num_threads=num_threads,
                 principal=resolve_principal(principal_kind, principal_id, principal_surface),
@@ -246,6 +265,7 @@ def _dispatch_payload(
     eval_window: str | None,
     eval_num_threads: int | None,
     arena_scorer: str | None,
+    state: str,
     confirm: str,
     num_threads: int | None,
     principal: Principal,
@@ -275,6 +295,8 @@ def _dispatch_payload(
         )
     if cleaned_action == "adopt_band":
         return _adopt_band_payload(store, vault_path, topic, adoption, principal=principal)
+    if cleaned_action == "autonomy":
+        return switch_autonomy(store, vault_path, topic=topic, state=state, principal=principal)
     return _loop_run_eval_payload(
         store, vault_path, topic, confirm=confirm, num_threads=num_threads, principal=principal
     )

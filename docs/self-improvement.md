@@ -53,7 +53,8 @@ A fresh topic self-baselines on its first successful observation. There is no se
 
 **2. Gate.** Independently, the tick picks **at most one** unhandled `loop/c/*` tip and evaluates it
 *at that branch's commit*. The branch name alone decides the route:
-`loop/c/<topic>/source-<id8>` is a **source** candidate; anything else is a **prompt** candidate.
+`loop/c/<topic>/source-<id8>` is a **source** candidate; `loop/c/<topic>/work-<item>.<sha12>` is
+published session **work**; anything else is a **prompt** candidate.
 
 | Verdict | Prompt candidate | Source candidate |
 |---|---|---|
@@ -63,6 +64,16 @@ A fresh topic self-baselines on its first successful observation. There is no se
 A refused source candidate is **renamed**, not deleted — `loop/c/<topic>/source-<id8>` becomes
 `loop/x/<topic>/source-<id8>` — and a bounded diff of the top 10 regressed questions is committed to
 `<topic>/.knotica/quarantine/source-<id8>.json`. The suggestion stays `approved`, so you can rework it.
+
+Published session work (a claim that a session's `end` published, see
+[Working sessions](session-protocol.md)) has a gate of its own. A runner judges only its own
+topic's work, and only while the vault's checkout is on its default branch; other published work
+waits, unrecorded and unevaluated. Work that is not worse than the baseline is merged as one merge
+commit holding every commit of the work, and its `loop/c/` name is deleted. Work is never raced in
+the arena and never deleted: when it is worse, when the merge guard refuses its merge or when the
+merge conflicts, it is renamed to `work/refused/<topic>/<item>.<sha12>`; when its evaluation fails,
+to `work/failed/<topic>/<item>.<sha12>`. Each verdict is one record in the loop state. A session
+reworks kept work by claiming the item again.
 
 > [!IMPORTANT]
 > Source candidates are never raced through the arena, on either outcome. Content dilution is not a
@@ -112,10 +123,12 @@ Everything in flight is a branch. The set is declared once, in
 
 | Prefix | Created by | Means | Pruned by |
 |---|---|---|---|
-| `loop/c/` | a source-ingest publish, or any external producer | a proposed change awaiting the gate | deleted on keep and on discard; **renamed** to `loop/x/` on source refusal |
+| `loop/c/` | a source-ingest publish, a session's `end` publishing a claim, or any external producer | a proposed change awaiting the gate | deleted on keep and on discard; **renamed** to `loop/x/` on source refusal, and to `work/refused/` or `work/failed/` when session work is kept |
 | `loop/r/` | every observation merge and every keep | audit pointer at the eval clone tip, carrying the metrics commit | newest 5, **merged pointers only** — an unmerged pointer is evidence of an interrupted run and is left alone |
 | `loop/x/` | a source-gate refusal | a refused source candidate, kept as audit trail, invisible to the gate scan | newest 5 per topic |
 | `loop/wip/` | an ingest session opening, on a private worktree | work in progress, invisible to the gate | renamed to its `loop/c/` name at publish; idle sessions swept after **24 h** |
+| `work/claim/<topic>/` | a session's claim, on a private worktree | a work item a session holds, invisible to the gate and to every loop scan | renamed to its `loop/c/` name when `end` publishes it, deleted when it is published holding no commit; **never** pruned |
+| `work/refused/<topic>/`, `work/failed/<topic>/` | the gate, keeping session work it did not merge | work awaiting rework, invisible to every loop scan | **never** pruned |
 | `compile/<topic>/` | `improve action=compile compile_action=run` | a compile artifact awaiting human promotion | **never** auto-pruned |
 
 `compile/*` is the one namespace that accumulates. Clear it with `improve action=branches branches_action=delete`, which
@@ -568,18 +581,23 @@ knotica improve loop --topic quantum          # watch forever; Ctrl-C exits clea
 knotica improve loop --topic quantum --once   # one tick; exit code 1 if an acted step failed its gate
 ```
 
-`--topic` is required; everything else has a default. `--once`, `--set-baseline SCALAR`,
-`--baseline-policy`, `--rebaseline`, and `--mark-observed` are mutually exclusive modes, and the last
-four run and exit without evaluating anything. Tuning knobs: `--interval` (`5.0` s, floored at 0.2),
+`--topic` is required; everything else has a default. `--once`, `--set-baseline SCALAR`, `--baseline-policy`, `--rebaseline`, `--mark-observed`, `--adopt-band` and `--autonomy` are mutually exclusive modes. Every one except `--once` runs and exits without evaluating anything. Tuning knobs: `--interval` (`5.0` s, floored at 0.2),
 `--observe-quiet` (`20.0` s), `--eval-threads` (`4`, range 1–8), `--push REMOTE`, `--no-arena`,
 `--no-observe`, `--branch-prefix` (`loop/c/`), and `--arena-variants`. The MCP `loop` dispatcher
 exposes `run_once`, `set_baseline`, `baseline_policy`, `rebaseline`, `cadence`, and `run_eval`;
 `branches`, `arena`, and `compile` cover the rest. Full parameter lists: [reference](reference.md).
 
 `knotica service install` registers the loop with launchd (macOS) or systemd `--user` (Linux),
-supervising every 30 seconds and re-resolving the topic set fresh each cycle, so a topic added after
-install needs no reinstall. Each cycle is the same observe-then-gate tick the foreground watcher
+supervising every 30 seconds. Each cycle it works on every topic switched on in every configured vault, read fresh, so a topic switched on after install needs no reinstall. The configured default vault chooses nothing, and a topic that reads `off` gets no tick. The daemon ends with status `75` when the code on disk changes, and its service manager starts it again. A topic is switched on by a person's act, `knotica improve loop --topic T --vault V --autonomy on`, which makes one commit and bills nothing itself; the passes that follow may bill. The switch, the writer floor and the repair are in [unattended writes](reference.md#unattended-writes-the-switch-the-writer-floor-and-the-repair). Each cycle is the same observe-then-gate tick the foreground watcher
 runs, arena included; the one difference is the debounce, which the daemon does not apply.
+
+Unattended writes are bounded three ways. The writer floor, in the vault's `.knotica/format.json`, refuses
+every write from a build below it; a newer build raises it on its first write. Two attention kinds
+surface what got through: `instrument_changed` (`blocked`) counts instrument parts that moved without a
+person's act, and `unattended_commits` (`waiting`) counts unpushed commits that name the loop while their
+topic read `off`, or that lack a trailer block where a valid one is expected. `knotica tend doctor
+unattended` prints the repair plan for a vault, and `--apply PLAN_ID` makes that plan as a person's act.
+The rules, flags and limits are in [unattended writes](reference.md#unattended-writes-the-switch-the-writer-floor-and-the-repair).
 
 Runtime liveness lives in gitignored files under `<vault>/.knotica/locks/`: a per-topic heartbeat, an
 eval progress file, and the attempt clock the retry floors read. A runner counts as dead once its

@@ -19,6 +19,8 @@ from support.principal import TEST_PRINCIPAL
 from support.vault import run_git
 from test_merge_guard import (
     AN_AGENT,
+    AUTONOMY,
+    AUTONOMY_REFUSAL,
     CONTENT_PAGE,
     NOISE_RECORD,
     RESULT_BRANCH,
@@ -43,6 +45,7 @@ CANARY_FILE = f"{CANARY_FOLDER}/canary.jsonl"
 CANARY_MANIFEST = f"{CANARY_FOLDER}/MANIFEST.json"
 NEW_TOPICS_CANARY_FOLDER = f"new-topic/.knotica/{CANARY_DIR}"
 REVIEWED_FILE = f"{TOPIC}/.knotica/datasets/{REVIEWED_NAME}"
+FORMAT_RECORD = ".knotica/format.json"
 A_CONTENT_MARKER = "zqforged-content"
 FORGED = f'{{"question": "{A_CONTENT_MARKER}"}}\n'
 
@@ -209,6 +212,8 @@ def _add_every_kind_of_record_at_once(root: Path) -> None:
     _force(root, CANARY_FILE, FORGED)
     _force(root, REVIEWED_FILE, FORGED)
     _force(root, NOISE_RECORD, FORGED)
+    _force(root, AUTONOMY, FORGED)
+    _force(root, FORMAT_RECORD, FORGED)
 
 
 def test_a_refusal_names_every_path_it_refuses_and_a_record_refused_before_stays_refused(
@@ -225,6 +230,8 @@ def test_a_refusal_names_every_path_it_refuses_and_a_record_refused_before_stays
         (CANARY_FILE, CANARY_REFUSAL),
         (REVIEWED_FILE, REVIEWED_REFUSAL),
         (NOISE_RECORD, "a measurement record"),
+        (AUTONOMY, AUTONOMY_REFUSAL),
+        (FORMAT_RECORD, "the vault's format record"),
     }
 
 

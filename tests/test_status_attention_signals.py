@@ -24,16 +24,31 @@ from support.bound import (
     seed_baseline,
     write_arena_state,
 )
+from support.bands import band
 from support.source_candidate import gap_record
 from support.trainset import populate_query_trainset
+from support.vault import run_git
 from test_canary_alarm_on_read import fired
 from test_status_canary import build, put
 
 from knotica.core import status_attention, status_canary
+from knotica.core.operation_classes import TransactionOperation, render_trailer_block
+from knotica.core.principal import Principal
+from knotica.core.unattended_facts import (
+    Mark,
+    NoUpstream,
+    Reference,
+    TopicHistory,
+    Unattributed,
+    Upstream,
+    UnpushedCommit,
+    VaultHistoryFacts,
+)
+from knotica.core.unattended_read import HistoryUnavailable
 from knotica.core.attention_signals import Signal, SignalKind, render_signals, signals_of
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.loop_heartbeat import write_heartbeat
-from knotica.core.loop_state import empty_loop_state, loop_state_path
+from knotica.core.loop_state import LoopState, empty_loop_state, loop_state_path
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.status import gather_wiki_status
 from knotica.core.status_attention import AttentionReading, attention_row
@@ -227,7 +242,12 @@ def test_the_reading_holds_the_rules_rows_over_its_facts_and_answers_them_with_i
     _live_runner(template_vault)
 
     reading = attention_row(
-        LocalFSStore(template_vault), template_vault, TOPIC, loop_state=None, golden_in_force=None
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        loop_state=None,
+        golden_in_force=None,
+        history=HistoryUnavailable("not read in this test"),
     )
 
     assert isinstance(reading, AttentionReading)
@@ -272,3 +292,164 @@ def test_a_fired_alarm_on_a_real_canary_gives_one_row_beside_the_alarm_it_carrie
     assert _signals_of_kind(row, SignalKind.CANARY_ALARM) == render_signals(
         [Signal(SignalKind.CANARY_ALARM, 1)]
     )
+
+
+# --- the two unattended kinds: decided from the vault's history read once ------------------------
+
+PERSON = Principal("human", "owner", "cli")
+
+
+def _unpushed(sha: str, position: int) -> UnpushedCommit:
+    return UnpushedCommit(sha, position, (), Unattributed(), frozenset({TOPIC}), {})
+
+
+def _history(
+    *, reference: LoopState | None = None, unpushed: tuple[UnpushedCommit, ...] = ()
+) -> VaultHistoryFacts:
+    """A vault whose only attributed commit is older than ``unpushed``, with ``reference`` as the record."""
+    return VaultHistoryFacts(
+        upstream=Upstream("a" * 40) if unpushed else NoUpstream(),
+        unpushed=unpushed,
+        oldest_attributed=Mark("b" * 40, 50),
+        latest_unattended_revert=None,
+        topics={TOPIC: TopicHistory(reference=Reference(reference))},
+    )
+
+
+def _row_of(
+    vault: Path, history: VaultHistoryFacts | HistoryUnavailable, head: LoopState | None
+) -> AttentionReading:
+    return attention_row(
+        LocalFSStore(vault),
+        vault,
+        TOPIC,
+        loop_state=head,
+        golden_in_force=None,
+        history=history,
+    )
+
+
+def _with_band() -> LoopState:
+    return LoopState(topic=TOPIC, band=band())
+
+
+def test_a_head_whose_band_a_person_never_set_raises_one_instrument_changed_row_in_improve(
+    template_vault: Path,
+) -> None:
+    reading = _row_of(template_vault, _history(reference=_with_band()), LoopState(topic=TOPIC))
+
+    assert reading.facts.instrument_drift_parts == 1
+    assert _signals_of_kind(reading.rendered, SignalKind.INSTRUMENT_CHANGED) == render_signals(
+        [Signal(SignalKind.INSTRUMENT_CHANGED, 1)]
+    )
+    assert reading.signals[-1].lane == "improve"
+
+
+def test_a_head_that_equals_its_reference_raises_no_row_of_either_kind(
+    template_vault: Path,
+) -> None:
+    reading = _row_of(template_vault, _history(reference=_with_band()), _with_band())
+
+    assert (reading.facts.instrument_drift_parts, reading.facts.flagged_commits) == (0, 0)
+    assert reading.signals == ()
+
+
+def test_a_loop_state_file_that_cannot_be_read_raises_no_part_of_the_loop_state(
+    template_vault: Path,
+) -> None:
+    # The row's read gives ``None`` for an absent file and for one it cannot parse alike; only
+    # the second is silent, because a file that cannot be read is not a band removed.
+    put(template_vault, loop_state_path(TOPIC), "{ not json")
+    history = _history(reference=_with_band())
+
+    reading = _row_of(template_vault, history, None)
+
+    assert reading.facts.instrument_drift_parts == 0
+
+
+def test_a_loop_state_file_that_is_absent_reads_as_the_empty_state(template_vault: Path) -> None:
+    (template_vault / loop_state_path(TOPIC)).unlink(missing_ok=True)
+
+    reading = _row_of(template_vault, _history(reference=_with_band()), None)
+
+    assert reading.facts.instrument_drift_parts == 1
+
+
+def test_unattended_commits_are_counted_per_topic_in_the_lane_tend(template_vault: Path) -> None:
+    unpushed = (_unpushed("c" * 40, 1), _unpushed("d" * 40, 2))
+
+    reading = _row_of(template_vault, _history(unpushed=unpushed), None)
+
+    assert reading.facts.flagged_commits == 2
+    assert _signals_of_kind(reading.rendered, SignalKind.UNATTENDED_COMMITS) == [
+        {"kind": "unattended_commits", "urgency": "waiting", "lane": "tend", "count": 2}
+    ]
+
+
+def test_a_history_that_could_not_be_read_raises_neither_kind(template_vault: Path) -> None:
+    reading = _row_of(template_vault, HistoryUnavailable("git said no"), None)
+
+    assert reading.signals == ()
+    assert (reading.facts.instrument_drift_parts, reading.facts.flagged_commits) == (0, 0)
+
+
+def test_the_row_answers_no_field_for_the_unattended_kinds(template_vault: Path) -> None:
+    reading = _row_of(template_vault, _history(unpushed=(_unpushed("c" * 40, 1),)), None)
+
+    assert set(reading.rendered) == BASE_FIELDS | {"signals"}
+
+
+def test_the_row_reads_no_loop_state_file_when_the_head_state_was_handed_in(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFSStore(template_vault)
+    probed: list[str] = []
+    real = store.exists
+    monkeypatch.setattr(store, "exists", lambda path: probed.append(path) or real(path))
+
+    attention_row(
+        store,
+        template_vault,
+        TOPIC,
+        loop_state=_with_band(),
+        golden_in_force=None,
+        history=_history(reference=_with_band()),
+    )
+
+    assert loop_state_path(TOPIC) not in probed
+
+
+def _vault_with_an_unpushed_loop_commit(vault: Path) -> None:
+    """The vault pushed to a bare upstream, a person's commit, then one with no trailer block."""
+    origin = vault.parent / "origin.git"
+    run_git(vault.parent, "init", "-q", "--bare", str(origin))
+    run_git(vault, "remote", "add", "origin", str(origin))
+    branch = run_git(vault, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    run_git(vault, "push", "-q", "-u", "origin", branch)
+    block = render_trailer_block(PERSON, TransactionOperation.WRITE_PAGE)
+    note = vault / TOPIC / "wiki" / "note.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("a person wrote this\n")
+    run_git(vault, "add", "--", str(note.relative_to(vault)))
+    run_git(vault, "commit", "-q", "-m", "a person writes", "-m", block)
+    note.write_text("an older build wrote this\n")
+    run_git(vault, "commit", "-q", "-a", "-m", "an older build writes")
+
+
+def test_the_attention_view_names_a_vaults_unpushed_commits_without_a_trailer_block(
+    template_vault: Path,
+) -> None:
+    _vault_with_an_unpushed_loop_commit(template_vault)
+
+    row = _row(template_vault)
+
+    assert _signals_of_kind(row, SignalKind.UNATTENDED_COMMITS) == [
+        {"kind": "unattended_commits", "urgency": "waiting", "lane": "tend", "count": 1}
+    ]
+    assert _signals_of_kind(row, SignalKind.INSTRUMENT_CHANGED) == []
+
+
+def test_the_attention_view_of_a_vault_with_no_upstream_raises_neither_kind(
+    template_vault: Path,
+) -> None:
+    assert [signal["kind"] for signal in _row(template_vault)["signals"]] == []

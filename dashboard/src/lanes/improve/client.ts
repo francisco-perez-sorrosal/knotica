@@ -21,6 +21,7 @@
 
 import { LLM_CALL_TIMEOUT_MS, type ToolCallGroup } from "../../toolClientCore";
 
+import type { GoalsRead } from "./goalsWords";
 import type {
   ArenaHistory,
   ArenaStatus,
@@ -57,6 +58,8 @@ export interface ImproveToolCalls {
   metricsRead(topic: string, vault?: string): Promise<MetricsWindow>;
   /** Sends no `limit`: the server's window is the view's. */
   diagnosticsRead(topic: string, vault?: string): Promise<DiagnosticsWindow>;
+  /** Reads the topic's goals; it never checks one, which bills. */
+  goalsRead(topic: string, vault?: string, limit?: number): Promise<GoalsRead>;
   arenaStatus(topic: string, vault?: string): Promise<ArenaStatus>;
   arenaHistory(
     topic: string,
@@ -202,6 +205,16 @@ export const improveToolCalls: ToolCallGroup<ImproveToolCalls> = {
 
   diagnosticsRead(topic: string, vault = ""): Promise<DiagnosticsWindow> {
     return this.call(LANE, { action: "diagnostics_read", topic, vault });
+  },
+
+  goalsRead(topic: string, vault = "", limit = 50): Promise<GoalsRead> {
+    return this.call(LANE, {
+      action: "goals",
+      goals_action: "read",
+      topic,
+      vault,
+      limit,
+    });
   },
 
   arenaStatus(topic: string, vault = ""): Promise<ArenaStatus> {

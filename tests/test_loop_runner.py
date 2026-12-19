@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from knotica.core import format_level
 from knotica.core.arena import ArenaStage, ArenaState
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gap_classifier import gaps_path
 from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.loop_state import read_loop_state
@@ -759,3 +761,25 @@ def test_gate_refuses_a_candidate_measured_under_a_different_instrument(
     assert state is not None
     assert state.baseline_scalar == 0.5707, "the stale bar is left alone, not silently re-frozen"
     assert state.last_error is not None and "not comparable" in state.last_error
+
+
+def test_a_pass_of_a_build_below_the_vaults_floor_is_refused_and_moves_no_ref(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (template_vault / ".knotica").mkdir(exist_ok=True)
+    (template_vault / ".knotica" / "format.json").write_text(
+        '{"writer_floor": 3}', encoding="utf-8"
+    )
+    run_git(template_vault, "add", ".knotica/format.json")
+    run_git(template_vault, "commit", "-m", "test: the vault's format record")
+    monkeypatch.setattr(format_level, "FORMAT_LEVEL", 2)
+    refs, head = run_git(template_vault, "for-each-ref"), VaultVcs(template_vault).head_sha()
+    runner = LoopRunner(template_vault, TOPIC, evaluate=_fake_evaluate(0.52), arena_enabled=False)
+
+    with pytest.raises(KnoticaError) as refused:
+        runner.observe_default()
+
+    assert refused.value.code is ErrorCode.WRITER_FLOOR
+    assert run_git(template_vault, "for-each-ref") == refs
+    assert VaultVcs(template_vault).head_sha() == head
+    assert read_loop_state(LocalFSStore(template_vault), TOPIC) is None

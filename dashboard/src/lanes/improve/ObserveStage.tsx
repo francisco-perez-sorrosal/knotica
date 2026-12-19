@@ -19,8 +19,10 @@ import {
   useThemeVersion,
   valueAxis,
 } from "./chartTheme";
+import { GoalsCard } from "./GoalsCard";
 import { LostMarksByCause } from "./LostMarksByCause";
 import { Icon } from "../../icons";
+import { goalsWords } from "../../overview/overviewWords";
 import { SectionCard } from "../../SectionCard";
 import { Stat, StatGrid } from "../../Stat";
 import { TermHint } from "../../TermHint";
@@ -37,6 +39,7 @@ import type {
   CanaryMetrics,
   CanaryReading,
   CanaryReport,
+  GoalsSummary,
   LoopCadenceConfig,
   LoopRunEvalResult,
   LoopRunnerLiveness,
@@ -84,9 +87,14 @@ interface ObserveStatus {
       detail: string;
     } | null;
   };
-  /** Only the canary's report is read from a topic row, and only for the
-   * topic on screen; a server that predates it sends none. */
-  topics?: ReadonlyArray<{ topic: string; canary?: CanaryReport }>;
+  /** Only the canary's report and the goals' pass rate are read from a topic
+   * row, and only for the topic on screen; a server that predates either
+   * sends none. */
+  topics?: ReadonlyArray<{
+    topic: string;
+    canary?: CanaryReport;
+    goals?: GoalsSummary;
+  }>;
 }
 
 interface ObserveMetricsRecord {
@@ -111,7 +119,11 @@ const NO_READINGS: readonly CanaryReading[] = [];
  */
 type ObserveToolClient = Pick<
   ToolClient,
-  "loopCadenceRead" | "loopCadence" | "loopRunEval" | "diagnosticsRead"
+  | "loopCadenceRead"
+  | "loopCadence"
+  | "loopRunEval"
+  | "diagnosticsRead"
+  | "goalsRead"
 >;
 
 const DEFAULT_EVAL_THREADS = "1";
@@ -137,6 +149,7 @@ export function ObserveStage({
   const [runEvalThreads, setRunEvalThreads] = useState(DEFAULT_EVAL_THREADS);
   const [actionNote, setActionNote] = useState<string | null>(null);
 
+  const goals = status?.topics?.find((row) => row.topic === topic)?.goals;
   const canary = canaryReportOf(status, topic);
   const canaryShown = canary.state !== "none";
   const alarmFired = canary.state !== "none" && canary.alarm.state === "fired";
@@ -295,6 +308,10 @@ export function ObserveStage({
             <Stat label={hint("gen")} value={latest?.generation} />
             <Stat label={hint("scalar")} value={latest?.scalar} />
             <Stat label={hint("baseline")} value={baselineScalar} />
+            <Stat
+              label={hint("goals")}
+              value={goals && goalsWords(goals, "stat").text}
+            />
           </StatGrid>
           <p class="muted">
             {latest
@@ -316,6 +333,8 @@ export function ObserveStage({
           ) : null}
         </>
       </SectionCard>
+
+      <GoalsCard client={client} topic={topic} vault={vault} />
 
       <SectionCard
         title="EVAL RUN"
@@ -431,6 +450,11 @@ const OBSERVE_HINTS = {
     term: "BASELINE",
     title: "Baseline",
     body: "The frozen measuring stick this topic is scored against. A candidate has to beat it to pass the gate. It is set when a golden set is frozen in Instrument.",
+  },
+  goals: {
+    term: "GOALS",
+    title: "Goals",
+    body: "How many of this topic's current goals pass. A goal passes only when a check answered it through query and cited its source. A rate, not a ranking: topics' goals differ.",
   },
   cadence: {
     term: "CADENCE",

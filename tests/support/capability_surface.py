@@ -19,6 +19,8 @@ from knotica.core.capabilities import (
     CADENCE_CHANGE,
     CADENCE_READ,
     CLASSIFICATION,
+    UNATTENDED_APPLY,
+    UNATTENDED_PLAN,
     WATCH_MODE,
     CommandUnit,
     McpUnit,
@@ -32,9 +34,13 @@ from knotica.mcp_server.tools_dispatch_lane_common import lane_actions, verb_act
 #: The parameters a tool publishes to let a caller say who it is.
 DECLARATION_PARAMETERS = frozenset({"principal_kind", "principal_id", "principal_surface"})
 
-#: The one action whose arguments select between two acts of different classes.
-_CADENCE_ACTION = ("loop", "cadence")
-_CADENCE_FORMS = (CADENCE_READ, CADENCE_CHANGE)
+#: The actions whose arguments select between acts of different classes, with their forms.
+_FORMS: Mapping[tuple[str, str], tuple[str, ...]] = MappingProxyType(
+    {
+        ("loop", "cadence"): (CADENCE_READ, CADENCE_CHANGE),
+        ("vault_health", "unattended"): (UNATTENDED_PLAN, UNATTENDED_APPLY),
+    }
+)
 
 #: The flags that declare who is acting; a command a kind is refused must offer both.
 DECLARATION_FLAGS = frozenset({"--principal-kind", "--principal-id"})
@@ -53,6 +59,7 @@ _MODED_COMMANDS: Mapping[str, tuple[tuple[str, ...], ...]] = MappingProxyType(
             ("--canary", "--repeats"),
         ),
         "improve freeze": (("--canary",),),
+        "tend doctor unattended": (("--apply",),),
     }
 )
 
@@ -72,15 +79,16 @@ def published_tools(server: Any) -> Mapping[str, frozenset[str]]:
 
 
 def _units_of(verb: str) -> Iterator[McpUnit]:
-    """The units a verb offers: itself, each of its actions, each form of the cadence action."""
+    """The units a verb offers: itself, each of its actions, each form of an action that has forms."""
     if verb not in ACTION_VERBS:
         yield McpUnit(verb)
         return
     for action in verb_actions(verb):
-        if (verb, action) == _CADENCE_ACTION:
-            yield from (McpUnit(verb, action, form) for form in _CADENCE_FORMS)
-        else:
+        forms = _FORMS.get((verb, action))
+        if forms is None:
             yield McpUnit(verb, action)
+        else:
+            yield from (McpUnit(verb, action, form) for form in forms)
 
 
 def mcp_offerings(server: Any) -> Mapping[McpUnit, tuple[str, ...]]:

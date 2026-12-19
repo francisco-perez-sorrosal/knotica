@@ -50,16 +50,16 @@ export const VAULT_PROCESSES: Record<
     lane: "tend",
     stage: null,
     title: "Make default",
-    // The act bills nothing; the loop that follows the default may bill on
-    // the vault it now works on.
-    spend: "arms-billing",
+    // The act bills nothing and arms nothing: the loop works only on topics
+    // switched on, in every vault, whichever one is the default.
+    spend: "free",
     // Rewrites which vault is the default in the config; no wiki content changes.
     mutates: false,
     dispatch: "client",
     clientMethod: "vaultUse",
-    why: "The installed loop works on whichever vault is the configured default, and only an act of its own may move it.",
+    why: "The configured default is the vault an act acts on when it names none, and only an act of its own may move it.",
     willDo:
-      "Writes this vault as the configured default in config.toml. The loop that follows the default works on it from its next cycle and may bill there. Nothing in any vault changes; making another vault the default is the same control.",
+      "Writes this vault as the configured default in config.toml. The default is the vault an act acts on when it names none. The loop works only on topics switched on, in every vault, so this starts no loop work and bills nothing. Nothing in any vault changes; making another vault the default is the same control.",
     previewMode: "armed",
     progressMode: "busy",
     // The control composes the sentence from `use`'s own answer.

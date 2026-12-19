@@ -20,17 +20,23 @@ import { narrate, type Grounded } from "./attentionNarration";
  */
 export function deriveAttentionRows(payload: AttentionStatus): AttentionRow[] {
   return payload.topics.flatMap((topic) =>
-    topic.signals.map((signal) => rowOf(topic, signal)),
+    topic.signals.map((signal) => rowOf(payload.vault_name, topic, signal)),
   );
 }
 
 // The one place a signal is read into a row, and so the one place a signal the
 // build cannot word is decided: an unknown kind, or a known one missing the
 // field its words rest on, is told as its kind and never thrown from a render.
-function rowOf(topic: AttentionTopicRow, signal: Signal): AttentionRow {
+function rowOf(
+  vault: string,
+  topic: AttentionTopicRow,
+  signal: Signal,
+): AttentionRow {
   const { kind, lane } = signal;
   const urgency = urgencyOf(signal);
-  const grounded = isAttentionKind(kind) ? ground(kind, topic) : null;
+  const grounded = isAttentionKind(kind)
+    ? ground(kind, topic, { vault, count: signal.count })
+    : null;
   return {
     topic: topic.topic,
     lane,
@@ -49,10 +55,18 @@ function urgencyOf({ urgency }: Signal): AttentionUrgency {
   return Object.hasOwn(URGENCY_RANK, urgency) ? urgency : UNRANKED_URGENCY;
 }
 
+/** What the two repair kinds are told from: the signal's own count, and the
+ * vault the answer was read from (the preview command names it). */
+interface SignalFacts {
+  vault: string;
+  count: number;
+}
+
 /** The topic's fields a kind is told from, or `null` when one is missing. */
 function ground(
   kind: AttentionKind,
   topic: AttentionTopicRow,
+  { vault, count }: SignalFacts,
 ): Grounded | null {
   const { suggestions, gaps, gate, canary_alarm } = topic;
   switch (kind) {
@@ -80,6 +94,9 @@ function ground(
       return canary_alarm
         ? { kind, message: canary_alarm.message, fix: canary_alarm.fix }
         : null;
+    case "instrument_changed":
+    case "unattended_commits":
+      return { kind, count, vault };
     case "arena_aborted":
     case "compile_ready":
     case "runner_active":

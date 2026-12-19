@@ -12,7 +12,7 @@ AI-maintained, compounding knowledge wiki (Karpathy's llm-wiki pattern) living i
 
 Invariants — do not violate without updating `DESIGN.md` first:
 
-- **Client-as-brain**: the MCP server exposes deterministic tools; the client's LLM does the cognitive work (ingest/query/lint) guided by vault schemas. `query` is the one *flat* tool that calls a server-side LLM; the dispatchers `compile action=run`, `datasets action=bootstrap|bootstrap_train`, and `loop action=run_eval|run_once` also call one **in the server process**, each behind a gate or two-phase confirm. The arena is not one of them — its only wired scorer is a keyword heuristic.
+- **Client-as-brain**: the MCP server exposes deterministic tools; the client's LLM does the cognitive work (ingest/query/lint) guided by vault schemas. `query` is the one *flat* tool that calls a server-side LLM; the dispatchers `compile action=run`, `datasets action=bootstrap|bootstrap_train`, `goals action=check`, and `loop action=run_eval|run_once` also call one **in the server process**, each behind a gate or two-phase confirm. The arena is not one of them — its only wired scorer is a keyword heuristic.
 - **Stateless server**: no session state — the vault (git) and `~/.config/knotica/config.toml` are the only durable state, resolved per tool call. Topic is always an explicit argument, and every vault-touching tool takes an explicit `vault` (the one exception, `read_protocol`, resolves the default vault per call). The loop *daemon*'s gitignored markers under `.knotica/locks/` are outside this scope, not an exception to it — scoped once in [`DESIGN.md` § 7](.ai-state/DESIGN.md).
 - **The vault is data, this repo is code**: the wiki is a separate git repo at a user-configured path. Several named vaults may be configured; the active one is switchable at runtime. Never hardcode a vault path — all access goes through `VaultStore`.
 - **One git commit per mutating vault operation**, flock-guarded. A no-op transaction makes zero commits rather than an empty one.
@@ -49,7 +49,7 @@ Each directory below carries its own `CLAUDE.md` with the conventions that apply
 | Plugin slash commands | [`commands/`](commands/CLAUDE.md) | [install](docs/install.md) |
 | Tests | [`tests/`](tests/CLAUDE.md) | — |
 
-Feature docs not tied to one directory: [gap-fill](docs/gap-fill.md) · [notes](docs/notes.md) · [guillotine](docs/guillotine.md) · [configuration](docs/configuration.md) · [tutorial](docs/tutorial.md) · [new knowledge base](docs/new-knowledge-base.md) · [OKF](docs/okf.md) · [who acted: trailers and the human-touch metric](docs/reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric) · [Claude Desktop](docs/CLAUDE_DESKTOP.md).
+Feature docs not tied to one directory: [gap-fill](docs/gap-fill.md) · [notes](docs/notes.md) · [guillotine](docs/guillotine.md) · [configuration](docs/configuration.md) · [tutorial](docs/tutorial.md) · [new knowledge base](docs/new-knowledge-base.md) · [OKF](docs/okf.md) · [goals](docs/goals.md) · [working sessions](docs/session-protocol.md) · [who acted: trailers and the human-touch metric](docs/reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric) · [Claude Desktop](docs/CLAUDE_DESKTOP.md).
 
 ## Verification
 

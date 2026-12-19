@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from knotica.core import branch_namespaces
+from knotica.core.autonomy import Acting
 from knotica.core.arena import ArenaState, ScoreFn, ScorerInfo, VariantSpec
 from knotica.core.arena_resolve import run_arena_and_resolve
 from knotica.core.band import band_status
@@ -37,6 +38,7 @@ from knotica.core.loop_state import (
     newest_eval_scalar,
     read_loop_state,
     refuse_unreachable,
+    write_baseline_policy,
     write_loop_state,
 )
 from knotica.core.operation_classes import TransactionOperation
@@ -371,18 +373,7 @@ class LoopRunner:
 
     def set_baseline_policy(self, policy: str) -> LoopState:
         """Persist the gate policy: ``latest`` (track reality) or ``best`` (ratchet)."""
-        cleaned = policy.strip().lower()
-        if cleaned not in {"latest", "best"}:
-            raise ValueError(f"baseline policy must be 'latest' or 'best', got {policy!r}")
-        state = read_loop_state(self._store, self._topic) or empty_loop_state(self._topic)
-        return write_loop_state(
-            self._store,
-            self._root,
-            state.model_copy(update={"baseline_policy": cleaned}),
-            title=f"baseline policy {cleaned}",
-            operation=TransactionOperation.BASELINE_POLICY,
-            principal=self._principal,
-        )
+        return write_baseline_policy(self._store, self._root, self._topic, policy, self._principal)
 
     def rebaseline(self, mode: str = "best") -> LoopState:
         """Re-freeze the baseline from metrics history — no eval, no CLI math.
@@ -560,9 +551,11 @@ class LoopRunner:
         vault runs inside one of these so a concurrent pass (a background watcher
         vs. a synchronous gate) cannot interleave its git steps and corrupt the
         tree. Nested acquisitions reuse the held flock; eval and the arena race
-        stay outside it (they run on a throwaway clone).
+        stay outside it (they run on a throwaway clone). The span acts as the run's
+        principal for the run's topic, so an unattended pass is refused where it
+        merges once the topic no longer reads ``on``.
         """
-        return vault_mutation_span(self._root)
+        return vault_mutation_span(self._root, acting=Acting(self._principal, self._topic))
 
     def _safe_delete_branch(self, branch: str) -> None:
         """Delete ``branch`` if it still exists."""

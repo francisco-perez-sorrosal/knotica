@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.autonomy import switch_topic_on
 from support.vault import run_git
 
 from knotica.core.loop_state import loop_state_path
@@ -165,6 +166,7 @@ def _summary(vault: Path, topic: str = TOPIC) -> dict[str, Any]:
 @pytest.fixture
 def banded(template_vault: Path) -> Path:
     """The golden set in force and a one-run baseline with a band in use beside it."""
+    switch_topic_on(template_vault, TOPIC)
     _commit_file(template_vault, golden_manifest_path(TOPIC), json.dumps({"sha256": GOLDEN}))
     _store_state(template_vault, band=STORED_BAND)
     return template_vault

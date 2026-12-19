@@ -1,7 +1,8 @@
-"""What a refusal tells the caller to do: one sentence per class and kind, and the canary's own.
+"""What a refusal tells the caller to do: one sentence per class and kind, and the canary's and the switch's own.
 
-The sentences of every unit but the canary's four are pinned word for word over the whole census,
-so that giving the canary a sentence of its own cannot move another unit's.
+The sentences of every unit but the canary's four and the autonomy switch's are pinned word for
+word over the whole census, so that giving those a sentence of their own cannot move another
+unit's.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import pytest
 
 from knotica.core.access import Refusal
 from knotica.core.capabilities import (
+    AUTONOMY_UNITS,
     CANARY_UNITS,
     CLASSIFICATION,
     CapabilityClass,
@@ -34,6 +36,11 @@ CANARY_SENTENCE = (
     "Every act on the canary (generating, freezing, evaluating or measuring it) is a person's"
     " to do; ask the person to make this call."
 )
+AUTONOMY_NAMES = ("loop.autonomy", "cli: improve loop --autonomy")
+AUTONOMY_SENTENCE = (
+    "Switching a topic's autonomy is a person's to make: it lets the loop act on the topic"
+    " unattended, and its passes may bill; ask the person to make this call."
+)
 INSTRUMENT_SENTENCE = (
     "The instrument is what knowledge is measured against, and setting it is a person's to do;"
     " ask the person to make this call."
@@ -43,8 +50,10 @@ UNCLASSIFIED_SENTENCE = (
     " give it a class in knotica.core.capabilities."
 )
 
-OTHER_UNITS = [unit for unit in CLASSIFICATION if census_name(unit) not in CANARY_NAMES]
+OWN_SENTENCE_NAMES = CANARY_NAMES + AUTONOMY_NAMES
+OTHER_UNITS = [unit for unit in CLASSIFICATION if census_name(unit) not in OWN_SENTENCE_NAMES]
 CANARY = [unit for unit in CLASSIFICATION if census_name(unit) in CANARY_NAMES]
+AUTONOMY = [unit for unit in CLASSIFICATION if census_name(unit) in AUTONOMY_NAMES]
 PAIRS = [(unit, kind) for unit in OTHER_UNITS for kind in KINDS]
 
 
@@ -128,3 +137,33 @@ def test_the_canary_sentence_never_says_how_to_claim_to_be_a_person() -> None:
 
 def test_the_adopt_band_mode_is_not_a_canary_unit() -> None:
     assert census_name(CommandUnit("improve loop", "--adopt-band")) not in CANARY_UNITS
+
+
+def test_the_autonomy_units_are_declared_as_their_census_names() -> None:
+    assert AUTONOMY_UNITS == frozenset(AUTONOMY_NAMES)
+    assert len(AUTONOMY) == len(AUTONOMY_NAMES)
+
+
+@pytest.mark.parametrize("unit", AUTONOMY, ids=census_name)
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "human"])
+def test_an_autonomy_unit_refused_to_a_principal_that_is_not_a_person_says_the_switch_is_a_persons(
+    unit: Unit, kind: PrincipalKind
+) -> None:
+    refusal = Refusal(unit, CLASSIFICATION[unit], kind)
+
+    assert refusal.fix == AUTONOMY_SENTENCE
+    assert refusal.command_line() == (
+        f"knotica: {census_name(unit)} is of class instrument, which a principal of kind {kind}"
+        f" is not granted. {AUTONOMY_SENTENCE}"
+    )
+
+
+@pytest.mark.parametrize("unit", AUTONOMY, ids=census_name)
+def test_an_autonomy_unit_asked_of_a_person_takes_the_generic_branch(unit: Unit) -> None:
+    assert Refusal(unit, "instrument", "human").fix == generic_sentence("instrument")
+
+
+def test_the_autonomy_sentence_never_says_how_to_claim_to_be_a_person() -> None:
+    lowered = AUTONOMY_SENTENCE.lower()
+
+    assert not any(word in lowered for word in ("principal", "config", "declare", "flag", "env"))

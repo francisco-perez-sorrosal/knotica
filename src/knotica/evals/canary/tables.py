@@ -10,11 +10,16 @@ types are imported for the checker alone: ``output`` imports this module.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable, Mapping, Sequence
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
+# The amounts' spellings, shared with every billed act, are re-exported for the act's other
+# layouts and its refusals, which import this module alone.
+from knotica.evals.usd_text import (
+    confirmable_usd as confirmable_usd,
+    money as money,
+    typed_usd as typed_usd,
+)
 from knotica.evals.canary.seal import (
     CandidateId,
     CommitSha,
@@ -47,8 +52,6 @@ _MAX_IDS_SHOWN = 3
 _FLAG_NAME_WIDTH = 19
 _FLAG_COUNT_WIDTH = 2
 _COVERAGE_MIN_DOCUMENT_WIDTH = 16
-#: Decimals of an amount a preview asks for, rounded up so that it confirms as printed.
-_CONFIRMABLE_DECIMALS = 6
 #: A candidate costs a generator call, a criteria review and an overlap review at most.
 _CALLS_PER_CANDIDATE = 3
 _GENERATION_COMMAND = "knotica eval --canary --bootstrap"
@@ -102,27 +105,6 @@ def principal_text(ref: PrincipalRef) -> str:
 def short_id(candidate: CandidateId) -> str:
     """``canary-`` and the first four and last two hex digits: the table's shortening, never accepted by ``--drop``."""
     return f"{candidate[:_SHORT_ID_HEAD]}{_ELLIPSIS}{candidate[-_SHORT_ID_TAIL:]}"
-
-
-def confirmable_usd(estimated_usd: float) -> str:
-    """The estimate rounded up to six decimals, so that typing it back is never refused."""
-    scale = 10**_CONFIRMABLE_DECIMALS
-    units = math.ceil(estimated_usd * scale)
-    while float(f"{units / scale:.{_CONFIRMABLE_DECIMALS}f}") < estimated_usd:
-        units += 1
-    return f"{units / scale:.{_CONFIRMABLE_DECIMALS}f}"
-
-
-def typed_usd(amount: float) -> str:
-    """An amount as a person types it: the shortest spelling that reads back, no ``.0``."""
-    return format(Decimal(repr(amount)), "f").removesuffix(".0")
-
-
-def money(amount: float) -> str:
-    """An amount with at least two decimals, and more only when the amount has them."""
-    text = typed_usd(amount)
-    whole, _, decimals = text.partition(".")
-    return f"{whole}.{decimals:0<2}"
 
 
 # --- Generation's preview --------------------------------------------------------------

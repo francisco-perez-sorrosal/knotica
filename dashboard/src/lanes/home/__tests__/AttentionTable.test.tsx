@@ -149,6 +149,70 @@ describe("row action routes to the stage its kind names, not just the lane", () 
   });
 });
 
+describe("the rows of an unattended writer", () => {
+  const INSTRUMENT_ROW: AttentionRow = {
+    topic: "rag-patterns",
+    lane: "improve",
+    urgency: "blocked",
+    kind: "instrument_changed",
+    narration:
+      "1 part(s) changed. Preview the repair: knotica tend doctor unattended --vault kb",
+    action: "Open",
+  };
+  const COMMITS_ROW: AttentionRow = {
+    topic: "gap-fill",
+    lane: "tend",
+    urgency: "waiting",
+    kind: "unattended_commits",
+    narration:
+      "3 unpushed commit(s). Preview the repair: knotica tend doctor unattended --vault kb",
+    action: "Open",
+  };
+
+  it("shows each row's sentence and its lane", () => {
+    const { container } = render(
+      <AttentionTable
+        rows={[INSTRUMENT_ROW, COMMITS_ROW]}
+        onOpenAnchor={vi.fn()}
+      />,
+    );
+
+    const cells = Array.from(container.querySelectorAll("td.muted")).map(
+      (cell) => cell.textContent,
+    );
+    expect(cells).toEqual([INSTRUMENT_ROW.narration, COMMITS_ROW.narration]);
+    expect(screen.getByText("tend")).toBeTruthy();
+  });
+
+  it.each([
+    [INSTRUMENT_ROW, "improve", "instrument"],
+    [COMMITS_ROW, "tend", "doctor"],
+  ])("[Open] on %j lands on its stage", (row, lane, stage) => {
+    const onOpenAnchor = vi.fn();
+    render(<AttentionTable rows={[row]} onOpenAnchor={onOpenAnchor} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^open$/i }));
+
+    expect(onOpenAnchor).toHaveBeenCalledWith(lane, stage);
+  });
+
+  it("carries a rationale on each urgency label", () => {
+    render(
+      <AttentionTable
+        rows={[INSTRUMENT_ROW, COMMITS_ROW]}
+        onOpenAnchor={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "blocked — what this means" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "waiting — what this means" }),
+    ).toBeTruthy();
+  });
+});
+
 describe("a row of a kind or lane this build does not know", () => {
   const FUTURE_ROW: AttentionRow = {
     topic: "rag-patterns",

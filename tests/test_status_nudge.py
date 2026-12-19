@@ -620,3 +620,61 @@ def test_nudge_renders_a_pre_parity_payload_one_signal_short_not_raising() -> No
     )
 
     assert _has_line_with(out.getvalue(), "2 pending suggestion(s)")
+
+
+# ---------------------------------------------------------------------------
+# The two unattended-writer kinds, each in its own clause with the repair preview
+# ---------------------------------------------------------------------------
+
+_PREVIEW = "knotica tend doctor unattended --vault main"
+_MAIN = ResolvedVault(name="main", path=Path("/data/knotica"))
+
+
+def _nudged(vault: ResolvedVault = _MAIN, **counts: int) -> str:
+    console, out = _console()
+    render_nudge(console, _signalled_payload(**counts), vault)
+    return out.getvalue()
+
+
+def test_nudge_reports_an_instrument_change_with_the_preview_command() -> None:
+    printed = _nudged(instrument_changed=2)
+
+    assert _has_line_with(printed, "2 instrument change(s)", _PREVIEW)
+
+
+def test_nudge_reports_unattended_commits_with_the_preview_command() -> None:
+    printed = _nudged(unattended_commits=3)
+
+    assert _has_line_with(printed, "3 unattended commit(s)", _PREVIEW)
+
+
+def test_nudge_says_both_unattended_kinds_in_the_order_of_the_kinds_after_the_runner() -> None:
+    printed = _nudged(unattended_commits=3, instrument_changed=2, runner_active=1)
+
+    order = [
+        printed.index(word) for word in ("runner(s) running", "instrument", "unattended commit")
+    ]
+    assert order == sorted(order)
+
+
+def test_nudge_names_the_vault_in_the_preview_command_quoted_for_the_shell() -> None:
+    printed = _nudged(ResolvedVault(name="my vault", path=Path("/data")), instrument_changed=1)
+
+    assert "knotica tend doctor unattended --vault 'my vault'" in printed
+
+
+def test_nudge_stays_quiet_about_the_unattended_kinds_when_the_server_raises_none() -> None:
+    printed = _nudged(pending_suggestions=1)
+
+    assert "unattended" not in printed and "instrument" not in printed
+
+
+@pytest.mark.parametrize("kind", [k for k in SignalKind if k is not SignalKind.CANARY_ALARM])
+def test_every_kind_the_server_signals_has_a_clause_in_the_nudge(kind: SignalKind) -> None:
+    """A kind added to the closed set without words in the nudge is a silent parity hole.
+
+    The canary's alarm is worded from its row's ``word`` (``test_status_nudge_canary``).
+    """
+    printed = _nudged(**{kind.value: 1})
+
+    assert "Needs attention:" in printed, f"{kind} has no clause in the nudge"

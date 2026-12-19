@@ -32,6 +32,7 @@ nothing about git is mocked, and every clone is a local-path clone (zero
 network).
 """
 
+import inspect
 import json
 import os
 import subprocess
@@ -286,6 +287,13 @@ def test_the_vcs_surface_exposes_no_unscoped_mutation_primitive() -> None:
     )
     # The scoped replacements are the only mutating surface.
     assert {"commit_paths", "rollback_paths"} <= set(public_names)
+
+
+def test_the_vcs_surface_moves_a_branch_only_through_the_guarded_move() -> None:
+    moving = [name for name in dir(VaultVcs) if name.startswith(("move", "update_ref"))]
+
+    assert moving == ["move_branch"]
+    assert "principal" in inspect.signature(VaultVcs.move_branch).parameters
 
 
 # ---------------------------------------------------------------------------

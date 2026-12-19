@@ -29,7 +29,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from knotica.core import format_level, writer_floor
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.kept_whole import Absent
 from knotica.core.operation_classes import InitOperation, render_trailer_block
 from knotica.core.principal import Principal
 from knotica.core.template import TemplateNotFoundError
@@ -84,6 +86,12 @@ def scaffold_vault(
     itself idempotent, see the module docstring's exemption note. The
     initial commit carries the trailer block naming ``principal``.
 
+    A vault this call initializes (no repository yet) records the build's format level
+    in ``.knotica/format.json`` in that initial commit, so its writer floor starts at the
+    level of the build that made it. A vault that already has a repository is admitted
+    against the floor it records (``WRITER_FLOOR`` for a build below it) and its record is
+    never rewritten.
+
     A scaffolded vault is always **bare** -- the constitution plus any requested
     topic, nothing else. The packaged template ships an ``agentic-systems`` demo
     topic solely as the test suite's fixture data, so every vault the system
@@ -96,7 +104,8 @@ def scaffold_vault(
     Raises:
         KnoticaError: ``INVALID_ARGUMENT`` for a non-vault non-empty target or
             a missing packaged template; ``RESERVED_NAME`` for a reserved
-            topic; ``GIT_ERROR`` when the bootstrap subprocess fails.
+            topic; ``WRITER_FLOOR`` for a build below the floor of an existing vault;
+            ``GIT_ERROR`` when the bootstrap subprocess fails.
     """
     if topic is not None and topic in RESERVED_TOPIC_NAMES:
         raise KnoticaError(
@@ -109,6 +118,9 @@ def scaffold_vault(
         _strip_demo(vault_path)
     if topic is not None:
         _seed_topic(vault_path, topic)
+    if not (vault_path / ".git").exists():
+        _record_format_level(vault_path)
+    writer_floor.admit(vault_path)  # an existing vault is decided against, never rewritten
     committed = _git_bootstrap(vault_path, principal)
     return ScaffoldResult(path=vault_path, created=created, committed=committed)
 
@@ -183,6 +195,17 @@ def _seed_topic(vault_path: Path, topic: str) -> None:
         return
     schema.parent.mkdir(parents=True, exist_ok=True)
     schema.write_text(_EMPTY_OVERLAY.format(topic=topic), encoding="utf-8")
+
+
+def _record_format_level(vault_path: Path) -> None:
+    """Write the vault's format record at this build's level, so its first commit holds it."""
+    record = vault_path / writer_floor.FLOOR_PATH
+    if record.exists():
+        return
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        writer_floor.floor_document(Absent(), format_level.FORMAT_LEVEL), encoding="utf-8"
+    )
 
 
 def _git_bootstrap(vault_path: Path, principal: Principal) -> bool:

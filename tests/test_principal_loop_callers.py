@@ -191,7 +191,18 @@ def test_a_baseline_policy_changed_over_mcp_by_a_declared_person_records_that_pe
     assert _trailers(template_vault) == _block(PERSON_ON_MCP, "baseline-policy")
 
 
-@pytest.mark.parametrize("loop_action", ["set_baseline", "baseline_policy", "run_once", "run_eval"])
+def test_a_switch_over_mcp_by_a_declared_person_records_that_person_on_an_autonomy_commit(
+    vault_config: Path, template_vault: Path
+) -> None:
+    errored, body = _loop("autonomy", state="on", **PERSON_DECLARATION)
+
+    assert not errored, body
+    assert _trailers(template_vault) == _block(PERSON_ON_MCP, "autonomy")
+
+
+@pytest.mark.parametrize(
+    "loop_action", ["set_baseline", "baseline_policy", "run_once", "run_eval", "autonomy"]
+)
 def test_an_invalid_declaration_on_a_loop_action_is_refused_naming_the_value_with_no_commit(
     loop_action: str, vault_config: Path, template_vault: Path
 ) -> None:

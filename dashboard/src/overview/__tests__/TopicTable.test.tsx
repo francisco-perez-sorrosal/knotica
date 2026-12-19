@@ -9,6 +9,7 @@ import type {
   OverviewTopic,
   OverviewTopicRead,
   Signal,
+  WorkInFlight,
 } from "../types";
 
 /**
@@ -59,6 +60,7 @@ const topic = (
   trend: { direction: "level" },
   last_activity: NO_ACTIVITY,
   signals: [],
+  autonomy: "off",
   ...over,
 });
 
@@ -93,15 +95,18 @@ describe("the table's frame", () => {
     );
   });
 
-  it("names its five columns", () => {
+  it("names its eight columns", () => {
     const { container } = show([topic("a")]);
     const headers = Array.from(
       container.querySelectorAll('thead th[scope="col"]'),
     ).map((th) => th.textContent);
     expect(headers).toEqual([
       "topic",
+      "autonomy",
       "score",
       "trend",
+      "goals",
+      "in flight",
       "last activity",
       "needs you",
     ]);
@@ -123,6 +128,37 @@ describe("the table's frame", () => {
     expect(
       container.querySelector("td[data-label=score][data-tone]"),
     ).toBeNull();
+  });
+});
+
+describe("the autonomy column", () => {
+  it.each([
+    ["on", "on"],
+    ["off", "off"],
+  ] as const)("says a topic reading %s as %s", (autonomy, said) => {
+    const { rows } = show([topic("a", { autonomy })]);
+    expect(words(rows[0] as Element, "autonomy")).toBe(said);
+  });
+
+  it("reads a row with no autonomy as off, never as on", () => {
+    const { autonomy: _dropped, ...bare } = topic("a");
+    const { rows } = show([bare as OverviewTopicRead]);
+    expect(words(rows[0] as Element, "autonomy")).toBe("off");
+  });
+
+  it("shows a value it does not know as itself", () => {
+    const { rows } = show([topic("a", { autonomy: "on_hold" })]);
+    expect(words(rows[0] as Element, "autonomy")).toBe("on hold");
+  });
+
+  it("gives a topic that could not be read no autonomy cell", () => {
+    const hole: OverviewTopic = {
+      name: "h",
+      status: "unavailable",
+      reason: "unreadable",
+    };
+    const { rows } = show([hole]);
+    expect(rows[0]?.querySelector('td[data-label="autonomy"]')).toBeNull();
   });
 });
 
@@ -355,15 +391,83 @@ describe("a topic that cannot be read", () => {
     expect(rows[0]?.querySelectorAll("td").length).toBe(1);
   });
 
-  it("spans the four columns and is no link, since its stage cannot open", () => {
+  it("spans the seven columns and is no link, since its stage cannot open", () => {
     const { rows } = show([hole]);
-    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("4");
+    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("7");
     expect(rows[0]?.querySelector("a")).toBeNull();
   });
 
   it("is shown beside a topic that reads, which stays real", () => {
     const { rows } = show([hole, topic("fine")]);
     expect(cell(rows[1]!, "score")).toBe("0.9644");
+  });
+});
+
+describe("the in flight column", () => {
+  const flight = (
+    open_claims: number,
+    awaiting_gate: number,
+    awaiting_rework: number,
+  ): WorkInFlight => ({ open_claims, awaiting_gate, awaiting_rework });
+  const rowOf = (work_in_flight: OverviewTopicRead["work_in_flight"]) =>
+    show([topic("a", { work_in_flight })]).rows[0]!;
+  const toneOf = (row: Element) =>
+    row
+      .querySelector('td[data-label="in flight"] [data-tone]')
+      ?.getAttribute("data-tone");
+
+  it("names all three counts in words when any is above zero", () => {
+    expect(cell(rowOf(flight(2, 1, 1)), "in flight")).toContain(
+      "2 claimed · 1 at the gate · 1 refused",
+    );
+  });
+
+  it("names a zero among them as a zero", () => {
+    expect(cell(rowOf(flight(0, 3, 0)), "in flight")).toContain(
+      "0 claimed · 3 at the gate · 0 refused",
+    );
+  });
+
+  it("says none, muted, when all three are zero", () => {
+    const row = rowOf(flight(0, 0, 0));
+    expect(words(row, "in flight")).toBe("none");
+    expect(toneOf(row)).toBe("muted");
+  });
+
+  it.each([
+    ["absent", undefined],
+    ["null, the branches not read", null],
+  ])(
+    "says a muted dash for a value that is %s, never a zero",
+    (_why, value) => {
+      const row = rowOf(value);
+      expect(cell(row, "in flight")).toBe("—");
+      expect(toneOf(row)).toBe("muted");
+      expect(hintsOf(row, "in flight")).toHaveLength(0);
+    },
+  );
+
+  it("warns when refused work awaits rework, and not otherwise", () => {
+    expect(toneOf(rowOf(flight(0, 0, 1)))).toBe("warn");
+    expect(toneOf(rowOf(flight(2, 1, 0)))).toBe("neutral");
+  });
+
+  it.each([
+    ["counts", flight(1, 0, 0)],
+    ["none", flight(0, 0, 0)],
+  ])("explains the three words in a hint beside %s", (_what, value) => {
+    const row = rowOf(value);
+    expect(hintsOf(row, "in flight")).toHaveLength(1);
+    expect(openHint(row, "in flight")).toContain(
+      "Work in flight on this topic: open claims are sessions' branches, open until a session publishes them; at the gate is published work waiting to be judged; refused is work the gate kept for rework.",
+    );
+  });
+
+  it("sits between goals and last activity", () => {
+    const labels = Array.from(
+      rowOf(flight(1, 0, 0)).querySelectorAll("td"),
+    ).map((td) => td.getAttribute("data-label"));
+    expect(labels.slice(3, 6)).toEqual(["goals", "in flight", "last activity"]);
   });
 });
 
