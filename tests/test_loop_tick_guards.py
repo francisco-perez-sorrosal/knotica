@@ -22,8 +22,10 @@ import knotica.cli.loop as loop_cli
 import knotica.service.manager as service_manager
 from knotica.core.branch_namespaces import candidate_topic
 from knotica.core.candidate_gate import belongs_to_another_topic
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopCycleResult, LoopDecision
 from knotica.core.operations.create_topic import create_topic
+from knotica.mcp_server.tools_source_ingest import _run_gate
 from knotica.mcp_server.tools_vault import _execute_run_eval, _execute_run_once, _hold_preview
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
@@ -472,3 +474,43 @@ def test_the_watchers_cycle_on_the_default_branch_prints_what_it_did_before(
     printed = capsys.readouterr().out.splitlines()
     assert len(asked) == 1
     assert len(printed) == 1 and "tick declined" not in printed[0], printed
+
+
+@pytest.mark.parametrize("how", ["a persons branch", "detached"])
+def test_a_one_shot_tick_off_the_default_branch_says_why_once_and_asks_nothing(
+    template_vault: Path, capsys: pytest.CaptureFixture[str], how: str
+) -> None:
+    runner, asked = _runner(template_vault)
+    _a_pending_candidate(template_vault, "prompt")
+    _leave_the_default_branch(template_vault, how)
+    reason = runner.poll_once().message
+    capsys.readouterr()
+
+    failed = loop_cli._tick(runner, observe=True)
+
+    assert asked == []
+    assert failed is False
+    assert capsys.readouterr().out.splitlines() == [reason]
+
+
+def test_a_submitted_ingest_off_the_default_branch_raises_the_checkouts_reason_at_once(
+    vault_config: Path, template_vault: Path
+) -> None:
+    runner, _ = _runner(template_vault)
+    branch, _tip_sha = _a_source_candidate(template_vault)
+    _leave_the_default_branch(template_vault, "a persons branch")
+    reason = runner.poll_once().message
+    before = _the_vaults_git(template_vault)
+    asked: list[str | None] = []
+
+    with (
+        patch("knotica.mcp_server.tools_source_ingest.harness_evaluate", _stand_in_asked(asked)),
+        pytest.raises(KnoticaError) as refused,
+    ):
+        _run_gate(runner._store, template_vault, TOPIC, branch, principal=TEST_PRINCIPAL)
+
+    assert asked == []
+    assert _the_vaults_git(template_vault) == before
+    assert refused.value.code is ErrorCode.GIT_ERROR
+    assert reason in refused.value.message
+    assert "stays published" in refused.value.fix and "tend doctor" not in refused.value.fix

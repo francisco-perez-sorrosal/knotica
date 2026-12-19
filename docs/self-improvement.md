@@ -65,9 +65,11 @@ A fresh topic self-baselines on its first successful observation. There is no se
 published session **work**; anything else is a **prompt** candidate.
 
 A runner judges only its own topic's candidates. The scan passes over, unrecorded and unevaluated,
-a source candidate or published work named for another topic, and any other `loop/c/<name>/...`
-whose `<name>` is another topic of the vault; that topic's runner judges it. A candidate whose name
-carries no topic of the vault is judged by whichever runner reaches it, as before.
+a source candidate or published work named for any topic but the runner's (its name's form carries
+its topic, so one named for a topic the vault does not hold is passed over by every runner), and any
+other `loop/c/<name>/...` whose `<name>` is another topic of the vault; that topic's runner judges
+it. Only a candidate of another form whose name carries no topic of the vault is judged by whichever
+runner reaches it, as before.
 
 | Verdict | Prompt candidate | Source candidate |
 |---|---|---|

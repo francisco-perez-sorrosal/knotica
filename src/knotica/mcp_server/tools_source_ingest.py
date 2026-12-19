@@ -40,6 +40,7 @@ from knotica.core.gapfill import GATE_VERDICT_MERGED, GATE_VERDICT_REFUSED, sugg
 from knotica.core.gapfill_session import SessionStatus, session_status
 from knotica.core.lint import lint_vault
 from knotica.core.loop import LoopRunner, build_loop_runner, harness_evaluate
+from knotica.core.loop_observe import declined_off_default
 from knotica.core.loop_state import read_loop_state
 from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
@@ -428,6 +429,16 @@ def _run_gate(
             return
         if not result.acted:
             break
+    # A pass off the default branch declines at its entry; its own reason is the cause.
+    off_default = declined_off_default(runner)
+    if off_default is not None:
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            f"source_ingest_submit published {target_branch!r}, but the gate did not run: "
+            f"{off_default.message}.",
+            fix="Check out the vault's default branch. The candidate stays published, and the "
+            "next loop tick there judges it.",
+        )
     raise KnoticaError(
         ErrorCode.GIT_ERROR,
         f"source_ingest_submit failed because the gate never picked up "
