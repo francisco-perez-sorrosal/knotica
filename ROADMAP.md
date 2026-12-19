@@ -82,7 +82,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 1.5 | Retrieval diagnostics | — | no | landed | `f3c9bd3`..`58110e2` | `dec-133`..`dec-137` |
 | 1.6 | Control center: the cross-vault view | — | no | landed | `db3239a`..`676dd0a` | `dec-143`..`dec-149` |
 | 2.1 | Goals, progress, hot layer, charter | PR 3 | goal checks only | landed | `788683a`..`fadfcbb` | 8 drafts, numbered at stage 2's merge |
-| 2.2 | Session protocol | PR 4 | no | planned | | |
+| 2.2 | Session protocol | PR 4 | no | landed | `49631e0`..`2d3f79d` | 4 drafts, numbered at stage 2's merge |
 | 2.3 | Charters and the vault catalog | — | no | planned | | |
 | 2.4 | Unattended writers | — | no | landed | `a3a55ef`..`7d21fcd` | 8 drafts, numbered at stage 2's merge |
 | 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | planned | | |
@@ -788,6 +788,34 @@ Still client-driven. No invariant changes.
 - **See.** One `progress.md` entry per working session on the evidence base — the build journal of
   this feature.
 - **Falsifier.** Sessions that routinely need information the bearings do not carry.
+- **Landed.** Built on the stage branch on 2026-12-18 and not yet merged to `main`. A session starts
+  with `begin` (`improve action=session session_action=begin`, `knotica improve session`,
+  `/knotica:begin`): one read that writes nothing, asks no model, and answers one recommendation and
+  eight bearings, each with a stated state: the work in flight, a health check of twelve checks in a
+  fixed order, the failing goals, the open gaps, the hot layer, the journal's tail, the topic's ten
+  newest commits, and a budget that says it is not tracked and gives one run's ceilings. The
+  recommendation follows the owner's order: an open claim, a failing check the caller may clear, the
+  first failing goal not in flight, the first open gap not in flight, or nothing. A claim is a
+  branch, `work/claim/<topic>/<item>`, with a copy of the vault of its own; a second claim of the
+  item is refused and names the holder git shows; `write_page`, `store_source` and `read_page` take
+  the claim's handle, for the claim's own topic only. `end` refuses an unclean exit by five named
+  conditions, appends one journal entry in one commit, and then publishes the claim to the gate or
+  keeps it open, as the session says. The gate judges published work as a kind of its own: one merge
+  commit when it is not worse; otherwise the work is kept whole under `work/refused/` or
+  `work/failed/` for a later claim to rework, never raced and never pruned. A runner judges only its
+  own topic's published work, on a vault whose checkout is on its default branch. The overview's row
+  and the dashboard show each topic's work in flight. The census grew by six units to 148 and the
+  error codes by two; no tool and no top-level command was added. Measured on 10,000 pages and 1,000
+  commits, `begin` answers in 0.8 s, and in 2.5 s with 60 items in flight. Verified by 16,808 tests
+  under the whole verify chain at the last checkpoint before the landing records, eight forced
+  reviews at step boundaries (four asked for a revision) and the verifier's pass with four findings,
+  each fixed. The falsifier's record, `.ai-state/measurements/SESSION_FALSIFIER.md`, fixes its rule
+  and its window; from this landing every coordinator session on `build-journal` begins with `begin`
+  and ends with `end`. Until stage 2's merge, no session work is published on a vault that an older
+  build's loop follows. Debt: td-132 and td-133, the landed loop's vault-wide candidate scan and its
+  writes off the default branch, to be fixed in a step of their own before the daemon is reloaded;
+  td-134 and td-135. The specification is archived in
+  `.ai-state/specs/SPEC_session-protocol_2026-12-18.md`.
 
 #### 2.3 Charters and the vault catalog
 
