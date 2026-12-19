@@ -39,12 +39,6 @@ ClaimHandle = NewType("ClaimHandle", str)
 _PART_SEPARATOR = "/"
 _LOCK_SUFFIX = ".lock"
 
-# The journal states the alphabet and the length. Asking it, rather than copying its pattern,
-# keeps one rule for what a work item may be called. ``validate`` judges a whole entry, so the
-# title and body it also reads are given text that passes.
-_PASSING_TITLE = "x"
-_PASSING_BODY = "x"
-
 
 class Collision(StrEnum):
     """How two claims cannot both exist: the same item, or one name inside the other's path."""
@@ -157,7 +151,7 @@ def parse_work_item(raw: str) -> WorkItemName:
     """
     if not raw:
         raise _refusal("work_item is empty.", "Give work_item 1 to 64 characters.")
-    problem = progress_journal.validate(_PASSING_TITLE, _PASSING_BODY, raw)
+    problem = progress_journal.work_item_problem(raw)
     if problem is not None:
         raise _refusal(problem.message, problem.fix)
     broken = _git_rule_broken(raw)

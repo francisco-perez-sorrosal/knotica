@@ -39,7 +39,7 @@ from knotica.core.progress_journal import (
 from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.store import VaultStore
 
-__all__ = ["append_progress"]
+__all__ = ["append_progress", "entry_wire", "next_entry", "stored_journal"]
 
 
 def append_progress(  # noqa: PLR0913 -- the writer's whole input: where, what, how, when, who
@@ -85,13 +85,11 @@ def append_progress(  # noqa: PLR0913 -- the writer's whole input: where, what, 
     path = journal_path(name)
     if asked == "dry-run":
         refuse_off_default_branch(vault_root)
-        entry = _next_entry(
-            _stored_journal(store, path), title, body, work_item, clock(), principal
-        )
+        entry = next_entry(stored_journal(store, path), title, body, work_item, clock(), principal)
         return _answer(name, asked, entry, principal, committed=None)
     with vault_mutation_span(vault_root):
-        stored = _stored_journal(store, path)
-        entry = _next_entry(stored, title, body, work_item, clock(), principal)
+        stored = stored_journal(store, path)
+        entry = next_entry(stored, title, body, work_item, clock(), principal)
         with VaultTransaction(
             store,
             vault_root,
@@ -119,7 +117,7 @@ def _refuse_a_bad_entry(title: str, body: str, work_item: str) -> None:
         raise KnoticaError(ErrorCode.INVALID_ARGUMENT, problem.message, fix=problem.fix)
 
 
-def _stored_journal(store: VaultStore, path: str) -> str:
+def stored_journal(store: VaultStore, path: str) -> str:
     """The journal's stored text; an absent file is an empty journal, bytes that are not text a refusal.
 
     Read with its line endings as stored: the append writes this text back whole, so every byte of
@@ -135,7 +133,7 @@ def _stored_journal(store: VaultStore, path: str) -> str:
         record_unreadable(path, "it cannot be read")
 
 
-def _next_entry(  # noqa: PLR0913 -- one entry's fields and its context
+def next_entry(  # noqa: PLR0913 -- one entry's fields and its context
     stored: str,
     title: str,
     body: str,
@@ -143,10 +141,23 @@ def _next_entry(  # noqa: PLR0913 -- one entry's fields and its context
     at: datetime,
     principal: Principal,
 ) -> ProgressEntry:
+    """The entry an append at ``at`` would add to the journal as stored: the next free id, no write."""
     taken = {entry.id for entry in parse_journal(stored)[0]}
     return ProgressEntry(
         next_entry_id(taken, at), principal.kind, principal.id, title, work_item, body
     )
+
+
+def entry_wire(entry: ProgressEntry, principal: Principal) -> dict[str, Any]:
+    """The entry as an answer words it, a dry run's and an applied one's alike."""
+    return {
+        "id": entry.id,
+        "at": entry.at.strftime(ENTRY_AT_FORMAT),
+        "principal": {"kind": principal.kind, "id": principal.id, "surface": principal.surface},
+        "title": entry.title,
+        "work_item": entry.work_item,
+        "body": entry.body,
+    }
 
 
 def _answer(  # noqa: PLR0913 -- the answer's parts
@@ -162,18 +173,7 @@ def _answer(  # noqa: PLR0913 -- the answer's parts
         {
             "topic": name,
             "mode": mode,
-            "entry": {
-                "id": entry.id,
-                "at": entry.at.strftime(ENTRY_AT_FORMAT),
-                "principal": {
-                    "kind": principal.kind,
-                    "id": principal.id,
-                    "surface": principal.surface,
-                },
-                "title": entry.title,
-                "work_item": entry.work_item,
-                "body": entry.body,
-            },
+            "entry": entry_wire(entry, principal),
             "committed": committed is not None,
             "commit": committed,
         },

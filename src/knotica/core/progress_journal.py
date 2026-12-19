@@ -50,6 +50,7 @@ __all__ = [
     "parse_journal",
     "render_entry",
     "validate",
+    "work_item_problem",
 ]
 
 #: Most code points a title holds.
@@ -137,7 +138,7 @@ def journal_path(topic: str) -> str:
 
 def validate(title: str, body: str, work_item: str) -> Problem | None:
     """The first problem with these three fields, or ``None``: title, then body, then work item."""
-    return _title_problem(title) or _body_problem(body) or _work_item_problem(work_item)
+    return _title_problem(title) or _body_problem(body) or work_item_problem(work_item)
 
 
 def next_entry_id(existing: Collection[str], at: datetime) -> str:
@@ -251,7 +252,12 @@ def _body_problem(body: str) -> Problem | None:
     return None
 
 
-def _work_item_problem(work_item: str) -> Problem | None:
+def work_item_problem(work_item: str) -> Problem | None:
+    """The first rule a work item's name breaks (length, then alphabet), or ``None``.
+
+    The one statement of what a work item may be called: an entry's ``validate`` and a claim's
+    name both ask it.
+    """
     if len(work_item) > WORK_ITEM_MAX_CHARS:
         return Problem(
             "work_item",

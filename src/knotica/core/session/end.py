@@ -23,18 +23,15 @@ from typing import Any
 from knotica.core import writer_floor
 from knotica.core.branch_namespaces import WORK_CLAIM_PREFIX, published_branch
 from knotica.core.errors import ErrorCode, KnoticaError, ok
-from knotica.core.kept_whole import record_unreadable
 from knotica.core.operations.hot_write import held_topic, parse_mode
-from knotica.core.operations.progress_append import append_progress
-from knotica.core.principal import Principal
-from knotica.core.progress_journal import (
-    ENTRY_AT_FORMAT,
-    ProgressEntry,
-    journal_path,
-    next_entry_id,
-    parse_journal,
-    validate,
+from knotica.core.operations.progress_append import (
+    append_progress,
+    entry_wire,
+    next_entry,
+    stored_journal,
 )
+from knotica.core.principal import Principal
+from knotica.core.progress_journal import journal_path, validate
 from knotica.core.session.checkout import CheckoutFacts, OffDefaultBranch, checkout_facts
 from knotica.core.session.claim import ClaimName
 from knotica.core.session.work_item import Outcome, UncleanCondition, fold, parse_work_item
@@ -156,8 +153,8 @@ def end(  # noqa: PLR0913 -- the end's whole input: where, what, how, when, who
     if asked == "apply":
         return _apply(store, vault_root, request, clock, principal)
     plan = _plan(store, VaultVcs(vault_root), request)
-    entry = _preview_entry(plan, request, clock(), principal)
-    previewed = {"entry": _entry_wire(entry, principal), "committed": False, "commit": None}
+    entry = next_entry(plan.stored_journal, entry_title, entry_body, work_item, clock(), principal)
+    previewed = {"entry": entry_wire(entry, principal), "committed": False, "commit": None}
     return _answer(plan, asked, _fate(plan.claim, claim_outcome), previewed)
 
 
@@ -291,7 +288,7 @@ def _plan(store: VaultStore, vcs: VaultVcs, request: _Request) -> _Plan:
     if problem is not None:
         raise KnoticaError(ErrorCode.INVALID_ARGUMENT, problem.message, fix=problem.fix)
     name = held_topic(store, request.topic)
-    stored = _stored_journal(store, journal_path(name))
+    stored = stored_journal(store, journal_path(name))
     writer_floor.admit(vcs.root)
     named = _open_claim_named(vcs, name, request.work_item)
     _refuse_the_outcome(vcs, name, request.work_item, named, request.outcome)
@@ -303,18 +300,6 @@ def _plan(store: VaultStore, vcs: VaultVcs, request: _Request) -> _Plan:
         claim,
         judge_exit(name, default, checkout_facts(vcs, name), claim, request.outcome),
     )
-
-
-def _stored_journal(store: VaultStore, path: str) -> str:
-    """The journal's stored text; an absent file is an empty journal, bytes that are not text a refusal."""
-    try:
-        return store.read_text_as_stored(path)
-    except FileNotFoundError:
-        return ""
-    except UnicodeDecodeError:
-        record_unreadable(path, "it is not UTF-8 text")
-    except OSError:
-        record_unreadable(path, "it cannot be read")
 
 
 def _open_claim_named(vcs: VaultVcs, topic: str, work_item: str) -> ClaimName | None:
@@ -552,29 +537,3 @@ def _wire(found: Finding, key: str) -> dict[str, Any]:
     if found.paths is not None:
         wire |= {"count": len(found.paths), "paths": list(found.paths[:LISTED_PATHS])}
     return wire
-
-
-def _preview_entry(
-    plan: _Plan, request: _Request, at: datetime, principal: Principal
-) -> ProgressEntry:
-    """The entry an apply would append, from the journal as it stands."""
-    taken = {entry.id for entry in parse_journal(plan.stored_journal)[0]}
-    return ProgressEntry(
-        next_entry_id(taken, at),
-        principal.kind,
-        principal.id,
-        request.title,
-        request.work_item,
-        request.body,
-    )
-
-
-def _entry_wire(entry: ProgressEntry, principal: Principal) -> dict[str, Any]:
-    return {
-        "id": entry.id,
-        "at": entry.at.strftime(ENTRY_AT_FORMAT),
-        "principal": {"kind": principal.kind, "id": principal.id, "surface": principal.surface},
-        "title": entry.title,
-        "work_item": entry.work_item,
-        "body": entry.body,
-    }
