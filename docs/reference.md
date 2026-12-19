@@ -14,6 +14,7 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [Who acted: trailers, the declaration and the human-touch metric](#who-acted-trailers-the-declaration-and-the-human-touch-metric)
 - [Unattended writes: the switch, the writer floor and the repair](#unattended-writes-the-switch-the-writer-floor-and-the-repair)
 - [The overview: every configured vault in one read](#the-overview-every-configured-vault-in-one-read)
+- [Working sessions: `begin`, `claim` and `end`](#working-sessions-begin-claim-and-end)
 - [Capability classes](#capability-classes)
 - [Vault layout](#vault-layout)
 - [Error envelope](#error-envelope)
@@ -1365,6 +1366,112 @@ With one, they pass `vault=<name>` on every knotica tool call that takes a `vaul
 - **The dashboard's view can be 10 seconds old.** The dashboard reads the overview again 10 seconds
   after each read settles, and marks the configured default as of its last read; the command and the
   tool read at the call. Its make-default control calls `vault action=use` (see [dashboard](dashboard.md)).
+
+## Working sessions: `begin`, `claim` and `end`
+
+A working session has three acts. `begin` reads a topic's bearings and recommends one work item, and writes nothing. `claim` takes a work item as a branch that the session writes on, with a copy of the vault of its own. `end` appends the session's one journal entry and publishes the claim to the gate, or keeps it open for a later session.
+
+Each act has two forms, and both call the same function in `knotica.core.session`:
+
+- the `session` tool of the `improve` lane, called as `improve action=session session_action=begin`, `claim` or `end`;
+- the command line: `knotica improve session` for `begin`, and `knotica improve session claim` and `knotica improve session end` for the other two.
+
+The plugin commands `/knotica:begin` and `/knotica:end` wrap these forms (see [Plugin aliases](#plugin-aliases)).
+
+### The six units
+
+| Unit | Tool form and command line | Class | What it writes |
+|---|---|---|---|
+| `begin` | `improve action=session session_action=begin`; `knotica improve session` | `read` | nothing |
+| `claim` | `improve action=session session_action=claim`; `knotica improve session claim` | `write` | with `mode=apply` or `--apply`: a branch and a copy of the vault, no commit. A dry run writes nothing. |
+| `end` | `improve action=session session_action=end`; `knotica improve session end` | `write` | with `mode=apply` or `--apply`: one journal commit on the default branch, and the claim's branch moved or removed. A dry run writes nothing. |
+
+### Arguments of the tool form
+
+The tool is one `session` call. Its arguments and their defaults:
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `action` | required | `begin`, `claim` or `end`. Case and surrounding spaces are ignored. Any other value is `INVALID_ARGUMENT`. |
+| `topic` | required | The topic's directory name under the vault root. |
+| `work_item` | `""` (names none) | The item. `claim` requires it. `end` uses it to find the item's open claim. A name is 1 to 64 letters, digits, `.`, `_`, `/` or `-`, and a name a branch cannot carry is refused. A goal's or gap's id names that goal or gap. |
+| `entry_title` | `""` | `end` only. One line of 1 to 100 characters, required by `end`. |
+| `entry_body` | `""` | `end` only. 1 to 2,048 bytes of UTF-8 with no line that starts like an entry's heading (`## ` and a date), required by `end`. |
+| `claim_outcome` | `""` (none) | `end` only. `publish` hands the claim's commits to the gate, or removes the claim when it holds none. `keep_open` leaves the claim as it is for a later session. Required when `work_item` has an open claim, and refused when it has none. No outcome is ever chosen for you. Any other value is `INVALID_ARGUMENT`. |
+| `mode` | `dry-run` | `claim` and `end`. `dry-run` answers what would happen and writes nothing. `apply` does it. `begin` ignores it. |
+| `vault` | `""` (the configured default vault) | A configured vault's name. |
+| `principal_kind` | `""` (the owner) | `human`, `agent`, `gate` or `policy`. `agent`, `gate` and `policy` need `principal_id`. An empty value records the owner, a person. `claim` makes no commit and reads no principal. |
+| `principal_id` | `""` | The principal's id. `human` defaults to `owner`. |
+| `principal_surface` | `""` (`mcp`) | `mcp` or `dashboard`. Any other value is `INVALID_ARGUMENT`. |
+
+### Flags of the command line
+
+| Flag | Default | Used by | Meaning |
+|---|---|---|---|
+| `--topic NAME` | required | all three | The topic. |
+| `--vault NAME` | the configured default vault | all three | A configured vault's name. |
+| `--json` | off (the text) | all three | Print the one JSON document of the tool's answer on standard output. |
+| `--principal-kind KIND` | empty (the owner) | all three | `human`, `agent`, `gate` or `policy`. |
+| `--principal-id ID` | empty | all three | Needed with `agent`, `gate` or `policy`. |
+| `--work-item NAME` | required for `claim`; none for `end` | `claim`, `end` | The same name rules as the tool form. |
+| `--apply` | off (a preview that writes nothing) | `claim`, `end` | Make the claim, or append the entry and end the claim. |
+| `--entry-title TEXT` | required | `end` | One line. |
+| `--entry-body TEXT` | required | `end` | The entry's body. |
+| `--claim-outcome {publish,keep_open}` | none | `end` | The same meaning as the tool's `claim_outcome`. Any other spelling is a usage error (exit `2`). |
+
+The shared flags of every subcommand (`--quiet`, `--verbose`, `--no-color`, `--no-input`) apply as they do elsewhere (see [Flags common to every top-level subcommand](#flags-common-to-every-top-level-subcommand)). A declared principal on the command line records the surface `cli`; on the tool it records `mcp`, or `dashboard` when declared so. An undeclared call records the owner, `human` with id `owner`.
+
+### Answer of `begin`
+
+`begin` answers one object, with no `next_stage` block, and it is the same object on the tool and under `--json`:
+
+- `topic`, the topic's name as the vault holds it.
+- `recommendation`: `kind`, `judged_for` (the caller's principal kind) and `why` (one line). The kinds and their further fields:
+  - `open_claim`: `work_item` and `candidate`, the claim's branch.
+  - `check`: `check`, the id of a failing health check the caller may clear.
+  - `goal`: `work_item`, `question` and `must_cite`.
+  - `gap`: `work_item`, `origin` and `question`.
+  - `nothing`: no further field.
+- `bearings`, with eight entries:
+  - `work_in_flight`: `state` is `present` or `unreadable` (with `reason`). When present it holds `open_claims`, `awaiting_gate` and `awaiting_rework`, each `{total_count, has_more, items}` with at most 20 items. An open claim's item has `work_item`, `candidate`, `commits`, `holder` (`{kind, id}`, or `null` when git shows none) and `last_commit_at` (`null` when it holds no commit). An awaiting-gate item has `work_item`, `branch` and `last_commit_at`. An awaiting-rework item has the same fields and `reason`, which is `refused` or `evaluation_failed`.
+  - `health`: `state` is `checked` (with `failing` and `checks`, the twelve results in order) or `unreadable` (with `reason`). A check is `{check, state: "ok"}`, or `{check, state: "failing", cleared_by, message, fix}` with `count` and `paths` where the check counts or names files. `cleared_by` is `anyone` or `human`.
+  - `goals`: `state` is `absent` (with `note`), `none_approved` (with `note`), `unreadable` (with `reason`), or `counted` with `passing`, `total`, `failing`, `items` (the first ten failing goals: `id`, `rank`, `question`, `checks_run`, `last_check` as `{verdict, at}` or `null`) and `has_more`.
+  - `gaps`: `state` is `absent` (every count `0`, no items), `unreadable` (with `reason`, `malformed` or `read_failed`), or `present` with `measured`, `reported`, `retracted`, `open_total`, `answered_in_vault`, `items` (the first ten open gaps: `gap_id`, `origin`, `question`, `detected_at`) and `has_more`.
+  - `hot`: the topic's hot layer, as the `hot` read answers it.
+  - `progress`: the topic's last five journal entries, as the `progress` read answers them.
+  - `commits`: `state` is `present` (with `has_more` and `items`, the ten newest commits that change a page, source or record of the topic: `commit`, `at`, `subject`, `principal`) or `unreadable` (with `reason`). It carries no total.
+  - `budget`: `state` `not_tracked`, a `note`, and `ceilings` holding one `evaluation_run` entry with `max_tokens` (5,000,000) and `max_usd` (10.0). No session or daily budget is tracked.
+
+`begin` writes nothing and reads no clock.
+
+### Answer of `claim`
+
+`claim` answers `topic`, `mode`, `work_item`, `candidate`, `base_commit`, `restored_from` and `notes`:
+
+- `candidate` is the claim's branch, `work/claim/<topic>/<item>`. It is the handle that `write_page`, `store_source` and `read_page` take.
+- `base_commit` is the commit the claim starts from. It is the default branch's tip, or the tip of the item's newest refused or failed work when that work awaits rework.
+- `restored_from` is the branch of that refused or failed work, or `null` when the claim starts from the default tip.
+- `notes` holds one `{note: "awaiting_gate", branch, message}` for each published branch of the item that still awaits the gate. Such a claim starts from the default tip, not from published work.
+- `copy` is the absolute path of the claim's own copy of the vault. It appears only with `apply`. The copy lies at `.knotica/worktrees/<topic>/claim-<16 hex digits>`, where the digits are the first sixteen of the SHA-256 of the item's name, case folded.
+
+With `--json`, `claim` adds the lane's `next_stage` block, as the tool does.
+
+### Answer of `end`
+
+`end` answers `topic`, `mode`, `unclean`, `entry`, `committed`, `commit`, `claim` and `notes`:
+
+- `unclean` lists each condition that holds, in the order of the [unclean exit](#working-sessions-the-unclean-exit) list. Each entry has `condition`, `message` and `fix`, and `count` and `paths` where the condition names files. `count` is the whole number of files and `paths` lists the first ten.
+- `entry` has `id`, `at`, `principal` (`{kind, id, surface}`), `title`, `work_item` and `body`. The dry run shows the entry it would append.
+- `committed` is `false` and `commit` is `null` for a dry run. With `apply`, `commit` is the entry's one commit.
+- `claim` is `{result: "none"}` when the named item has no open claim. Otherwise `result` is `kept_open` or `published` or `removed`, with `work_item`, `candidate` and `commits`. A `published` claim also names `published_branch`, `loop/c/<topic>/work-<item>.<sha12>`, where `sha12` is the first twelve characters of the claim's tip. A `removed` claim, one holding no commit that `publish` ends, reads `commits: 0`.
+- `notes` lists the notes of the kept-open case, each `{note, message, fix, count, paths}`. It is empty for a publish.
+- `warnings` appears only when the entry's text had a secret redacted, as the `SECRET_SCRUBBED` warning. It is absent otherwise.
+
+With `--json`, `end` adds the lane's `next_stage` block, as the tool does. The text form prints a note on standard error, never on the document's stream.
+
+### Handles on a claim
+
+`write_page`, `store_source` and `read_page` take a claim's `candidate` as the handle. A write commits on the claim's branch, from its copy, with one commit per write, and leaves the default branch where it was. `read_page` reads the page as it stands on the claim. A handle is an open claim's branch or an open ingest session's branch. Once `end` publishes or removes a claim, its handle is refused with `SUGGESTION_NOT_FOUND`. A claim's handle is refused as a write of another topic, with `INVALID_ARGUMENT`.
 
 ## Capability classes
 
