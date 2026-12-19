@@ -87,6 +87,10 @@ A card for a vault that was read shows, in order:
   - *goals*: the topic's pass rate as `N of M passing`; `no goals` when the topic has no goals
     record, `no approved goals` when it has a charter and no approved goal, or `goals unreadable`
     with the reason as a hint. A rate is a count, not a verdict: no state is coloured good or bad.
+  - *in flight*: the topic's session work as `N claimed · N at the gate · N refused`, all three
+    named when any is above zero, and marked for attention when refused work awaits rework; `none`
+    when all three are zero; a dash when the server gave no numbers (a server before the column,
+    or a vault whose branches could not be read).
   - *last activity*: the newest `person` or `agent` commit, falling back to the newest of `gate`,
     `loop` and `unattributed` when neither exists.
   - *needs you*: the topic's signals, each with an icon and its words.

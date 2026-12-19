@@ -53,7 +53,8 @@ A fresh topic self-baselines on its first successful observation. There is no se
 
 **2. Gate.** Independently, the tick picks **at most one** unhandled `loop/c/*` tip and evaluates it
 *at that branch's commit*. The branch name alone decides the route:
-`loop/c/<topic>/source-<id8>` is a **source** candidate; anything else is a **prompt** candidate.
+`loop/c/<topic>/source-<id8>` is a **source** candidate; `loop/c/<topic>/work-<item>.<sha12>` is
+published session **work**; anything else is a **prompt** candidate.
 
 | Verdict | Prompt candidate | Source candidate |
 |---|---|---|
@@ -63,6 +64,16 @@ A fresh topic self-baselines on its first successful observation. There is no se
 A refused source candidate is **renamed**, not deleted — `loop/c/<topic>/source-<id8>` becomes
 `loop/x/<topic>/source-<id8>` — and a bounded diff of the top 10 regressed questions is committed to
 `<topic>/.knotica/quarantine/source-<id8>.json`. The suggestion stays `approved`, so you can rework it.
+
+Published session work (a claim that a session's `end` published, see
+[Working sessions](session-protocol.md)) has a gate of its own. A runner judges only its own
+topic's work, and only while the vault's checkout is on its default branch; other published work
+waits, unrecorded and unevaluated. Work that is not worse than the baseline is merged as one merge
+commit holding every commit of the work, and its `loop/c/` name is deleted. Work is never raced in
+the arena and never deleted: when it is worse, when the merge guard refuses its merge or when the
+merge conflicts, it is renamed to `work/refused/<topic>/<item>.<sha12>`; when its evaluation fails,
+to `work/failed/<topic>/<item>.<sha12>`. Each verdict is one record in the loop state. A session
+reworks kept work by claiming the item again.
 
 > [!IMPORTANT]
 > Source candidates are never raced through the arena, on either outcome. Content dilution is not a
@@ -112,10 +123,12 @@ Everything in flight is a branch. The set is declared once, in
 
 | Prefix | Created by | Means | Pruned by |
 |---|---|---|---|
-| `loop/c/` | a source-ingest publish, or any external producer | a proposed change awaiting the gate | deleted on keep and on discard; **renamed** to `loop/x/` on source refusal |
+| `loop/c/` | a source-ingest publish, a session's `end` publishing a claim, or any external producer | a proposed change awaiting the gate | deleted on keep and on discard; **renamed** to `loop/x/` on source refusal, and to `work/refused/` or `work/failed/` when session work is kept |
 | `loop/r/` | every observation merge and every keep | audit pointer at the eval clone tip, carrying the metrics commit | newest 5, **merged pointers only** — an unmerged pointer is evidence of an interrupted run and is left alone |
 | `loop/x/` | a source-gate refusal | a refused source candidate, kept as audit trail, invisible to the gate scan | newest 5 per topic |
 | `loop/wip/` | an ingest session opening, on a private worktree | work in progress, invisible to the gate | renamed to its `loop/c/` name at publish; idle sessions swept after **24 h** |
+| `work/claim/<topic>/` | a session's claim, on a private worktree | a work item a session holds, invisible to the gate and to every loop scan | renamed to its `loop/c/` name when `end` publishes it, deleted when it is published holding no commit; **never** pruned |
+| `work/refused/<topic>/`, `work/failed/<topic>/` | the gate, keeping session work it did not merge | work awaiting rework, invisible to every loop scan | **never** pruned |
 | `compile/<topic>/` | `improve action=compile compile_action=run` | a compile artifact awaiting human promotion | **never** auto-pruned |
 
 `compile/*` is the one namespace that accumulates. Clear it with `improve action=branches branches_action=delete`, which

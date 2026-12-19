@@ -1188,7 +1188,7 @@ set, and the failure itself goes to the server's log.
 **A topic row.** Topics are listed as every status view lists them (a folder at the vault's root
 that is not hidden and not a [reserved name](#reserved-top-level-names)), in that list's order and
 spelled as the vault's filesystem returns them. A row that was read holds `name`, `status` `read`,
-`autonomy`, `score`, `band`, `trend`, `last_activity`, `signals` and `goals`, and nothing of the topic's canary but its
+`autonomy`, `score`, `band`, `trend`, `last_activity`, `signals`, `goals` and `work_in_flight`, and nothing of the topic's canary but its
 `canary_alarm` row among `signals`. A topic that could not be read holds `name`, `status`
 `unavailable` and `reason` `unreadable`, and no other field.
 
@@ -1201,6 +1201,7 @@ spelled as the vault's filesystem returns them. A row that was read holds `name`
 | `last_activity` | [When the topic was last touched](#last-activity). |
 | `signals` | The [rows](#signals) that hold of the topic, `[]` for none. |
 | `goals` | The topic's pass rate, as the read of a topic's goals answers it, and as every row of a `wiki_status` summary answers it: `{state: "absent"}` (no charter and no goals record), `{state: "none_approved"}` (a charter is set and no goal is current), `{state: "counted", passing, total}` (`total` the current goals, `passing` those whose last check passes, `0 of N` after an approval and before any check) or `{state: "unreadable", reason}` with `reason` `malformed` or `read_failed`. A record that cannot be read is this field's state and never makes the topic a hole: every other field of the row is read as if the record were absent. It is not a signal, and nothing in the answer totals, averages or ranks pass rates of two topics or two vaults. |
+| `work_in_flight` | The topic's session work in flight, counted from the vault's branches: `{open_claims, awaiting_gate, awaiting_rework}`, three integers, each `0` when there is none: its open claims, its published work awaiting the gate and its refused work awaiting rework, equal to the totals `begin` answers for the topic (see [Working sessions](#working-sessions-begin-claim-and-end)). The branches are read once for all of a vault's topics, so the read costs the same for two topics as for twenty. `null` when the vault's branches could not be read: the three numbers are then not known, never zero, and every other field of the row is read as it would be. It is not a signal. |
 
 #### How each value is decided
 
@@ -1304,7 +1305,7 @@ once past 30 days, `none yet` when it has neither, `unreadable` when its history
 `±` and the band's `spread` where its band is `in_use` and `-` with no score; its trend is the
 `direction`, with the `reason` in parentheses when it is `unknown`. Under a topic with signals one
 `needs:` line names their kinds, continued on further lines at the same indent, between two kinds and
-never inside one. A topic's goals follow its trend (`goals k of N passing`, `no goals`, `no approved goals`, `goals unreadable`; a state this build does not know is printed as itself, spaced), on a line of their own at the `needs:` indent when the topic's line would pass 80 columns. The footer repeats that each score is on its topic's own golden set.
+never inside one. A topic's goals follow its trend (`goals k of N passing`, `no goals`, `no approved goals`, `goals unreadable`; a state this build does not know is printed as itself, spaced), on a line of their own at the `needs:` indent when the topic's line would pass 80 columns. A topic with session work in flight has one more line at that indent, before `needs:`: `in flight: N claimed, N at the gate, N refused`, all three counts named. The line is not printed when all three are zero, nor when the vault's branches could not be read. The footer repeats that each score is on its topic's own golden set.
 
 ### When nothing is configured
 
@@ -1370,6 +1371,8 @@ With one, they pass `vault=<name>` on every knotica tool call that takes a `vaul
 ## Working sessions: `begin`, `claim` and `end`
 
 A working session has three acts. `begin` reads a topic's bearings and recommends one work item, and writes nothing. `claim` takes a work item as a branch that the session writes on, with a copy of the vault of its own. `end` appends the session's one journal entry and publishes the claim to the gate, or keeps it open for a later session.
+
+This section is the reference: every argument, answer, list and refusal. For how a session uses the three acts from start to finish, read [Working sessions](session-protocol.md).
 
 Each act has two forms, and both call the same function in `knotica.core.session`:
 
