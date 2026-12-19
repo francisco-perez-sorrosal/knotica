@@ -83,6 +83,7 @@ __all__ = [
     "handle_source_pass",
     "handle_source_refuse",
     "holds_the_baseline",
+    "require_default_checkout",
     "suggestion_id_from_branch",
 ]
 
@@ -196,7 +197,7 @@ def handle_source_pass(
         result = runner._keep(state, branch, sha, outcome)
         # ``_keep`` checks out the default branch (or raises); re-verify before
         # the load-bearing record commit so it can never land on the wrong branch.
-        _require_default_checkout(runner)
+        require_default_checkout(runner)
         gate_outcome = {
             "verdict": GATE_VERDICT_MERGED,
             "scalar": float(outcome.scalar),
@@ -249,7 +250,7 @@ def handle_source_refuse(
         # The diff commit above briefly checked out the quarantine branch; verify
         # the checkout is back on default before the load-bearing record commit so
         # a failed restore fails loud rather than misrouting the commit onto loop/x.
-        _require_default_checkout(runner)
+        require_default_checkout(runner)
         apply_gate_outcome(
             runner._store,
             runner._root,
@@ -570,7 +571,7 @@ def _commit_quarantine_diff(
         runner._vcs.checkout_branch(default)
 
 
-def _require_default_checkout(runner: "LoopRunner") -> None:
+def require_default_checkout(runner: "LoopRunner") -> None:
     """Assert the live checkout is on the default branch before a load-bearing commit.
 
     The gate-outcome record commit uses a ``VaultTransaction`` with no

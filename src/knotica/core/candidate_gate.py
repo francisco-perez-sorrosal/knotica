@@ -373,8 +373,9 @@ def process_candidate(
         principal=runner.principal,
     )
 
-    # ``work_gate`` imports this module for the merge, so it is imported where it is used.
-    from knotica.core import work_gate
+    # Both gates import this module (for the merge, the principal), so they are imported where
+    # they are used.
+    from knotica.core import source_gate, work_gate
 
     is_work = classify_candidate(branch) == "work"
     try:
@@ -392,8 +393,6 @@ def process_candidate(
         # through the arena: content dilution is not prompt-fixable, and racing
         # could surface a prompt that masks it. The orchestration lives in
         # ``source_gate`` to keep it out of this file.
-        from knotica.core import source_gate
-
         if source_gate.classify_candidate(branch) == "source":
             return source_gate.gate_source_candidate(runner, branch, sha, outcome)
 

@@ -44,7 +44,7 @@ from knotica.core.loop_state import (
     read_loop_state,
     write_loop_state,
 )
-from knotica.core.source_gate import _require_default_checkout, holds_the_baseline
+from knotica.core.source_gate import holds_the_baseline, require_default_checkout
 from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
@@ -129,7 +129,7 @@ def _pass(
     with runner._mutation_span():
         # The merge lands on the checked-out branch, and so does the record after it: a vault
         # a person has moved off the default branch merges nothing.
-        _require_default_checkout(runner)
+        require_default_checkout(runner)
         refusal = _merge_tip(runner, sha)
         if refusal is not None:
             return _keep_refused(runner, state, branch, sha, outcome, *refusal)
@@ -193,7 +193,7 @@ def _keep_refused(
     kept = root(_topic_of(branch), _item_of(branch), sha)
     # Nested in the gate's span, which it reuses; the rename stands inside one of its own.
     with runner._mutation_span():
-        _require_default_checkout(runner)
+        require_default_checkout(runner)
         if runner._vcs.branch_exists(kept):
             # The same tip was refused before and published again: it is already kept there.
             runner._safe_delete_branch(branch)

@@ -351,9 +351,13 @@ class VaultBranchOps:
         in both cases the candidate becomes invisible to a scan for the old
         prefix without ever being deleted.
 
+        Whether git renames a branch that is checked out in another worktree depends on its
+        version (git 2.56 does, and that worktree's ``HEAD`` follows it). A caller that must
+        work on every git removes the copy first, as ``end`` does.
+
         Raises:
-            GitError: If ``src_ref`` does not exist, is checked out in
-                another worktree, or ``dest_name`` already exists.
+            GitError: If ``src_ref`` does not exist or ``dest_name`` already
+                exists, or git refuses to rename a branch checked out elsewhere.
         """
         self._run(["branch", "-m", src_ref, dest_name], retry_index_lock=True)
 
