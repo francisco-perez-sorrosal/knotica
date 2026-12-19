@@ -127,6 +127,13 @@ Cross-cutting features composed from the components above; none owns a single di
   cadence, with no rail and no stage components. Presentation two lanes share sits beside the tree
   (`dashboard/src/answerPresentation.tsx`, `dashboard/src/notePresentation.tsx`).
 
+- Working sessions (`begin`, `claim`, `end`) → `src/knotica/core/session/`: `bearings` assembles the one answer and spells it on the wire, `bearings_parts` holds its parts, `recommend` chooses the one work item, `health` holds the twelve checks, `checkout` reads the checkout facts that checks 1 to 3 and the end's first three conditions share, `flight` reads the work in flight, `claim` and `end` make the two acts, `work_item` holds the names and closed sets, and `layer_answers` holds the hot layer and journal reads.
+- Judgement of published work → `src/knotica/core/work_gate.py`, dispatched from `candidate_gate.py`, which owns the merge (`merge_or_refuse`).
+- `VaultVcs`'s branch, ref and worktree methods, and the session's reads of the repository's branches → `src/knotica/core/vcs_branches.py`, a mixin `VaultVcs` inherits.
+- Per-run spend ceilings, readable without the evaluation package → `src/knotica/core/run_ceilings.py`; `knotica.evals.config` imports them from it.
+- The `session` verb on the `improve` lane → `src/knotica/mcp_server/tools_dispatch_work_session.py`; the `knotica improve session` command group → `src/knotica/cli/work_session.py`.
+- Plugin commands → `commands/begin.md` and `commands/end.md`.
+
 ### 3d. Paths something else names
 
 `src/knotica/core/named_paths.py` is the one seam through which a path that a caller, a page's link, a note's anchor or a golden review's staging row names is read. A path in a dot location (a location, links followed, with a segment that begins with a dot) answers as a path that is not there. The rule, with its limits, is stated once in [`docs/reference.md`](reference.md#paths-something-else-names-dot-locations).
