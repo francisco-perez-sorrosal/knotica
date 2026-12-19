@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | **Feature** | A session on a topic gets its bearings and exactly one recommended work item from one read-only call, `begin`. It may claim that item as a work-in-progress branch with a copy of the vault of its own, which no second claim can take. It ends through one call, `end`, which refuses an unclean exit, appends one progress entry in one commit, and then publishes the claim's commits to the gate as one change or keeps the claim open. The gate judges published work as a kind of its own: merged as one merge commit when it is not worse, and otherwise kept whole for rework. The overview shows each topic's work in flight. |
-| **Status** | Built on the side branch `wip/session-protocol` on 2026-12-18 (base `c43f068`; last code commit `2d3f79d`; 83 commits, 123 files, +20,993 and -547 lines before the landing records; 16 new modules and 43 new test files); landed on the integration branch `docs/memory-core-roadmap` by fast-forward and not yet merged to `main`. The plan ran as 54 steps in ten lanes, each lane in a clone of its own under its own slug, with six steps added during the build (17a, 22a, 32a, 36a, 48a, 49a): drivers bound first, a trial of the gate before any gate code, a serial foundation lane, then the reads, the writes, the gate and the overview in parallel, the surfaces, the pins and the documents. 63 agent runs were charged against a first quote of 45 to 55. |
+| **Status** | Built on the side branch `wip/session-protocol` on 2026-12-18 (base `c43f068`; last code commit `2d3f79d`; 83 commits, 123 files, +20,993 and -547 lines before the landing records; 16 new modules and 43 new test files); landed on the integration branch `docs/memory-core-roadmap` by fast-forward and not yet merged to `main`. The plan ran as 54 steps in ten lanes, each lane in a clone of its own under its own slug, with six steps added during the build (17a, 22a, 32a, 36a, 48a, 49a): drivers bound first, a trial of the gate before any gate code, a serial foundation lane, then the reads, the writes, the gate and the overview in parallel, the surfaces, the pins and the documents. 63 agent runs were charged, against quotes of 32 to 40 at the intake, 40 to 50 after the specification and 45 to 55 with the plan. |
 | **Tier** | Full |
 | **Sources** | The pipeline's `SYSTEMS_PLAN.md` (24 requirements, 52 acceptance criteria, four dated amendments), its `INTERFACE_DESIGN.md` (the public contract), its `ACCEPTANCE_TESTS.md` (268 scenarios in six files), its `traceability.yml` (583 entries, merged from six lane fragments), its `IMPLEMENTATION_PLAN.md` (the coordinator's thirteen amendments and rulings) and its `VERIFICATION_REPORT.md` |
 | **Date** | 2026-12-18 |
@@ -621,7 +621,7 @@ At the review of the specification (2026-12-17):
 - The gate's kind for published session work comes forward from step 3.1.
 - `end` takes an outcome, publish or keep open, with no default.
 - The falsifier's rule, counted over every principal: the first ten entries made through `end` within 60 days; fired at five or more that needed more than the bearings, not fired at two or fewer.
-- All five conditions of the unclean exit are in, before goals.
+- For a person, `begin` recommends the five checks only a person can clear ahead of failing goals.
 
 On the interface design's three challenges (2026-12-18): `read_page` reads a claim's version given its handle; `store_source` stores on a claim; a claim on refused work starts from that work.
 
@@ -629,7 +629,7 @@ At the review of the design (2026-12-18): two sentences added to `DESIGN.md` § 
 
 After the gate's trial (2026-12-18), four amendments: work whose evaluation fails is kept and listed with that reason; claims, refused work and failed work live under `work/`, outside every prune; every final verdict lets an unchanged republication be judged again; "exactly one commit" is reworded to one merge commit beside the gate's own records.
 
-During the build (2026-12-18): a claim takes its own topic's writes only; the landed loop's vault-wide scan and its writes off the default branch get two debt rows and a step of their own inside stage 2, before the daemon is reloaded; the run count, quoted at 45 to 55, was allowed to rise with one cleanup run, and ended at 63.
+During the build (2026-12-18): a claim takes its own topic's writes only; the landed loop's vault-wide scan and its writes off the default branch get two debt rows and a step of their own inside stage 2, before the daemon is reloaded; the run count, last quoted at 45 to 55, was allowed to rise with one cleanup run, and ended at 63.
 
 ## Acceptance tests corrected during the build
 
