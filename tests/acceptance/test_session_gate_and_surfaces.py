@@ -320,7 +320,7 @@ def test_begin_answers_on_the_lean_installation_with_no_evals_package_loaded(
     assert (reply.refused, loaded) == (False, []), reply.text
 
 
-def test_an_end_keeping_a_claim_open_commits_only_the_journal(
+def test_an_end_keeping_a_claim_open_commits_the_journal_and_the_vaults_log_and_nothing_else(
     vault_config: Path, template_vault: Path
 ) -> None:
     claimed("free-item")

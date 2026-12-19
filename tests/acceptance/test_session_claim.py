@@ -332,7 +332,17 @@ def _leaks(reply: Reply) -> list[str]:
     ]
     found = [MARKER] if MARKER in reply.text else []
     found += [d for d in digests if d in reply.text or d[:12] in reply.text]
+    found += ["its length"] if len(SIBLING) in _integers(reply.answer) else []
     return found
+
+
+def _integers(value: object) -> list[int]:
+    """Every integer anywhere in an answer (a truth value is not one)."""
+    if isinstance(value, dict):
+        return [n for item in value.values() for n in _integers(item)]
+    if isinstance(value, list):
+        return [n for item in value for n in _integers(item)]
+    return [value] if isinstance(value, int) and not isinstance(value, bool) else []
 
 
 @pytest.mark.parametrize("closed", [False, True], ids=["before-close", "after-first-close"])
