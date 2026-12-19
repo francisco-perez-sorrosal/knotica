@@ -1167,6 +1167,7 @@ selectors:
       - tests/test_packaging_evals_extra.py
       - tests/test_plugin_manifest.py
       - tests/test_referential_integrity_gate.py
+      - tests/test_id_citation_gate_paths.py
       - tests/test_surface_consistency_gate.py
       - tests/test_template.py
 file_dependencies:
