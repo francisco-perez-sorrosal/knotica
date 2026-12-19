@@ -403,12 +403,19 @@ def ended(reply: Reply) -> Ended:
     )
 
 
+def refusal(reply: Reply) -> tuple[str, str]:
+    """What a refusal says: its message, and its fix (what to do instead). The fix is the
+    error's own field where the answer carries one, else the message's words after "To fix:"."""
+    assert reply.refused, f"the act was not refused: {reply.text}"
+    message, _, tail = reply.message.partition("To fix:")
+    error = reply.answer.get("error")
+    return message, (error.get("fix") if isinstance(error, dict) else None) or tail.strip()
+
+
 def unclean_conditions(reply: Reply) -> dict[int, str]:
     """The conditions an unclean exit's refusal names, by their number, each with the refusal's
     fix, which gives every condition's own in list order."""
-    assert reply.refused, f"end was not refused: {reply.text}"
-    message, _, tail = reply.message.partition("To fix:")
-    fix = reply.answer.get("error", {}).get("fix") or tail.strip()
+    message, fix = refusal(reply)
     named = re.findall(r"`(\w+)`:", message)
     return {UNCLEAN_CONDITIONS.index(name) + 1: fix for name in named if name in UNCLEAN_CONDITIONS}
 

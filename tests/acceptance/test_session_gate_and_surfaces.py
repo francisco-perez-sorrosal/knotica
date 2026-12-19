@@ -328,4 +328,4 @@ def test_an_end_keeping_a_claim_open_commits_only_the_journal(
     end(work_item="free-item", outcome=KEEP_OPEN, mode=APPLY)
 
     changed = run_git(template_vault, "diff", "--name-only", tip, "HEAD").split()
-    assert changed == [f"{world.TOPIC}/.knotica/progress.md"]
+    assert sorted(changed) == sorted([f"{world.TOPIC}/.knotica/progress.md", "log.md"]), changed

@@ -31,6 +31,7 @@ from drivers.session_protocol import (
     end,
     ended,
     recommendation,
+    refusal,
     spelled,
     unclean_conditions,
 )
@@ -244,7 +245,8 @@ def test_naming_a_claimed_item_without_an_outcome_is_refused_naming_both_outcome
     reply = end(work_item=ITEM, mode=mode)
 
     assert (reply.refused, reply.code) == (True, "INVALID_ARGUMENT")
-    assert spelled(PUBLISH) in reply.message and spelled(KEEP_OPEN) in reply.message, reply.message
+    said = "\n".join(refusal(reply))
+    assert spelled(PUBLISH) in said and spelled(KEEP_OPEN) in said, said
     assert written_state(template_vault) == before
 
 

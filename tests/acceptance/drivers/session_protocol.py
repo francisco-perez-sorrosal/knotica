@@ -62,6 +62,7 @@ from drivers.session_answers import (
     progress_tail as progress_tail,
     recent_commits as recent_commits,
     recommendation as recommendation,
+    refusal as refusal,
     refusal_causes as refusal_causes,
     started_from as started_from,
     unclean_conditions as unclean_conditions,
