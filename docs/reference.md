@@ -914,6 +914,8 @@ README omitted despite it being a full, shipped alias.
 | `/knotica:doctor` | — | Run deterministic health checks; offer the real repair path on a dirty git row. |
 | `/knotica:migrate` | `[topic]` | Preview a schema migration, then apply on confirmation. |
 | `/knotica:loop` | `<topic>` | Run one self-improvement loop tick (observe → gate → heal). |
+| `/knotica:begin` | `[topic] [vault]` | Begin a working session: the topic's bearings and the one recommended work item, with an offer to claim it. Reads first; claims only when the person chooses. `[vault]` as for `/knotica:ingest`. |
+| `/knotica:end` | `[topic] [work-item] [vault]` | End a working session: a dry run first, then one journal entry in one commit, and the claim published to the gate or kept open as the person chooses. `[vault]` as for `/knotica:ingest`. |
 | `/knotica:guillotine` | `<claim>` | Put a wiki claim on trial: find mentions, audit evidence, generate a dry-run retraction patch. |
 | `/knotica:charter` | `[topic] [vault]` | Write a topic's charter and goal list with its owner: the client drafts, shows the dry-run, and applies only after the owner approves. Every principal field stays empty (the owner acts). `[vault]` as for `/knotica:ingest`: none by default, the configured default vault. |
 
