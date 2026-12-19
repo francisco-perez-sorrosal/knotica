@@ -1460,7 +1460,7 @@ With `--json`, `claim` adds the lane's `next_stage` block, as the tool does.
 
 `end` answers `topic`, `mode`, `unclean`, `entry`, `committed`, `commit`, `claim` and `notes`:
 
-- `unclean` lists each condition that holds, in the order of the [unclean exit](#working-sessions-the-unclean-exit) list. Each entry has `condition`, `message` and `fix`, and `count` and `paths` where the condition names files. `count` is the whole number of files and `paths` lists the first ten.
+- `unclean` lists each condition that holds, in the order of the [unclean exit](#the-unclean-exit) list. Each entry has `condition`, `message` and `fix`, and `count` and `paths` where the condition names files. `count` is the whole number of files and `paths` lists the first ten.
 - `entry` has `id`, `at`, `principal` (`{kind, id, surface}`), `title`, `work_item` and `body`. The dry run shows the entry it would append.
 - `committed` is `false` and `commit` is `null` for a dry run. With `apply`, `commit` is the entry's one commit.
 - `claim` is `{result: "none"}` when the named item has no open claim. Otherwise `result` is `kept_open` or `published` or `removed`, with `work_item`, `candidate` and `commits`. A `published` claim also names `published_branch`, `loop/c/<topic>/work-<item>.<sha12>`, where `sha12` is the first twelve characters of the claim's tip. A `removed` claim, one holding no commit that `publish` ends, reads `commits: 0`.
@@ -1472,6 +1472,142 @@ With `--json`, `end` adds the lane's `next_stage` block, as the tool does. The t
 ### Handles on a claim
 
 `write_page`, `store_source` and `read_page` take a claim's `candidate` as the handle. A write commits on the claim's branch, from its copy, with one commit per write, and leaves the default branch where it was. `read_page` reads the page as it stands on the claim. A handle is an open claim's branch or an open ingest session's branch. Once `end` publishes or removes a claim, its handle is refused with `SUGGESTION_NOT_FOUND`. A claim's handle is refused as a write of another topic, with `INVALID_ARGUMENT`.
+
+### The health check
+
+`begin` answers the topic's health as twelve checks, always in this order. Each check is `ok` or failing. A failing check names whose act clears it: `anyone` (any principal) or `human` (a person only, the principal kind `human`). A caller that is not a person is never recommended a `human` check.
+
+| # | Check | Fails when | Cleared by |
+|---|---|---|---|
+| 1 | `off_default_branch` | The vault's own checkout is not on its default branch (detached counts). | `anyone` |
+| 2 | `merge_in_progress` | A merge is in progress in the vault's own checkout, or a file is left unmerged. | `anyone` |
+| 3 | `uncommitted_changes` | A file of the topic holds a change that is not committed. Counts and names the files. | `anyone` |
+| 4 | `below_writer_floor` | The vault's writer floor is above this build's format level, or its format record cannot be read. | `human` |
+| 5 | `journal_unreadable` | The topic's progress journal cannot be read. | `anyone` |
+| 6 | `work_awaiting_rework` | Kept work of the topic awaits rework: refused or failed work with no open claim and no published work, whose tip the default branch does not hold. Counts it. | `anyone` |
+| 7 | `refused_rework` | Source candidates of the topic were refused at the gate and await rework. Counts them. | `anyone` |
+| 8 | `arena_aborted` | The topic's last arena race aborted. | `anyone` |
+| 9 | `baseline_unreachable` | The topic's frozen baseline is out of reach of the default branch. | `human` |
+| 10 | `instrument_changed` | Parts of the topic's instrument changed without a person's act. Counts them. | `human` |
+| 11 | `canary_alarm` | The topic's canary alarm has fired. | `human` |
+| 12 | `unattended_commits` | Unpushed commits of the topic are flagged, with no one's act on record for them. Counts them. | `human` |
+
+Checks 1 to 3 are the same conditions as the first three of the [unclean exit](#the-unclean-exit). Checks 7 to 12 are the attention rule's signals, read without a lint pass and without a page's body. A failing check states its fix in words. A person-only check's fix opens with "This is a person's act: ask the person to".
+
+A source that cannot be read makes the whole health `unreadable`, with no partial list. Its `reason` names the first check the source feeds and the error: the checkout feeds `off_default_branch`, the work in flight feeds `work_awaiting_rework`, the attention signals feed `refused_rework`, and the vault's history feeds `instrument_changed`. A damaged gap record therefore reads as `refused_rework`, because the attention signals read it.
+
+### The recommendation's order
+
+`begin` recommends exactly one work item, the first of these five answers that applies to the caller:
+
+1. An open claim. The first of the open claims in the order the flight lists them: a claim holding no commit first, then the claim whose newest commit is oldest, then by item name.
+2. A failing check the caller may clear, in the health's order. A person may clear any check; any other caller only the `anyone` checks.
+3. The first failing goal, in the goal list's order, that no open claim holds. Goals are read up to 50 failing goals, and the first ten are listed.
+4. The first open gap that no open claim holds. Measured gaps come first, the largest change in quality first. Then the gaps without a measured change, the most recently detected first. Ties go by id.
+5. Nothing. The `nothing` kind gives the reason.
+
+An item is held when an open claim holds it, compared case-folded. When the flight cannot be read, no item is known to be held, so the recommendation passes over none, and it may name an item an open claim holds.
+
+### The unclean exit
+
+`end` finds the conditions of an unclean exit in this order. Each is decided from the vault alone:
+
+1. `off_default_branch`: the vault's own checkout is not on its default branch.
+2. `merge_in_progress`: a merge is in progress in that checkout, or a file is left unmerged.
+3. `uncommitted_changes`: a file of the topic holds a change that is not committed in that checkout.
+4. `claim_uncommitted`: the named item has an open claim, and the claim's own copy holds a changed, deleted or new file that git does not ignore.
+5. `merge_guarded_files`: the named item has an open claim, the outcome is `publish`, and the claim's commits change a file that no merge may bring into the default branch. For `keep_open` the same files are a note, not a condition.
+
+Conditions 1 to 4 apply under both outcomes, and when no outcome is given. Nothing outside this list refuses an exit: another topic's uncommitted change, commits not pushed, lint violations, ignored files and failing goals do not.
+
+A dry run lists every condition that holds, each with its fix. An `apply` that finds one refuses, writes nothing, and names every condition with its fix.
+
+### Refusals
+
+Each act refuses in both modes, and before anything is written, unless the row says otherwise. Refusals are answered with their code, a message and a fix. On the command line the message and `To fix:` go to standard error, exit status `1`, with no document, `--json` included.
+
+`claim`, in the order it checks:
+
+| Cause | Code | Fix |
+|---|---|---|
+| The mode is neither `dry-run` nor `apply`. | `INVALID_ARGUMENT` | Pass the mode as one of the two. |
+| The work item is empty, too long, outside the alphabet, or a name git cannot hold as a branch. | `INVALID_ARGUMENT` | Names the rule broken. |
+| The topic is not in the vault. | `TOPIC_NOT_FOUND` | Use a topic the vault holds. |
+| The vault's own checkout has a merge in progress. | `GIT_ERROR` | Finish the merge or abort it with `git merge --abort`. |
+| The writer floor is above this build. | `WRITER_FLOOR` | Run a build at or above the floor. |
+| An open claim holds the item, or its name cannot sit beside the item's: the same name case-folded, or one name inside the other's path. | `CLAIM_HELD` | Names the open claim, its holder as far as git shows, and either continues it or chooses another item. |
+| With `apply`: the lock is held past its wait. | `LOCK_BUSY` | Retry. |
+| With `apply`: git cannot make the copy. The claim's branch is taken back. | `GIT_ERROR` | Check the copy folder and claim again. |
+| With `apply`: the copy's path is taken by a claim that held the branch first. | `CLAIM_HELD` | As above. |
+
+`end`, in the order it checks:
+
+| Cause | Code | Fix |
+|---|---|---|
+| The entry's title, body or work item breaks the journal's rules. | `INVALID_ARGUMENT` | Names the rule. |
+| The topic is not in the vault. | `TOPIC_NOT_FOUND` | Use a topic the vault holds. |
+| The topic's journal cannot be read. | `RECORD_UNREADABLE` | Restore the record, then call again. |
+| The writer floor is above this build. | `WRITER_FLOOR` | Run a build at or above the floor. |
+| The named item has an open claim and no outcome is given. | `INVALID_ARGUMENT` | Names both outcomes and what each does. Neither is chosen for you. |
+| An outcome is given with no work item, or with an item that has no open claim. | `INVALID_ARGUMENT` | Call without `claim_outcome`. |
+| With `apply`: a merge is in progress in the vault's checkout. The merge is reported, not aborted. | `UNCLEAN_EXIT` | Finish or abort the merge. |
+| With `apply`: a condition of the unclean exit holds. | `UNCLEAN_EXIT` | Fix each condition named, then call `end` again. |
+| With `apply`: the lock is held past its wait. | `LOCK_BUSY` | Retry. |
+| With `apply`: the entry is committed but the claim could not be published. The entry stands and the claim stays open. | `GIT_ERROR` | Fix what git names, then call `end` again with the same work item and `claim_outcome=publish`. |
+
+Handles on a claim, in `write_page`, `store_source` and `read_page`:
+
+| Cause | Code | Fix |
+|---|---|---|
+| The `candidate` is no open claim's or ingest session's branch, including a claim `end` has ended or whose copy a person removed. | `SUGGESTION_NOT_FOUND` | Make a claim, or open an ingest session, and pass its handle. |
+| A write names a claim of another topic than its own. | `INVALID_ARGUMENT` | Write that topic's pages on its own claim, or write with no `candidate`. |
+
+### Branch names and the gate's records
+
+A session's work moves through four names:
+
+- A claim: `work/claim/<topic>/<item>`.
+- Published work, handed to the gate by `end`: `loop/c/<topic>/work-<item>.<sha12>`.
+- Refused work: `work/refused/<topic>/<item>.<sha12>`.
+- Work whose evaluation failed: `work/failed/<topic>/<item>.<sha12>`.
+
+`sha12` is the first twelve characters of the tip. Refused and failed work leave the candidate names, so no prune or loop scan under the loop's own prefixes reaches them. Refused and failed work awaits rework: `begin` lists it, and a new claim of the item starts from its newest commit.
+
+The gate judges published work only on the topic's own runner, and only when the vault's checkout is on its default branch. A pass records, in order:
+
+1. An `evaluating` record, a loop-state commit, before the evaluation.
+2. A pass: one `--no-ff` merge commit of the published tip, which holds every commit of the work, then one verdict record. When the loop has a push remote, the pass pushes the default branch.
+3. A refusal: the work is renamed to its refused or failed name with every commit kept, then one verdict record. No merge is made.
+
+A verdict record removes the work's cursor entry. A republication of an unchanged tip therefore gets judged again. A refusal's reason is one of four, in this order:
+
+- `worse`: the reading is worse than the baseline.
+- `merge_guarded`: the merge guard refuses a file the work changes.
+- `merge_conflicted`: the merge conflicts on content with the default branch. The merge is aborted.
+- `evaluation_failed`: the evaluation raised. The work is kept under the failed name.
+
+A session reads the first three alike, as `refused`, and `evaluation_failed` as a failed evaluation.
+
+### Limits
+
+These limits hold for the protocol as built. Each is a property of the design, not a defect.
+
+- **Advisory.** Nothing forces a session to call `begin`, the claim or `end`. Edits made without a claim commit to the default branch as they do today. A session that never ends leaves only what git shows: an open claim, or files not committed.
+- **A claim excludes claims, not writers.** A second claim of an item is refused. Anyone who knows an open claim's handle can still write on it or end it. Principals are declared by the caller, not proven.
+- **A live session and an abandoned one look the same.** An open claim is recommended first to the next session, whoever made it, and whether it was kept open on purpose or left by a session that never ended. Its holder is known only from the principal block of its own commits, so a claim with no commits names no holder. When two sessions run on one topic at the same time, the second session's `begin` recommends the first session's open claim.
+- **One machine.** Claims are branches of the vault's local repository and are never pushed. Until pushing and fetching a vault is built, a shared vault has one writing machine at a time.
+- **The gate judges only when it runs.** It runs on a topic switched on for the loop, or in a person's loop run. With no frozen baseline it judges nothing, and published work waits until it does.
+- **"Judged once".** An item that spans several sessions, each ending with `keep_open`, is judged once, when one of them publishes it. Published work is judged once because no knotica unit adds a commit to it. A commit made on it by hand makes the gate judge it again.
+- **`end` judges no content.** It does not judge whether the work item is done or whether the entry is true. Only a goal's check closes a goal, and only the gate merges published work. `end` also does not predict a conflict between published work and the default branch. The gate refuses a merge that conflicts, and keeps the work.
+- **An interrupted end.** If an `end` with the outcome `publish` fails between the entry's commit and the claim's move (a crash, or a killed process), the entry stays committed and the claim stays open, and the next `begin` recommends that claim first. Every refusal comes before anything is written or moved.
+- **Keep open and the merge guard.** `keep_open` never refuses a claim whose commits change a file that no merge may bring in. It reports that as a note, and the refusal comes only when the claim is published.
+- **Bounded bearings.** The bearings carry five journal entries, ten commits, ten failing goals, ten open gaps and twenty of each kind of work in flight, each with its total, except the commits, which carry no total. A session that needs more reads more through the existing reads. Goals beyond the fiftieth failing goal are not read, so a free goal past that point cannot be recommended.
+- **A quick check.** The health check runs no lint pass, reads no page's content and contacts no remote. It cannot see lint violations, broken links or another machine's work.
+- **The recommendation follows the owner's order and nothing else.** It does not weigh cost, size or value.
+- **Only one read sees a claim.** Only `read_page`, given a claim's handle, and `begin`'s work in flight read a claim. Every other read sees only the default branch: search, `query`, the status reads, and every other bearing of `begin`.
+- **A copy changed by hand.** What happens to a claim whose copy a person removed or moved by hand is not specified. Where git still holds the copy's registration, `end` with `publish` removes the registration before it moves the branch. A claim whose copy's folder is gone is refused as a handle, and a claim of the same item stays held until it is ended.
+- **A commit by hand inside the copy.** A commit a person makes by hand inside a claim's copy is not stopped by a write refusal, and the gate has no check for it yet.
+- **"Never".** Every "never" and "no unit" in this document covers only the routes knotica offers. It never covers a person editing files or git by hand.
 
 ## Capability classes
 
