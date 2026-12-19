@@ -33,6 +33,13 @@ records `"observation regression (arena disabled)"` and stops.
 
 One tick does three things in order. Any of them can be a no-op.
 
+A tick acts only while the vault's checkout is on its default branch. Off it (another branch, or a
+detached head) the observation and the gate each decline first: they read no loop state, ask no
+evaluation, write no commit and move no ref and no checkout, in every engine above, forced or not.
+The answer names the branch checked out (or says the head is detached), names the default branch,
+and says that checking it out resumes the loop. The watcher and the daemon print only ticks that
+acted, so there the decline shows nowhere; `run_once`, `run_eval` and their previews name it.
+
 **1. Observe.** Has the default branch's *content* changed since the last observation? If so, clone
 the vault at that commit, run the topic's frozen golden set against the clone, and compare the scalar
 to the topic's baseline. The eval always runs on a throwaway clone — a guard refuses to start if the
@@ -56,6 +63,11 @@ A fresh topic self-baselines on its first successful observation. There is no se
 `loop/c/<topic>/source-<id8>` is a **source** candidate; `loop/c/<topic>/work-<item>.<sha12>` is
 published session **work**; anything else is a **prompt** candidate.
 
+A runner judges only its own topic's candidates. The scan passes over, unrecorded and unevaluated,
+a source candidate or published work named for another topic, and any other `loop/c/<name>/...`
+whose `<name>` is another topic of the vault; that topic's runner judges it. A candidate whose name
+carries no topic of the vault is judged by whichever runner reaches it, as before.
+
 | Verdict | Prompt candidate | Source candidate |
 |---|---|---|
 | `scalar >= baseline` | keep: merge into default, delete the branch | keep, then stamp the linked suggestion `approved → ingested` |
@@ -66,9 +78,8 @@ A refused source candidate is **renamed**, not deleted — `loop/c/<topic>/sourc
 `<topic>/.knotica/quarantine/source-<id8>.json`. The suggestion stays `approved`, so you can rework it.
 
 Published session work (a claim that a session's `end` published, see
-[Working sessions](session-protocol.md)) has a gate of its own. A runner judges only its own
-topic's work, and only while the vault's checkout is on its default branch; other published work
-waits, unrecorded and unevaluated. Work that is not worse than the baseline is merged as one merge
+[Working sessions](session-protocol.md)) has a gate of its own. Like every kind, it is judged
+only by its own topic's runner and only while the vault is on its default branch. Work that is not worse than the baseline is merged as one merge
 commit holding every commit of the work, and its `loop/c/` name is deleted. Work is never raced in
 the arena and never deleted: when it is worse, when the merge guard refuses its merge or when the
 merge conflicts, it is renamed to `work/refused/<topic>/<item>.<sha12>`; when its evaluation fails,
@@ -93,6 +104,7 @@ Most ticks are no-ops by design. Each guard returns a readable reason, in this o
 
 | Guard | Fires when | Default |
 |---|---|---|
+| Off the default branch | the vault's checkout is another branch or a detached head; both the observation and the gate decline, forced or not | — |
 | Cursor unchanged | HEAD equals the last observed commit | — |
 | Bookkeeping-only diff | only `log.md` / `.knotica/` state moved | — |
 | Ingest hold | an ingest session is active | stale after **600 s** |
@@ -569,7 +581,8 @@ reproduces the scalar exactly yet passes a ceiling a cold run breached.
 > [!IMPORTANT]
 > `improve action=loop loop_action=run_eval` and `improve action=loop loop_action=run_once` never bill on a bare call. The first call mints a
 > single-use nonce with a **300-second** TTL and returns a preview — estimated cost, the nonce, the
-> TTL, plus (for `run_eval` only) the worker and judge snapshots and the thread count. Only a second
+> TTL, the holds that would decline it now (a checkout off the default branch among them), plus
+> (for `run_eval` only) the worker and judge snapshots and the thread count. Only a second
 > call passing that nonce as `confirm` executes. The nonce file is deleted unconditionally on read,
 > so a wrong `confirm` cannot probe a live nonce, and the two actions use separate files: a nonce
 > minted by one can never confirm the other.

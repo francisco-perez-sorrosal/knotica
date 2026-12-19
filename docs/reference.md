@@ -857,7 +857,10 @@ sub-action. There is no alias layer — the old flat names return an unknown-too
 **`loop`'s `run_once` and `run_eval` are two-phase billed** (as `improve action=loop loop_action=run_once`). Call once with no `confirm` to
 mint a single-use nonce and see a cost preview (`ttl=300` seconds) — nothing is billed. Call again
 passing that nonce as `confirm` to execute and bill. Nonces are keyed by `(kind, topic)` — a
-`run_eval` nonce cannot confirm a `run_once` call, or vice versa. `improve action=goals
+`run_eval` nonce cannot confirm a `run_once` call, or vice versa. The preview's `holds` (`held`,
+`reasons`, `cadence_remaining_seconds`) says what would decline the confirmed call now: for both, a
+live ingest and a vault whose checkout is off its default branch; for `run_once` also the failure
+retry floor and the cadence, which the forced `run_eval` clears. `improve action=goals
 goals_action=check` takes the same two phases, its nonce keyed by `(goal, topic)` (see the `goals` row).
 
 **`notes`** is the most complex verb. `list`/`read`/`drift` are always read-only regardless
