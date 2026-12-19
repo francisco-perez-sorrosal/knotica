@@ -266,6 +266,13 @@ class TestAHeldItem:
 
         assert f"candidate={branch}" in fix and "choose another item" in fix.lower()
 
+    def test_the_fix_says_how_to_end_a_claim_whose_copy_is_gone(self, template_vault: Path) -> None:
+        _open_a_claim(template_vault, "g-001")
+
+        fix = _refusal(template_vault, "g-001").fix
+
+        assert "copy was removed" in fix and "claim_outcome=publish" in fix
+
     @pytest.mark.parametrize(("asked", "held"), [("team/x", "team"), ("team", "team/x")])
     def test_a_name_that_cannot_lie_beside_an_open_claims_is_refused_naming_both_names(
         self, asked: str, held: str, template_vault: Path

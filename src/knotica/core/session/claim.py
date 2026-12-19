@@ -311,7 +311,10 @@ def _held(topic: str, item: WorkItemName, held: Held, holder: ClaimHolder) -> Kn
         fix = (
             "If that claim is this session's own work, or was kept open for a later session, "
             f"continue it: pass candidate={branch} to write_page and name work_item={other} when "
-            "you end. Otherwise choose another item; begin recommends one."
+            "you end. If write_page answers that no open claim has that handle, the claim's copy "
+            f"was removed by hand: end the session naming work_item={other} with "
+            "claim_outcome=publish, which hands on its commits, or removes the claim when it "
+            "holds none. Otherwise choose another item; begin recommends one."
         )
     else:
         because = (
