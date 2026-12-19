@@ -123,6 +123,18 @@ class TestAClaimTakesItsOwnTopicsWrites:
 
         assert isinstance(scoped, LocalFSStore) and scoped.root == claim_copy
 
+    def test_a_handle_that_names_no_open_claim_is_not_found_whatever_topic_its_name_carries(
+        self, template_vault: Path, claim_copy: Path
+    ) -> None:
+        never_made = names.claim_branch(TOPIC, "never-made")
+
+        with pytest.raises(KnoticaError) as refused:
+            resolve_candidate_scope(
+                LocalFSStore(template_vault), template_vault, never_made, topic=OTHER_TOPIC
+            )
+
+        assert refused.value.code is ErrorCode.SUGGESTION_NOT_FOUND
+
 
 class TestOnlyAClaimOrAnIngestSessionIsAHandle:
     def test_the_default_branchs_name_is_no_handle_for_a_write_or_a_read(

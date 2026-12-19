@@ -55,7 +55,6 @@ def resolve_candidate_scope(
     """
     if not candidate:
         return store, None
-    _refuse_another_topics_claim(candidate, topic)
     worktree_path = _open_worktree_path(vault_root, candidate)
     if worktree_path is None:
         raise KnoticaError(
@@ -66,6 +65,8 @@ def resolve_candidate_scope(
             "session_action=claim`, or call `fill action=source_ingest_open` first to "
             "obtain an ingest session's handle, then pass it to `store_source` / `write_page`.",
         )
+    # After the lookup: a name that is no open claim is not found, whatever topic it carries.
+    _refuse_another_topics_claim(candidate, topic)
     return LocalFSStore(worktree_path), worktree_path
 
 
