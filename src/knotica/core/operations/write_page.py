@@ -65,7 +65,7 @@ def write_page(
         secret-scrub warnings), or a typed failure envelope.
     """
     try:
-        write_store, work_dir = resolve_candidate_scope(store, vault_root, candidate)
+        write_store, work_dir = resolve_candidate_scope(store, vault_root, candidate, topic=topic)
         cleaned_topic = validated_topic(topic)
         target = _validate_page_target(page)
         resolve_schema(write_store, cleaned_topic)

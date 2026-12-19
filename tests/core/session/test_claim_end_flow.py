@@ -132,7 +132,11 @@ class TestClaimWriteAndPublish:
         store = LocalFSStore(template_vault)
 
         refusals = [
-            _refusal(lambda: resolve_candidate_scope(store, template_vault, opened["candidate"])),
+            _refusal(
+                lambda: resolve_candidate_scope(
+                    store, template_vault, opened["candidate"], topic=TOPIC
+                )
+            ),
             _refusal(lambda: resolve_read_scope(store, template_vault, opened["candidate"])),
         ]
 

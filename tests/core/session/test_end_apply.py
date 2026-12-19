@@ -167,7 +167,9 @@ class TestPublishingAClaimWithCommits:
         _apply(template_vault, item=ITEM, outcome=Outcome.PUBLISH)
 
         with pytest.raises(KnoticaError) as refused:
-            resolve_candidate_scope(LocalFSStore(template_vault), template_vault, branch)
+            resolve_candidate_scope(
+                LocalFSStore(template_vault), template_vault, branch, topic=TOPIC
+            )
         assert refused.value.code is ErrorCode.SUGGESTION_NOT_FOUND
 
     def test_the_answer_is_the_dry_runs_with_the_commit_made(self, template_vault: Path) -> None:

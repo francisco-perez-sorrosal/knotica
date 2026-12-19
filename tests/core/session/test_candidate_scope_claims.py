@@ -78,7 +78,7 @@ class TestTheHandleOfAnOpenCopy:
         copy = _open_copy(template_vault, branch)
 
         scoped, work_dir = resolve_candidate_scope(
-            LocalFSStore(template_vault), template_vault, branch
+            LocalFSStore(template_vault), template_vault, branch, topic=TOPIC
         )
 
         assert work_dir == copy
@@ -99,7 +99,7 @@ class TestTheHandleOfAnOpenCopy:
     ) -> None:
         store = LocalFSStore(template_vault)
 
-        assert resolve_candidate_scope(store, template_vault, "") == (store, None)
+        assert resolve_candidate_scope(store, template_vault, "", topic=TOPIC) == (store, None)
         assert resolve_read_scope(store, template_vault, "") is store
 
     def test_the_read_scope_waits_on_no_lock(self, template_vault: Path) -> None:
@@ -126,7 +126,7 @@ class TestAHandleThatNamesNoOpenCopy:
         before = _refs_and_copies(template_vault)
 
         for attempt in (
-            lambda: resolve_candidate_scope(store, template_vault, handle),
+            lambda: resolve_candidate_scope(store, template_vault, handle, topic=TOPIC),
             lambda: resolve_read_scope(store, template_vault, handle),
         ):
             assert _refusal(attempt).code is ErrorCode.SUGGESTION_NOT_FOUND
@@ -141,7 +141,7 @@ class TestAHandleThatNamesNoOpenCopy:
 
         assert CLAIM in run_git(template_vault, "worktree", "list", "--porcelain")
         for attempt in (
-            lambda: resolve_candidate_scope(store, template_vault, CLAIM),
+            lambda: resolve_candidate_scope(store, template_vault, CLAIM, topic=TOPIC),
             lambda: resolve_read_scope(store, template_vault, CLAIM),
         ):
             assert _refusal(attempt).code is ErrorCode.SUGGESTION_NOT_FOUND
@@ -152,7 +152,9 @@ class TestAHandleThatNamesNoOpenCopy:
         store = LocalFSStore(template_vault)
 
         refusals = [
-            _refusal(lambda: resolve_candidate_scope(store, template_vault, ended_claim)),
+            _refusal(
+                lambda: resolve_candidate_scope(store, template_vault, ended_claim, topic=TOPIC)
+            ),
             _refusal(lambda: resolve_read_scope(store, template_vault, ended_claim)),
         ]
 
@@ -162,7 +164,9 @@ class TestAHandleThatNamesNoOpenCopy:
         self, template_vault: Path
     ) -> None:
         refused = _refusal(
-            lambda: resolve_candidate_scope(LocalFSStore(template_vault), template_vault, CLAIM)
+            lambda: resolve_candidate_scope(
+                LocalFSStore(template_vault), template_vault, CLAIM, topic=TOPIC
+            )
         )
 
         assert "no open claim and no open ingest session has that handle" in refused.message

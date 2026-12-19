@@ -51,6 +51,7 @@ __all__ = [
     "WORK_REFUSED_PREFIX",
     "candidate_branch_name",
     "claim_branch",
+    "claim_topic",
     "classify_candidate",
     "compile_branch_prefix",
     "failed_branch",
@@ -157,6 +158,18 @@ def classify_candidate(branch: str) -> Literal["source", "prompt", "work"] | Non
 def claim_branch(topic: str, item: str) -> str:
     """The branch of an open claim on ``item``."""
     return f"{WORK_CLAIM_PREFIX}{topic}/{item}"
+
+
+def claim_topic(branch: str) -> str | None:
+    """The topic a claim's ``branch`` names, or ``None`` when it is not a claim's branch.
+
+    A topic is one path segment, so it is what stands between the claims' root and the next
+    ``/``; a name with no item after the topic is no claim.
+    """
+    if not branch.startswith(WORK_CLAIM_PREFIX):
+        return None
+    topic, slash, item = branch.removeprefix(WORK_CLAIM_PREFIX).partition("/")
+    return topic if topic and slash and item else None
 
 
 def published_branch(topic: str, item: str, tip: str) -> str:
