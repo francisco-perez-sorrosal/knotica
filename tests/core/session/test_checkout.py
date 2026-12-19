@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -193,3 +194,16 @@ def test_the_facts_are_a_frozen_value(vault: Path) -> None:
 
     with pytest.raises(AttributeError):
         facts.merge_in_progress = True  # type: ignore[misc]
+
+
+def test_reading_the_facts_leaves_a_stale_index_file_as_it_was(vault: Path) -> None:
+    """A read takes no lock of the index: the facts come from plumbing that never refreshes it."""
+    page = vault / TRACKED_PAGE
+    os.utime(page, (page.stat().st_atime, page.stat().st_mtime + 3600))
+    index = vault / ".git" / "index"
+    before = (index.read_bytes(), index.stat().st_mtime_ns)
+
+    assert VaultVcs(vault).unmerged_paths() == []
+    facts_of(vault)
+
+    assert (index.read_bytes(), index.stat().st_mtime_ns) == before

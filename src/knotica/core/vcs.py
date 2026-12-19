@@ -449,13 +449,19 @@ class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps):
         return result.returncode == 0
 
     def unmerged_paths(self) -> list[str]:
-        """Return vault-relative paths with unresolved merge conflicts."""
+        """Return vault-relative paths with unresolved merge conflicts.
+
+        Read with ``diff-files``: the porcelain ``git diff`` refreshes a stale index file even
+        when told to take no optional lock, and a read must leave the index as it was.
+        """
         result = self._run(
-            ["diff", "--name-only", "--diff-filter=U"],
+            ["diff-files", "--name-only", "--diff-filter=U"],
             check=False,
             optional_locks=False,
         )
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        return list(
+            dict.fromkeys(line.strip() for line in result.stdout.splitlines() if line.strip())
+        )
 
     def checkout_merge_side(self, path: str, side: str) -> None:
         """Check out ``ours`` or ``theirs`` for one conflicted path during a merge."""
