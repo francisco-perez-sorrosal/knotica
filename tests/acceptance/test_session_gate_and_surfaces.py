@@ -28,6 +28,7 @@ from drivers.session_protocol import (
     NOT_WORSE,
     PUBLISH,
     WORSE,
+    answer_naming_no_surface,
     begin,
     claim,
     claimed,
@@ -286,7 +287,7 @@ def test_each_acts_json_on_the_command_line_holds_the_fields_and_values_of_its_t
     with clock_at("2026-12-01T09:00:00Z"):
         tool, command = calls[act](MCP), calls[act](CLI)
 
-    assert command.answer == tool.answer
+    assert answer_naming_no_surface(command) == answer_naming_no_surface(tool)
 
 
 def test_the_plugin_gains_a_start_command_and_an_end_command() -> None:

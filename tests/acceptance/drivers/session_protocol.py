@@ -46,6 +46,7 @@ from drivers.session_answers import (
     BEARINGS as BEARINGS,
     PERSONS_CHECKS as PERSONS_CHECKS,
     Reply as Reply,
+    answer_naming_no_surface as answer_naming_no_surface,
     bearings_answered as bearings_answered,
     budget as budget,
     EVALUATION_FAILED as EVALUATION_FAILED,
@@ -550,26 +551,66 @@ def refused_work(vault: Path, item: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: A child that builds the full server, says it is ready, waits for the word to go, then makes
+#: one call of the tool surface and prints the result as one JSON line.
+_TOOL_CHILD = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from support.dispatch import build_full_server, call_tool, payload_of
+server = build_full_server()
+print("ready", flush=True)
+sys.stdin.readline()
+result = call_tool(server, sys.argv[2], json.loads(sys.argv[3]))
+print(json.dumps({"is_error": bool(getattr(result, "isError", False)),
+                  "payload": payload_of(result)}))
+"""
+
+
 def claims_from_two_processes(item: str) -> list[Reply]:
-    """Two claims of ``item`` with apply, from two command-line processes started together."""
-    argv = [*_cli_argv(CLAIM, {"topic": TOPIC, "vault": VAULT, "work_item": item, "mode": APPLY})]
+    """Two claims of ``item`` with apply, each made through the tool surface by its own process,
+    the two released at the same moment once both are ready.
+
+    Each child inherits this process's environment, which is the test's own home and
+    configuration (the fixtures set them), so it reaches the test's vault and no other."""
+    arguments = {"topic": TOPIC, "vault": VAULT, "work_item": item, "mode": APPLY}
+    tool, request = _mcp_request(CLAIM, arguments)
+    tests = str(Path(__file__).resolve().parents[2])
+    command = [sys.executable, "-c", _TOOL_CHILD, tests, tool, json.dumps(request)]
     env = {**os.environ, "NO_COLOR": "1"}
-    children = [
-        subprocess.Popen(
-            _command([*argv, "--json"]),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
-        for _ in range(2)
-    ]
-    replies = []
-    for child in children:
-        out, err = child.communicate(timeout=180)
-        done = subprocess.CompletedProcess(child.args, child.returncode, out, err)
-        replies.append(_cli_reply(_published_on_the_command_line(CLAIM, done)))
-    return replies
+    with ExitStack() as stack:
+        errors = [stack.enter_context(tempfile.TemporaryFile("w+")) for _ in range(2)]
+        children = [
+            subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=error,
+                text=True,
+                env=env,
+            )
+            for error in errors
+        ]
+        for child, error in zip(children, errors, strict=True):
+            assert child.stdout is not None and child.stdout.readline().strip() == "ready", (
+                _child_errors(error)
+            )
+        for child in children:  # the word to go, to both, before either is waited on
+            assert child.stdin is not None
+            child.stdin.write("go\n")
+            child.stdin.flush()
+        return [_tool_child_reply(c, e) for c, e in zip(children, errors, strict=True)]
+
+
+def _tool_child_reply(child: subprocess.Popen[str], error: Any) -> Reply:
+    out, _ = child.communicate(timeout=180)
+    assert child.returncode == 0 and out.strip(), _child_errors(error)
+    result = json.loads(out.strip().splitlines()[-1])
+    return _published(CLAIM, _mcp_reply(McpResult(result["is_error"], result["payload"])))
+
+
+def _child_errors(error: Any) -> str:
+    error.seek(0)
+    return f"the child process failed: {error.read()}"
 
 
 HEAVY_PACKAGES = ("anthropic", "dspy", "litellm")

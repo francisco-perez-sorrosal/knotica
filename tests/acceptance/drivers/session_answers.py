@@ -403,6 +403,19 @@ def ended(reply: Reply) -> Ended:
     )
 
 
+def answer_naming_no_surface(reply: Reply) -> dict[str, Any]:
+    """An act's answer with the one value that names the surface it was called through set
+    aside: the ``surface`` of the principal of the entry the act wrote (``mcp`` from the tool,
+    ``cli`` from the command line). Every other field and value is kept as answered; an answer
+    that wrote no entry is returned whole."""
+    answer = _answered(reply, "the act")
+    entry = answer.get("entry")
+    if not isinstance(entry, dict) or not isinstance(entry.get("principal"), dict):
+        return answer
+    principal = {k: v for k, v in entry["principal"].items() if k != "surface"}
+    return {**answer, "entry": {**entry, "principal": principal}}
+
+
 def refusal(reply: Reply) -> tuple[str, str]:
     """What a refusal says: its message, and its fix (what to do instead). The fix is the
     error's own field where the answer carries one, else the message's words after "To fix:"."""
