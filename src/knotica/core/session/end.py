@@ -227,13 +227,12 @@ def _refuse_if_unclean(topic: str, plan: _Plan) -> None:
     found = plan.exit.unclean
     if not found:
         return
-    verb = "holds" if len(found) == 1 else "hold"
     named = "; ".join(f"`{one.condition.value}`: {one.message}" for one in found)
     fixes = " ".join(f"{number}. {one.fix}" for number, one in enumerate(found, start=1))
     raise KnoticaError(
         ErrorCode.UNCLEAN_EXIT,
         f"end on {topic} failed because {_counted(len(found), 'condition')} of an unclean exit "
-        f"{verb}: {named}.",
+        f"{_hold(len(found))}: {named}.",
         f"{fixes} Nothing was written; call end again once they are fixed. A dry run lists the "
         "same conditions.",
     )
@@ -297,7 +296,7 @@ def _plan(store: VaultStore, vcs: VaultVcs, request: _Request) -> _Plan:
     stored = stored_journal(store, journal_path(name))
     writer_floor.admit(vcs.root)
     named = _open_claim_named(vcs, name, request.work_item)
-    _refuse_the_outcome(vcs, name, request.work_item, named, request.outcome)
+    _refuse_the_outcome(name, request.work_item, named, request.outcome)
     default = vcs.default_branch()
     claim = None if named is None else _read_claim(vcs, named, default)
     return _Plan(
@@ -355,17 +354,19 @@ def _changes_in(copy: Path | None) -> tuple[str, ...]:
 
 
 def _refuse_the_outcome(
-    vcs: VaultVcs, topic: str, work_item: str, named: ClaimName | None, outcome: Outcome | None
+    topic: str, work_item: str, named: ClaimName | None, outcome: Outcome | None
 ) -> None:
-    """All four cases of ``(an open claim, an outcome)``: two are refused."""
+    """All four cases of ``(an open claim, an outcome)``: two are refused.
+
+    A refusal is made from the names alone: it reads nothing from git, so a fault there cannot
+    take its place.
+    """
     match (named, outcome):
         case (ClaimName() as held, None):
-            commits = vcs.branch_work(held.branch).commits
             raise KnoticaError(
                 ErrorCode.INVALID_ARGUMENT,
                 f"end on {topic} names work_item {work_item}, which has an open claim on "
-                f"{held.branch} holding {_counted(commits, 'commit')}, and gives no "
-                "claim_outcome.",
+                f"{held.branch}, and gives no claim_outcome.",
                 "Pass claim_outcome=publish to hand its commits to the gate as one change (a "
                 "claim with no commit is removed), or claim_outcome=keep_open to leave it as it "
                 "is for a later session. Neither is chosen for you.",
@@ -458,7 +459,7 @@ def _uncommitted(topic: str, checkout: CheckoutFacts) -> Finding | None:
         return None
     return Finding(
         UncleanCondition.UNCOMMITTED_CHANGES,
-        f"{_counted(len(changes), 'file')} of {topic} hold changes not committed "
+        f"{_counted(len(changes), 'file')} of {topic} {_hold(len(changes))} changes not committed "
         f"({_listed(changes)})",
         "Commit each (write_page commits one page) or discard the change by hand, then call "
         "end again.",
@@ -497,6 +498,11 @@ def _guarded(claim: OpenClaim, default: str, publishing: bool) -> Finding:
         "Remove those changes before publishing.",
         paths,
     )
+
+
+def _hold(count: int) -> str:
+    """The verb that agrees with a count of things that hold: ``holds`` for one, ``hold`` else."""
+    return "holds" if count == 1 else "hold"
 
 
 def _counted(count: int, noun: str) -> str:

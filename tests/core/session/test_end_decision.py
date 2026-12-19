@@ -27,7 +27,7 @@ from knotica.core.session.checkout import CheckoutFacts, OffDefaultBranch
 from knotica.core.session.claim import ClaimName, claim
 from knotica.core.session.end import Exit, Finding, OpenClaim, end, judge_exit
 from knotica.core.session.work_item import Outcome, UncleanCondition, WorkItemName
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
@@ -233,8 +233,23 @@ class TestTheOutcomeAgainstTheOpenClaim:
         assert refused.code is ErrorCode.INVALID_ARGUMENT
         text = f"{refused.message} {refused.fix}"
         assert branch in text and "publish" in text and "keep_open" in text
-        assert "3 commits" in refused.message
         assert _everything_git_holds(template_vault) == before
+
+    @pytest.mark.parametrize("mode", MODES)
+    def test_the_refusal_of_a_claimed_item_with_no_outcome_reads_no_commit_of_the_claim(
+        self, mode: str, template_vault: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        branch, _ = _claimed(template_vault, commits=3)
+
+        def unreadable(self: VaultVcs, ref: str) -> None:
+            raise GitError(f"the commits of {ref} cannot be read")
+
+        monkeypatch.setattr(VaultVcs, "branch_work", unreadable)
+
+        refused = _refusal(template_vault, item=ITEM, mode=mode)
+
+        assert refused.code is ErrorCode.INVALID_ARGUMENT
+        assert branch in refused.message
 
     @pytest.mark.parametrize("mode", MODES)
     @pytest.mark.parametrize("outcome", list(Outcome))
@@ -363,6 +378,17 @@ class TestWhatEachConditionSays:
 
         assert found["condition"] == "uncommitted_changes" and found["count"] == 12
         assert found["paths"] == [f"{TOPIC}/new-{number:02d}.md" for number in range(LISTED_PATHS)]
+
+    def test_one_uncommitted_topic_file_holds_changes_and_several_hold_them(
+        self, template_vault: Path
+    ) -> None:
+        (template_vault / TOPIC / "new-00.md").write_text("x\n", encoding="utf-8")
+        one = _end(template_vault)["unclean"][0]["message"]
+        (template_vault / TOPIC / "new-01.md").write_text("x\n", encoding="utf-8")
+        two = _end(template_vault)["unclean"][0]["message"]
+
+        assert one.startswith(f"1 file of {TOPIC} holds changes not committed")
+        assert two.startswith(f"2 files of {TOPIC} hold changes not committed")
 
     def test_the_copys_changed_deleted_and_new_files_are_all_counted_and_an_ignored_one_is_not(
         self, template_vault: Path
