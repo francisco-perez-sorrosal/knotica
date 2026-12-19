@@ -24,7 +24,7 @@ import pytest
 
 from knotica.core import process_model
 from knotica.mcp_server import lane_next
-from knotica.mcp_server.tools_dispatch_lane_common import lane_actions
+from knotica.mcp_server.tools_dispatch_lane_common import lane_actions, verb_actions
 from support.dispatch import build_full_server, call_tool, payload_of
 
 _PROCESS_LANES = tuple(lane for lane in process_model.LANES if lane != "home")
@@ -44,6 +44,14 @@ def test_every_lane_action_is_classified_exactly_once() -> None:
     assert _all_lane_actions() <= advancing | reads
     # No dead rows either: a classified verb no lane declares is stale.
     assert (advancing | reads) <= _all_lane_actions()
+
+
+def test_a_read_action_names_an_action_of_an_advancing_verb() -> None:
+    """The exception is keyed on the action: a read verb needs none, an unknown action is stale."""
+    assert lane_next.READ_ACTIONS
+    for verb, action in lane_next.READ_ACTIONS:
+        assert verb in lane_next.LANE_ADVANCING_VERBS, verb
+        assert action in verb_actions(verb), (verb, action)
 
 
 # --- the census: every emitted destination is real --------------------------
@@ -141,3 +149,43 @@ def test_an_advancing_lane_call_carries_the_block_on_the_wire(vault_config: Path
 
     assert payload["next_stage"]["lane"] == "tend"
     assert payload["next_stage"]["kind"] == "terminal"
+
+
+def _session_call(session_action: str, **arguments: str) -> dict:
+    return dict(
+        payload_of(
+            call_tool(
+                build_full_server(),
+                "improve",
+                {
+                    "action": "session",
+                    "session_action": session_action,
+                    "topic": "agentic-systems",
+                    **arguments,
+                },
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize("spelled", ["begin", " Begin "])
+def test_beginning_a_session_through_the_lane_carries_no_block(
+    vault_config: Path, spelled: str
+) -> None:
+    """`begin` reads: its recommendation is the one "what next", so no second one rides beside it."""
+    del vault_config
+    payload = _session_call(spelled)
+
+    assert "error" not in payload, payload
+    assert "recommendation" in payload
+    assert "next_stage" not in payload
+
+
+def test_a_claim_through_the_lane_carries_the_block_of_its_verb(vault_config: Path) -> None:
+    """The claim and the end advance the lane, so they carry the verb's block like any write."""
+    del vault_config
+    payload = _session_call("claim", work_item="g-002")
+
+    assert "error" not in payload, payload
+    assert payload["next_stage"] == lane_next.next_stage("improve", "session")
+    assert payload["next_stage"]["kind"] == "always"

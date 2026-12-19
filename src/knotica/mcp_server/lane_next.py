@@ -51,6 +51,7 @@ from knotica.core import process_model
 __all__ = [
     "LANE_ADVANCING_VERBS",
     "LANE_READ_VERBS",
+    "READ_ACTIONS",
     "next_stage",
 ]
 
@@ -78,6 +79,7 @@ LANE_ADVANCING_VERBS: frozenset[str] = frozenset(
         "notes",
         "progress",
         "review_gap",
+        "session",
         "source_ingest_open",
         "source_ingest_submit",
         "store_source",
@@ -105,6 +107,14 @@ LANE_READ_VERBS: frozenset[str] = frozenset(
         "suggestions_read",
     }
 )
+
+#: The ``(verb, action)`` pairs of an advancing verb that read and still carry no block.
+#: :func:`next_stage` knows only the verb, so the lane's wrapper consults this before it
+#: attaches one. ``session``'s ``begin`` answers its own recommendation, and a second "what
+#: next" beside it would compete with it; the verb's ``claim`` and ``end`` write and keep
+#: the verb's block. The reads of ``hot``, ``progress`` and ``goals`` are not listed: they
+#: answer the block today and keep it.
+READ_ACTIONS: frozenset[tuple[str, str]] = frozenset({("session", "begin")})
 
 
 def next_stage(lane: str, verb: str) -> dict[str, Any] | None:

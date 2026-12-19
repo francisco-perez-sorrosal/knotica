@@ -111,6 +111,9 @@ CLASS_BY_NAME = [
     ("cli: tend migrate", "write"),
     ("cli: tend guillotine", "write"),
     ("cli: tend okf export", "write"),
+    ("session.begin", "read"),
+    ("session.claim", "write"),
+    ("session.end", "write"),
 ]
 
 SPELLINGS = [
@@ -422,6 +425,7 @@ ACTION_MODULES = [
     ("vault_health", "tools_dispatch_vault_health"),
     ("vault", "tools_dispatch_vault"),
     ("suggestions_review", "tools_suggestions"),
+    ("session", "tools_dispatch_work_session"),
 ]
 
 

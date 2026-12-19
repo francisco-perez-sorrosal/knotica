@@ -360,6 +360,18 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
                     )
                 }
             ),
+            ("session", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "observe",
+                        "begin a working session on the topic: its bearings and one recommended "
+                        "work item (begin); claim that item as a branch to write on (claim); end "
+                        "the session with one journal entry, publishing the claim to the gate or "
+                        "keeping it open (end)",
+                    )
+                }
+            ),
             ("baseline_probe", None): frozenset(
                 {
                     (

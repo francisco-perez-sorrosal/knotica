@@ -765,7 +765,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
-| `improve` | generated: `datasets`, `golden`, `baseline_probe`, `curate_example`, `notes`, `loop`, `arena`, `compile`, `branches`, `prompt_diff`, `metrics_read`, `diagnostics_read`, `query`, `hot`, `progress`, `goals` | Per wrapped verb | the union of its verbs' own params |
+| `improve` | generated: `datasets`, `golden`, `baseline_probe`, `curate_example`, `notes`, `loop`, `arena`, `compile`, `branches`, `prompt_diff`, `metrics_read`, `diagnostics_read`, `query`, `hot`, `progress`, `goals`, `session` | Per wrapped verb | the union of its verbs' own params |
 | `fill` | generated: `gap_report`, `gaps_read`, `review_gap`, `notes`, `gapfill_discover`, `suggestions_read`, `suggestions_review`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `source_ingest_open`, `source_ingest_submit`, `loop` | Per wrapped verb | the union of its verbs' own params |
 | `tend` | generated: `vault_health`, `lint_check`, `notes`, `note_capture` | Per wrapped verb | the union of its verbs' own params |
 
@@ -1441,6 +1441,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `read_page` | read |
 | `read_protocol` | read |
 | `search` | read |
+| `session.begin` | read |
 | `session_status` | read |
 | `suggestions_read` | read |
 | `vault.list` | read |
@@ -1477,6 +1478,8 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `notes.reanchor` | write |
 | `progress.append` | write |
 | `review_gap` | write |
+| `session.claim` | write |
+| `session.end` | write |
 | `source_ingest_open` | write |
 | `store_source` | write |
 | `suggestions_review.approve` | write |
