@@ -58,8 +58,8 @@ reading is recorded as a dated row of `ROADMAP.md` section 4, with the counts an
 | Fired bound | at least 5 of 10 needing more |
 | Not fired bound | at most 2 of 10 needing more |
 | Principals counted | every principal |
-| Landing commit | **Filled at landing:** the commit that lands step 2.2's tracker row |
-| Window ends | **Filled at landing:** the landing commit's date plus 60 days |
+| Landing commit | `7d759d8` (2026-12-18), the commit that lands step 2.2's tracker row |
+| Window ends | 2027-02-16, the landing commit's date plus 60 days |
 
 The bounds and the window are fixed by this record. They may change only in a commit made before the
 first counted entry; the history of this file shows which.
