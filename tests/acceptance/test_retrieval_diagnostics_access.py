@@ -80,7 +80,7 @@ def test_the_census_classes_both_units_of_the_diagnostic_as_read(unit: str) -> N
 def test_the_census_counts_the_read_units() -> None:
     classes = Counter(cls for _, cls in census_entries())
 
-    assert classes["read"] == 60
+    assert classes["read"] == 62
 
 
 @pytest.mark.parametrize("declaration", EVERY_KIND)

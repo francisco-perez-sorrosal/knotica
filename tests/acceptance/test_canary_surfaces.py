@@ -76,7 +76,7 @@ def test_the_census_lists_each_canary_unit_as_instrument(unit: str) -> None:
 def test_the_census_counts_every_unit_and_the_instrument_ones() -> None:
     classes = Counter(cls for _, cls in census_entries())
 
-    assert (sum(classes.values()), classes["instrument"]) == (142, 21)
+    assert (sum(classes.values()), classes["instrument"]) == (148, 21)
 
 
 def test_the_exit_code_table_gives_7_to_a_topic_with_no_frozen_canary() -> None:

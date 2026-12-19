@@ -435,11 +435,11 @@ def test_the_census_lists_the_twelve_units_with_their_classes_and_grows_by_exact
     counts = {c: sum(1 for v in entries.values() if v == c) for c in set(entries.values())}
 
     assert {u: entries.get(u) for u in NEW_UNITS} == NEW_UNITS
-    assert len(census_entries()) == BASE_UNITS + 12
+    assert len(census_entries()) == BASE_UNITS + 12 + 6  # and the session protocol's six
     assert (counts["read"], counts["operate"], counts["write"], counts["instrument"]) == (
-        BASE_READ + 6,
+        BASE_READ + 6 + 2,  # and the session protocol's two
         BASE_OPERATE + 2,
-        BASE_WRITE + 3,
+        BASE_WRITE + 3 + 4,  # and the session protocol's four
         BASE_INSTRUMENT + 1,
     )
 
@@ -453,7 +453,8 @@ def test_the_published_surface_and_codes_grow_only_as_the_step_says() -> None:
     trailers = {m.trailer: m.cls for m in TransactionOperation}
 
     assert len(list_tools(build_full_server())) == PUBLISHED_TOOLS
-    assert {c.value for c in ErrorCode} - BASE_ERROR_CODES == {"GOAL_NOT_FOUND"}
+    assert {c.value for c in ErrorCode} - BASE_ERROR_CODES == {
+        "GOAL_NOT_FOUND", "CLAIM_HELD", "UNCLEAN_EXIT"}  # fmt: skip
     assert {
         t: trailers.get(t)
         for t in ("goals-approve", "hot-write", "goal-verdict", "progress-append")
@@ -466,7 +467,7 @@ def test_the_published_surface_and_codes_grow_only_as_the_step_says() -> None:
     assert {m.trailer for m in INSTRUMENT_OPERATIONS} - BASE_INSTRUMENT_OPERATIONS == {
         "goals-approve"
     }
-    assert len(list((REPO / "commands").glob("*.md"))) - 1 == BASE_PLUGIN_COMMANDS + 1
+    assert len(list((REPO / "commands").glob("*.md"))) - 1 == BASE_PLUGIN_COMMANDS + 1 + 2
 
 
 def test_no_published_parameter_sets_a_goals_check_fields() -> None:
