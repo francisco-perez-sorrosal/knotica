@@ -48,9 +48,11 @@ kinds get a step of their own before the daemon is reloaded, and chose both rule
 2. **A runner judges only its own topic's candidates.** In the scan, a candidate under
    `loop/c/<name>/...` is passed over, with no record and no evaluation, when `<name>` is the topic
    of a source candidate or of published work other than the runner's, or when it names another
-   topic of the vault for any other candidate. A candidate whose name carries no topic of the vault
-   is listed as before. Published session work keeps the rule step 2.2 gave it, now as one case of
-   this one.
+   topic of the vault for any other candidate. A candidate of any other form whose name carries no
+   topic of the vault is listed as before. A source candidate or published work carries its topic
+   by its name's form, so one named for a topic the vault does not have is passed over by every
+   runner and stays where it is; before this decision it was evaluated, and failed, at every pass.
+   Published session work keeps the rule step 2.2 gave it, now as one case of this one.
 
 ## Considered Options
 
@@ -67,8 +69,12 @@ kinds get a step of their own before the daemon is reloaded, and chose both rule
 Positive: no evaluation is billed for a verdict that cannot be recorded or that belongs to another
 topic; a person's branch never receives the loop's records; `keep` no longer moves a checkout.
 Negative: a vault left on a branch gets no observation and no verdict until someone checks out the
-default branch, silently for the daemon unless the declined tick's reason is shown; an untopiced
-candidate in a vault of several topics is still judged by whichever runner sees it first.
+default branch; the daemon, the watcher and a single tick each print the reason, and nothing shows
+it in the control center. An untopiced candidate in a vault of several topics is still judged by
+whichever runner sees it first. Two limits are inherited from the resolver of the default branch
+and are not changed here: when it cannot be resolved the tick fails with git's own error, and when
+a repository has no `main`, no `master` and no remote head it takes the checked-out branch as the
+default, so the guard passes there.
 
 ## Disconfirmation
 
