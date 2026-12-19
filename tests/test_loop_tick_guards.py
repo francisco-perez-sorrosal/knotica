@@ -10,6 +10,7 @@ the assertion that matters most in each is that the stand-in was never asked.
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
@@ -17,12 +18,15 @@ from unittest.mock import patch
 import pytest
 from test_work_gate import BASELINE, HARNESS, NOT_WORSE, TOPIC, _publish, _stand_in, _tip
 
+import knotica.cli.loop as loop_cli
+import knotica.service.manager as service_manager
 from knotica.core.branch_namespaces import candidate_topic
 from knotica.core.candidate_gate import belongs_to_another_topic
 from knotica.core.loop import LoopCycleResult, LoopDecision
 from knotica.core.operations.create_topic import create_topic
 from knotica.mcp_server.tools_vault import _execute_run_eval, _execute_run_once, _hold_preview
 from knotica.store import LocalFSStore
+from support.autonomy import switch_topic_on
 from support.bound import LoopRunner, VaultVcs
 from support.principal import TEST_PRINCIPAL
 from support.source_candidate import (
@@ -371,3 +375,100 @@ def test_whose_candidate_is_decided_by_its_kind_and_the_vaults_topics(
 
     assert belongs_to_another_topic(runner, f"loop/c/{ANOTHER_TOPIC}/{leaf}") is passed_over
     assert belongs_to_another_topic(runner, f"loop/c/{TOPIC}/{leaf}") is False
+
+
+# --- where the loop runs unattended, a tick declined for the checkout says why, once -------------
+
+
+def _switched_on(vault: Path) -> LoopRunner:
+    """A runner of ``TOPIC`` over a frozen baseline, the topic switched on, on the default branch."""
+    runner, _ = _runner(vault)
+    switch_topic_on(vault, TOPIC)
+    return runner
+
+
+def _the_daemons_tick(vault: Path, asked: list[str | None]) -> None:
+    with patch("knotica.core.loop.harness_evaluate", _stand_in_asked(asked)):
+        service_manager._default_run_topic(vault, TOPIC)
+
+
+def _the_watchers_cycle(
+    runner: LoopRunner, vault: Path, asked: list[str | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One cycle of the poll-forever watcher over ``runner`` on the stand-in, then a Ctrl-C."""
+    runner._evaluate = _stand_in_asked(asked)
+
+    def _interrupt(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(loop_cli, "time", type("Clock", (), {"sleep": staticmethod(_interrupt)}))
+    monkeypatch.setattr(loop_cli, "_refresh_runner", lambda runner, cadence, *_: (runner, cadence))
+    args = argparse.Namespace(interval=0.2, topic=TOPIC, no_observe=False, no_arena=False)
+    assert loop_cli._watch(runner, args, vault) == 0
+
+
+def _commit_content(vault: Path) -> None:
+    """A person's page on the default branch: content the next observation evaluates."""
+    (vault / TOPIC / "new-content.md").write_text("# new\n", encoding="utf-8")
+    run_git(vault, "add", "--", f"{TOPIC}/new-content.md")
+    run_git(vault, "commit", "-q", "-m", "a person's page")
+
+
+def test_the_daemons_tick_off_the_default_branch_says_why_once_and_asks_nothing(
+    template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = _switched_on(template_vault)
+    asked: list[str | None] = []
+    _leave_the_default_branch(template_vault, "a persons branch")
+    reason = runner.poll_once().message
+    capsys.readouterr()
+
+    _the_daemons_tick(template_vault, asked)
+
+    assert asked == []
+    assert capsys.readouterr().err.splitlines() == [reason]
+    assert PERSON_BRANCH in reason
+
+
+def test_the_daemons_tick_on_the_default_branch_prints_what_it_did_before(
+    template_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _switched_on(template_vault)
+    asked: list[str | None] = []
+    _commit_content(template_vault)
+
+    _the_daemons_tick(template_vault, asked)
+
+    printed = capsys.readouterr().err.splitlines()
+    assert len(asked) == 1
+    assert len(printed) == 1 and "tick declined" not in printed[0], printed
+
+
+def test_the_watchers_cycle_off_the_default_branch_says_why_once_and_asks_nothing(
+    template_vault: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _switched_on(template_vault)
+    asked: list[str | None] = []
+    _leave_the_default_branch(template_vault, "detached")
+    reason = runner.poll_once().message
+    capsys.readouterr()
+
+    _the_watchers_cycle(runner, template_vault, asked, monkeypatch)
+
+    assert asked == []
+    assert capsys.readouterr().out.splitlines() == [reason]
+    assert "detached" in reason
+
+
+def test_the_watchers_cycle_on_the_default_branch_prints_what_it_did_before(
+    template_vault: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _switched_on(template_vault)
+    asked: list[str | None] = []
+    _commit_content(template_vault)
+
+    _the_watchers_cycle(runner, template_vault, asked, monkeypatch)
+
+    printed = capsys.readouterr().out.splitlines()
+    assert len(asked) == 1
+    assert len(printed) == 1 and "tick declined" not in printed[0], printed

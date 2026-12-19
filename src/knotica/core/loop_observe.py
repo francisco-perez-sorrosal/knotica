@@ -54,7 +54,7 @@ from knotica.core.loop_state import (
     write_loop_state,
 )
 from knotica.core.operation_classes import MergeOperation
-from knotica.core.vcs import discarded_clone
+from knotica.core.vcs import VaultVcs, discarded_clone
 
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopCycleResult, LoopRunner
@@ -461,17 +461,18 @@ def _passes_against(
     )
 
 
-def off_default_checkout(runner: "LoopRunner") -> str | None:
+def off_default_checkout(vcs: VaultVcs) -> str | None:
     """Why a tick declines on the vault's checkout, or ``None`` when it is the default branch.
 
     A tick writes its records and merges its measurements on the checked-out branch, and asks a
     billed evaluation before any later guard could refuse, so it acts only while the vault is on
     its default branch. Both entries of a tick (:func:`observe_default` and the candidate gate's
-    ``poll_once``) and the billed previews ask this first; it reads git alone, never the loop's
-    state.
+    ``poll_once``) and the billed previews ask this first, and the daemon's tick and the
+    watcher's cycle ask it to say the reason where a tick's message is printed; it reads git
+    alone, never the loop's state.
     """
-    default = runner._vcs.default_branch()
-    current = runner._vcs.current_branch()
+    default = vcs.default_branch()
+    current = vcs.current_branch()
     if current == default:
         return None
     where = (
@@ -489,7 +490,7 @@ def declined_off_default(runner: "LoopRunner") -> "LoopCycleResult | None":
     """A tick's declined answer when the vault is off its default branch, else ``None``."""
     from knotica.core.loop import LoopCycleResult
 
-    reason = off_default_checkout(runner)
+    reason = off_default_checkout(runner._vcs)
     if reason is None:
         return None
     return LoopCycleResult(

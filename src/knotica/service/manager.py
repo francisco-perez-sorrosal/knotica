@@ -553,7 +553,9 @@ def _default_run_topic(vault_root: Path, topic: str, *, policy: Policy = SHIPPED
     from knotica.core.loop import build_loop_runner, harness_evaluate
     from knotica.core.loop_state import LoopDecision
     from knotica.core.loop_heartbeat import write_heartbeat
+    from knotica.core.loop_observe import off_default_checkout
     from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL
+    from knotica.core.vcs import VaultVcs
 
     write_heartbeat(vault_root, topic, interval_seconds=DEFAULT_SUPERVISION_INTERVAL_SECONDS)
     refusal = decide(
@@ -561,6 +563,11 @@ def _default_run_topic(vault_root: Path, topic: str, *, policy: Policy = SHIPPED
     )
     if refusal is not None:
         print(refusal.command_line(), file=sys.stderr)
+        return
+    # Both legs would decline for the checkout; it is said once, where a tick's message goes.
+    off_default = off_default_checkout(VaultVcs(vault_root))
+    if off_default is not None:
+        print(off_default, file=sys.stderr)
         return
     runner = build_loop_runner(
         vault_root,

@@ -65,6 +65,7 @@ from knotica.core.loop import (
 )
 from knotica.core.loop_cadence_config import LoopCadenceConfig, resolve_loop_cadence_config
 from knotica.core.loop_heartbeat import clear_heartbeat, write_heartbeat
+from knotica.core.loop_observe import off_default_checkout
 from knotica.core.loop_progress import read_progress
 from knotica.core.loop_state import LoopDecision, read_loop_state
 from knotica.core.operations.adopt_band import OUT_OF_USE, BaselineFrom, adopt_band
@@ -628,14 +629,18 @@ def _reads_on(vault: Path, topic: str) -> bool:
 
 
 def _scheduled_pass_allowed(vault: Path, topic: str, policy: Policy) -> bool:
-    """Whether the loop may run this tick; a refusal is said on stderr, once per tick."""
+    """Whether the loop may run this tick; a refusal is said on stderr, and a checkout off the
+    default branch where a tick's message goes, once per tick."""
     refusal = decide(
         AccessRequest(SCHEDULED_PASS, SCHEDULED_LOOP_PRINCIPAL, str(vault), topic), policy
     )
-    if refusal is None:
-        return True
-    print(refusal.command_line(), file=sys.stderr)
-    return False
+    if refusal is not None:
+        print(refusal.command_line(), file=sys.stderr)
+        return False
+    off_default = off_default_checkout(VaultVcs(vault))
+    if off_default is not None:
+        print(off_default)
+    return off_default is None
 
 
 def _refresh_runner(

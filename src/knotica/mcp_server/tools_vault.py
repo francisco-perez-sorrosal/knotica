@@ -43,6 +43,7 @@ from knotica.core.principal import Principal
 from knotica.mcp_server import confirm_nonce, dispatch_telemetry, envelope
 from knotica.okf.check import check_vault
 from knotica.okf.repair import RepairOptions, repair_vault
+from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
 
 ToolResult = CallToolResult
@@ -263,7 +264,7 @@ def _hold_preview(
             principal=principal,
         )
         preview = runner.hold_preview(force=force)
-        off_default = off_default_checkout(runner)
+        off_default = off_default_checkout(VaultVcs(vault_path))
         if off_default is not None:
             preview = {**preview, "held": True, "reasons": [off_default, *preview["reasons"]]}
     return preview

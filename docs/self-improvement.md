@@ -37,8 +37,9 @@ A tick acts only while the vault's checkout is on its default branch. Off it (an
 detached head) the observation and the gate each decline first: they read no loop state, ask no
 evaluation, write no commit and move no ref and no checkout, in every engine above, forced or not.
 The answer names the branch checked out (or says the head is detached), names the default branch,
-and says that checking it out resumes the loop. The watcher and the daemon print only ticks that
-acted, so there the decline shows nowhere; `run_once`, `run_eval` and their previews name it.
+and says that checking it out resumes the loop. That one line is what each tick prints where the
+loop runs unattended (the daemon's log, the watcher's output), and what `run_once`, `run_eval` and
+their previews answer; no other declined tick prints anything there.
 
 **1. Observe.** Has the default branch's *content* changed since the last observation? If so, clone
 the vault at that commit, run the topic's frozen golden set against the clone, and compare the scalar
