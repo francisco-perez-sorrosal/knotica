@@ -15,28 +15,24 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import Any, NamedTuple
 
 from knotica.core import writer_floor
 from knotica.core.branch_namespaces import (
     CANDIDATE_BRANCH_PREFIX,
-    WORK_CLAIM_PREFIX,
-    WORK_FAILED_PREFIX,
     WORK_LEAF_PREFIX,
-    WORK_REFUSED_PREFIX,
     claim_branch,
-    rework_item_from_leaf,
     work_item_from_leaf,
 )
 from knotica.core.errors import ErrorCode, KnoticaError, ok
 from knotica.core.operations.hot_write import held_topic, parse_mode
 from knotica.core.progress_journal import ENTRY_AT_FORMAT
-from knotica.core.session.flight import in_flight_items
+from knotica.core.session.flight import item_awaiting_rework, open_claim_names
 from knotica.core.session.work_item import (
     ClaimHandle,
     ClaimHolder,
+    ClaimName,
     Collision,
     WorkItemName,
     claims_collide,
@@ -45,25 +41,16 @@ from knotica.core.session.work_item import (
     parse_work_item,
 )
 from knotica.core.transaction import vault_mutation_span
+from knotica.core.vault_layout import WORKTREES_FOLDER
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
 __all__ = ["ClaimName", "Held", "ReworkStart", "Start", "claim", "decide_claim"]
 
-#: Where every copy of the vault lies, as ingest sessions' copies do; the template's ignore rules
-#: cover it, so a copy shows no new file in the vault's own checkout.
-_COPY_ROOT = PurePath(".knotica/worktrees")
 _COPY_FOLDER_PREFIX = "claim-"
 #: A claim's folder is named from a hash of the folded item, never from the item: a name may hold
 #: ``/`` and ``.`` and is as long as 64 characters, which no single folder name should carry.
 _COPY_DIGEST_LENGTH = 16
-
-
-class ClaimName(NamedTuple):
-    """A branch of a topic's work (an open claim, published work, kept work) and its item."""
-
-    item: WorkItemName
-    branch: str
 
 
 class ReworkStart(NamedTuple):
@@ -209,7 +196,7 @@ def _decide(vcs: VaultVcs, topic: str, item: WorkItemName) -> tuple[Start, list[
     published = _published_work(vcs, topic, item)
     rework = None if published else _rework_start(vcs, topic, item)
     default_tip = vcs.ref_sha(vcs.default_branch())
-    decision = decide_claim(topic, item, _open_claims(vcs, topic), default_tip, rework)
+    decision = decide_claim(topic, item, open_claim_names(vcs, topic), default_tip, rework)
     if isinstance(decision, Held):
         raise _held(topic, item, decision, _holder(vcs, decision.claim))
     return decision, [_awaiting_gate_note(item, work.branch) for work in published]
@@ -254,14 +241,14 @@ def _copy_refusal(
         ErrorCode.GIT_ERROR,
         f"claim of {item} on {topic} failed because git could not make the claim's copy: "
         f"{refused}.",
-        "Check that the vault's .knotica/worktrees/ folder can be written and holds no "
+        f"Check that the vault's {WORKTREES_FOLDER}/ folder can be written and holds no "
         "leftover folder of this claim, then claim again; the failed claim left no branch.",
     )
 
 
 def _copy_path(vault_root: Path, topic: str, item: WorkItemName) -> Path:
     digest = hashlib.sha256(fold(item).encode()).hexdigest()[:_COPY_DIGEST_LENGTH]
-    return vault_root / _COPY_ROOT / topic / f"{_COPY_FOLDER_PREFIX}{digest}"
+    return vault_root / WORKTREES_FOLDER / topic / f"{_COPY_FOLDER_PREFIX}{digest}"
 
 
 def _awaiting_gate_note(item: WorkItemName, branch: str) -> dict[str, str]:
@@ -271,12 +258,6 @@ def _awaiting_gate_note(item: WorkItemName, branch: str) -> dict[str, str]:
         "message": f"{item} has published work awaiting the gate on {branch}; "
         "this claim starts without it.",
     }
-
-
-def _open_claims(vcs: VaultVcs, topic: str) -> list[ClaimName]:
-    """Every open claim of ``topic``, read by name: no cap, no commit read."""
-    prefix = f"{WORK_CLAIM_PREFIX}{topic}/"
-    return _work_named(vcs, prefix, prefix, lambda leaf: leaf)
 
 
 def _published_work(vcs: VaultVcs, topic: str, item: WorkItemName) -> list[ClaimName]:
@@ -289,26 +270,9 @@ def _published_work(vcs: VaultVcs, topic: str, item: WorkItemName) -> list[Claim
 
 
 def _rework_start(vcs: VaultVcs, topic: str, item: WorkItemName) -> ReworkStart | None:
-    """The newest refused or failed work of ``item`` when the item awaits rework, else ``None``.
-
-    Whether the item awaits rework is ``flight``'s one rule, read for every item (``flight``'s
-    lists stop at twenty); which of its kept works is the newest is chosen here, by the same key:
-    the tip's committer time, then item, then branch.
-    """
-    if fold(item) not in in_flight_items(vcs, topic):
-        return None
-    kept = [
-        work
-        for root in (WORK_REFUSED_PREFIX, WORK_FAILED_PREFIX)
-        for work in _work_named(
-            vcs, f"{root}{topic}/", f"{root}{topic}/", lambda leaf: rework_item_from_leaf(leaf)[0]
-        )
-        if fold(work.item) == fold(item)
-    ]
-    if not kept:
-        return None
-    newest = max(kept, key=lambda work: (_newest_at(vcs, work.branch), work.item, work.branch))
-    return ReworkStart(newest.branch, vcs.ref_sha(newest.branch))
+    """The item's newest refused or failed work, and its tip, when the item awaits rework."""
+    work = item_awaiting_rework(vcs, topic, item)
+    return None if work is None else ReworkStart(work.branch, vcs.ref_sha(work.branch))
 
 
 def _work_named(
@@ -329,14 +293,6 @@ def _work_named(
 
 def _by_branch(work: ClaimName) -> str:
     return work.branch
-
-
-def _newest_at(vcs: VaultVcs, branch: str) -> datetime:
-    """The committer time of ``branch``'s tip, in UTC."""
-    written = vcs.tip_committer_iso(branch)
-    if written is None:
-        raise GitError(f"the tip of branch {branch!r} cannot be read")
-    return datetime.fromisoformat(written).astimezone(UTC)
 
 
 def _holder(vcs: VaultVcs, open_claim: ClaimName) -> ClaimHolder:

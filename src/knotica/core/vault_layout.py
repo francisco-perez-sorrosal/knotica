@@ -45,6 +45,7 @@ __all__ = [
     "SCORED_FAMILIES",
     "SOURCES_DIR",
     "TOP_LEVEL_FAMILY_DIRS",
+    "WORKTREES_FOLDER",
     "Family",
     "Landing",
     "MachineRecord",
@@ -148,6 +149,11 @@ _GOLDEN_REVIEWED_FILENAME = "golden.staging.reviewed.jsonl"
 
 #: Where a topic's measurement records live, relative to the topic's folder.
 NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
+
+#: Where every copy of the vault that a session or an ingest works in lies, relative to the
+#: vault's root: inside the vault and gitignored, so a copy shows no new file in the vault's own
+#: checkout. A copy is ``<topic>/<folder>`` below it.
+WORKTREES_FOLDER = f"{_MACHINE_DIR}/worktrees"
 
 
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,

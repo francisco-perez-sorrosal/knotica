@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Literal, NewType
+from typing import Literal, NamedTuple, NewType
 
 from knotica.core import progress_journal
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -17,6 +17,7 @@ __all__ = [
     "CLEARED_BY",
     "CheckId",
     "ClaimHandle",
+    "ClaimName",
     "ClaimHolder",
     "ClearedBy",
     "Collision",
@@ -35,6 +36,14 @@ WorkItemName = NewType("WorkItemName", str)
 
 #: The branch name of a claim: the value the write path takes to put commits on the claim.
 ClaimHandle = NewType("ClaimHandle", str)
+
+
+class ClaimName(NamedTuple):
+    """A branch of a topic's work (an open claim, published work, kept work) and its item."""
+
+    item: WorkItemName
+    branch: str
+
 
 _PART_SEPARATOR = "/"
 _LOCK_SUFFIX = ".lock"

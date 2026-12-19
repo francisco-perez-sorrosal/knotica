@@ -33,8 +33,14 @@ from knotica.core.operations.progress_append import (
 from knotica.core.principal import Principal
 from knotica.core.progress_journal import journal_path, validate
 from knotica.core.session.checkout import CheckoutFacts, OffDefaultBranch, checkout_facts
-from knotica.core.session.claim import ClaimName
-from knotica.core.session.work_item import Outcome, UncleanCondition, fold, parse_work_item
+from knotica.core.session.flight import open_claim_names
+from knotica.core.session.work_item import (
+    ClaimName,
+    Outcome,
+    UncleanCondition,
+    fold,
+    parse_work_item,
+)
 from knotica.core.transaction import vault_mutation_span
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
@@ -313,15 +319,9 @@ def _open_claim_named(vcs: VaultVcs, topic: str, work_item: str) -> ClaimName | 
         wanted = fold(parse_work_item(work_item))
     except KnoticaError:
         return None
-    prefix = f"{WORK_CLAIM_PREFIX}{topic}/"
-    for branch, _tip in vcs.list_branch_tips(prefix):
-        try:
-            claimed = parse_work_item(branch.removeprefix(prefix))
-        except KnoticaError:
-            continue
-        if fold(claimed) == wanted:
-            return ClaimName(claimed, branch)
-    return None
+    return next(
+        (named for named in open_claim_names(vcs, topic) if fold(named.item) == wanted), None
+    )
 
 
 def _read_claim(vcs: VaultVcs, named: ClaimName, default: str) -> OpenClaim:

@@ -323,7 +323,7 @@ class TestWhatTheApplyRefuses:
     ) -> None:
         branch = names.claim_branch(TOPIC, "g-001")
         run_git(template_vault, "branch", branch, VaultVcs(template_vault).default_branch())
-        monkeypatch.setattr(claim_module, "_open_claims", lambda vcs, topic: [])
+        monkeypatch.setattr(claim_module, "open_claim_names", lambda vcs, topic: [])
         before = _every_ref(template_vault)
 
         refused = _refusal(template_vault, "g-001")

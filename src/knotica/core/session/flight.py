@@ -20,6 +20,7 @@ from knotica.core.branch_namespaces import (
 from knotica.core.errors import KnoticaError
 from knotica.core.session.work_item import (
     ClaimHolder,
+    ClaimName,
     WorkItemName,
     fold,
     holder_of,
@@ -39,6 +40,8 @@ __all__ = [
     "counts",
     "counts_by_topic",
     "in_flight_items",
+    "item_awaiting_rework",
+    "open_claim_names",
     "read_flight",
 ]
 
@@ -135,13 +138,6 @@ class FlightCounts:
     awaiting_rework: int
 
 
-class _Named(NamedTuple):
-    """A branch of the topic's work and the item its name reads as."""
-
-    branch: str
-    item: WorkItemName
-
-
 class _Kept(NamedTuple):
     """A branch kept under a rework root, with the reason that root names."""
 
@@ -153,8 +149,8 @@ class _Kept(NamedTuple):
 class _Names(NamedTuple):
     """The topic's work branches read by name alone: no commit has been read."""
 
-    claims: list[_Named]
-    published: list[_Named]
+    claims: list[ClaimName]
+    published: list[ClaimName]
     kept: list[_Kept]
 
     def held(self) -> frozenset[str]:
@@ -238,6 +234,32 @@ def in_flight_items(vcs: VaultVcs, topic: str) -> frozenset[str]:
     return names.held() | {fold(work.item) for work in _awaiting_rework_of(vcs, names)}
 
 
+def open_claim_names(vcs: VaultVcs, topic: str) -> list[ClaimName]:
+    """Every open claim of ``topic``, by name alone: no cap, and no commit is read.
+
+    A branch whose name does not read as a work item is skipped.
+
+    Raises:
+        GitError: the branches cannot be read.
+    """
+    return _read_names(vcs, topic, (WORK_CLAIM_PREFIX,)).claims
+
+
+def item_awaiting_rework(vcs: VaultVcs, topic: str, item: WorkItemName) -> RefusedWork | None:
+    """The newest kept work of ``item`` when the item awaits rework, else ``None``.
+
+    The rule is the one ``read_flight`` lists by, asked of one item and so never capped; only the
+    kept work of ``item`` has its tip read.
+
+    Raises:
+        GitError: a listed branch cannot be read.
+    """
+    names = _read_names(vcs, topic)
+    wanted = fold(item)
+    asked = names._replace(kept=[kept for kept in names.kept if fold(kept.item) == wanted])
+    return next(iter(_awaiting_rework_of(vcs, asked)), None)
+
+
 def _listed[Item](items: Iterable[Item], *, key: Callable[[Item], _Order]) -> Listed[Item]:
     ordered = sorted(items, key=key)
     return Listed(tuple(ordered[:LISTED_PER_KIND]), len(ordered))
@@ -251,9 +273,9 @@ def _oldest_first(work: PublishedWork | RefusedWork) -> _Order:
     return (work.newest_at, work.item, work.branch)
 
 
-def _read_names(vcs: VaultVcs, topic: str) -> _Names:
+def _read_names(vcs: VaultVcs, topic: str, roots: tuple[str, ...] = _ROOTS) -> _Names:
     branches = (
-        branch for root in _ROOTS for branch, _tip in vcs.list_branch_tips(f"{root}{topic}/")
+        branch for root in roots for branch, _tip in vcs.list_branch_tips(f"{root}{topic}/")
     )
     return _names_by_topic(branches, frozenset((topic,)))[topic]
 
@@ -276,21 +298,21 @@ def _place(names: _Names, root: str, branch: str, leaf: str) -> None:
     if root == WORK_CLAIM_PREFIX:
         item = _item_named(leaf)
         if item is not None:
-            names.claims.append(_Named(branch, item))
+            names.claims.append(ClaimName(item, branch))
     elif root == CANDIDATE_BRANCH_PREFIX:
         # Source and prompt candidates share this root; only a ``work-`` leaf is session work.
         item = (
             _item_of_leaf(work_item_from_leaf, leaf) if leaf.startswith(WORK_LEAF_PREFIX) else None
         )
         if item is not None:
-            names.published.append(_Named(branch, item))
+            names.published.append(ClaimName(item, branch))
     else:
         item = _item_of_leaf(rework_item_from_leaf, leaf)
         if item is not None:
             names.kept.append(_Kept(branch, item, _REWORK_ROOTS[root]))
 
 
-def _open_claim(vcs: VaultVcs, claim: _Named) -> OpenClaim:
+def _open_claim(vcs: VaultVcs, claim: ClaimName) -> OpenClaim:
     work = vcs.branch_work(claim.branch)
     holder = holder_of(work.first_principal, work.newest_at)
     return OpenClaim(claim.item, claim.branch, work.commits, holder)

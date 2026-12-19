@@ -64,7 +64,7 @@ importing its public ``suggestions_path`` here carries no such weight.
 
 import time
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Literal
 
 from knotica.core.branch_namespaces import (
@@ -83,6 +83,7 @@ from knotica.core.lint import INDEX_PATH
 from knotica.core.page import topic_relative_page_name
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.core.transaction import vault_mutation_span
+from knotica.core.vault_layout import WORKTREES_FOLDER
 from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
 
@@ -100,10 +101,6 @@ __all__ = [
     "wip_branch_name",
     "worktree_path_for",
 ]
-
-#: Worktrees live inside the vault, gitignored -- mirrors the ``.knotica/
-#: locks/`` runtime-artifact precedent (see module docstring).
-_WORKTREE_ROOT = PurePath(".knotica/worktrees")
 
 #: Branch-name conventions an ingest session moves through (private while the
 #: client is writing, public once submitted) and the ``source-`` leaf infix are
@@ -179,7 +176,7 @@ def worktree_path_for(vault_root: str | Path, topic: str, suggestion_id: str) ->
     recorded as separate state; recoverable at any time from these same
     three inputs plus ``git worktree list`` (see module docstring).
     """
-    return Path(vault_root) / _WORKTREE_ROOT / topic / f"{_SOURCE_INFIX}{_id8(suggestion_id)}"
+    return Path(vault_root) / WORKTREES_FOLDER / topic / f"{_SOURCE_INFIX}{_id8(suggestion_id)}"
 
 
 def open_ingest(
