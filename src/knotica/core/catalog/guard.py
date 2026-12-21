@@ -1,15 +1,14 @@
-"""The catalog's one-writer guard: is a folder a catalog, and refuse every operation but its build.
+"""The catalog's one-writer guard: is a folder a catalog, and refuse every writer but its build.
 
-Resolution declines the catalog by its name; this is the second line, for a write given a folder.
-It reads the root alone, never git or the configuration, so ``VaultTransaction`` can call it before
-it looks at anything else. Presence is what counts: whatever stands at the stamp's path (an empty
-file, a folder, a link, even a dangling one) makes the folder a catalog.
+The second line after resolution, for a write given a folder. A folder is judged at the top of its
+repository, found as git finds it with no git or configuration read; whatever stands at the
+stamp's path there (an empty file, a folder, a link, even a dangling one) makes a catalog.
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import PurePath
+from pathlib import Path, PurePath
 
 from knotica.core.catalog.stamp import STAMP_PATH
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -22,16 +21,29 @@ _FIX = (
 
 
 def is_catalog_root(root: str | PurePath) -> bool:
-    """Whether anything stands at the stamp's path under ``root``."""
-    return os.path.lexists(os.path.join(root, STAMP_PATH))
+    """Whether anything stands at the stamp's path at the top of the repository ``root`` is in."""
+    return _stamped_top(root) is not None
 
 
 def refuse_unless_build(root: str | PurePath, operation: TransactionOperation) -> None:
-    """Refuse ``operation`` on a catalog's root unless it is the build; admit anything elsewhere."""
-    if operation is TransactionOperation.CATALOG_BUILD or not is_catalog_root(root):
-        return
-    raise KnoticaError(
-        ErrorCode.INVALID_ARGUMENT,
-        f"{operation.subject_op} failed because {root} is the catalog, which only its build writes.",
-        fix=_FIX,
-    )
+    """Refuse ``operation`` in a catalog unless it is the build; admit anything elsewhere."""
+    if operation is not TransactionOperation.CATALOG_BUILD:
+        _refuse_in_a_catalog(root, operation.subject_op)
+
+
+def refuse_a_span(root: str | PurePath) -> None:
+    """Refuse a span in a catalog: the build writes through a transaction, never a span."""
+    _refuse_in_a_catalog(root, subject="Changing the vault")
+
+
+def _refuse_in_a_catalog(root: str | PurePath, subject: str) -> None:
+    if (top := _stamped_top(root)) is not None:
+        message = f"{subject} failed because {top} is the catalog, which only its build writes."
+        raise KnoticaError(ErrorCode.INVALID_ARGUMENT, message, fix=_FIX)
+
+
+def _stamped_top(folder: str | PurePath) -> Path | None:
+    """The nearest of ``folder`` and its parents holding ``.git`` (else ``folder``), if stamped."""
+    start = Path(os.path.abspath(folder))
+    top = next((d for d in (start, *start.parents) if os.path.lexists(d / ".git")), start)
+    return top if os.path.lexists(top / STAMP_PATH) else None

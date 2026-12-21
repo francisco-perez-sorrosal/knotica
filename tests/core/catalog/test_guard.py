@@ -18,11 +18,12 @@ from knotica.core import writer_floor
 from knotica.core.catalog.guard import is_catalog_root, refuse_unless_build
 from knotica.core.catalog.stamp import STAMP_PATH
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.loop_promote import loop_promote
 from knotica.core.loop_state import empty_loop_state, loop_state_path, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.principal import Principal
-from knotica.core.transaction import MergeRefusal, VaultTransaction
+from knotica.core.transaction import MergeRefusal, VaultTransaction, vault_mutation_span
 from knotica.core.vcs import VaultVcs
 from knotica.core.writer_floor import FLOOR_PATH
 from knotica.store import LocalFSStore
@@ -37,6 +38,8 @@ PAGE = f"{TOPIC}/guard-probe.md"
 LOCKS = ".knotica/locks"
 NO_WAIT = 0.0
 STAMP_SHAPES = ("file", "empty-file", "folder", "link-to-a-file", "dangling-link")
+CONTESTED = f"{TOPIC}/contested.md"
+A_RESULT_BRANCH = "loop/r/abc123def456"
 REFUSAL_FIX = (
     "Write in a knowledge vault (vault action=list names them), or refresh the catalog with"
     " vault action=catalog_build mode=apply."
@@ -75,6 +78,32 @@ def _stamp_by_hand(vault: Path) -> None:
     (vault / STAMP_PATH).write_text("{}\n", encoding="utf-8")
     run_git(vault, "add", STAMP_PATH)
     run_git(vault, "commit", "-m", "a stamp committed by hand")
+
+
+def _begin_a_conflicted_merge(vault: Path) -> None:
+    """A person's merge of another branch, stopped on a conflict in one page."""
+    default = VaultVcs(vault).default_branch()
+    page = vault / CONTESTED
+    page.write_text("base\n", encoding="utf-8")
+    run_git(vault, "add", CONTESTED)
+    run_git(vault, "commit", "-q", "-m", "add the contested page")
+    run_git(vault, "switch", "-q", "-c", "scratch/theirs")
+    page.write_text("theirs\n", encoding="utf-8")
+    run_git(vault, "commit", "-q", "-am", "theirs")
+    run_git(vault, "switch", "-q", default)
+    page.write_text("ours\n", encoding="utf-8")
+    run_git(vault, "commit", "-q", "-am", "ours")
+    with pytest.raises(RuntimeError):
+        run_git(vault, "merge", "scratch/theirs")
+    assert (vault / ".git" / "MERGE_HEAD").exists(), "the merge was meant to stop on its conflict"
+
+
+def _forbid_git_and_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _never(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("read before the guard refused")
+
+    monkeypatch.setattr(VaultVcs, "_run", _never)
+    monkeypatch.setattr(writer_floor, "admit", _never)
 
 
 def _files(root: Path) -> dict[str, bytes]:
@@ -175,12 +204,7 @@ def test_the_refusal_comes_before_any_git_read_the_merge_look_or_the_floor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _stamped_folder(tmp_path)
-
-    def _never(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("read before the guard refused")
-
-    monkeypatch.setattr(VaultVcs, "_run", _never)
-    monkeypatch.setattr(writer_floor, "admit", _never)
+    _forbid_git_and_the_floor(monkeypatch)
 
     with pytest.raises(KnoticaError) as refused:
         with VaultTransaction(
@@ -257,9 +281,13 @@ def test_switching_a_topic_of_the_catalog_on_is_refused_and_writes_no_switch(
     assert not (template_vault / LOCKS).exists()
 
 
-def test_a_loop_state_written_inside_its_span_is_refused(template_vault: Path) -> None:
+def test_a_loop_state_written_inside_its_span_is_refused_before_the_lock_and_keeps_a_merge(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _stamp_by_hand(template_vault)
-    head = git_head_sha(template_vault)
+    _begin_a_conflicted_merge(template_vault)
+    head, contested = git_head_sha(template_vault), (template_vault / CONTESTED).read_bytes()
+    _forbid_git_and_the_floor(monkeypatch)
 
     with pytest.raises(KnoticaError) as refused:
         write_loop_state(
@@ -270,9 +298,93 @@ def test_a_loop_state_written_inside_its_span_is_refused(template_vault: Path) -
         )
 
     assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+    assert (template_vault / ".git" / "MERGE_HEAD").exists(), "the person's merge was aborted"
+    assert (template_vault / CONTESTED).read_bytes() == contested
+    assert not (template_vault / LOCKS).exists()
     assert not (template_vault / loop_state_path(TOPIC)).exists()
     assert git_head_sha(template_vault) == head
+
+
+@pytest.mark.parametrize("given", [".", TOPIC], ids=["the-catalogs-top", "a-folder-inside-it"])
+def test_a_span_on_a_catalog_is_refused_before_any_git_read_or_lock(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    _stamp_by_hand(template_vault)
+    _forbid_git_and_the_floor(monkeypatch)
+
+    with pytest.raises(KnoticaError) as refused:
+        with vault_mutation_span(template_vault / given):
+            pass
+
+    assert refused.value.code is ErrorCode.INVALID_ARGUMENT
+    assert refused.value.message == (
+        f"Changing the vault failed because {template_vault.resolve()} is the catalog,"
+        " which only its build writes."
+    )
+    assert refused.value.fix == REFUSAL_FIX
+    assert not (template_vault / LOCKS).exists()
+    assert not (template_vault / given / LOCKS).exists()
+
+
+def test_a_loop_promote_on_a_catalog_is_refused_and_merges_nothing(template_vault: Path) -> None:
+    _stamp_by_hand(template_vault)
+    default = VaultVcs(template_vault).default_branch()
+    run_git(template_vault, "switch", "-q", "-c", A_RESULT_BRANCH)
+    (template_vault / PAGE).write_text("# A result\n", encoding="utf-8")
+    run_git(template_vault, "add", PAGE)
+    run_git(template_vault, "commit", "-q", "-m", "a loop result")
+    run_git(template_vault, "switch", "-q", default)
+    head = git_head_sha(template_vault)
+
+    result = loop_promote(
+        LocalFSStore(template_vault),
+        template_vault,
+        TOPIC,
+        A_RESULT_BRANCH,
+        apply=True,
+        principal=PERSON,
+    )
+
+    assert result["error"]["code"] == ErrorCode.INVALID_ARGUMENT.value
+    assert git_head_sha(template_vault) == head
+    assert not (template_vault / PAGE).exists()
+    assert not (template_vault / LOCKS).exists()
+
+
+def test_a_write_given_a_folder_inside_the_catalog_is_refused_naming_the_catalog(
+    template_vault: Path,
+) -> None:
+    _stamp_by_hand(template_vault)
+    head, before = git_head_sha(template_vault), _files(template_vault)
+
+    refusal = _refused(template_vault / TOPIC, TransactionOperation.LOOP_STATE)
+
+    assert refusal.message == (
+        f"loop failed because {template_vault.resolve()} is the catalog,"
+        " which only its build writes."
+    )
+    assert git_head_sha(template_vault) == head
     assert git_status_porcelain(template_vault) == ""
+    assert _files(template_vault) == before
+    assert not (template_vault / TOPIC / LOCKS).exists()
+
+
+@pytest.mark.parametrize(
+    ("stamp", "given", "is_catalog"),
+    [
+        pytest.param(STAMP_PATH, TOPIC, True, id="a-folder-inside-a-stamped-repository"),
+        pytest.param(f"{TOPIC}/{STAMP_PATH}", TOPIC, False, id="a-stamp-below-the-top"),
+    ],
+)
+def test_a_folder_is_judged_by_the_top_of_the_repository_it_is_in(
+    tmp_path: Path, stamp: str, given: str, is_catalog: bool
+) -> None:
+    root = tmp_path / "vault"
+    (root / ".git").mkdir(parents=True)
+    (root / stamp).parent.mkdir(parents=True)
+    (root / stamp).write_text("{}\n", encoding="utf-8")
+
+    assert is_catalog_root(root / given) is is_catalog
 
 
 # ---------------------------------------------------------------------------

@@ -110,7 +110,7 @@ from typing import Literal, NoReturn
 
 from knotica.core import autonomy, writer_floor
 from knotica.core.autonomy import Acting
-from knotica.core.catalog.guard import refuse_unless_build
+from knotica.core.catalog.guard import refuse_a_span, refuse_unless_build
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.kept_whole import Unreadable, read_for_rewrite
@@ -702,6 +702,7 @@ def vault_mutation_span(
             the vault's floor or cannot read it (the span is released).
     """
     vcs = VaultVcs(vault_root)
+    refuse_a_span(vcs.root)  # a catalog's one writer, its build, opens a transaction, never a span
     refusal = None if span_is_active(vcs.root) else refuse_a_merge
     _admit_span(vcs, acting, refusal)  # the early look: see the module docstring
     span = vault_span_lock(vcs.root, timeout=lock_timeout)
