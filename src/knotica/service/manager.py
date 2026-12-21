@@ -16,9 +16,10 @@ Two platform generators sit behind one interface:
   so surfaces can warn.
 
 Design contract -- **one supervised process working on the topics a person
-switched on, in every configured vault**: the daemon reads the configured
-vaults and each topic's switch (:func:`configured_topics`) *fresh on every
-supervision cycle*, never a set baked into the unit file at install time. A
+switched on, in every configured knowledge vault**: the daemon reads the
+configured vaults, leaves out the catalog, and reads each topic's switch
+(:func:`configured_topics`) *fresh on every supervision cycle*, never a set
+baked into the unit file at install time. A
 topic switched on after install is picked up on the next cycle without
 reinstalling the service; a topic that reads off gets no tick at all, and the
 configured default vault is read nowhere in the loop.
@@ -426,17 +427,19 @@ def status(
 def configured_topics(
     config_path: str | os.PathLike[str] | None = None,
 ) -> tuple[ConfiguredTopic, ...]:
-    """Every topic of every configured vault with its switch, read fresh from the configuration.
+    """Every topic of every knowledge vault with its switch, read fresh from the configuration.
 
-    The configured vaults are read once; each vault is then listed and its topics' switches
-    read in one batch at the default branch's tip. A vault whose root or listing cannot be read is skipped
-    with a warning and the others are read; the configured default is read nowhere. Empty when
-    the configuration itself cannot be read: the daemon then idles until it can.
+    The configured vaults are read once; the catalog is no vault to work in, so neither it nor
+    a folder of it is ever a topic here. Each knowledge vault is then listed and its topics'
+    switches read in one batch at the default branch's tip. A vault whose root or listing
+    cannot be read is skipped with a warning and the others are read; the configured default is
+    read nowhere. Empty when the configuration itself cannot be read: the daemon then idles
+    until it can.
     """
     vaults = configured_vaults(config_path)
     if isinstance(vaults, ConfigProblem):
         return ()
-    return tuple(item for entry in vaults.entries for item in _topics_of(entry))
+    return tuple(item for entry in vaults.knowledge for item in _topics_of(entry))
 
 
 def _topics_of(entry: ConfiguredVault) -> list[ConfiguredTopic]:
