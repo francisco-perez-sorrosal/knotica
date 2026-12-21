@@ -8,6 +8,10 @@ topic's loop state, would have an agent's ordinary ``write_page`` append onto th
 and take its band out of use. So ``merge_refusal`` refuses a link (symbolic or a gitlink)
 at or under the root's machine folder, as under a topic's; a link at the folder itself is
 refused by the rule for the vault's top level. An ordinary change to a root prompt merges.
+
+The root's machine folder also holds two records only knotica writes: the vault's format
+record and the vault's charter. No merge adds, changes, deletes or links either, whatever
+the branch's history; a page beside them still merges.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from knotica.core.errors import KnoticaError
+from knotica.core.goals.record import charter_path
 from knotica.core.loop import LoopRunner
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.vcs import MachineRecordMergeError, VaultVcs
@@ -40,7 +45,7 @@ from test_merge_guard import (
     _stage,
 )
 from test_merge_guard_golden_set import _band_in_use
-from test_merge_guard_history_shapes import CALLERS
+from test_merge_guard_history_shapes import CALLERS, ORDERS, _criss_cross
 
 JOURNAL = ".knotica/ingest-activity.jsonl"
 FORMAT_RECORD = ".knotica/format.json"
@@ -286,3 +291,136 @@ def test_an_agents_page_write_after_the_merge_cannot_reach_the_loop_state_throug
         git_status_porcelain(template_vault)
     )
     assert _band_in_use(template_vault)
+
+
+VAULT_CHARTER = ".knotica/charter.json"
+VAULT_CHARTER_REFUSAL = "a vault's charter"
+APPROVED_VAULT_CHARTER = '{"schema_version": 1, "kind": "subject"}\n'
+FORGED_VAULT_CHARTER = '{"schema_version": 1, "kind": "personal"}\n'
+LATER_PAGE = f"{TOPIC}/a-later-page.md"
+
+
+def _vault_charter_bytes(vault: Path) -> bytes | None:
+    path = vault / VAULT_CHARTER
+    return path.read_bytes() if path.exists() else None
+
+
+def _approve_the_vaults_charter(vault: Path) -> None:
+    _commit_file(vault, VAULT_CHARTER, APPROVED_VAULT_CHARTER, "person: the vault's charter")
+
+
+def _add_the_vault_charter(root: Path) -> None:
+    _stage(root, VAULT_CHARTER, FORGED_VAULT_CHARTER)
+
+
+def _delete_the_vault_charter(root: Path) -> None:
+    run_git(root, "rm", "-q", "--", VAULT_CHARTER)
+
+
+def _link_for_the_vault_charter(root: Path) -> None:
+    _force_link(root, VAULT_CHARTER, "../agentic-systems/agent-memory.md")
+
+
+VAULT_CHARTER_CHANGES = (
+    pytest.param(_add_the_vault_charter, False, id="added"),
+    pytest.param(_add_the_vault_charter, True, id="changed"),
+    pytest.param(_delete_the_vault_charter, True, id="deleted"),
+    pytest.param(_link_for_the_vault_charter, False, id="a-link"),
+)
+DEFAULT_BRANCH = (
+    pytest.param(False, id="at-the-fork"),
+    pytest.param(True, id="advanced"),
+)
+
+
+@pytest.mark.parametrize("advanced", DEFAULT_BRANCH)
+@pytest.mark.parametrize(("change", "already_there"), VAULT_CHARTER_CHANGES)
+def test_a_branch_that_changes_the_vaults_charter_is_refused_naming_it_and_its_kind(
+    template_vault: Path, change: Callable[[Path], None], already_there: bool, advanced: bool
+) -> None:
+    if already_there:
+        _approve_the_vaults_charter(template_vault)
+    _branch_doing(template_vault, SIDE, change)
+    if advanced:
+        _commit_file(template_vault, LATER_PAGE, "# later\n", "person: a later page")
+    vcs = VaultVcs(template_vault)
+    before = (vcs.head_sha(), _vault_charter_bytes(template_vault))
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.refused == ((VAULT_CHARTER, VAULT_CHARTER_REFUSAL),)
+    assert f"{VAULT_CHARTER} ({VAULT_CHARTER_REFUSAL})" in str(refused.value)
+    assert (vcs.head_sha(), _vault_charter_bytes(template_vault)) == before
+    assert not vcs.is_merge_in_progress()
+
+
+@pytest.mark.parametrize("person_first", ORDERS)
+def test_a_criss_cross_branch_that_undoes_the_vaults_charter_is_refused_and_the_charter_stands(
+    template_vault: Path, person_first: bool
+) -> None:
+    _criss_cross(
+        template_vault,
+        SIDE,
+        _approve_the_vaults_charter,
+        VAULT_CHARTER,
+        person_first=person_first,
+    )
+    vcs = VaultVcs(template_vault)
+    before = vcs.head_sha()
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert refused.value.paths == (VAULT_CHARTER,)
+    assert vcs.head_sha() == before
+    assert _vault_charter_bytes(template_vault) == APPROVED_VAULT_CHARTER.encode()
+
+
+@pytest.mark.parametrize(("refuse", "branch"), CALLERS)
+def test_every_caller_refuses_a_branch_adding_the_vaults_charter(
+    template_vault: Path, refuse: Callable[[Path, str], str], branch: str
+) -> None:
+    _branch_doing(template_vault, branch, _add_the_vault_charter)
+    before = VaultVcs(template_vault).head_sha()
+
+    message = refuse(template_vault, branch)
+
+    assert f"{VAULT_CHARTER} ({VAULT_CHARTER_REFUSAL})" in message, message
+    assert VaultVcs(template_vault).head_sha() == before
+
+
+def test_a_topics_charter_is_still_refused_as_a_topics_beside_the_vaults(
+    template_vault: Path,
+) -> None:
+    topic_charter = charter_path(TOPIC)
+
+    def both_charters(root: Path) -> None:
+        _add_the_vault_charter(root)
+        _stage(root, topic_charter, FORGED_VAULT_CHARTER)
+
+    _branch_doing(template_vault, SIDE, both_charters)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        VaultVcs(template_vault).merge_branch(
+            SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE
+        )
+
+    assert dict(refused.value.refused) == {
+        VAULT_CHARTER: VAULT_CHARTER_REFUSAL,
+        topic_charter: "a topic's charter",
+    }
+
+
+def test_a_branch_that_changes_only_a_page_merges_and_the_vaults_charter_stands(
+    template_vault: Path,
+) -> None:
+    _approve_the_vaults_charter(template_vault)
+    _branch_doing(template_vault, SIDE, lambda root: _stage(root, LATER_PAGE, "# later\n"))
+    vcs = VaultVcs(template_vault)
+
+    tip = vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
+
+    assert tip == vcs.ref_sha(SIDE)
+    assert (template_vault / LATER_PAGE).exists()
+    assert _vault_charter_bytes(template_vault) == APPROVED_VAULT_CHARTER.encode()

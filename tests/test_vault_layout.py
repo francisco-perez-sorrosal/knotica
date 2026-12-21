@@ -547,7 +547,6 @@ def test_a_merge_may_not_change_a_topics_goals_or_its_charter(
     "rel_path",
     (
         pytest.param(".knotica/goals.json", id="goals-at-the-root"),
-        pytest.param(".knotica/charter.json", id="charter-at-the-root"),
         pytest.param("agentic-systems/goals.json", id="a-page-named-like-the-goals"),
         pytest.param("agentic-systems/charter.json", id="a-page-named-like-the-charter"),
         pytest.param("agentic-systems/.knotica/goals.json/x", id="below-the-goals"),
@@ -565,6 +564,28 @@ def test_the_paths_the_goals_writer_stores_are_the_ones_a_merge_may_not_change()
 
     assert machine_record_kind(goals_path("agentic-systems")) == "goals"
     assert machine_record_kind(charter_path("agentic-systems")) == "charter"
+
+
+VAULT_CHARTER_REFUSAL = "a vault's charter"
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+@pytest.mark.parametrize(
+    "rel_path",
+    (
+        pytest.param(".knotica/charter.json", id="vault-charter"),
+        pytest.param(".KNOTICA/Charter.JSON", id="vault-charter-folded"),
+        pytest.param(f".{KELVIN_SIGN}notica/charter.json", id="kelvin"),
+    ),
+)
+def test_a_merge_may_not_change_the_vaults_own_charter(rel_path: str, landing: Landing) -> None:
+    assert machine_record_kind(rel_path) == "vault-charter"
+    assert is_protected_machine_record(rel_path)
+    assert merge_refusal(rel_path, landing) == VAULT_CHARTER_REFUSAL
+
+
+def test_the_charter_of_a_topic_named_like_the_machine_folder_is_still_a_topics() -> None:
+    assert machine_record_kind(".knotica/.knotica/charter.json") == "charter"
 
 
 # ---------------------------------------------------------------------------

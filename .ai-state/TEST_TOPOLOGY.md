@@ -469,6 +469,7 @@ file_dependencies:
   - "src/knotica/core/topics.py"
   - "src/knotica/core/touch_metric.py"
   - "src/knotica/core/transaction.py"
+  - "src/knotica/core/vault_charter.py"
   - "src/knotica/core/vault_metadata_tree.py"
   - "src/knotica/core/vault_scaffold.py"
   - "src/knotica/core/vcs.py"

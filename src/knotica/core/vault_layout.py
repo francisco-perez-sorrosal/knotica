@@ -130,9 +130,11 @@ def topic_of(rel_path: str) -> str:
 #: against this table); every reader of the measurement records reads
 #: :data:`NOISE_RECORDS_FOLDER`.
 _MACHINE_DIR = ".knotica"
-#: The vault's format record, in the vault root's own machine folder: the one record kind
-#: that is not a topic's.
+#: The vault's own records, in the vault root's machine folder: its format record and its
+#: charter, the two record kinds that are not a topic's. The vault's charter shares its name
+#: with a topic's (``charter.json``) and differs by depth alone.
 _FORMAT_FILENAME = "format.json"
+_VAULT_CHARTER_FILENAME = "charter.json"
 _NOISE_DIR = "noise"
 #: The name of a topic's canary folder, below its machine folder: the one name every
 #: reader of the canary imports.
@@ -158,8 +160,8 @@ WORKTREES_FOLDER = f"{_MACHINE_DIR}/worktrees"
 
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,
 #: one of the two files of its frozen golden set, the golden review's reviewed file, a file
-#: of its canary folder, its autonomy switch, its goals, its charter, or the vault's format
-#: record.
+#: of its canary folder, its autonomy switch, its goals, its charter, the vault's format
+#: record, or the vault's charter.
 MachineRecord = Literal[
     "loop-state",
     "measurement",
@@ -170,6 +172,7 @@ MachineRecord = Literal[
     "goals",
     "charter",
     "format",
+    "vault-charter",
 ]
 
 #: The record files of a topic's machine folder, by their case-folded names: one row each.
@@ -188,13 +191,13 @@ def is_protected_machine_record(rel_path: str) -> bool:
     ``charter.json``, any path under ``<topic>/.knotica/noise/`` or
     ``<topic>/.knotica/canary/``, ``golden.jsonl``, ``MANIFEST.json`` and
     ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``, and the vault's own
-    ``.knotica/format.json``. No merge may bring one in: a branch built outside knotica could
-    otherwise carry a baseline, a band or a measurement past every writer's guard, replace the
-    golden set a band in use was measured on (which takes that band out of use with no
-    person's act), write the canary or the review a person signed, switch a topic's autonomy
-    on, forge an approval of its goals or a verdict on one, or lower the floor a vault's newer
-    writers raised. The other files of the datasets folder (the review's staging file, the
-    training set) are not protected.
+    ``.knotica/format.json`` and ``.knotica/charter.json``. No merge may bring one in: a branch
+    built outside knotica could otherwise carry a baseline, a band or a measurement past every
+    writer's guard, replace the golden set a band in use was measured on (which takes that band
+    out of use with no person's act), write the canary or the review a person signed, switch a
+    topic's autonomy on, forge an approval of its goals or a verdict on one, lower the floor a
+    vault's newer writers raised, or forge the approval of the vault's charter. The other files
+    of the datasets folder (the review's staging file, the training set) are not protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -213,6 +216,8 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
     match parts:
         case (folder, name) if folder == _MACHINE_DIR and name == _FORMAT_FILENAME:
             return "format"
+        case (folder, name) if folder == _MACHINE_DIR and name == _VAULT_CHARTER_FILENAME:
+            return "vault-charter"
         case (_, folder, name) if folder == _MACHINE_DIR and name in _TOPIC_RECORD_FILES:
             return _TOPIC_RECORD_FILES[name]
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
@@ -276,6 +281,7 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
     "goals": "a topic's goals record",
     "charter": "a topic's charter",
     "format": "the vault's format record",
+    "vault-charter": "a vault's charter",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"

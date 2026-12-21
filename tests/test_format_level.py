@@ -38,6 +38,7 @@ from knotica.core.records.canary import CanaryReading
 from knotica.core.records.canary_measurement import CanaryMeasurement
 from knotica.core.records.gaps import GapRecord
 from knotica.core.records.noise import NoiseMeasurement
+from knotica.core.vault_charter import VaultCharter
 from knotica.core.vault_layout import MachineRecord
 from knotica.core.writer_floor import FloorRecord
 from knotica.evals.canary.seal import CanaryManifest, CanaryQuestion
@@ -63,6 +64,7 @@ RECORDS: Mapping[str, Any] = {
     "canary-measurement": CanaryMeasurement,
     "goals-record": GoalsRecord,
     "charter-record": Charter,
+    "vault-charter-record": VaultCharter,
 }
 
 #: Which of ``RECORDS`` each kind of record the merge guard protects is, so a kind added to the
@@ -77,6 +79,7 @@ GUARDED_KINDS: Mapping[str, tuple[str, ...]] = {
     "format": ("format",),
     "goals": ("goals-record",),
     "charter": ("charter-record",),
+    "vault-charter": ("vault-charter-record",),
 }
 
 #: The seven records a writer rewrites whole.
