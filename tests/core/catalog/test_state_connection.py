@@ -176,22 +176,28 @@ def test_a_charter_written_by_a_newer_knotica_still_connects_the_vault() -> None
     assert connection_of(newer, stamp_listing(), "alpha", TIP) == Connected()
 
 
-def test_the_decision_imports_no_git_and_no_store() -> None:
-    source = Path(knotica.core.catalog.state.__file__).read_text(encoding="utf-8")
-    imported = {
-        node.module or ""
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.ImportFrom)
-    } | {
-        alias.name
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Import)
+def test_the_decision_names_no_git_and_no_store() -> None:
+    """The module also reads the catalog, so the purity is the decision's: what its functions use."""
+    tree = ast.parse(Path(knotica.core.catalog.state.__file__).read_text(encoding="utf-8"))
+    impure_modules = ("knotica.store", "knotica.core.vcs", "subprocess", "os", "pathlib")
+    impure_names = {
+        (alias.asname or alias.name).split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in node.names
+        if (getattr(node, "module", None) or alias.name).startswith(impure_modules)
+    }
+    decision = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in {"connection_of", "_against_stamp"}
+    ]
+    used = {
+        name.id
+        for function in decision
+        for name in ast.walk(function)
+        if isinstance(name, ast.Name)
     }
 
-    assert [
-        name for name in imported if name.startswith(("knotica.store", "knotica.core.vcs"))
-    ] == []
-    assert [
-        name for name in imported if name.split(".")[0] in {"subprocess", "os", "pathlib"}
-    ] == []
+    assert len(decision) == 2
+    assert used & impure_names == set()
