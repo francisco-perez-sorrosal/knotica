@@ -22,7 +22,7 @@ import pytest
 
 from knotica.core import overview
 from knotica.core.attention_signals import Signal, SignalKind
-from knotica.core.config import CatalogEntry, VaultProblem
+from knotica.core.config import ConfiguredVault, VaultProblem
 from knotica.core.goals.project import Counted, NoneApproved
 from knotica.core.goals.record import Absent, Unreadable
 from knotica.core.last_activity import ActivityUnavailable, Times
@@ -365,14 +365,14 @@ def test_two_vaults_never_share_attention() -> None:
 @pytest.mark.parametrize(
     "entry",
     [
-        CatalogEntry("ready", Path("/vault"), None),
-        CatalogEntry("loose", None, VaultProblem.NO_PATH),
-        CatalogEntry("gone", Path("/gone"), VaultProblem.MISSING),
-        CatalogEntry("locked", Path("/locked"), VaultProblem.UNREADABLE),
+        ConfiguredVault("ready", Path("/vault"), None),
+        ConfiguredVault("loose", None, VaultProblem.NO_PATH),
+        ConfiguredVault("gone", Path("/gone"), VaultProblem.MISSING),
+        ConfiguredVault("locked", Path("/locked"), VaultProblem.UNREADABLE),
     ],
     ids=["ready", "no-path", "missing", "unreadable"],
 )
-def test_every_entry_is_standalone(entry: CatalogEntry) -> None:
+def test_every_entry_is_standalone(entry: ConfiguredVault) -> None:
     assert managed_of(entry) is Managed.STANDALONE
 
 

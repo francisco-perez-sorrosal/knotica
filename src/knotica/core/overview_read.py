@@ -1,6 +1,6 @@
 """The overview's reader: it gathers what the answer is built from, guarded, and nothing else.
 
-``read_overview`` reads the catalog of configured vaults once and each vault by itself. A vault
+``read_overview`` reads the configured vaults once and each vault by itself. A vault
 with a problem is a hole and nothing of it is read. Otherwise three guards, each over
 ``READ_FAILURES``, decide what a failure of reading costs: the vault's listing (the vault is a
 hole), the vault's history (its times, and its topics', and the two unattended kinds are
@@ -45,10 +45,10 @@ from knotica.core.attention_signals import Signal
 from knotica.core.autonomy import AutonomyReading, Off, On, read_switches
 from knotica.core.band import render_band
 from knotica.core.config import (
-    CatalogEntry,
+    ConfiguredVault,
     ConfigProblem,
     VaultProblem,
-    vault_catalog,
+    configured_vaults,
 )
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.goals.project import GoalsSummary
@@ -119,17 +119,17 @@ def read_overview(config_path: str | os.PathLike[str] | None = None) -> Overview
 
     The configuration is read fresh each call, and the default is the vault it names.
     """
-    catalog = vault_catalog(config_path)
-    if isinstance(catalog, ConfigProblem):
-        return catalog
+    vaults = configured_vaults(config_path)
+    if isinstance(vaults, ConfigProblem):
+        return vaults
     return Overview(
-        tuple(_read_vault(entry, entry.name == catalog.default_name) for entry in catalog.entries)
+        tuple(_read_vault(entry, entry.name == vaults.default_name) for entry in vaults.entries)
     )
 
 
-def _read_vault(entry: CatalogEntry, default: bool) -> VaultEntry:
+def _read_vault(entry: ConfiguredVault, default: bool) -> VaultEntry:
     managed = managed_of(entry)
-    # The catalog gives a root exactly when the entry has no path problem.
+    # A configured vault has a root exactly when the entry has no path problem.
     if entry.root is None or entry.problem is not None:
         reason = entry.problem or VaultProblem.NO_PATH
         return VaultHole(entry.name, default, managed, reason)

@@ -16,8 +16,8 @@ Two platform generators sit behind one interface:
   so surfaces can warn.
 
 Design contract -- **one supervised process working on the topics a person
-switched on, in every configured vault**: the daemon reads the configuration's
-catalog and each topic's switch (:func:`configured_topics`) *fresh on every
+switched on, in every configured vault**: the daemon reads the configured
+vaults and each topic's switch (:func:`configured_topics`) *fresh on every
 supervision cycle*, never a set baked into the unit file at install time. A
 topic switched on after install is picked up on the next cycle without
 reinstalling the service; a topic that reads off gets no tick at all, and the
@@ -64,11 +64,11 @@ from knotica.core.code_freshness import (
     CodeWatch,
 )
 from knotica.core.config import (
-    CatalogEntry,
+    ConfiguredVault,
     ConfigProblem,
     VaultProblem,
     diagnose,
-    vault_catalog,
+    configured_vaults,
 )
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_heartbeat import read_runner_liveness
@@ -426,20 +426,20 @@ def status(
 def configured_topics(
     config_path: str | os.PathLike[str] | None = None,
 ) -> tuple[ConfiguredTopic, ...]:
-    """Every topic of every configured vault with its switch, read fresh from the catalog.
+    """Every topic of every configured vault with its switch, read fresh from the configuration.
 
-    The catalog is read once; each vault is then listed and its topics' switches read in one
-    batch at the default branch's tip. A vault whose root or listing cannot be read is skipped
+    The configured vaults are read once; each vault is then listed and its topics' switches
+    read in one batch at the default branch's tip. A vault whose root or listing cannot be read is skipped
     with a warning and the others are read; the configured default is read nowhere. Empty when
     the configuration itself cannot be read: the daemon then idles until it can.
     """
-    catalog = vault_catalog(config_path)
-    if isinstance(catalog, ConfigProblem):
+    vaults = configured_vaults(config_path)
+    if isinstance(vaults, ConfigProblem):
         return ()
-    return tuple(item for entry in catalog.entries for item in _topics_of(entry))
+    return tuple(item for entry in vaults.entries for item in _topics_of(entry))
 
 
-def _topics_of(entry: CatalogEntry) -> list[ConfiguredTopic]:
+def _topics_of(entry: ConfiguredVault) -> list[ConfiguredTopic]:
     """``entry``'s topics with their switches; none, with a warning, for a vault not read."""
     if entry.root is None or entry.problem is not None:
         reason = entry.problem or VaultProblem.NO_PATH
@@ -486,8 +486,8 @@ def supervise(
 
     Each cycle first probes the code's fingerprint: the same changed one read at the top of
     two cycles in a row ends the process with status 75 (never inside a tick), so a
-    supervisor starts it again on the code now on disk. It then reads the catalog and the
-    switches afresh and runs one watch tick per topic reading ``on``; a topic that reads
+    supervisor starts it again on the code now on disk. It then reads the configured
+    vaults and the switches afresh and runs one watch tick per topic reading ``on``; a topic that reads
     ``off`` gets nothing. ``started`` is the fingerprint taken before the process's first lazy
     import (read here when absent). ``run_topic``, ``sleep``, ``max_cycles`` and
     ``fingerprint`` are injection seams: tests drive a bounded number of cycles with a fake

@@ -1,9 +1,9 @@
-"""The typed catalog of configured vaults, and the shared listing projected from it.
+"""The typed list of configured vaults, and the shared listing projected from it.
 
-``vault_catalog`` reads ``config.toml`` once and answers either the file's own
+``configured_vaults`` reads ``config.toml`` once and answers either the file's own
 problem or one entry per configured vault, each with the first reason of a
 closed set that keeps it from being read. ``list_vaults`` is a projection of
-that catalog, so a vault whose root the process may not search or list is
+that list, so a vault whose root the process may not search or list is
 listed not ready instead of failing the listing. The per-call resolution
 (``diagnose`` and ``resolve``) is deliberately left as it was: it still raises
 the system's error for such a root.
@@ -22,14 +22,14 @@ from pathlib import Path
 import pytest
 
 from knotica.core.config import (
-    CatalogEntry,
+    ConfiguredVault,
     ConfigProblem,
-    VaultCatalog,
+    ConfiguredVaults,
     VaultProblem,
     diagnose,
     list_vaults,
     resolve,
-    vault_catalog,
+    configured_vaults,
 )
 from knotica.core.errors import KnoticaError, NotConfiguredCause
 
@@ -61,10 +61,10 @@ def _write_config(file: Path, vaults: Mapping[str, Path | None], default: str = 
     return file
 
 
-def _only_entry(config_file: Path) -> CatalogEntry:
-    catalog = vault_catalog(config_file)
-    assert isinstance(catalog, VaultCatalog), catalog
-    (entry,) = catalog.entries
+def _only_entry(config_file: Path) -> ConfiguredVault:
+    vaults = configured_vaults(config_file)
+    assert isinstance(vaults, ConfiguredVaults), vaults
+    (entry,) = vaults.entries
     return entry
 
 
@@ -150,47 +150,47 @@ def test_each_reason_carries_a_sentence_holding_no_path_and_no_error_text(
 
 
 # ---------------------------------------------------------------------------
-# A catalog entry holds a root exactly when its table names a path
+# A configured vault holds a root exactly when its table names a path
 # ---------------------------------------------------------------------------
 
 
 def test_an_entry_with_no_root_must_be_the_no_path_reason() -> None:
     with pytest.raises(ValueError, match="root"):
-        CatalogEntry(name="a", root=None, problem=VaultProblem.MISSING)
+        ConfiguredVault(name="a", root=None, problem=VaultProblem.MISSING)
 
 
 def test_an_entry_of_the_no_path_reason_cannot_hold_a_root(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="root"):
-        CatalogEntry(name="a", root=tmp_path, problem=VaultProblem.NO_PATH)
+        ConfiguredVault(name="a", root=tmp_path, problem=VaultProblem.NO_PATH)
 
 
 def test_a_ready_entry_holds_its_root_and_no_problem(tmp_path: Path) -> None:
-    entry = CatalogEntry(name="a", root=tmp_path, problem=None)
+    entry = ConfiguredVault(name="a", root=tmp_path, problem=None)
 
     assert (entry.root, entry.problem) == (tmp_path, None)
 
 
 def test_an_entry_cannot_be_changed_once_built(tmp_path: Path) -> None:
-    entry = CatalogEntry(name="a", root=tmp_path, problem=None)
+    entry = ConfiguredVault(name="a", root=tmp_path, problem=None)
 
     with pytest.raises(dataclasses.FrozenInstanceError):
         entry.problem = VaultProblem.MISSING  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------------------
-# The catalog
+# The configured list
 # ---------------------------------------------------------------------------
 
 
-def test_no_config_file_is_a_config_problem_not_a_catalog(tmp_path: Path) -> None:
-    assert isinstance(vault_catalog(tmp_path / "absent.toml"), ConfigProblem)
+def test_no_config_file_is_a_config_problem_not_a_list(tmp_path: Path) -> None:
+    assert isinstance(configured_vaults(tmp_path / "absent.toml"), ConfigProblem)
 
 
 def test_a_config_file_that_is_not_toml_is_a_config_problem(tmp_path: Path) -> None:
     file = tmp_path / "config.toml"
     file.write_text("this is = = not toml\n", encoding="utf-8")
 
-    assert isinstance(vault_catalog(file), ConfigProblem)
+    assert isinstance(configured_vaults(file), ConfigProblem)
 
 
 @pytest.mark.parametrize(
@@ -208,7 +208,7 @@ def test_a_config_problem_names_what_is_wrong_with_the_file(
     if content is not None:
         file.write_bytes(content)
 
-    problem = vault_catalog(file)
+    problem = configured_vaults(file)
 
     assert isinstance(problem, ConfigProblem)
     assert problem.kind is kind
@@ -218,7 +218,7 @@ def test_a_config_path_that_is_a_folder_is_an_unreadable_file(tmp_path: Path) ->
     folder = tmp_path / "config.toml"
     folder.mkdir()
 
-    problem = vault_catalog(folder)
+    problem = configured_vaults(folder)
 
     assert isinstance(problem, ConfigProblem)
     assert problem.kind is NotConfiguredCause.UNREADABLE_FILE
@@ -229,7 +229,7 @@ def test_a_config_file_the_process_may_not_read_is_an_unreadable_file(tmp_path: 
     file.write_text('default_vault = "main"\n', encoding="utf-8")
 
     with _held_at(file, 0):
-        problem = vault_catalog(file)
+        problem = configured_vaults(file)
 
     assert isinstance(problem, ConfigProblem)
     assert problem.kind is NotConfiguredCause.UNREADABLE_FILE
@@ -263,18 +263,18 @@ def test_the_entries_come_in_name_order_with_the_configured_default(tmp_path: Pa
     roots = {name: _vault(tmp_path, name) for name in ("gamma", "alpha", "beta")}
     file = _write_config(tmp_path / "config.toml", roots, default="beta")
 
-    catalog = vault_catalog(file)
+    vaults = configured_vaults(file)
 
-    assert catalog == VaultCatalog(
+    assert vaults == ConfiguredVaults(
         default_name="beta",
-        entries=tuple(CatalogEntry(n, roots[n], None) for n in ("alpha", "beta", "gamma")),
+        entries=tuple(ConfiguredVault(n, roots[n], None) for n in ("alpha", "beta", "gamma")),
     )
 
 
 def test_a_table_with_no_path_is_the_no_path_reason_with_no_root(tmp_path: Path) -> None:
     file = _write_config(tmp_path / "config.toml", {"bare": None})
 
-    assert _only_entry(file) == CatalogEntry("bare", None, VaultProblem.NO_PATH)
+    assert _only_entry(file) == ConfiguredVault("bare", None, VaultProblem.NO_PATH)
 
 
 REASONS = [
@@ -296,7 +296,7 @@ def test_each_root_reads_the_first_reason_that_applies_to_it(
     root = make(tmp_path)
     file = _write_config(tmp_path / "config.toml", {"v": root})
 
-    assert _only_entry(file) == CatalogEntry("v", root, problem)
+    assert _only_entry(file) == ConfiguredVault("v", root, problem)
 
 
 @pytest.mark.parametrize(
@@ -313,7 +313,7 @@ def test_a_root_the_process_cannot_read_is_unreadable(mode: int, tmp_path: Path)
     with _held_at(root, mode):
         entry = _only_entry(file)
 
-    assert entry == CatalogEntry("v", root, VaultProblem.UNREADABLE)
+    assert entry == ConfiguredVault("v", root, VaultProblem.UNREADABLE)
 
 
 def test_an_unlistable_root_with_no_schema_reads_not_vault_the_earlier_reason(
@@ -342,7 +342,7 @@ def test_any_error_of_the_system_while_listing_the_root_reads_unreadable(
 
 
 # ---------------------------------------------------------------------------
-# The shared listing is a projection of the catalog
+# The shared listing is a projection of the configured list
 # ---------------------------------------------------------------------------
 
 

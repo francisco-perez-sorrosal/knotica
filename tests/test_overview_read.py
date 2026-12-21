@@ -34,7 +34,7 @@ from knotica.core import overview_read, status_canary
 from knotica.core.autonomy import AutonomyReading, Off, On
 from knotica.core.gapfill.queue_io import suggestions_path
 from knotica.core.gate_inputs import read_golden_manifest_sha
-from knotica.core.config import ConfigProblem, vault_catalog
+from knotica.core.config import ConfigProblem, configured_vaults
 from knotica.core.last_activity import (
     ActivityRead,
     ActivityUnavailable,
@@ -582,7 +582,7 @@ def test_a_suggestion_queue_that_is_not_utf8_reads_as_a_hole_holding_no_path_or_
     assert str(template_vault) not in json.dumps(rendered)
 
 
-# --- the vaults: the catalog read, and each vault by the same reader ---------------------------
+# --- the vaults: the configured list read, and each vault by the same reader ---------------------------
 
 
 def write_config(
@@ -613,7 +613,7 @@ def _overview(config: Path) -> Overview:
     return overview
 
 
-def test_every_configured_vault_is_read_in_the_catalogs_order(
+def test_every_configured_vault_is_read_in_the_configured_order(
     tmp_path: Path, template_vault: Path, vault_seed: Path
 ) -> None:
     overview = _overview(two_vaults(tmp_path, template_vault, vault_seed, default="alpha"))
@@ -640,10 +640,10 @@ def test_default_is_true_for_exactly_the_vault_the_configuration_names(
     assert [vault.default for vault in overview.vaults] == flags
 
 
-def test_a_configuration_that_cannot_be_read_is_the_catalogs_own_problem(tmp_path: Path) -> None:
+def test_a_configuration_that_cannot_be_read_is_the_lists_own_problem(tmp_path: Path) -> None:
     missing = tmp_path / "no-such-config.toml"
 
-    assert read_overview(missing) == vault_catalog(missing)
+    assert read_overview(missing) == configured_vaults(missing)
     assert isinstance(read_overview(missing), ConfigProblem)
 
 

@@ -341,7 +341,7 @@ selectors:
       - tests/test_capability_classification.py
       - tests/test_config.py
       - tests/test_config_write.py
-      - tests/test_config_catalog.py
+      - tests/test_config_vaults.py
       - tests/test_core_jsonl.py
       - tests/test_core_metrics.py
       - tests/test_commit_argv_boundary.py

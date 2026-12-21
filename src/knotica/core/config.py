@@ -26,7 +26,7 @@ Externally, anything short of ``READY`` is the single ``NOT_CONFIGURED``
 result with state-specific remediation; :func:`diagnose` preserves the
 three-state distinction for ``knotica doctor``.
 
-:func:`vault_catalog` (which also lists each root) gives every vault one
+:func:`configured_vaults` (which also lists each root) gives every vault one
 :class:`VaultProblem`, an error of the system being ``UNREADABLE``, so one vault
 never fails the listing of the others; :func:`diagnose` still raises it.
 """
@@ -111,7 +111,7 @@ _PROBLEM_DETAILS: Final[Mapping[VaultProblem, str]] = MappingProxyType(
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogEntry:
+class ConfiguredVault:
     """A configured vault and its first problem; no ``root`` exactly when ``NO_PATH``."""
 
     name: str
@@ -124,11 +124,11 @@ class CatalogEntry:
 
 
 @dataclass(frozen=True, slots=True)
-class VaultCatalog:
+class ConfiguredVaults:
     """Every configured vault, in name order, and the name ``default_vault`` gives."""
 
     default_name: str
-    entries: tuple[CatalogEntry, ...]
+    entries: tuple[ConfiguredVault, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,24 +248,24 @@ def _load_toml(file: Path) -> dict[str, Any] | ConfigProblem:
 def list_vaults(
     config_path: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
-    """List configured vaults for UI switchers: a projection of :func:`vault_catalog`.
+    """List configured vaults for UI switchers: a projection of :func:`configured_vaults`.
 
     Returns ``{default_vault, vaults: [{name, path, ready, detail}, …]}``, paths
     expanded (``""`` for no path). Never raises for an
     unconfigured host (empty listing) or a vault that cannot be read.
     """
-    catalog = vault_catalog(config_path)
-    if isinstance(catalog, ConfigProblem):
+    vaults = configured_vaults(config_path)
+    if isinstance(vaults, ConfigProblem):
         return {"default_vault": "", "vaults": []}
     return {
-        "default_vault": catalog.default_name,
-        "vaults": [_listed(entry) for entry in catalog.entries],
+        "default_vault": vaults.default_name,
+        "vaults": [_listed(entry) for entry in vaults.entries],
     }
 
 
-def vault_catalog(
+def configured_vaults(
     config_path: str | os.PathLike[str] | None = None,
-) -> VaultCatalog | ConfigProblem:
+) -> ConfiguredVaults | ConfigProblem:
     """Read ``config.toml`` once, fresh per call, and give every vault its first problem."""
     config = _load_toml(config_file_path(config_path))
     if isinstance(config, ConfigProblem):
@@ -273,18 +273,18 @@ def vault_catalog(
     default = config.get("default_vault")
     vaults_table = config.get("vaults")
     names = sorted(vaults_table) if isinstance(vaults_table, dict) else []
-    return VaultCatalog(
+    return ConfiguredVaults(
         default_name=default if isinstance(default, str) else "",
-        entries=tuple(_catalog_entry(config, name) for name in names if name),
+        entries=tuple(_configured_vault(config, name) for name in names if name),
     )
 
 
-def _catalog_entry(config: dict[str, Any], name: str) -> CatalogEntry:
+def _configured_vault(config: dict[str, Any], name: str) -> ConfiguredVault:
     raw_path = _vault_path_entry(config, name)
     if raw_path is None:
-        return CatalogEntry(name=name, root=None, problem=VaultProblem.NO_PATH)
+        return ConfiguredVault(name=name, root=None, problem=VaultProblem.NO_PATH)
     root = Path(os.path.expandvars(raw_path)).expanduser()
-    return CatalogEntry(name=name, root=root, problem=_first_problem(root))
+    return ConfiguredVault(name=name, root=root, problem=_first_problem(root))
 
 
 def _first_problem(root: Path) -> VaultProblem | None:
@@ -318,8 +318,8 @@ def _is_there_as(path: Path, is_expected_kind: Callable[[int], bool]) -> bool:
         return False
 
 
-def _listed(entry: CatalogEntry) -> dict[str, Any]:
-    """Project one catalog entry onto the listing's row, with the path as configured."""
+def _listed(entry: ConfiguredVault) -> dict[str, Any]:
+    """Project one configured vault onto the listing's row, with the path as configured."""
     return {
         "name": entry.name,
         "path": "" if entry.root is None else str(entry.root),

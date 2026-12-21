@@ -29,7 +29,7 @@ from knotica.core.attention_signals import (
     attention_counts,
     render_signals,
 )
-from knotica.core.config import CatalogEntry, VaultProblem
+from knotica.core.config import ConfiguredVault, VaultProblem
 from knotica.core.goals.project import GoalsSummary, summary_dict
 from knotica.core.last_activity import ActivityUnavailable, Times
 from knotica.core.metrics import (
@@ -79,7 +79,7 @@ class Managed(StrEnum):
     STANDALONE = "standalone"
 
 
-def managed_of(entry: CatalogEntry) -> Managed:
+def managed_of(entry: ConfiguredVault) -> Managed:
     """How a configured vault is managed: derived here for every entry, never configured."""
     return Managed.STANDALONE
 
