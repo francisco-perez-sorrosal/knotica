@@ -78,6 +78,7 @@ class TransactionOperation(Enum):
     UNATTENDED_REVERT = ("unattended-revert", "unattended_revert", "decision")
     GOALS_APPROVE = ("goals-approve", "goals_approve", "decision")
     HOT_WRITE = ("hot-write", "hot_write", "decision")
+    VAULT_CHARTER_APPROVE = ("vault-charter-approve", "vault_charter_approve", "decision")
 
     # Records of what a run produced or where it stands, and vault upkeep.
     LOOP_STATE = ("loop-state", "loop", "record")
@@ -99,6 +100,7 @@ class TransactionOperation(Enum):
     REPAIR = ("repair", "repair", "record")
     GOAL_VERDICT = ("goal-verdict", "goal_verdict", "record")
     PROGRESS_APPEND = ("progress-append", "progress_append", "record")
+    CATALOG_BUILD = ("catalog-build", "catalog_build", "record")
 
 
 class MergeOperation(Enum):

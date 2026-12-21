@@ -48,6 +48,7 @@ HUMAN_DECISIONS = frozenset(
         "unattended-revert",
         "goals-approve",
         "hot-write",
+        "vault-charter-approve",
     }
 )
 RECORDS = frozenset(
@@ -74,6 +75,7 @@ RECORDS = frozenset(
         "vault-init",
         "goal-verdict",
         "progress-append",
+        "catalog-build",
     }
 )
 ALL_OPERATIONS: tuple[CommitOperation, ...] = (
@@ -104,9 +106,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_forty_six_values():
+def test_the_closed_set_equals_the_frozen_set_of_forty_eight_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 46
+    assert len(OPERATION_BY_TRAILER) == 48
 
 
 def test_the_goals_and_session_operations_carry_their_tables():
@@ -123,6 +125,19 @@ def test_the_goals_and_session_operations_carry_their_tables():
         ("hot-write", "hot_write", "decision"),
         ("goal-verdict", "goal_verdict", "record"),
         ("progress-append", "progress_append", "record"),
+    ]
+
+
+def test_the_vault_charter_approval_and_the_catalog_build_carry_their_tables():
+    assert [
+        (member.trailer, member.subject_op, member.cls)
+        for member in (
+            TransactionOperation.VAULT_CHARTER_APPROVE,
+            TransactionOperation.CATALOG_BUILD,
+        )
+    ] == [
+        ("vault-charter-approve", "vault_charter_approve", "decision"),
+        ("catalog-build", "catalog_build", "record"),
     ]
 
 
