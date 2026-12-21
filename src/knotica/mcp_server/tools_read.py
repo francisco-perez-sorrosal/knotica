@@ -172,6 +172,7 @@ def register_read_tools(mcp: FastMCP) -> None:
                 resolve_read_scope(store, root, candidate), topic, page
             ),
             vault_name=vault,
+            reads_catalog=True,
         )
 
     @mcp.tool(name="search", description=_SEARCH_DESCRIPTION)
@@ -203,6 +204,7 @@ def register_read_tools(mcp: FastMCP) -> None:
                 .render()
             ),
             vault_name=vault,
+            reads_catalog=True,
         )
 
     @mcp.tool(name="list_links", description=_LIST_LINKS_DESCRIPTION)
@@ -241,7 +243,10 @@ def register_read_lane_tools(mcp: FastMCP) -> None:
 
 
 def _read(
-    operation: Callable[[VaultStore, Path], dict[str, Any]], vault_name: str = ""
+    operation: Callable[[VaultStore, Path], dict[str, Any]],
+    vault_name: str = "",
+    *,
+    reads_catalog: bool = False,
 ) -> ToolResult:
     """Resolve the vault per call and run ``operation``, envelope-ing every outcome.
 
@@ -249,10 +254,11 @@ def _read(
     ``default_vault``). An unconfigured vault yields the ``NOT_CONFIGURED``
     envelope before any store is built; a typed read exception from ``operation``
     is mapped to its failure envelope. Nothing reaches the transport as an
-    exception.
+    exception. Only ``search`` and ``read_page`` pass ``reads_catalog``: every
+    other read named with the catalog is refused by resolution.
     """
     try:
-        vault = resolve(vault=vault_name.strip() or None)
+        vault = resolve(vault=vault_name.strip() or None, reads_catalog=reads_catalog)
     except KnoticaError as error:
         return envelope.error_envelope(error)
     store = LocalFSStore(vault.path)

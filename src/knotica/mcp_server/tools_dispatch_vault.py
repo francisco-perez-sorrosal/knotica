@@ -171,9 +171,13 @@ def _dispatch(
 
 
 def _list_payload() -> dict[str, Any]:
-    catalog = list_vaults()
+    listing = list_vaults()
     return envelope.read_ok(
-        {"default_vault": catalog["default_vault"], "vaults": catalog["vaults"]}
+        {
+            "default_vault": listing["default_vault"],
+            "catalog_vault": listing["catalog_vault"],
+            "vaults": listing["vaults"],
+        }
     )
 
 
@@ -193,12 +197,13 @@ def _no_vault_configured(detail: str, cause: NotConfiguredCause) -> KnoticaError
 
 
 def _status_payload() -> dict[str, Any]:
-    diagnosis = diagnose()
-    catalog = list_vaults()
+    # The status reports the default as it stands, the catalog too; misconfig says what is wrong.
+    diagnosis = diagnose(reads_catalog=True)
+    listing = list_vaults()
     if diagnosis.vault is not None:
         active = {"name": diagnosis.vault.name, "path": str(diagnosis.vault.path), "ready": True}
     else:
-        active = {"name": catalog["default_vault"], "path": "", "ready": False}
+        active = {"name": listing["default_vault"], "path": "", "ready": False}
     headless = _headless_status()
     return envelope.read_ok(
         {
@@ -206,10 +211,10 @@ def _status_payload() -> dict[str, Any]:
             "config_path": str(config_file_path()),
             "config_state": diagnosis.state.value,
             "config_detail": diagnosis.detail,
-            "default_vault": catalog["default_vault"],
-            "vaults": catalog["vaults"],
+            "default_vault": listing["default_vault"],
+            "vaults": listing["vaults"],
             "headless": headless,
-            "misconfig": _collect_misconfig(diagnosis, catalog, headless),
+            "misconfig": _collect_misconfig(diagnosis, listing, headless),
         }
     )
 
@@ -379,17 +384,23 @@ def _headless_status() -> dict[str, Any]:
 
 
 def _collect_misconfig(
-    diagnosis: Any, catalog: dict[str, Any], headless: dict[str, Any]
+    diagnosis: Any, listing: dict[str, Any], headless: dict[str, Any]
 ) -> list[str]:
     """Human-readable problems worth surfacing; empty list == all good.
 
     Pure lean mode (no headless deps/credential) is NOT a misconfig — only an
-    *inconsistent* headless setup (credential present but deps missing) is.
+    *inconsistent* headless setup (credential present but deps missing) is. A
+    default set by hand to the catalog is reported here and never rewritten.
     """
     issues: list[str] = []
     if diagnosis.state is ConfigState.UNCONFIGURED:
         issues.append(f"{diagnosis.detail} {diagnosis.remediation}".strip())
-    for entry in catalog["vaults"]:
+    if listing["catalog_vault"] and listing["default_vault"] == listing["catalog_vault"]:
+        issues.append(
+            f"default_vault '{listing['default_vault']}' is the catalog, which holds nothing to"
+            " work in: choose a knowledge vault (vault action=list names them)"
+        )
+    for entry in listing["vaults"]:
         if not entry.get("ready"):
             where = entry.get("path") or "(no path)"
             why = entry.get("detail") or "not ready"

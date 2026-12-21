@@ -224,26 +224,30 @@ def register_status_lane_tools(mcp: FastMCP) -> None:
         )
 
 
-#: Views that never read the vault catalog -- ``scope`` is config + topic
+#: Views that never read the configured list -- ``scope`` is config + topic
 #: enumeration only, ``process_model`` reads no vault state at all, and
 #: ``attention`` reports on the active vault alone (its budget rules out the
 #: extra ``list_vaults`` config read on every poll).
-_CATALOG_FREE_VIEWS = frozenset({"scope", "process_model", "attention"})
+_LISTING_FREE_VIEWS = frozenset({"scope", "process_model", "attention"})
 
 
 def _wiki_payload(
     store: VaultStore, vault_path: Path, vault_name: str, *, topic: str, view: str = "summary"
 ) -> dict[str, Any]:
-    if view in _CATALOG_FREE_VIEWS:
+    if view in _LISTING_FREE_VIEWS:
         return gather_wiki_status(store, vault_path, topic=topic, vault_name=vault_name, view=view)
-    catalog = list_vaults()
+    listing = list_vaults()
+    # The switcher offers the knowledge vaults: the catalog is read, never switched to.
+    catalog = listing.get("catalog_vault")
     return gather_wiki_status(
         store,
         vault_path,
         topic=topic,
         vault_name=vault_name,
-        default_vault=str(catalog.get("default_vault") or vault_name),
-        available_vaults=list(catalog.get("vaults") or []),
+        default_vault=str(listing.get("default_vault") or vault_name),
+        available_vaults=[
+            entry for entry in listing.get("vaults") or [] if entry.get("name") != catalog
+        ],
         view=view,
     )
 

@@ -278,14 +278,22 @@ def _ready_diag() -> ConfigDiagnosis:
 
 
 def test_misconfig_empty_when_config_ready_and_headless_consistent() -> None:
-    catalog = {"default_vault": "main", "vaults": [{"name": "main", "path": "/v", "ready": True}]}
+    catalog = {
+        "default_vault": "main",
+        "catalog_vault": "",
+        "vaults": [{"name": "main", "path": "/v", "ready": True}],
+    }
     headless = {"credential_mode": "none", "deps_installed": False}
 
     assert vd._collect_misconfig(_ready_diag(), catalog, headless) == []
 
 
 def test_misconfig_flags_credential_present_but_deps_missing() -> None:
-    catalog = {"default_vault": "main", "vaults": [{"name": "main", "path": "/v", "ready": True}]}
+    catalog = {
+        "default_vault": "main",
+        "catalog_vault": "",
+        "vaults": [{"name": "main", "path": "/v", "ready": True}],
+    }
     headless = {"credential_mode": "api_key", "deps_installed": False}
 
     issues = vd._collect_misconfig(_ready_diag(), catalog, headless)
@@ -296,6 +304,7 @@ def test_misconfig_flags_credential_present_but_deps_missing() -> None:
 def test_misconfig_flags_a_not_ready_configured_vault() -> None:
     catalog = {
         "default_vault": "main",
+        "catalog_vault": "",
         "vaults": [{"name": "broken", "path": "/nope", "ready": False, "detail": "no SCHEMA.md"}],
     }
     headless = {"credential_mode": "none", "deps_installed": False}
