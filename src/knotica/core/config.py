@@ -139,16 +139,19 @@ class ConfiguredVaults:
 
     ``entries`` holds the catalog's entry too; a consumer that acts on vaults as on
     knowledge vaults walks ``knowledge``. ``catalog_name`` is ``""`` when none is registered.
+    ``catalog_aliases`` names the other entries whose root is the catalog's folder on disk.
     """
 
     default_name: str
     entries: tuple[ConfiguredVault, ...]
     catalog_name: str = ""
+    catalog_aliases: frozenset[str] = frozenset()
 
     @property
     def knowledge(self) -> tuple[ConfiguredVault, ...]:
-        """Every entry but the catalog's."""
-        return tuple(entry for entry in self.entries if entry.name != self.catalog_name)
+        """Every entry but the catalog's, under its name or another."""
+        not_knowledge = self.catalog_aliases | {self.catalog_name}
+        return tuple(entry for entry in self.entries if entry.name not in not_knowledge)
 
     @property
     def catalog(self) -> ConfiguredVault | None:
@@ -310,11 +313,44 @@ def configured_vaults(
     default = config.get("default_vault")
     vaults_table = config.get("vaults")
     names = sorted(vaults_table) if isinstance(vaults_table, dict) else []
+    entries = tuple(_configured_vault(config, name) for name in names if name)
+    catalog_name = _catalog_name(config)
     return ConfiguredVaults(
         default_name=default if isinstance(default, str) else "",
-        entries=tuple(_configured_vault(config, name) for name in names if name),
-        catalog_name=_catalog_name(config),
+        entries=entries,
+        catalog_name=catalog_name,
+        catalog_aliases=_catalog_aliases(entries, catalog_name),
     )
+
+
+def _catalog_aliases(entries: tuple[ConfiguredVault, ...], catalog_name: str) -> frozenset[str]:
+    """The other entries whose root is the catalog's folder, told by the folder's identity.
+
+    A name compared is not enough: the same path, a link to it, or another case of it on a
+    volume that ignores case all name the one folder, which no knowledge walk may enter.
+    """
+    catalog = next((entry for entry in entries if entry.name == catalog_name), None)
+    if catalog is None or catalog.root is None:
+        return frozenset()
+    folder = _folder_identity(catalog.root)
+    if folder is None:
+        return frozenset()
+    return frozenset(
+        entry.name
+        for entry in entries
+        if entry.name != catalog_name
+        and entry.root is not None
+        and _folder_identity(entry.root) == folder
+    )
+
+
+def _folder_identity(root: Path) -> tuple[int, int] | None:
+    """The device and inode ``root`` (links followed) names, or None when it cannot be read."""
+    try:
+        found = os.stat(root)
+    except (OSError, ValueError):  # ValueError: a NUL byte in the path, which TOML admits
+        return None
+    return (found.st_dev, found.st_ino)
 
 
 def _catalog_name(config: Mapping[str, Any]) -> str:

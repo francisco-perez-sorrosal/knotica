@@ -2,10 +2,10 @@
 
 The machine: two knowledge vaults, ``alpha`` (the default) and ``beta``, each with its topic
 switched on, and a catalog made by hand and registered as ``catalog_vault``. The catalog's folder
-``vaults`` holds a switch record reading ``on`` at its tip, written by hand, since no route
-knotica offers writes one there. The daemon's ticks, ``knotica service status`` and
-``knotica service install`` never take the catalog for a vault nor its folder for a topic; with no
-entry named the catalog, the same folder is walked as any vault is.
+``vaults`` holds a switch record reading ``on`` at its tip, written by hand. The daemon's ticks,
+``knotica service status`` and ``knotica service install`` never take the catalog for a vault nor
+its folder for a topic, nor another entry whose path is the catalog's folder by another spelling;
+with no entry named the catalog, the same folder is walked as any vault is.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -182,6 +183,44 @@ def test_an_entry_named_like_the_catalog_but_for_case_is_a_knowledge_vault(
 
     assert {item.vault for item in configured_topics(machine.config)} == {"alpha", "Cat"}
     assert set(_ticks(machine.config, cycles=1)) == {(machine.alpha, TOPIC), (machine.beta, TOPIC)}
+
+
+def _linked(catalog: Path) -> Path:
+    link = catalog.with_name("link-to-the-catalog")
+    link.symlink_to(catalog, target_is_directory=True)
+    return link
+
+
+def _cased(catalog: Path) -> Path:
+    variant = catalog.with_name(catalog.name.upper())
+    if not variant.is_dir():
+        pytest.skip("this volume tells the cases of a path apart")
+    return variant
+
+
+@pytest.mark.parametrize(
+    "spelled",
+    [
+        pytest.param(lambda catalog: catalog, id="the-same-path"),
+        pytest.param(_linked, id="a-link-to-it"),
+        pytest.param(_cased, id="its-path-in-another-case"),
+    ],
+)
+def test_an_entry_whose_folder_is_the_catalogs_under_another_name_is_not_walked(
+    machine: Machine, spelled: Callable[[Path], Path]
+) -> None:
+    _configure(
+        machine.config,
+        default="alpha",
+        catalog_vault=CATALOG,
+        alias=spelled(machine.catalog),
+        alpha=machine.alpha,
+        beta=machine.beta,
+        cat=machine.catalog,
+    )
+
+    assert {item.vault for item in configured_topics(machine.config)} == {"alpha", "beta"}
+    assert _ticks(machine.config, cycles=1) == [(machine.alpha, TOPIC), (machine.beta, TOPIC)]
 
 
 # --- the service's commands -----------------------------------------------------------------
