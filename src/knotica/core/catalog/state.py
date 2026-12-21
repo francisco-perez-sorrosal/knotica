@@ -6,9 +6,10 @@ overview and the check read the same facts once and ask it for every vault. A va
 be read is a hole, which the overview owns; it is never asked about here.
 
 ``read_catalog`` is the one read of the catalog itself, once per call: the stamp at its default
-tip, its history for the newest commit's operation and the newest build, and each configured
-knowledge vault's tip. Its state is derived from those facts and never stored; a catalog that
-cannot be relied on answers why, in a value, and never raises.
+tip, its history for the newest commit's operation and the newest build, what differs between that
+build and the tip when a person committed since, and each configured knowledge vault's tip. Its
+state is derived from those facts and never stored; a catalog that cannot be relied on answers
+why, in a value, and never raises.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
+from knotica.core.catalog.render import EXEMPT_PATHS
 from knotica.core.catalog.stamp import (
     STAMP_PATH,
     HoleEntry,
@@ -160,8 +162,9 @@ class Freshness:
 
 @dataclass(frozen=True)
 class CatalogRead:
-    """A catalog that reads: its stamp, whether its newest commit was a person's, how current it
-    is, and when and at which commit it was last built (``None`` when its history holds no build).
+    """A catalog that reads: its stamp, whether a person changed what a build writes since its
+    newest build, how current it is, and when and at which commit it was last built (``None`` when
+    its history holds no build).
 
     ``built_at`` is the build commit's time as UTC text, ``YYYY-MM-DDTHH:MM:SSZ``.
     """
@@ -202,7 +205,7 @@ def read_catalog(configured: ConfiguredVaults) -> CatalogRead | NoCatalog | Cata
         stamp = _stamp_at(vcs, tip)
         if isinstance(stamp, CatalogUnreadable):
             return stamp
-        return _read_with(stamp, vcs.history_rows(tip), configured.knowledge)
+        return _read_with(stamp, vcs, vcs.history_rows(tip), configured.knowledge)
     except _READ_FAILURES:
         return CatalogUnreadable()
 
@@ -223,17 +226,35 @@ def _stamp_at(vcs: VaultVcs, tip: str) -> Stamp | CatalogUnreadable:
 
 
 def _read_with(
-    stamp: Stamp, history: list[HistoryRow], knowledge: tuple[ConfiguredVault, ...]
+    stamp: Stamp,
+    vcs: VaultVcs,
+    history: list[HistoryRow],
+    knowledge: tuple[ConfiguredVault, ...],
 ) -> CatalogRead:
     builds = [row for row in history if _is_build(row)]
     built = max(builds, key=lambda row: row.committed_at, default=None)
     return CatalogRead(
         stamp=stamp,
-        changed_by_hand=not _is_build(history[0]),
+        changed_by_hand=_changed_by_hand(vcs, history[0], built),
         freshness=_freshness(stamp, knowledge),
         built_at=None if built is None else _utc_text(built.committed_at),
         built_commit=None if built is None else built.sha,
     )
+
+
+def _changed_by_hand(vcs: VaultVcs, newest: HistoryRow, built: HistoryRow | None) -> bool:
+    """Whether a tracked file but the two a build never writes differs from the newest build's.
+
+    Only what differs counts, never that a person committed: a commit that touches only the log or
+    the format record, changes nothing, or changes a file and puts it back leaves the catalog as
+    its build made it, and the next build, having nothing to write, makes no commit to settle it.
+    A tip that is a build's costs no read beyond the history; a history with no build is all hand.
+    """
+    if built is None:
+        return True
+    if _is_build(newest):
+        return False
+    return any(path not in EXEMPT_PATHS for path in vcs.changed_paths(built.sha, newest.sha))
 
 
 def _is_build(row: HistoryRow) -> bool:

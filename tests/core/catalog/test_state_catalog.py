@@ -241,6 +241,7 @@ def test_the_next_build_makes_a_hand_changed_catalog_current_again(machine: Mach
 
 def test_a_commit_whose_trailer_block_is_incomplete_is_not_a_build(machine: Machine) -> None:
     world = machine()
+    (world.catalog / "note.md").write_text("Added under half a block.\n", encoding="utf-8")
     commit_all(world.catalog, "half a block\n\nKnotica-Operation: catalog-build", HAND_AT)
 
     assert read(world).state is CatalogState.CHANGED_BY_HAND
@@ -250,7 +251,7 @@ def test_a_stamp_edited_by_hand_with_the_trailers_of_a_build_removed_is_changed_
     machine: Machine,
 ) -> None:
     world = machine()
-    build_commit(world.catalog, world.stamp, HAND_AT, by_hand=True)
+    build_commit(world.catalog, Stamp(world.stamp.vaults[:1]), HAND_AT, by_hand=True)
 
     assert read(world).state is CatalogState.CHANGED_BY_HAND
 
