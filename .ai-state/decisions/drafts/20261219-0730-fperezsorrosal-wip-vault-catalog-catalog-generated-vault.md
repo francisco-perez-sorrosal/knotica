@@ -16,6 +16,10 @@ affected_files:
   - src/knotica/core/transaction.py
   - src/knotica/core/vault_scaffold.py
   - src/knotica/core/overview_read.py
+  - src/knotica/service/manager.py
+  - src/knotica/mcp_server/tools_read.py
+  - src/knotica/mcp_server/tools_status.py
+  - src/knotica/mcp_server/tools_dispatch_vault.py
 affected_reqs: []
 dissent: "On the default vault, my recommendation was to leave vault action=use unchanged: every write to the catalog is already refused, and the refusal changes a landed unit. The owner's choice is shown wrong if the refusal blocks a flow a person wants (reading the catalog with the lanes by default), or if hand-set defaults naming the catalog keep appearing in status misconfig lists. On the form: computing the listing per call and never storing it would add no vault, no registration and no write guard, and could never be stale; it loses only the roadmap's words (a small generated vault the existing search reads) and step 6.8's file-backed counterpart. Refuted if the catalog's stale and changed-by-hand states turn out to be what operators mostly see."
 ---
@@ -27,6 +31,8 @@ The owner decided at intake that the catalog is a generated git vault, registere
 ## Decision
 
 core/catalog/ is a new package: gather reads every configured knowledge vault at its default branch's tip through a new VaultVcs mixin (core/vcs_content.py); render writes the listing byte-deterministically; stamp holds .knotica/catalog.json; build commits through VaultTransaction with CATALOG_BUILD (trailer catalog-build, class record) only when the listing changed; create (person only) renders the first listing, scaffolds the folder with one commit and registers the catalog with one atomic configuration write (config_write.register_catalog). The configuration's catalog_vault key names it; the stamp's presence makes VaultTransaction._admit refuse every other operation (core/catalog/guard.py). config_write, the one writer of default_vault, refuses the catalog's name, so vault action=use, add or create with make_default, and knotica init are refused with INVALID_ARGUMENT; a configuration edited by hand to name it is one entry of vault action=status's misconfig list, and nothing rewrites it.
+
+Fitted to the trials of 2026-12-19. The catalog's tree is SCHEMA.md, log.md, .gitignore (.knotica/locks/), .knotica/format.json, .knotica/catalog.json, vaults/<folder>/vault.md and vaults/<folder>/topics/<folder>.md (the scored pages and nothing else) and about/<folder>.md (what the check never scores). create's one commit, made by vault_scaffold.scaffold_catalog before any transaction can touch the folder, holds every one of those files, the floor's record written by _record_format_level and log.md with one dated entry; the build writes every generated file that differs and deletes every other tracked file except log.md and .knotica/format.json, in one transaction with slot root, and refuses a catalog with no commit before any transaction (GIT_ERROR). The configured listing answers knowledge and catalog: the daemon's configured_topics, the overview, wiki_status's available_vaults and the build walk the knowledge vaults only, and vault action=list adds catalog_vault. config.diagnose declines the catalog's name to every caller but search, read_page and vault action=status, and resolve answers INVALID_ARGUMENT for it, so no other unit reads it as a knowledge vault and no billed unit reaches it; the stamp guard in VaultTransaction._admit, first and before any git read, still refuses a write reached through a folder.
 
 ## Considered Options
 

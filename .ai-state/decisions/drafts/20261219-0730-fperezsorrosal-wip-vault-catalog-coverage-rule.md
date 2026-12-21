@@ -25,6 +25,8 @@ The owner decided the check decides from search alone and asks no model, and tha
 
 core/catalog/coverage.py validates the question (1 to 1,000 code points), resolves the catalog (else answers no_catalog), searches with topic=vaults paging while scores stay at or above close, maps hits through the stamp's folders, sorts by REQ-18's order, lists at most twenty, derives the verdict and the ready report, and states both thresholds (core/catalog/thresholds.py, one declaration).
 
+Fitted to the trials of 2026-12-19. The scanned folder vaults/ holds only coverage texts: what the check never scores lives in about/<folder>.md at the catalog's root, so the search's corpus statistics are the coverage texts' alone and a word found only there is no hit (trial T1 found the about pages moving every score). SCHEMA.md and log.md move no score under topic=vaults (identical to four decimals with a 3-line and a 5,002-line log), so the log is the transaction's ordinary dated entry and the fixed-form log fallback is withdrawn.
+
 ## Considered Options
 
 ### Search scoped to the listing, two thresholds (chosen)

@@ -14,6 +14,7 @@ affected_files:
   - src/knotica/core/config.py
   - src/knotica/core/overview.py
   - src/knotica/core/overview_read.py
+  - src/knotica/service/manager.py
 affected_reqs: []
 dissent: "Keeping the existing names and calling the new thing a directory or an index in the code would touch no landed file; it leaves the code saying catalog for one thing and every document and surface for another."
 ---
@@ -24,7 +25,7 @@ The code already says catalog for the configuration's list; the roadmap, the spe
 
 ## Decision
 
-Rename in one commit, tests included; nothing on the wire changes (vault action=list answers default_vault and vaults).
+Rename in one commit, tests included; nothing on the wire changes (vault action=list answers default_vault and vaults). The rename also reaches service/manager.py, which reads the listing for the daemon (trial T3). The listing's split into knowledge vaults and the catalog, and vault action=list's catalog_vault field, are the catalog's decision, not this rename's.
 
 ## Considered Options
 

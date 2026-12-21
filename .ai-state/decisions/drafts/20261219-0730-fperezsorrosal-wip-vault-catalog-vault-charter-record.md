@@ -15,6 +15,8 @@ affected_files:
   - src/knotica/core/format_level.py
   - src/knotica/core/operation_classes.py
   - src/knotica/core/capabilities.py
+  - tests/test_format_level.py
+  - tests/test_vault_layout.py
 affected_reqs: []
 dissent: "A visible root file would let the owner edit the charter in Obsidian and see it in every reader, and a write class open to agents would let an agent draft and store the owner's words after a conversational approval. Refuted for the first if the owner asks to edit a charter by hand; for the second if approvals routinely wait on the owner's presence."
 ---
@@ -26,6 +28,8 @@ Step 2.3 needs each vault to say what it covers in its owner's words (ROADMAP bl
 ## Decision
 
 A new module core/vault_charter.py holds the record: kind (closed StrEnum), summary, covers, leaves_out, owner_words, approved_at, approved_by and carried extras, with the topic charter's limits. The reader answers set (with newer when schema_version is above 1), absent or unreadable (malformed or read_failed); a link at the path is unreadable. A new operation core/operations/vault_charter_approve.py is the one writer: a dry run takes no lock; an apply looks for a merge in progress and refuses, then commits through VaultTransaction with VAULT_CHARTER_APPROVE (trailer vault-charter-approve, class decision), which is in INSTRUMENT_OPERATIONS. vault_layout gains the MachineRecord kind for the depth-2 path, so a merge that adds, changes or deletes it is refused. format_level states the shape Kept at level 1.
+
+Fitted to the trials of 2026-12-19 (trial T4). The record, its kind and the guard land in one commit with: the record type the digest reads; the kind's _RECORD_NAMES text and its match arm after the format arm; format_level's RECORD_SHAPES row and Kept line; tests/test_format_level.py's RECORDS and GUARDED_KINDS entries; and the removed charter-at-the-root parameter of tests/test_vault_layout.py, with a test that the path is the new kind. unattended_repair_read._NEVER_RESTORED and unattended_facts._SET_OF_RECORD list neither the topic charter nor this kind. A charter committed while the checkout is off the default branch can never be merged to it. The owner decided on 2026-12-20 that the apply refuses there, as a topic charter's approval already does: the dry run lists it as a problem of its own kind, the one problem about the vault and not the draft, and the apply reads the checkout again under the lock, with the topic charter's message and fix.
 
 ## Considered Options
 
