@@ -156,12 +156,13 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | Package | Modules |
 |---|---|
 | `src/knotica/` | 1 |
-| `src/knotica/cli/` | 32 |
+| `src/knotica/cli/` | 33 |
 | `src/knotica/core/` | 107 |
+| `src/knotica/core/catalog/` | 14 |
 | `src/knotica/core/gapfill/` | 7 |
 | `src/knotica/core/goals/` | 10 |
 | `src/knotica/core/notes/` | 8 |
-| `src/knotica/core/operations/` | 23 |
+| `src/knotica/core/operations/` | 24 |
 | `src/knotica/core/records/` | 11 |
 | `src/knotica/core/session/` | 11 |
 | `src/knotica/dashboard/` | 1 |
@@ -171,7 +172,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | `src/knotica/evals/golden/` | 8 |
 | `src/knotica/evals/harness/` | 11 |
 | `src/knotica/guillotine/` | 9 |
-| `src/knotica/mcp_server/` | 53 |
+| `src/knotica/mcp_server/` | 54 |
 | `src/knotica/okf/` | 11 |
 | `src/knotica/programs/` | 2 |
 | `src/knotica/search/` | 4 |

@@ -326,6 +326,8 @@ tier: integration
 selectors:
   - strategy: pytest-globs
     arg:
+      - tests/core/catalog/
+      - tests/core/charter/
       - tests/core/session/
       - tests/test_access_decision.py
       - tests/test_access_refusal_fix.py
@@ -451,6 +453,7 @@ file_dependencies:
   - "src/knotica/core/principal.py"
   - "src/knotica/core/process_model.py"
   - "src/knotica/core/prompts.py"
+  - "src/knotica/core/catalog/"
   - "src/knotica/core/records/"
   - "src/knotica/core/session/"
   - "src/knotica/core/retrieval_diagnostics.py"
@@ -477,6 +480,7 @@ file_dependencies:
   - "src/knotica/core/operations/migrate.py"
   - "src/knotica/core/operations/reflow_sources.py"
   - "src/knotica/core/operations/store_source.py"
+  - "src/knotica/core/operations/vault_charter_approve.py"
   - "src/knotica/core/operations/write_page.py"
 integration_boundaries: ["mcp-surface", "cli-surface", "service-lifecycle", "loop-runtime"]   # planner-owned; core/process_model.py is projected by the lane dispatchers (mcp-surface) and by `knotica lane` (cli-surface) — process-swimlanes M1/M2; wiki_status view="attention" reads service.manager.status() (service-lifecycle) and read_runner_liveness (loop-runtime) for cross-topic runner liveness — process-swimlanes M2/2.1
 parallel_safe: true
