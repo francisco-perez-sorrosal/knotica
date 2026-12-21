@@ -53,6 +53,7 @@ ENTRY_OF_A_READ_VAULT = {
     "name",
     "default",
     "managed",
+    "managed_reason",
     "status",
     "last_activity",
     "attention",
@@ -63,7 +64,11 @@ ENTRY_OF_A_HOLE = {"name", "default", "managed", "status", "reason"}
 #: Every key the answer may hold, by the field it sits under; nothing totals or ranks.
 ALLOWED_KEYS = {
     ("", "vaults"),
-    *(("vaults", key) for key in ENTRY_OF_A_READ_VAULT | {"reason"}),
+    *(
+        ("vaults", key)
+        for key in ENTRY_OF_A_READ_VAULT
+        | {"reason", "catalog_state", "built_at", "built_commit", "vaults_listed"}
+    ),
     *(
         ("vaults.last_activity", key)
         for key in ("status", "human", "agent", "gate", "policy", "unattributed")

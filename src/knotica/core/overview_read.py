@@ -44,7 +44,17 @@ from pathlib import Path
 from knotica.core.attention_signals import Signal
 from knotica.core.autonomy import AutonomyReading, Off, On, read_switches
 from knotica.core.band import render_band
-from knotica.core.catalog.state import Standalone, StandaloneReason
+from knotica.core.catalog.stamp import Stamp
+from knotica.core.catalog.state import (
+    CatalogRead,
+    CatalogUnreadable,
+    Connection,
+    NoCatalog,
+    Standalone,
+    StandaloneReason,
+    connection_of,
+    read_catalog,
+)
 from knotica.core.config import (
     ConfiguredVault,
     ConfigProblem,
@@ -54,6 +64,8 @@ from knotica.core.config import (
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.goals.project import GoalsSummary
 from knotica.core.goals.read import goals_summary, read_goals_files
+from knotica.core.goals.record import Absent as CharterAbsent
+from knotica.core.goals.record import Unreadable as CharterUnreadable
 from knotica.core.kept_whole import Absent, Unreadable, read_for_rewrite
 from knotica.core.last_activity import ActivityRead, ActivityUnavailable, fold_activity
 from knotica.core.loop_state import LoopState, loop_state_path
@@ -61,6 +73,8 @@ from knotica.core.metrics import MAX_METRICS_LIMIT, read_metrics_window
 from knotica.core.overview import (
     Activity,
     Autonomy,
+    CatalogHole,
+    CatalogRow,
     FlightUnavailable,
     Managed,
     Overview,
@@ -82,7 +96,9 @@ from knotica.core.topic_trend import TrendInputs, decide_trend
 from knotica.core.topics import Unlistable, topic_listing
 from knotica.core.unattended_facts import VaultHistoryFacts
 from knotica.core.unattended_read import HistoryUnavailable, read_vault_history
+from knotica.core.vault_charter import CHARTER_PATH, VaultCharterRead, parse
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.vcs_content import TextAbsent, TextUnreadable
 from knotica.core.vcs_history import ActivityRow, HistoryRow
 from knotica.store import LocalFSStore, VaultStore
 
@@ -118,17 +134,46 @@ _MANIFEST_READ_FAILURES: tuple[type[BaseException], ...] = (*READ_FAILURES, Recu
 def read_overview(config_path: str | os.PathLike[str] | None = None) -> Overview | ConfigProblem:
     """Every configured vault, read; the configuration's own problem when it cannot be read.
 
-    The configuration is read fresh each call, and the default is the vault it names.
+    The configuration is read fresh each call, and the default is the vault it names. The catalog
+    is read once for the whole call and is one entry of the answer, never read as a vault.
     """
     vaults = configured_vaults(config_path)
     if isinstance(vaults, ConfigProblem):
         return vaults
+    catalog = read_catalog(vaults)
+    against = catalog.stamp if isinstance(catalog, CatalogRead) else catalog
+    knowledge = {entry.name for entry in vaults.knowledge}
     return Overview(
-        tuple(_read_vault(entry, entry.name == vaults.default_name) for entry in vaults.entries)
+        tuple(
+            _catalog_entry(entry, default, catalog)
+            if entry.name == vaults.catalog_name
+            else _read_vault(entry, default, against)
+            for entry in vaults.entries
+            if entry.name in knowledge or entry.name == vaults.catalog_name
+            for default in (entry.name == vaults.default_name,)
+        )
     )
 
 
-def _read_vault(entry: ConfiguredVault, default: bool) -> VaultEntry:
+def _catalog_entry(
+    entry: ConfiguredVault, default: bool, catalog: CatalogRead | NoCatalog | CatalogUnreadable
+) -> CatalogRow | CatalogHole:
+    if isinstance(catalog, CatalogRead):
+        return CatalogRow(
+            entry.name,
+            default,
+            catalog.state,
+            catalog.built_at,
+            catalog.built_commit,
+            catalog.vaults_listed,
+        )
+    reason = catalog.reason if isinstance(catalog, CatalogUnreadable) else VaultProblem.NO_PATH
+    return CatalogHole(entry.name, default, reason)
+
+
+def _read_vault(
+    entry: ConfiguredVault, default: bool, catalog: Stamp | NoCatalog | CatalogUnreadable
+) -> VaultEntry:
     # A configured vault has a root exactly when the entry has no path problem.
     if entry.root is None or entry.problem is not None:
         reason = entry.problem or VaultProblem.NO_PATH
@@ -143,15 +188,14 @@ def _read_vault(entry: ConfiguredVault, default: bool) -> VaultEntry:
         )
         return VaultHole(entry.name, default, Managed.STANDALONE, VaultProblem.UNREADABLE)
     names = [name for name in listing if not isinstance(name, Unlistable)]
-    reads = _read_vault_history(root, entry.name, names)
+    reads = _read_vault_history(root, entry.name, names, catalog)
     topics = tuple(
         _unlistable_hole(entry.name, item)
         if isinstance(item, Unlistable)
         else read_topic(store, root, entry.name, item, reads)
         for item in listing
     )
-    connection = Standalone(StandaloneReason.NO_CHARTER)
-    return VaultRead(entry.name, default, connection, _vault_activity(reads.activity), topics)
+    return VaultRead(entry.name, default, reads.connection, _vault_activity(reads.activity), topics)
 
 
 def autonomy_of(reading: AutonomyReading) -> Autonomy:
@@ -163,15 +207,23 @@ def autonomy_of(reading: AutonomyReading) -> Autonomy:
 class VaultReads:
     """What a vault's git gives for all its topics, read once: their times, the two unattended
     kinds' facts, each topic's autonomy at the default branch's tip, and each topic's work in
-    flight, which is not known for any topic when the vault's branches could not be read."""
+    flight, which is not known for any topic when the vault's branches could not be read. Its
+    connection to the catalog is one more fact of the same git: a vault whose git cannot be read
+    has a charter nothing can rely on."""
 
     activity: ActivityRead | ActivityUnavailable
     history: VaultHistoryFacts | HistoryUnavailable
     switches: Mapping[str, AutonomyReading]
     work_in_flight: Mapping[str, WorkInFlight] | FlightUnavailable = FlightUnavailable()
+    connection: Connection = Standalone(StandaloneReason.CHARTER_UNREADABLE)
 
 
-def _read_vault_history(root: Path, vault_name: str, topic_names: list[str]) -> VaultReads:
+def _read_vault_history(
+    root: Path,
+    vault_name: str,
+    topic_names: list[str],
+    catalog: Stamp | NoCatalog | CatalogUnreadable,
+) -> VaultReads:
     """The vault's reads, one history log among them; a failure of reading leaves nothing known.
 
     Nothing known is the safe answer: no times, neither kind decided, and every topic ``off``,
@@ -206,7 +258,40 @@ def _read_vault_history(root: Path, vault_name: str, topic_names: list[str]) -> 
         history,
         switches,
         _read_work_in_flight(vcs, vault_name, topic_names),
+        _connection_in(vcs, vault_name, catalog),
     )
+
+
+def _connection_in(
+    vcs: VaultVcs, vault_name: str, catalog: Stamp | NoCatalog | CatalogUnreadable
+) -> Connection:
+    """The vault's connection to the catalog, from its charter and tip at the default branch.
+
+    Two reads, constant in the vault's topics. A failure of reading leaves a charter nothing can
+    rely on, and the vault reads on its own for that.
+    """
+    try:
+        tip = vcs.default_tip()
+        charter = _charter_at(vcs, tip)
+    except READ_FAILURES as failure:
+        _LOGGER.warning(
+            "overview: charter of vault %r could not be read: %r",
+            vault_name,
+            failure,
+            exc_info=failure,
+        )
+        tip, charter = None, CharterUnreadable("read_failed", type(failure).__name__)
+    return connection_of(charter, catalog, vault_name, tip)
+
+
+def _charter_at(vcs: VaultVcs, tip: str | None) -> VaultCharterRead:
+    """The charter at ``tip``, never the working tree's; a vault with no commit has none."""
+    text = None if tip is None else vcs.text_at(tip, CHARTER_PATH)
+    if text is None or isinstance(text, TextAbsent):
+        return CharterAbsent()
+    if isinstance(text, TextUnreadable):
+        return CharterUnreadable(text.reason)
+    return parse(text)
 
 
 def _read_work_in_flight(
