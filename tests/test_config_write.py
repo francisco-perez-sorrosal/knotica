@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from knotica.core import config as config_mod
 from knotica.core import config_write
 from knotica.core.errors import ErrorCode, KnoticaError
 
@@ -318,3 +319,165 @@ def test_a_vault_path_with_an_astral_character_survives_the_next_write(tmp_path:
         "would silently rebuild it from nothing"
     )
     assert data["default_vault"] == "main"
+
+
+# ---------------------------------------------------------------------------
+# Registering the catalog: its entry and ``catalog_vault`` in one write
+# ---------------------------------------------------------------------------
+
+
+def _knowledge_config(path: Path) -> Path:
+    """A configuration with one knowledge vault, the default, and a ``[loop]`` table."""
+    path.write_text(
+        'schema_version = 1\ndefault_vault = "kv"\n\n'
+        '[vaults.kv]\npath = "/data/kv"\n\n'
+        "[loop]\neval_min_interval_hours = 1\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_registering_the_catalog_writes_its_entry_and_names_it_the_catalog(tmp_path: Path):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+
+    config_write.register_catalog(cfg, "cat", tmp_path / "cat")
+
+    assert _load(cfg) == {
+        "schema_version": 1,
+        "default_vault": "kv",
+        "catalog_vault": "cat",
+        "vaults": {"kv": {"path": "/data/kv"}, "cat": {"path": str(tmp_path / "cat")}},
+        "loop": {"eval_min_interval_hours": 1},
+    }
+
+
+def test_a_registered_catalog_reads_back_as_the_catalog_and_its_dump_is_a_fixed_point(
+    tmp_path: Path,
+):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+
+    config_write.register_catalog(cfg, "cat", "/data/cat")
+
+    written = cfg.read_text(encoding="utf-8")
+    assert config_write.dump_config_toml(config_write.read_config(cfg)) == written
+    assert config_mod.list_vaults(cfg)["catalog_vault"] == "cat"
+    assert written.index('catalog_vault = "cat"') < written.index("[vaults.kv]"), (
+        "the key is a top-level scalar, so it must precede every table header"
+    )
+
+
+def test_registering_the_catalog_creates_the_configuration_when_there_is_none(tmp_path: Path):
+    cfg = tmp_path / "nested" / "config.toml"
+
+    config_write.register_catalog(cfg, "cat", "/data/cat")
+
+    assert _load(cfg) == {
+        "schema_version": 1,
+        "catalog_vault": "cat",
+        "vaults": {"cat": {"path": "/data/cat"}},
+    }
+
+
+def test_the_other_writers_keep_the_registered_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from knotica.mcp_server import tools_vault
+
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    config_write.register_catalog(cfg, "cat", "/data/cat")
+    monkeypatch.setenv("KNOTICA_CONFIG", str(cfg))
+
+    config_write.upsert_vault(cfg, "kv2", "/data/kv2", make_default=True)
+    config_write.set_default_vault(cfg, "kv")
+    tools_vault._write_loop_cadence_config({"eval_min_interval_hours": 4})
+
+    data = _load(cfg)
+    assert data["catalog_vault"] == "cat"
+    assert data["default_vault"] == "kv"
+    assert data["loop"] == {"eval_min_interval_hours": 4}
+    assert set(data["vaults"]) == {"kv", "kv2", "cat"}
+
+
+def test_a_failure_before_the_rename_leaves_the_configuration_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    before = cfg.read_bytes()
+
+    def _fail(*_args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config_write.os, "replace", _fail)
+
+    with pytest.raises(OSError):
+        config_write.register_catalog(cfg, "cat", "/data/cat")
+
+    assert cfg.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["config.toml"], "no temp file may linger"
+
+
+def test_a_second_catalog_is_refused_naming_the_registered_one(tmp_path: Path):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    config_write.register_catalog(cfg, "cat", "/data/cat")
+    before = cfg.read_bytes()
+
+    with pytest.raises(KnoticaError) as exc:
+        config_write.register_catalog(cfg, "cat2", "/data/cat2")
+
+    assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+    assert exc.value.message == (
+        "Creating the catalog failed because this machine already has one: cat."
+    )
+    assert exc.value.fix == (
+        "Refresh it with vault action=catalog_build mode=apply; a machine has one catalog."
+    )
+    assert cfg.read_bytes() == before
+
+
+def test_a_catalog_named_by_hand_with_no_entry_still_counts_as_registered(tmp_path: Path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('catalog_vault = "ghost"\n\n[vaults.kv]\npath = "/data/kv"\n', encoding="utf-8")
+    before = cfg.read_bytes()
+
+    with pytest.raises(KnoticaError) as exc:
+        config_write.register_catalog(cfg, "cat", "/data/cat")
+
+    assert exc.value.message.endswith("already has one: ghost.")
+    assert cfg.read_bytes() == before
+
+
+def test_a_name_already_configured_is_refused_as_the_catalog(tmp_path: Path):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    before = cfg.read_bytes()
+
+    with pytest.raises(KnoticaError) as exc:
+        config_write.register_catalog(cfg, "kv", "/data/elsewhere")
+
+    assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+    assert exc.value.message == (
+        "Creating the catalog failed because kv is already a configured vault."
+    )
+    assert exc.value.fix == "Choose another name."
+    assert cfg.read_bytes() == before
+
+
+def test_a_catalog_name_with_a_dot_is_refused_by_the_bare_key_guard(tmp_path: Path):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    before = cfg.read_bytes()
+
+    with pytest.raises(KnoticaError) as exc:
+        config_write.register_catalog(cfg, "my.catalog", "/data/cat")
+
+    assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+    assert "[A-Za-z0-9_-]+" in exc.value.message
+    assert cfg.read_bytes() == before
+
+
+def test_registering_the_catalog_drops_comments_as_every_writer_does(tmp_path: Path):
+    # Stated, not endorsed: the dumper never kept a comment, and this writer is no exception.
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('# my vaults\n[vaults.kv]\npath = "/data/kv"\n', encoding="utf-8")
+
+    config_write.register_catalog(cfg, "cat", "/data/cat")
+
+    assert "#" not in cfg.read_text(encoding="utf-8")

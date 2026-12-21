@@ -28,6 +28,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+# The reader's own rule for the key, so a writer never counts a catalog the reader would not.
+from knotica.core.config import _catalog_name
 from knotica.core.errors import ErrorCode, KnoticaError
 
 __all__ = [
@@ -36,12 +38,16 @@ __all__ = [
     "dump_config_toml",
     "is_bare_key",
     "read_config",
+    "register_catalog",
     "set_default_vault",
     "upsert_vault",
 ]
 
 #: Config schema version this writer emits.
 SCHEMA_VERSION = 1
+
+#: The top-level key naming the generated catalog; :func:`register_catalog` is its one writer.
+_CATALOG_KEY = "catalog_vault"
 
 #: A TOML *bare* key -- the only shape a table-header segment may take here.
 _BARE_KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
@@ -151,6 +157,36 @@ def set_default_vault(config_path: Path, name: str) -> None:
         )
     data["schema_version"] = SCHEMA_VERSION
     data["default_vault"] = name
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(config_path, dump_config_toml(data))
+
+
+def register_catalog(config_path: Path, name: str, vault_path: Path | str) -> None:
+    """Add the catalog's ``[vaults.<name>]`` entry and name it ``catalog_vault``, in one write.
+
+    A machine has one catalog, and its name is no knowledge vault's: a catalog
+    already registered (even one whose entry was removed by hand) and a name
+    already configured are refused with ``INVALID_ARGUMENT`` before the file is
+    touched, as is a name the bare-key guard of :func:`_emit_table` rejects.
+    """
+    data = read_config(config_path)
+    registered = _catalog_name(data)
+    if registered:
+        raise KnoticaError(
+            code=ErrorCode.INVALID_ARGUMENT,
+            message=f"Creating the catalog failed because this machine already has one: {registered}.",
+            fix="Refresh it with vault action=catalog_build mode=apply; a machine has one catalog.",
+        )
+    vaults = data.setdefault("vaults", {})
+    if name in vaults:
+        raise KnoticaError(
+            code=ErrorCode.INVALID_ARGUMENT,
+            message=f"Creating the catalog failed because {name} is already a configured vault.",
+            fix="Choose another name.",
+        )
+    data["schema_version"] = SCHEMA_VERSION
+    data[_CATALOG_KEY] = name
+    vaults[name] = {"path": str(vault_path)}
     config_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(config_path, dump_config_toml(data))
 
