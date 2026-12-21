@@ -41,7 +41,7 @@ from knotica.core.catalog.stamp import STAMP_PATH
 from knotica.core.catalog.state import CatalogRead, CatalogState, read_catalog
 from knotica.core.config import ConfiguredVault, ConfiguredVaults, VaultProblem, configured_vaults
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.lock import vault_lock
+from knotica.core.lock import LOCK_RELATIVE_PATH, vault_lock
 from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction
 from knotica.core.vault_layout import FORMAT_RECORD_PATH
@@ -51,6 +51,7 @@ from .worlds import BUILDER, OWNER, commit_all, configure, knowledge_vault
 
 CATALOG = "knotica-catalog"
 LOG = "log.md"
+LOCK_FILE = LOCK_RELATIVE_PATH.as_posix()
 AGENT = Principal("agent", "claude", "mcp")
 GATE = Principal("gate", "ci", "cli")
 EVERY_KIND = pytest.mark.parametrize("principal", [OWNER, AGENT, GATE, BUILDER], ids=str)
@@ -436,6 +437,40 @@ def test_a_hand_deleted_ignore_file_and_format_record_settle_in_one_commit_and_t
     assert _tracked(machine.catalog) == _fresh(machine)
 
 
+def _lock_tracked_without_ignore_file(catalog: Path) -> None:
+    """A person deletes ``.gitignore`` and commits everything, the build's lock file with it."""
+    run_git(catalog, "rm", "-q", ".gitignore")
+    _hand_commit(catalog)
+
+
+def _lock_force_added(catalog: Path) -> None:
+    run_git(catalog, "add", "-f", LOCK_FILE)
+    run_git(catalog, "commit", "-q", "-m", "by hand")
+
+
+@pytest.mark.parametrize(
+    ("track_the_lock", "commits"),
+    [(_lock_tracked_without_ignore_file, 1), (_lock_force_added, 0)],
+    ids=["ignore-file-deleted", "force-added"],
+)
+def test_a_tracked_lock_file_is_never_deleted_and_the_catalog_settles(
+    machine: Machine, track_the_lock: Callable[[Path], None], commits: int
+) -> None:
+    _page_committed_in(machine.vaults["alpha"])
+    assert applied(machine).committed
+    track_the_lock(machine.catalog)
+    assert LOCK_FILE in _tracked(machine.catalog)
+    before = _count(machine.catalog)
+
+    first = applied(machine)
+    again = applied(machine)
+
+    assert LOCK_FILE not in first.plan.deletes and not again.committed
+    assert _count(machine.catalog) == before + commits
+    assert (machine.catalog / ".gitignore").is_file()
+    assert LOCK_FILE in _tracked(machine.catalog)
+
+
 def test_the_log_and_the_format_record_are_kept_whatever_they_hold(machine: Machine) -> None:
     (machine.catalog / LOG).write_text("# Log\n\nA person's line.\n", encoding="utf-8")
     _page_committed_in(machine.vaults["beta"])
@@ -639,6 +674,32 @@ def test_a_stamp_removed_while_the_apply_waits_is_refused_and_nothing_is_deleted
     assert "is not a catalog" in raised.value.message
     assert _message(machine.catalog).strip() == "no longer a catalog"
     assert "vaults/alpha/vault.md" in _tracked(machine.catalog)
+
+
+def test_a_stamp_removed_during_the_gather_under_the_lock_is_refused_and_nothing_is_deleted(
+    machine: Machine,
+) -> None:
+    (machine.catalog / "note.md").write_text("A person's note.\n", encoding="utf-8")
+    _hand_commit(machine.catalog)
+    calls = 0
+
+    def unstamping_under_the_lock(configured: ConfiguredVaults) -> Listing | FolderCollision:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            run_git(machine.catalog, "rm", "-q", STAMP_PATH)
+            _hand_commit(machine.catalog, "no longer a catalog")
+        return gather_at_tips(configured)
+
+    with pytest.raises(KnoticaError) as raised:
+        applied(machine, gather=unstamping_under_the_lock)
+
+    assert calls == 2
+    assert raised.value.code is ErrorCode.INVALID_ARGUMENT
+    assert "is not a catalog" in raised.value.message
+    assert _message(machine.catalog).strip() == "no longer a catalog"
+    assert {"note.md", "vaults/alpha/vault.md"} <= set(_tracked(machine.catalog))
+    assert _status(machine.catalog) == ""
 
 
 def test_a_merge_begun_while_the_apply_waits_is_refused_and_left_in_progress(

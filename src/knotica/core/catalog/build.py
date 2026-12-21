@@ -58,7 +58,8 @@ _SLOT = "root"
 _FILE_NAME_MAX_BYTES = 255
 _PAGE_SUFFIX = ".md"
 _UNCOMMITTED_SHOWN = 10
-#: The lock's folder is the transaction's, made by every build; it is never the catalog's content.
+#: The lock's folder is the transaction's, made by every build; it is never the catalog's content,
+#: so a build neither reports it as uncommitted nor deletes it when a person has committed it.
 _LOCKS = LOCK_RELATIVE_PATH.parent.as_posix()
 _READ_FAILURES = (GitError, OSError, ValueError, subprocess.TimeoutExpired)
 
@@ -330,7 +331,11 @@ def _no_vault() -> KnoticaError:
 def _uncommitted(vcs: VaultVcs) -> list[str]:
     """Every path ``git status`` names, sorted, but the lock's folder."""
     paths = (str(entry["path"]) for entry in vcs.list_dirty_entries())
-    return sorted(path for path in paths if path != _LOCKS and not path.startswith(f"{_LOCKS}/"))
+    return sorted(path for path in paths if not _in_locks(path))
+
+
+def _in_locks(path: str) -> bool:
+    return path == _LOCKS or path.startswith(f"{_LOCKS}/")
 
 
 def _refuse_uncommitted(uncommitted: Sequence[str]) -> KnoticaError:
@@ -395,13 +400,22 @@ def _differences(
 
     ``log.md`` and the format record are neither written nor deleted: the transaction appends the
     log's dated entry and raises the format record, so a build that wrote or deleted either would
-    make a second commit on every run and never settle. A tracked link either list would touch is
-    refused: the store never writes or deletes through a link.
+    make a second commit on every run and never settle. Nothing under the lock's folder is deleted:
+    the transaction holds its lock there, and git refuses to stage a deletion under the ignored
+    folder. A tracked link either list would touch is refused: the store never writes or deletes
+    through a link.
+
+    The tip is read again here, after the gather, so a tip that holds no stamp is refused: a
+    person's commit made since the look must not turn the delete rule on a folder that is no
+    longer a catalog.
     """
     tip = vcs.default_tip()
     if tip is None:
         raise _unbuildable(catalog, CatalogProblem.NO_COMMIT)
-    tracked = _tracked_files(vcs, tip) - set(EXEMPT_PATHS)
+    every = _tracked_files(vcs, tip)
+    if STAMP_PATH not in every:
+        raise _unbuildable(catalog, CatalogProblem.NO_STAMP)
+    tracked = {path for path in every - set(EXEMPT_PATHS) if not _in_locks(path)}
     held = _texts_at(vcs, tip, sorted(tracked & files.keys()))
     writes = {path: text for path, text in files.items() if held.get(path) != text}
     deletes = tuple(sorted(tracked - files.keys()))
