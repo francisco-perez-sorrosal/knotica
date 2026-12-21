@@ -4,6 +4,10 @@
 whether it would commit, reads the working tree and the checkout, and writes nothing, asks no
 model and takes no lock. Its problems are the draft's and the checkout's: a stored charter the
 apply would refuse (newer, malformed, a link) is the apply's refusal, read again under its lock.
+
+:func:`apply` writes the vault's charter (``CHARTER_PATH``) in one ``vault-charter-approve``
+commit on the default branch, or refuses having written nothing. The vault is named in every
+sentence by the name the caller used (``vault``), or by its folder's name when none is given.
 """
 
 from __future__ import annotations
@@ -13,10 +17,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from knotica.core.goals.record import SCHEMA_VERSION, Absent, Unreadable
+from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning
+from knotica.core.goals.record import SCHEMA_VERSION, Absent, Unreadable, UtcSecond
+from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.goals_record import CheckoutProblem, checkout_standing, _utc_second
 from knotica.core.principal import Principal
+from knotica.core.transaction import VaultTransaction
 from knotica.core.vault_charter import (
+    CHARTER_PATH,
     FIELDS,
     RULES,
     CharterSet,
@@ -26,13 +34,15 @@ from knotica.core.vault_charter import (
     ProblemKind,
     Valid,
     VaultCharter,
+    VaultCharterRead,
     read_in,
+    render,
     validate_draft,
 )
 from knotica.core.vcs import VaultVcs
 from knotica.store import VaultStore
 
-__all__ = ["CharterPlan", "Changes", "PlanProblem", "plan"]
+__all__ = ["CharterApplied", "CharterPlan", "Changes", "PlanProblem", "apply", "plan"]
 
 #: The record's seven kinds of problem are the draft's; the checkout's is the vault's, so the
 #: closed set of the record is never widened (a stored record cannot break it).
@@ -40,6 +50,9 @@ type PlanProblemKind = ProblemKind | Literal["checkout_off_default"]
 type ChangeState = Literal["new", "replaced", "unchanged"]
 
 CHECKOUT_WHERE = "vault"
+#: The transaction's topic slot: the charter is the vault's, not a topic's (as ``migrate``).
+_ROOT_SLOT = "root"
+_TITLE = "approve the vault charter"
 
 
 @dataclass(frozen=True)
@@ -85,18 +98,88 @@ class CharterPlan:
         return self.draft is not None and self.changes.state != "unchanged"
 
 
-def plan(
+@dataclass(frozen=True)
+class CharterApplied:
+    """What an apply did: the plan made where the commit was made, and the commit or none."""
+
+    plan: CharterPlan
+    commit: str | None
+    warnings: tuple[KnoticaWarning, ...] = ()
+
+    @property
+    def committed(self) -> bool:
+        return self.commit is not None
+
+
+def plan(  # noqa: PLR0913 -- the dry run's whole input: where, what, who, when, and the name
     store: VaultStore,
     vcs: VaultVcs,
     drafted: Mapping[str, object] | None,
     principal: Principal,
     clock: Callable[[], datetime],
+    *,
+    vault: str | None = None,
 ) -> CharterPlan:
     """What approving ``drafted`` as ``principal`` would do; ``None`` is a draft with nothing."""
     now = _utc_second(clock())
-    stored = read_in(store)
+    return _plan(read_in(store), vcs, drafted, principal, now, _name(vcs, vault))
+
+
+def apply(  # noqa: PLR0913 -- the apply's whole input, the dry run's own
+    store: VaultStore,
+    vcs: VaultVcs,
+    drafted: Mapping[str, object] | None,
+    principal: Principal,
+    clock: Callable[[], datetime],
+    *,
+    vault: str | None = None,
+) -> CharterApplied:
+    """Approve ``drafted`` as ``principal``: one commit, none when nothing changes, or a refusal.
+
+    The order of the refusals, each writing nothing, and why it is this order:
+
+    1. ``ACCESS_DENIED``, by the transaction's backstop as it is built (it takes no lock): no
+       draft and no state of the vault makes the act a non-person's, so nothing else is said.
+    2. ``INVALID_ARGUMENT`` for any problem the dry run answers, the draft's or the checkout's,
+       and ``INVALID_FRONTMATTER`` for a stored charter that is newer or unreadable: both
+       before the lock, so a refused call never waits on it nor leaves a lock file.
+    3. ``GIT_ERROR`` for a merge in progress, still before the lock: the transaction clears a
+       merge as a crash's remnant when it takes the lock, which would lose a person's merge.
+    4. ``WRITER_FLOOR`` and ``LOCK_BUSY``, from the transaction as it takes the lock.
+    5. Under the lock, 2 again: the checkout and the stored charter are read where the commit
+       is made, so one that moved since the first look is refused with the plan's words.
+
+    Then the charter is written when it differs from the stored one, and not otherwise: an
+    equal draft makes no commit and leaves the stored stamp as it was.
+    """
+    name = _name(vcs, vault)
+    now = _utc_second(clock())
+    txn = _transaction(store, vcs, principal, name)
+    _admitted(read_in(store), vcs, drafted, principal, now, name)
+    _refuse_a_merge(vcs, name)
+    with txn:
+        planned = _admitted(read_in(store), vcs, drafted, principal, now, name)
+        if planned.would_commit:
+            assert planned.draft is not None  # a plan that would commit holds its draft
+            txn.write(CHARTER_PATH, render(planned.draft))
+    result = txn.result
+    return CharterApplied(planned, result.commit_sha if result.changed else None, result.warnings())
+
+
+def _name(vcs: VaultVcs, vault: str | None) -> str:
+    return vault if vault is not None else vcs.root.name
+
+
+def _plan(  # noqa: PLR0913 -- one plan's whole input, read by the caller
+    stored: VaultCharterRead,
+    vcs: VaultVcs,
+    drafted: Mapping[str, object] | None,
+    principal: Principal,
+    now: UtcSecond,
+    name: str,
+) -> CharterPlan:
     checked = validate_draft(drafted)
-    problems = (*_draft_problems(checked), *_checkout_problems(vcs))
+    problems = (*_draft_problems(checked), *_checkout_problems(vcs, name))
     if problems or not isinstance(checked, Valid):
         return CharterPlan(problems, None, Changes("unchanged", ()))
     fields = checked.fields
@@ -106,7 +189,7 @@ def plan(
         approved_at=now,
         approved_by=principal,
         extra=extra,
-        **{name: getattr(fields, name) for name in FIELDS},
+        **{field: getattr(fields, field) for field in FIELDS},
     )
     return CharterPlan((), draft, _changes(fields, stored))
 
@@ -121,8 +204,9 @@ def _from_draft(problem: DraftProblem) -> PlanProblem:
     return PlanProblem(problem.kind, problem.where, problem.message, problem.fix)
 
 
-def _checkout_problems(vcs: VaultVcs) -> tuple[PlanProblem, ...]:
-    standing: CheckoutProblem | None = checkout_standing(vcs, vcs.root)
+def _checkout_problems(vcs: VaultVcs, name: str) -> tuple[PlanProblem, ...]:
+    # ``checkout_standing`` names the vault by the last segment of the path it is given.
+    standing: CheckoutProblem | None = checkout_standing(vcs, name)
     if standing is None:
         return ()
     return (PlanProblem("checkout_off_default", CHECKOUT_WHERE, standing.message, standing.fix),)
@@ -137,3 +221,93 @@ def _changes(fields: DraftFields, stored: CharterSet | Absent | Unreadable) -> C
         case CharterSet(charter=held):
             differing = tuple(n for n in FIELDS if getattr(held, n) != getattr(fields, n))
             return Changes("replaced" if differing else "unchanged", differing)
+
+
+# --- the apply's refusals ------------------------------------------------------------------
+
+
+def _transaction(
+    store: VaultStore, vcs: VaultVcs, principal: Principal, name: str
+) -> VaultTransaction:
+    """The apply's one transaction, built before anything is read: its backstop speaks first."""
+    try:
+        return VaultTransaction(
+            store,
+            vcs.root,
+            TransactionOperation.VAULT_CHARTER_APPROVE,
+            _ROOT_SLOT,
+            _TITLE,
+            principal=principal,
+        )
+    except KnoticaError as refused:
+        if refused.code is not ErrorCode.ACCESS_DENIED:
+            raise
+        raise KnoticaError(
+            ErrorCode.ACCESS_DENIED,
+            refused.message,
+            fix=(
+                "Approving a vault's charter is a person's act: ask the person to approve it"
+                f" with /knotica:charter --vault {name}."
+            ),
+        ) from refused
+
+
+def _admitted(  # noqa: PLR0913 -- one look's whole input
+    stored: VaultCharterRead,
+    vcs: VaultVcs,
+    drafted: Mapping[str, object] | None,
+    principal: Principal,
+    now: UtcSecond,
+    name: str,
+) -> CharterPlan:
+    """The plan when an apply may write it; a problem, or a stored charter it may not replace, raises."""
+    planned = _plan(stored, vcs, drafted, principal, now, name)
+    _refuse_problems(planned, name)
+    _refuse_an_unwritable(stored, name)
+    return planned
+
+
+def _refuse_problems(planned: CharterPlan, name: str) -> None:
+    if not planned.problems:
+        return
+    count = len(planned.problems)
+    first = planned.problems[0]
+    raise KnoticaError(
+        ErrorCode.INVALID_ARGUMENT,
+        f"Approving {name}'s charter failed because the dry run answers {count}"
+        f" problem{'s' if count != 1 else ''}; the first: {first.where}: {first.message}",
+        # One problem's own fix is the act; several are each listed, with theirs, by a dry run.
+        fix=first.fix
+        if count == 1
+        else "Fix each problem a dry run lists (mode=dry-run with the same charter), then apply.",
+    )
+
+
+def _refuse_an_unwritable(stored: VaultCharterRead, name: str) -> None:
+    failed = f"Approving {name}'s charter failed because {name}'s charter"
+    match stored:
+        case Unreadable(reason=reason, detail=detail):
+            why = f"{reason}: {detail}" if detail else reason
+            raise KnoticaError(
+                ErrorCode.INVALID_FRONTMATTER,
+                f"{failed} cannot be read ({why}).",
+                fix=(
+                    f"A person restores {CHARTER_PATH} from the vault's history or removes it,"
+                    " then approves the charter again."
+                ),
+            )
+        case CharterSet(charter=held, newer=True):
+            raise KnoticaError(
+                ErrorCode.INVALID_FRONTMATTER,
+                f"{failed} was written by a newer knotica (schema_version {held.schema_version}).",
+                fix="Approve it with that newer knotica.",
+            )
+
+
+def _refuse_a_merge(vcs: VaultVcs, name: str) -> None:
+    if vcs.is_merge_in_progress():
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            f"Approving {name}'s charter failed because a merge is in progress in {name}.",
+            fix="Finish or abort the merge (a person's act), then run it again.",
+        )
