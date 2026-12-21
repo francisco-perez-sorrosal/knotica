@@ -15,6 +15,7 @@ import dataclasses
 import errno
 import json
 import os
+import shutil
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,16 +23,19 @@ from pathlib import Path
 import pytest
 
 from knotica.core.config import (
+    ConfigDiagnosis,
     ConfiguredVault,
     ConfigProblem,
     ConfiguredVaults,
+    ConfigState,
+    ResolvedVault,
     VaultProblem,
     diagnose,
     list_vaults,
     resolve,
     configured_vaults,
 )
-from knotica.core.errors import KnoticaError, NotConfiguredCause
+from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 
 #: A root the process may not search: nothing inside it can be reached.
 NOT_SEARCHABLE = 0o600
@@ -355,6 +359,7 @@ def test_the_listing_keeps_its_shape_for_a_ready_and_a_broken_vault(tmp_path: Pa
 
     assert list_vaults(file) == {
         "default_vault": "ready",
+        "catalog_vault": "",
         "vaults": [
             {"name": "bare", "path": "", "ready": False, "detail": VaultProblem.NO_PATH.detail},
             {
@@ -369,7 +374,11 @@ def test_the_listing_keeps_its_shape_for_a_ready_and_a_broken_vault(tmp_path: Pa
 
 
 def test_the_listing_of_a_config_problem_is_empty(tmp_path: Path) -> None:
-    assert list_vaults(tmp_path / "absent.toml") == {"default_vault": "", "vaults": []}
+    assert list_vaults(tmp_path / "absent.toml") == {
+        "default_vault": "",
+        "catalog_vault": "",
+        "vaults": [],
+    }
 
 
 def test_the_listing_answers_beside_a_root_it_may_not_search(tmp_path: Path) -> None:
@@ -435,3 +444,187 @@ def test_diagnose_names_each_problem_in_the_words_it_always_used(
     file = _write_config(tmp_path / "config.toml", {"v": root}, "v")
 
     assert diagnose(config_path=file).detail == f"Vault 'v' points at {root}, but {sentence}."
+
+
+# ---------------------------------------------------------------------------
+# The catalog among the configured vaults, and resolution declining it
+# ---------------------------------------------------------------------------
+
+DECLINED = (
+    "Using cat as the vault failed because it is the catalog, which only search and"
+    " read_page read and only its build writes."
+)
+DECLINED_FIX = (
+    "Pass a knowledge vault (vault action=list names them); refresh the catalog with"
+    " vault action=catalog_build mode=apply."
+)
+
+
+def _with_catalog(file: Path, value: str) -> Path:
+    """Name the catalog with the top-level TOML ``value``, written before every table."""
+    file.write_text(f"catalog_vault = {value}\n" + file.read_text(encoding="utf-8"), "utf-8")
+    return file
+
+
+def _machine(tmp_path: Path, default: str = "kv", catalog: str = '"cat"') -> Path:
+    """Two knowledge vaults and a catalog, every folder ready; ``catalog`` names one of them."""
+    roots = {name: _vault(tmp_path, name) for name in ("cat", "kv", "other")}
+    return _with_catalog(_write_config(tmp_path / "config.toml", roots, default), catalog)
+
+
+def _configured(file: Path) -> ConfiguredVaults:
+    vaults = configured_vaults(file)
+    assert isinstance(vaults, ConfiguredVaults), vaults
+    return vaults
+
+
+def test_with_no_catalog_named_every_entry_is_knowledge_and_there_is_no_catalog(
+    tmp_path: Path,
+) -> None:
+    roots = {name: _vault(tmp_path, name) for name in ("kv", "other")}
+    vaults = _configured(_write_config(tmp_path / "config.toml", roots, "kv"))
+
+    assert (vaults.catalog_name, vaults.catalog) == ("", None)
+    assert vaults.knowledge == vaults.entries
+
+
+def test_the_named_catalog_is_split_from_the_knowledge_vaults(tmp_path: Path) -> None:
+    vaults = _configured(_machine(tmp_path))
+
+    assert vaults.catalog_name == "cat"
+    assert vaults.catalog == ConfiguredVault("cat", tmp_path / "cat", None)
+    assert [entry.name for entry in vaults.knowledge] == ["kv", "other"]
+    assert [entry.name for entry in vaults.entries] == ["cat", "kv", "other"]
+
+
+def test_a_catalog_naming_no_entry_cannot_be_read_and_leaves_every_entry_knowledge(
+    tmp_path: Path,
+) -> None:
+    vaults = _configured(_machine(tmp_path, catalog='"ghost"'))
+
+    assert vaults.catalog == ConfiguredVault("ghost", None, VaultProblem.NO_PATH)
+    assert vaults.knowledge == vaults.entries
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param('""', id="an-empty-string"),
+        pytest.param("7", id="an-integer"),
+        pytest.param('["cat"]', id="a-list"),
+    ],
+)
+def test_a_catalog_name_that_is_not_a_non_empty_string_is_no_catalog(
+    value: str, tmp_path: Path
+) -> None:
+    vaults = _configured(_machine(tmp_path, catalog=value))
+
+    assert (vaults.catalog_name, vaults.catalog) == ("", None)
+    assert vaults.knowledge == vaults.entries
+    assert resolve("cat", tmp_path / "config.toml").name == "cat"
+
+
+@pytest.mark.parametrize(
+    "requested",
+    [
+        pytest.param("cat", id="the-catalog-given-as-the-vault"),
+        pytest.param(None, id="the-catalog-as-the-default-with-no-vault-given"),
+    ],
+)
+def test_resolution_declines_the_catalog_by_name_and_says_what_to_pass(
+    requested: str | None, tmp_path: Path
+) -> None:
+    file = _machine(tmp_path, default="cat")
+
+    diagnosis = diagnose(requested, file)
+
+    assert diagnosis == ConfigDiagnosis(
+        state=ConfigState.CONFIGURED_NO_VAULT,
+        detail=DECLINED,
+        remediation=DECLINED_FIX,
+        catalog="cat",
+    )
+
+
+def test_a_reader_of_the_catalog_resolves_it_ready(tmp_path: Path) -> None:
+    file = _machine(tmp_path, default="cat")
+
+    for requested in ("cat", None):
+        diagnosis = diagnose(requested, file, reads_catalog=True)
+        assert (diagnosis.state, diagnosis.catalog) == (ConfigState.READY, "")
+        assert resolve(requested, file, reads_catalog=True).path == tmp_path / "cat"
+
+
+def test_a_knowledge_vault_resolves_beside_a_catalog_as_it_did_without_one(
+    tmp_path: Path,
+) -> None:
+    file = _machine(tmp_path)
+
+    assert diagnose("other", file) == ConfigDiagnosis(
+        state=ConfigState.READY,
+        detail=f"Vault 'other' ready at {tmp_path / 'other'}.",
+        remediation="",
+        vault=resolve("other", file),
+    )
+    assert resolve(config_path=file).name == "kv"
+
+
+def test_resolve_refuses_the_catalog_as_an_invalid_argument_and_naming_its_fix(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(KnoticaError) as refused:
+        resolve("cat", _machine(tmp_path))
+
+    assert (refused.value.code, refused.value.message) == (ErrorCode.INVALID_ARGUMENT, DECLINED)
+    assert refused.value.fix == DECLINED_FIX
+
+
+def test_resolve_still_answers_not_configured_for_a_vault_that_is_not_ready(
+    tmp_path: Path,
+) -> None:
+    file = _machine(tmp_path)
+    (tmp_path / "kv" / "SCHEMA.md").unlink()
+
+    with pytest.raises(KnoticaError) as refused:
+        resolve("kv", file)
+
+    assert refused.value.code is ErrorCode.NOT_CONFIGURED
+
+
+def test_the_catalog_that_is_also_a_hole_is_declined_before_its_folder_is_looked_at(
+    tmp_path: Path,
+) -> None:
+    file = _machine(tmp_path)
+    shutil.rmtree(tmp_path / "cat")
+
+    declined = diagnose("cat", file)
+    read = diagnose("cat", file, reads_catalog=True)
+
+    assert (declined.catalog, declined.detail) == ("cat", DECLINED)
+    assert (read.state, read.catalog, read.vault) == (ConfigState.CONFIGURED_NO_VAULT, "", None)
+    assert VaultProblem.MISSING.detail in read.detail
+    assert _configured(file).catalog == ConfiguredVault(
+        "cat", tmp_path / "cat", VaultProblem.MISSING
+    )
+
+
+def test_a_diagnosis_that_declines_the_catalog_holds_no_vault() -> None:
+    ready = ResolvedVault(name="cat", path=Path("/cat"))
+
+    with pytest.raises(ValueError, match="catalog"):
+        ConfigDiagnosis(ConfigState.READY, "ready", "", vault=ready, catalog="cat")
+    with pytest.raises(ValueError, match="catalog"):
+        ConfigDiagnosis(ConfigState.UNCONFIGURED, DECLINED, DECLINED_FIX, catalog="cat")
+
+
+def test_the_listing_names_the_catalog_and_still_lists_every_entry(tmp_path: Path) -> None:
+    listing = list_vaults(_machine(tmp_path))
+
+    assert (listing["default_vault"], listing["catalog_vault"]) == ("kv", "cat")
+    assert [row["name"] for row in listing["vaults"]] == ["cat", "kv", "other"]
+
+
+def test_the_listing_with_no_catalog_names_it_empty(tmp_path: Path) -> None:
+    file = _write_config(tmp_path / "config.toml", {"kv": _vault(tmp_path, "kv")}, "kv")
+
+    assert list_vaults(file)["catalog_vault"] == ""

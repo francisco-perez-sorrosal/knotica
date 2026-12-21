@@ -10,6 +10,7 @@ Schema (``~/.config/knotica/config.toml``)::
 
     schema_version = 1
     default_vault  = "main"
+    catalog_vault  = "catalog"      # optional: the generated vault, never a knowledge vault
 
     [vaults.main]
     path = "~/dev/data/knotica"   # ~ and $ENV expanded at resolution time
@@ -24,7 +25,9 @@ Three internal states collapse to one external contract:
 
 Externally, anything short of ``READY`` is the single ``NOT_CONFIGURED``
 result with state-specific remediation; :func:`diagnose` preserves the
-three-state distinction for ``knotica doctor``.
+three-state distinction for ``knotica doctor``. Resolution declines the catalog
+to every caller that does not pass ``reads_catalog``: :func:`resolve` refuses it
+with ``INVALID_ARGUMENT``, the one place a unit named with the catalog stops.
 
 :func:`configured_vaults` (which also lists each root) gives every vault one
 :class:`VaultProblem`, an error of the system being ``UNREADABLE``, so one vault
@@ -74,13 +77,20 @@ class ConfigDiagnosis:
 
     ``vault`` is populated exactly when ``state`` is ``READY``. ``detail``
     states what was found (or what is wrong and why); ``remediation`` is the
-    state-specific fix text (empty when ``READY``).
+    state-specific fix text (empty when ``READY``). ``catalog`` names the catalog
+    when resolution declined it, and is ``""`` otherwise.
     """
 
     state: ConfigState
     detail: str
     remediation: str
     vault: ResolvedVault | None = None
+    catalog: str = ""
+
+    def __post_init__(self) -> None:
+        declined_as_no_vault = self.state is ConfigState.CONFIGURED_NO_VAULT and self.vault is None
+        if self.catalog and not declined_as_no_vault:
+            raise ValueError("a declined catalog is configured_no_vault with no vault")
 
 
 class VaultProblem(StrEnum):
@@ -125,10 +135,28 @@ class ConfiguredVault:
 
 @dataclass(frozen=True, slots=True)
 class ConfiguredVaults:
-    """Every configured vault, in name order, and the name ``default_vault`` gives."""
+    """Every configured vault, in name order, and the default's and the catalog's names.
+
+    ``entries`` holds the catalog's entry too; a consumer that acts on vaults as on
+    knowledge vaults walks ``knowledge``. ``catalog_name`` is ``""`` when none is registered.
+    """
 
     default_name: str
     entries: tuple[ConfiguredVault, ...]
+    catalog_name: str = ""
+
+    @property
+    def knowledge(self) -> tuple[ConfiguredVault, ...]:
+        """Every entry but the catalog's."""
+        return tuple(entry for entry in self.entries if entry.name != self.catalog_name)
+
+    @property
+    def catalog(self) -> ConfiguredVault | None:
+        """The catalog's entry; a name that has no entry reads as one with no path."""
+        if not self.catalog_name:
+            return None
+        named = (entry for entry in self.entries if entry.name == self.catalog_name)
+        return next(named, ConfiguredVault(self.catalog_name, None, VaultProblem.NO_PATH))
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +191,8 @@ def config_file_path(override: str | os.PathLike[str] | None = None) -> Path:
 def resolve(
     vault: str | None = None,
     config_path: str | os.PathLike[str] | None = None,
+    *,
+    reads_catalog: bool = False,
 ) -> ResolvedVault:
     """Resolve the vault for one call, or raise the ``NOT_CONFIGURED`` error.
 
@@ -171,13 +201,14 @@ def resolve(
     initialized vault. Anything short of ``READY`` raises
     :class:`~knotica.core.errors.KnoticaError` with code ``NOT_CONFIGURED``
     and the state-specific remediation -- adapters render it into the result
-    envelope, so all surfaces degrade identically.
+    envelope, so all surfaces degrade identically. The catalog declined to a
+    caller that does not read it raises ``INVALID_ARGUMENT`` instead.
     """
-    diagnosis = diagnose(vault=vault, config_path=config_path)
+    diagnosis = diagnose(vault=vault, config_path=config_path, reads_catalog=reads_catalog)
     if diagnosis.vault is not None:
         return diagnosis.vault
     raise KnoticaError(
-        code=ErrorCode.NOT_CONFIGURED,
+        code=ErrorCode.INVALID_ARGUMENT if diagnosis.catalog else ErrorCode.NOT_CONFIGURED,
         message=diagnosis.detail,
         fix=diagnosis.remediation,
     )
@@ -186,12 +217,15 @@ def resolve(
 def diagnose(
     vault: str | None = None,
     config_path: str | os.PathLike[str] | None = None,
+    *,
+    reads_catalog: bool = False,
 ) -> ConfigDiagnosis:
     """Run the resolution walk and report which of the three states holds.
 
     Never raises for configuration problems -- every failure shape maps to a
     diagnosis, so ``doctor`` can distinguish the states that :func:`resolve`
-    collapses into one external contract.
+    collapses into one external contract. A name that is the catalog is declined
+    before its folder is looked at, unless the caller ``reads_catalog``.
     """
     file = config_file_path(config_path)
     config = _load_toml(file)
@@ -203,6 +237,8 @@ def diagnose(
         return _unconfigured(
             f"Config file {file} names no usable default_vault and no vault was requested."
         )
+    if not reads_catalog and vault_name == _catalog_name(config):
+        return _declined(vault_name)
     raw_path = _vault_path_entry(config, vault_name)
     if raw_path is None:
         return _unconfigured(f"Vault '{vault_name}' has no [vaults.{vault_name}] path in {file}.")
@@ -250,15 +286,16 @@ def list_vaults(
 ) -> dict[str, Any]:
     """List configured vaults for UI switchers: a projection of :func:`configured_vaults`.
 
-    Returns ``{default_vault, vaults: [{name, path, ready, detail}, …]}``, paths
-    expanded (``""`` for no path). Never raises for an
+    Returns ``{default_vault, catalog_vault, vaults: [{name, path, ready, detail}, …]}``,
+    paths expanded (``""`` for no path), the catalog among the vaults. Never raises for an
     unconfigured host (empty listing) or a vault that cannot be read.
     """
     vaults = configured_vaults(config_path)
     if isinstance(vaults, ConfigProblem):
-        return {"default_vault": "", "vaults": []}
+        return {"default_vault": "", "catalog_vault": "", "vaults": []}
     return {
         "default_vault": vaults.default_name,
+        "catalog_vault": vaults.catalog_name,
         "vaults": [_listed(entry) for entry in vaults.entries],
     }
 
@@ -276,7 +313,14 @@ def configured_vaults(
     return ConfiguredVaults(
         default_name=default if isinstance(default, str) else "",
         entries=tuple(_configured_vault(config, name) for name in names if name),
+        catalog_name=_catalog_name(config),
     )
+
+
+def _catalog_name(config: Mapping[str, Any]) -> str:
+    """The name ``catalog_vault`` gives, or ``""``: a value that is not text names no catalog."""
+    name = config.get("catalog_vault")
+    return name if isinstance(name, str) else ""
 
 
 def _configured_vault(config: dict[str, Any], name: str) -> ConfiguredVault:
@@ -420,6 +464,22 @@ def _vault_problem(root: Path) -> str | None:
     if not (root / "SCHEMA.md").is_file():
         return VaultProblem.NOT_VAULT.detail
     return None
+
+
+def _declined(catalog: str) -> ConfigDiagnosis:
+    """Resolution's one refusal of the catalog, to every caller that does not read it."""
+    return ConfigDiagnosis(
+        state=ConfigState.CONFIGURED_NO_VAULT,
+        detail=(
+            f"Using {catalog} as the vault failed because it is the catalog, which only"
+            " search and read_page read and only its build writes."
+        ),
+        remediation=(
+            "Pass a knowledge vault (vault action=list names them); refresh the catalog"
+            " with vault action=catalog_build mode=apply."
+        ),
+        catalog=catalog,
+    )
 
 
 def _unconfigured(detail: str) -> ConfigDiagnosis:
