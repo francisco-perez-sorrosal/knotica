@@ -1,23 +1,36 @@
 """The knotica vault command group: a vault's charter, the catalog and the coverage check.
 
-The charter's two commands print the answer the ``vault`` tool gives, built by the same two
-functions: ``--json`` prints that object and the text is read off it. A refusal prints its message
-and ``To fix:`` on standard error and no document. Exit ``0`` an answer, ``1`` a refusal, ``2``
-misuse, ``3`` no vault configured (or none by that name), ``6`` a principal lacking the class.
+Each command prints the answer the ``vault`` tool gives, built by the same functions: ``--json``
+prints that object and the text is read off it. A refusal prints its message and ``To fix:`` on
+standard error and no document. Exit ``0`` an answer, ``1`` a refusal, ``2`` misuse or a question
+that cannot be asked, ``3`` no vault configured (or none by that name), ``6`` a principal lacking
+the class. ``catalog`` with no catalog registered offers to create one: it asks at a terminal as
+``knotica init`` asks, creates with ``--yes``, and otherwise prints the offer and exits ``2``.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shlex
+import sys
 import textwrap
 from collections.abc import Mapping
 from typing import Any
 
 from knotica.cli import common
 from knotica.core.errors import ErrorCode, KnoticaError, transport_safe
+from knotica.core.principal import Principal
 
-__all__ = ["add_charter_commands", "approval_lines", "charter_lines", "run_charter"]
+__all__ = [
+    "add_catalog_command",
+    "add_charter_commands",
+    "approval_lines",
+    "catalog_lines",
+    "charter_lines",
+    "run_catalog",
+    "run_charter",
+]
 
 _WIDTH = 80
 _COMMIT_CHARS = 8
@@ -29,6 +42,24 @@ _EXIT_OF_THE_CODE = {
     ErrorCode.ACCESS_DENIED: common.EXIT_ACCESS_DENIED,
 }
 _NEWER_NOTE = "written by a newer knotica: an approval is refused until that knotica approves it."
+_CATALOG = "catalog"
+_NAME_COLUMN = 18
+_CHARTER_COLUMN = 14
+_REPOSITORY_COLUMN = 38
+_COLUMN_GAP = 2
+_CHARTER_WORDS = {"absent": "no charter", "unreadable": "unreadable"}
+_CHANGES = (("added", "would add"), ("changed", "would change"), ("removed", "would remove"))
+_YES = ("y", "yes")
+_CREATING = "knotica vault catalog create --name {name} --path {path}"
+_NO_NAME_OR_FOLDER = (
+    "knotica vault catalog: error: the build takes no --name and no --path; it builds the"
+    " registered catalog. To create one: knotica vault catalog create --name NAME --path PATH."
+)
+_CANNOT_ASK = (
+    "knotica vault catalog asks a person before it creates the catalog, and cannot ask here:"
+    " nothing was written."
+)
+_NOTHING_CREATED = "The catalog was not created; nothing was written."
 
 
 def add_charter_commands(
@@ -110,7 +141,7 @@ def _print(
     console: common.Console, as_json: bool, answer: Mapping[str, Any], approving: bool
 ) -> None:
     if as_json:
-        console.data(json.dumps(answer, indent=2, ensure_ascii=False))
+        _print_json(console, answer)
         return
     lines = approval_lines(answer) if approving else charter_lines(answer)
     console.data("\n".join(lines))
@@ -195,3 +226,203 @@ def _outcome(answer: Mapping[str, Any]) -> str:
     if answer["committed"]:
         return f"approved: committed {answer['commit'][:_COMMIT_CHARS]}."
     return "approved: nothing changed, nothing committed."
+
+
+def add_catalog_command(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> argparse.ArgumentParser:
+    """Register ``catalog``: the build, or the offer to create the catalog when none is registered."""
+    catalog = subparsers.add_parser(
+        _CATALOG,
+        parents=[common.common_parent()],
+        help="build the catalog of the configured vaults, or offer to create it",
+        description=(
+            "Build the catalog: a dry run writes nothing and says what would change; --apply "
+            "commits it. With no catalog registered it offers to create one, asking at a terminal."
+        ),
+    )
+    catalog.add_argument("--apply", action="store_true", help="build it (default: off, dry run)")
+    catalog.add_argument(
+        "--yes",
+        action="store_true",
+        help="with no catalog, create it with the proposed name and folder, asking nothing",
+    )
+    catalog.add_argument(
+        "--json", action="store_true", help="print the tool's answer as one JSON document"
+    )
+    # Hidden and refused by the run: a name or a folder given here is this command's misuse,
+    # never read as a subcommand's name by the parser.
+    catalog.add_argument("--name", dest="given_name", help=argparse.SUPPRESS)
+    catalog.add_argument("--path", dest="given_path", help=argparse.SUPPRESS)
+    return catalog
+
+
+def run_catalog(args: argparse.Namespace) -> int:
+    """Print the build's answer; with no catalog registered, ask, create, or print the offer."""
+    from knotica.mcp_server.tools_dispatch_vault_catalog import catalog_build_payload
+
+    console = common.console_from_args(args)
+    if args.given_name is not None or args.given_path is not None:
+        console.error(_NO_NAME_OR_FOLDER)
+        return common.EXIT_MISUSE
+    principal = common.principal_from_args(args)
+    try:
+        answer = transport_safe(
+            catalog_build_payload("", "", "apply" if args.apply else "dry-run", principal)
+        )
+        if answer.get("state") == "no_catalog":
+            return _offered(console, args, answer, principal)
+    except KnoticaError as refusal:
+        return _refused(console, refusal)
+    if args.json:
+        _print_json(console, answer)
+    else:
+        console.data("\n".join(catalog_lines(answer)))
+    return common.EXIT_SUCCESS
+
+
+def _offered(
+    console: common.Console,
+    args: argparse.Namespace,
+    answer: Mapping[str, Any],
+    principal: Principal,
+) -> int:
+    """Create with ``--yes``; ask only at a terminal, as ``knotica init`` asks; else print it."""
+    proposed = answer["offer"]["proposed"]
+    if args.yes:
+        return _create(console, args.json, proposed["name"], proposed["path"], principal)
+    interactive = not args.yes and not args.no_input and sys.stdin.isatty()
+    if args.json or not interactive:
+        return _offer_printed(console, args.json, answer)
+    return _asked(console, answer["offer"], principal)
+
+
+def _offer_printed(console: common.Console, as_json: bool, answer: Mapping[str, Any]) -> int:
+    offer = answer["offer"]
+    proposed = offer["proposed"]
+    if as_json:
+        _print_json(console, answer)
+    else:
+        console.data(
+            "\n".join(
+                [
+                    answer["message"],
+                    offer["question"],
+                    f"  name    {proposed['name']}",
+                    f"  folder  {proposed['path']}",
+                    offer["note"],
+                ]
+            )
+        )
+    console.error(_CANNOT_ASK)
+    creating = _CREATING.format(
+        name=shlex.quote(proposed["name"]), path=shlex.quote(proposed["path"])
+    )
+    console.error(f"To create it: {creating}")
+    return common.EXIT_MISUSE
+
+
+def _asked(console: common.Console, offer: Mapping[str, Any], principal: Principal) -> int:
+    """The four questions; anything but yes, or the end of input, at any of them writes nothing."""
+    from knotica.mcp_server.tools_dispatch_vault_catalog import catalog_create_payload
+
+    proposed = offer["proposed"]
+    try:
+        if not _confirmed(console, offer["question"]):
+            return _nothing_created(console)
+        name = _ask(console, "Name", proposed["name"])
+        path = _ask(console, "Folder", proposed["path"])
+        console.data(catalog_create_payload(name, path, "dry-run", principal)["message"])
+        if not _confirmed(console, "Create it?"):
+            return _nothing_created(console)
+    except EOFError:
+        return _nothing_created(console)
+    return _create(console, False, name, path, principal)
+
+
+def _ask(console: common.Console, label: str, default: str) -> str:
+    """One question on standard error, as ``knotica init`` asks; an empty answer takes ``default``."""
+    print(f"{label} [{default}]: ", end="", file=console.err, flush=True)
+    return input().strip() or default
+
+
+def _confirmed(console: common.Console, question: str) -> bool:
+    return _ask(console, f"{question} (y/n)", "n").lower() in _YES
+
+
+def _nothing_created(console: common.Console) -> int:
+    console.info(_NOTHING_CREATED)
+    return common.EXIT_SUCCESS
+
+
+def _create(
+    console: common.Console, as_json: bool, name: str, path: str, principal: Principal
+) -> int:
+    """Create the catalog as ``principal``; its first build is the creation's one commit."""
+    from knotica.mcp_server.tools_dispatch_vault_catalog import catalog_create_payload
+
+    created = transport_safe(catalog_create_payload(name, path, "apply", principal))
+    if as_json:
+        _print_json(console, created)
+    else:
+        console.data(_created_line(created))
+    return common.EXIT_SUCCESS
+
+
+def _created_line(answer: Mapping[str, Any]) -> str:
+    return (
+        f"created the catalog at {answer['path']}, registered as {answer['name']}; first build"
+        f" {answer['commit'][:_COMMIT_CHARS]} lists {len(answer['build']['vaults'])} vaults."
+    )
+
+
+def catalog_lines(answer: Mapping[str, Any]) -> list[str]:
+    """The build's text: its title, what is uncommitted and what changes, a line a vault, next."""
+    applied = answer["mode"] == "apply"
+    changes = answer["changes"]
+    lines = [f"catalog {answer['catalog']}  {_build_outcome(answer)}"]
+    if answer["uncommitted"]:
+        lines.append(f"uncommitted: {', '.join(answer['uncommitted'])}")
+    lines += [
+        f"{done if applied else would}: {', '.join(changes[done])}"
+        for done, would in _CHANGES
+        if changes[done]
+    ]
+    lines += [_vault_line(vault) for vault in answer["vaults"]]
+    if not applied and answer["would_commit"]:
+        lines.append("run again with --apply to build")
+    return lines
+
+
+def _build_outcome(answer: Mapping[str, Any]) -> str:
+    if answer["mode"] == "dry-run":
+        return "dry run, nothing written"
+    if answer["committed"]:
+        return f"built {answer['commit'][:_COMMIT_CHARS]}"
+    return "nothing changed, nothing committed"
+
+
+def _vault_line(vault: Mapping[str, Any]) -> str:
+    """``<name><charter><repository><n> topics`` in columns, or the name and why it is unread."""
+    name = common.truncate(vault["name"], _NAME_COLUMN - 1).ljust(_NAME_COLUMN)
+    if vault["status"] == "unavailable":
+        return f"{name}unavailable ({vault['reason']})"
+    charter = vault["kind"] if vault["charter"] == "set" else _CHARTER_WORDS[vault["charter"]]
+    repository = _cut_in_the_middle(vault["repository"] or "-", _REPOSITORY_COLUMN - _COLUMN_GAP)
+    count = len(vault["topics"])
+    return (
+        f"{name}{charter:{_CHARTER_COLUMN}}{repository:{_REPOSITORY_COLUMN}}"
+        f"{count} topic{'' if count == 1 else 's'}"
+    )
+
+
+def _cut_in_the_middle(text: str, width: int) -> str:
+    """``text`` within ``width``, cut in the middle so a repository keeps its host and its name."""
+    if len(text) <= width:
+        return text
+    head = width // 2
+    return f"{text[:head]}…{text[len(text) - (width - head - 1) :]}"
+
+
+def _print_json(console: common.Console, answer: Mapping[str, Any]) -> None:
+    console.data(json.dumps(answer, indent=2, ensure_ascii=False))
