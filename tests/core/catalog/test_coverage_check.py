@@ -34,11 +34,12 @@ from knotica.core.catalog.listing import (
     ListedTopic,
     Listing,
     ReadVault,
+    UnreadableVault,
     folder_of,
 )
 from knotica.core.catalog.offer import offer_payload, propose_offer
 from knotica.core.catalog.render import render
-from knotica.core.catalog.stamp import STAMP_PATH, ReadEntry, Stamp
+from knotica.core.catalog.stamp import STAMP_PATH, ReadEntry, Stamp, stamp_of
 from knotica.core.catalog.state import CatalogProblem, CatalogRead, CatalogState, Freshness
 from knotica.core.catalog.thresholds import THRESHOLDS, Thresholds
 from knotica.core.config import ConfigProblem, ConfiguredVaults, VaultProblem, configured_vaults
@@ -404,6 +405,55 @@ def test_a_catalog_changed_by_hand_is_answered_as_it_is_and_says_so(world: World
     assert answer.freshness_message == (
         "The catalog was changed by hand since its newest build; the next build restores it."
     )
+
+
+# --- vaults the build could not read -----------------------------------------------------------
+
+#: Configured vaults whose folders are missing, so the build lists each as a hole with its name
+#: alone: ``rigging`` shares a word with beta's ``b1``, ``wrecks`` shares none.
+HOLES = ("rigging", "wrecks")
+
+
+def built_with_holes(seed: Path, root: Path) -> World:
+    """``built``'s machine, its newest build also listing the ``HOLES``, which it could not read."""
+    world = catalogued_machine(seed, root, {"alpha": {}, "beta": {}}, CATALOG)
+    holes = tuple(UnreadableVault(n, folder_of(n), VaultProblem.MISSING) for n in HOLES)
+    listing = Listing.of((*listed(world).vaults, *holes))
+    assert isinstance(listing, Listing), listing
+    for path, text in render(listing).items():
+        (world.catalog / path).parent.mkdir(parents=True, exist_ok=True)
+        (world.catalog / path).write_text(text, encoding="utf-8")
+    build_commit(world.catalog, stamp_of(listing), REBUILT_AT)
+    missing = {name: root / name for name in HOLES}
+    configure(world.config, {**world.vaults, **missing, CATALOG: world.catalog}, "alpha", CATALOG)
+    return world
+
+
+def test_an_unread_vault_nearest_the_question_is_listed_and_passed_over_for_a_read_one(
+    vault_seed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Under the provisional cover, b1 covers "rigging"; a higher one leaves both entries close.
+    monkeypatch.setattr("knotica.core.catalog.coverage.THRESHOLDS", Thresholds(2.0))
+
+    answer = answered(built_with_holes(vault_seed, tmp_path / "machine"), "rigging")
+
+    assert [(e.vault, e.topic, e.unreadable) for e in answer.entries] == [
+        ("rigging", None, VaultProblem.MISSING),
+        ("beta", "b1", None),
+    ]
+    assert isinstance(answer.verdict, Uncovered) and answer.verdict.nearest == "beta"
+    assert (answer.verdict.report.vault, answer.verdict.report.topic) == ("beta", "b1")
+    assert "rigging, which is nearer, could not be read" in answer.verdict.message
+
+
+def test_a_question_only_an_unread_vault_is_close_to_has_no_nearest_vault(
+    vault_seed: Path, tmp_path: Path
+) -> None:
+    answer = answered(built_with_holes(vault_seed, tmp_path / "machine"), "wrecks")
+
+    assert [(e.vault, e.unreadable) for e in answer.entries] == [("wrecks", VaultProblem.MISSING)]
+    assert isinstance(answer.verdict, Uncovered) and answer.verdict.nearest is None
+    assert (answer.verdict.report.vault, answer.verdict.report.topic) == (None, None)
 
 
 # --- what a call costs --------------------------------------------------------------------------

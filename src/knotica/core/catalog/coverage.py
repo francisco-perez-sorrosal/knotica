@@ -221,16 +221,25 @@ class NoTopic:
 
 @dataclass(frozen=True, slots=True)
 class Uncovered:
-    """No entry covers the question; the nearest vault is the first listed entry's, if any."""
+    """No entry covers the question; the nearest vault is the first listed read vault's, if any.
+
+    ``nearer_unread`` names the vault of the first listed entry when the build could not read it:
+    it was passed over, and the message says why.
+    """
 
     nearest: str | None
     report: ReadyGapReport
+    nearer_unread: str | None = None
 
     @property
     def message(self) -> str:
         if self.nearest is None:
-            return f"Nothing covers this question, and no vault is close.{_NOT_ANSWERED}"
-        return f"Nothing covers this question. The nearest vault is {self.nearest}.{_NOT_ANSWERED}"
+            found = "Nothing covers this question, and no vault is close"
+            passed_over = f" but {self.nearer_unread}, which could not be read"
+        else:
+            found = f"Nothing covers this question. The nearest vault is {self.nearest}"
+            passed_over = f"; {self.nearer_unread}, which is nearer, could not be read"
+        return f"{found}{passed_over if self.nearer_unread else ''}.{_NOT_ANSWERED}"
 
     @property
     def next(self) -> Next:
@@ -355,7 +364,11 @@ def unique_word_counts(question: str, texts: tuple[str, ...]) -> tuple[int, ...]
 
 
 def verdict(levels: Levels, question: str) -> Verdict:
-    """The first that holds: a topic covers the question, a vault's own entry does, or nothing."""
+    """The first that holds: a topic covers the question, a vault's own entry does, or nothing.
+
+    A vault the build could not read is never named as a question's home or nearest vault, nor as
+    a report's: its entry never covers, and the nearest vault is the first listed one it read.
+    """
     covering = [entry for entry in levels.entries if entry.level is Level.COVERS]
     for entry in covering:
         if entry.topic is not None:
@@ -365,12 +378,14 @@ def verdict(levels: Levels, question: str) -> Verdict:
         reason = f"vault coverage: {home} is its home and no topic of it covers it."
         return NoTopic(home, _ready_report(levels, question, home, reason))
     # Nothing covers, so every entry with a level is close.
-    nearest = levels.listed[0].vault if levels.listed else None
+    nearest = next((e.vault for e in levels.listed if e.unreadable is None), None)
+    first = levels.listed[0] if levels.listed else None
+    nearer_unread = first.vault if first is not None and first.unreadable is not None else None
     if nearest is None:
         reason = "vault coverage: nothing covers it, and no vault is close."
     else:
         reason = f"vault coverage: nothing covers it; the nearest vault is {nearest}."
-    return Uncovered(nearest, _ready_report(levels, question, nearest, reason))
+    return Uncovered(nearest, _ready_report(levels, question, nearest, reason), nearer_unread)
 
 
 def rank(

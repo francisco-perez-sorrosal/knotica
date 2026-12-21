@@ -397,3 +397,112 @@ def test_asking_leaves_every_vaults_gap_records_as_they_were(
 
     assert (_gaps(store, TEMPLATE_TOPIC), git_commit_count(template_vault)) == before
     assert git_status_porcelain(template_vault) == ""
+
+
+# --- a vault the build could not read -----------------------------------------------------------
+
+UNREAD_REASON = "missing"
+
+
+def unread(vault: str, score: float, *, unique_words: int = 0) -> Found:
+    """The entry of a vault the build could not read: its own, never a topic's."""
+    return Found(Entry(vault, None, score), unique_words, True, UNREAD_REASON)
+
+
+def test_an_unread_vault_listed_first_is_passed_over_for_the_nearest_vault_and_its_report() -> None:
+    found = (unread("gone", 1.9), at("beta", "b1", 1.5))
+
+    answer = verdict_of(*found)
+
+    assert isinstance(answer, Uncovered) and answer.nearest == "beta"
+    report = report_of(answer)
+    assert (report.vault, report.topic, report.wanted) == ("beta", "b1", NOTHING_WANTED)
+    assert report.reason == "vault coverage: nothing covers it; the nearest vault is beta."
+    assert [(e.vault, e.topic, e.unreadable) for e in levels(found, TWO).listed] == [
+        ("gone", None, UNREAD_REASON),
+        ("beta", "b1", None),
+    ]
+
+
+def test_with_only_unread_vaults_close_there_is_no_nearest_vault_and_the_report_names_none() -> (
+    None
+):
+    answer = verdict_of(unread("gone", 1.9), unread("lost", 1.2))
+
+    assert isinstance(answer, Uncovered) and answer.nearest is None
+    assert answer.report == ReadyGapReport(
+        None, None, QUESTION, "vault coverage: nothing covers it, and no vault is close."
+    )
+    assert answer.report.wanted is NEW_TOPIC_OR_VAULT
+    assert answer.next.act == "offer_new_vault"
+
+
+def test_an_unread_vault_scoring_past_cover_with_ten_unique_words_is_never_a_home() -> None:
+    answer = verdict_of(unread("gone", 9.0, unique_words=12), at("beta", "b1", 1.5))
+
+    assert isinstance(answer, Uncovered) and answer.nearest == "beta"
+
+
+@pytest.mark.parametrize(
+    ("found", "message"),
+    [
+        (
+            (unread("gone", 1.9), at("beta", "b1", 1.5)),
+            "Nothing covers this question. The nearest vault is beta; gone, which is nearer,"
+            " could not be read.",
+        ),
+        (
+            (unread("gone", 1.9),),
+            "Nothing covers this question, and no vault is close but gone, which could not be"
+            " read.",
+        ),
+    ],
+    ids=["a-read-vault-further", "only-unread-close"],
+)
+def test_the_uncovered_message_names_the_nearer_vault_that_could_not_be_read(
+    found: tuple[Found, ...], message: str
+) -> None:
+    answer = verdict_of(*found)
+
+    assert answer.message == (
+        f"{message} It is not answered here: do not answer it from a vault as if it were covered."
+    )
+
+
+def _generated_with_unread(seed: int) -> tuple[Found, ...]:
+    """Close entries over three read vaults, mixed with up to three unread vaults' own entries."""
+    draw = random.Random(seed)
+    holes = tuple(
+        unread(name, round(draw.uniform(1.0, 1.99), 2))
+        for name in draw.sample(("delta", "eta", "zed"), draw.randint(1, 3))
+    )
+    return (*_generated(seed), *holes)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_no_uncovered_verdict_names_an_unread_vault_as_nearest_or_as_its_reports_vault(
+    seed: int,
+) -> None:
+    found = _generated_with_unread(seed)
+    listed = levels(found, TWO).listed
+    read = [e.vault for e in listed if e.unreadable is None]
+
+    answer = verdict_of(*found)
+
+    assert isinstance(answer, Uncovered)
+    assert answer.nearest == answer.report.vault == (read[0] if read else None)
+
+
+def test_a_report_passing_over_an_unread_vault_files_into_the_read_vaults_topic(
+    template_vault: Path,
+) -> None:
+    report = report_of(verdict_of(unread("gone", 1.9), at("kb", TEMPLATE_TOPIC, 1.2)))
+    assert (report.vault, report.topic) == ("kb", TEMPLATE_TOPIC)
+    store = LocalFSStore(template_vault)
+    commits = git_commit_count(template_vault)
+
+    bound.report_gap(store, template_vault, report.topic, report.question, reason=report.reason)
+
+    gaps = parse_gaps_jsonl(store.read_text(gaps_path(TEMPLATE_TOPIC)))
+    assert [(g.status, g.origin, g.question) for g in gaps] == [("open", "reported", QUESTION)]
+    assert git_commit_count(template_vault) == commits + 1
