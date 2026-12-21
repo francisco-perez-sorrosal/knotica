@@ -44,6 +44,7 @@ from pathlib import Path
 from knotica.core.attention_signals import Signal
 from knotica.core.autonomy import AutonomyReading, Off, On, read_switches
 from knotica.core.band import render_band
+from knotica.core.catalog.state import Standalone, StandaloneReason
 from knotica.core.config import (
     ConfiguredVault,
     ConfigProblem,
@@ -61,6 +62,7 @@ from knotica.core.overview import (
     Activity,
     Autonomy,
     FlightUnavailable,
+    Managed,
     Overview,
     TopicEntry,
     TopicHole,
@@ -70,7 +72,6 @@ from knotica.core.overview import (
     VaultRead,
     WorkInFlight,
     evaluations_newest_first,
-    managed_of,
     score_of,
 )
 from knotica.core.records import MetricsRecord
@@ -128,11 +129,10 @@ def read_overview(config_path: str | os.PathLike[str] | None = None) -> Overview
 
 
 def _read_vault(entry: ConfiguredVault, default: bool) -> VaultEntry:
-    managed = managed_of(entry)
     # A configured vault has a root exactly when the entry has no path problem.
     if entry.root is None or entry.problem is not None:
         reason = entry.problem or VaultProblem.NO_PATH
-        return VaultHole(entry.name, default, managed, reason)
+        return VaultHole(entry.name, default, Managed.STANDALONE, reason)
     root = entry.root
     try:
         store = LocalFSStore(root)
@@ -141,7 +141,7 @@ def _read_vault(entry: ConfiguredVault, default: bool) -> VaultEntry:
         _LOGGER.warning(
             "overview: vault %r could not be read: %r", entry.name, failure, exc_info=failure
         )
-        return VaultHole(entry.name, default, managed, VaultProblem.UNREADABLE)
+        return VaultHole(entry.name, default, Managed.STANDALONE, VaultProblem.UNREADABLE)
     names = [name for name in listing if not isinstance(name, Unlistable)]
     reads = _read_vault_history(root, entry.name, names)
     topics = tuple(
@@ -150,7 +150,8 @@ def _read_vault(entry: ConfiguredVault, default: bool) -> VaultEntry:
         else read_topic(store, root, entry.name, item, reads)
         for item in listing
     )
-    return VaultRead(entry.name, default, managed, _vault_activity(reads.activity), topics)
+    connection = Standalone(StandaloneReason.NO_CHARTER)
+    return VaultRead(entry.name, default, connection, _vault_activity(reads.activity), topics)
 
 
 def autonomy_of(reading: AutonomyReading) -> Autonomy:

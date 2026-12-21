@@ -22,7 +22,8 @@ import pytest
 
 from knotica.core import overview
 from knotica.core.attention_signals import Signal, SignalKind
-from knotica.core.config import ConfiguredVault, VaultProblem
+from knotica.core.catalog.state import Connected, Connection, Stale, Standalone, StandaloneReason
+from knotica.core.config import VaultProblem
 from knotica.core.goals.project import Counted, NoneApproved
 from knotica.core.goals.record import Absent, Unreadable
 from knotica.core.last_activity import ActivityUnavailable, Times
@@ -42,7 +43,6 @@ from knotica.core.overview import (
     WorkInFlight,
     evaluations_newest_first,
     is_evaluation,
-    managed_of,
     render_overview,
     score_of,
 )
@@ -130,7 +130,7 @@ def _vault(name: str = "main", topics: tuple[Any, ...] = (), **overrides: Any) -
     fields: dict[str, Any] = {
         "name": name,
         "default": False,
-        "managed": Managed.STANDALONE,
+        "connection": Connected(),
         "last_activity": _times(human=datetime(2026, 12, 13, 18, 2, 11, tzinfo=UTC)),
         "topics": topics,
     }
@@ -363,24 +363,27 @@ def test_two_vaults_never_share_attention() -> None:
 
 
 @pytest.mark.parametrize(
-    "entry",
+    ("connection", "word"),
     [
-        ConfiguredVault("ready", Path("/vault"), None),
-        ConfiguredVault("loose", None, VaultProblem.NO_PATH),
-        ConfiguredVault("gone", Path("/gone"), VaultProblem.MISSING),
-        ConfiguredVault("locked", Path("/locked"), VaultProblem.UNREADABLE),
+        (Connected(), "connected"),
+        (Stale(), "stale"),
+        (Standalone(StandaloneReason.NO_CHARTER), "standalone"),
     ],
-    ids=["ready", "no-path", "missing", "unreadable"],
+    ids=["connected", "stale", "standalone"],
 )
-def test_every_entry_is_standalone(entry: ConfiguredVault) -> None:
-    assert managed_of(entry) is Managed.STANDALONE
+def test_a_vault_renders_the_word_its_connection_gives(connection: Connection, word: str) -> None:
+    answer = _rendered(_vault(connection=connection), _hole())["vaults"]
+
+    assert [entry["managed"] for entry in answer] == [word, "standalone"]
 
 
-def test_managed_has_one_value_and_it_renders_as_its_word() -> None:
-    answer = _rendered(_vault(), _hole())["vaults"]
-
-    assert list(Managed) == [Managed.STANDALONE]
-    assert [entry["managed"] for entry in answer] == ["standalone", "standalone"]
+def test_the_managed_words_are_a_vaults_three_and_the_catalogs_own() -> None:
+    assert list(Managed) == [
+        Managed.STANDALONE,
+        Managed.CONNECTED,
+        Managed.STALE,
+        Managed.CATALOG,
+    ]
 
 
 # --- the score ------------------------------------------------------------------------
@@ -578,6 +581,7 @@ def test_the_rendered_band_is_a_copy_so_a_caller_cannot_reach_the_value_through_
 # --- what the module may reach --------------------------------------------------------
 
 ALLOWED_KNOTICA_IMPORTS = {
+    "knotica.core.catalog.state",
     "knotica.core.attention_signals",
     "knotica.core.config",
     "knotica.core.goals.project",
@@ -587,7 +591,7 @@ ALLOWED_KNOTICA_IMPORTS = {
     "knotica.core.topic_trend",
 }
 FILESYSTEM_NAMES = {"open", "Path", "os", "pathlib", "shutil", "tempfile", "subprocess"}
-MODULE_LINE_CEILING = 330
+MODULE_LINE_CEILING = 370
 
 
 def test_the_module_imports_only_the_standard_library_and_the_value_types_it_is_built_of() -> None:

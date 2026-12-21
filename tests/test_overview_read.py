@@ -32,6 +32,7 @@ from test_status_canary_wiring import (
 
 from knotica.core import overview_read, status_canary
 from knotica.core.autonomy import AutonomyReading, Off, On
+from knotica.core.catalog.state import Connected
 from knotica.core.gapfill.queue_io import suggestions_path
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.config import ConfigProblem, configured_vaults
@@ -45,7 +46,6 @@ from knotica.core.kept_whole import Absent, Parsed, read_for_rewrite
 from knotica.core.loop_state import LoopState, loop_state_path
 from knotica.core.metrics import BASELINE_PROBE_HARNESS_VERSION, MAX_METRICS_LIMIT, metrics_path
 from knotica.core.overview import (
-    Managed,
     Overview,
     TopicHole,
     TopicRead,
@@ -574,7 +574,7 @@ def test_a_suggestion_queue_that_is_not_utf8_reads_as_a_hole_holding_no_path_or_
     (template_vault / suggestions_path(TOPIC)).write_bytes(b'{"status": "\xff"}\n')
 
     entry = _read(template_vault)
-    vault = VaultRead(VAULT, False, Managed.STANDALONE, NO_ACTIVITY, (entry,))
+    vault = VaultRead(VAULT, False, Connected(), NO_ACTIVITY, (entry,))
     [rendered] = render_overview(Overview((vault,)))["vaults"][0]["topics"]
 
     assert entry == TopicHole(TOPIC)

@@ -6,6 +6,10 @@ and nothing else, and cannot be handed a score or an autonomy. A vault's ``atten
 from its topics' signals each time it is asked for and is never stored, so it cannot disagree
 with them.
 
+A vault read carries its connection to the catalog (``Connection``), and ``managed`` and
+``managed_reason`` are worded from it alone. The catalog is one more row of the list, never a
+vault with topics: a ``CatalogRow``, or a ``CatalogHole`` when it cannot be read.
+
 A score is the newest *evaluation* record's, and an evaluation record is one a person can read
 as the topic's own: not a baseline probe's fixed zero, with examples behind it, and a finite
 scalar. ``Score`` is built by ``score_of`` alone, which refuses any other record.
@@ -29,7 +33,16 @@ from knotica.core.attention_signals import (
     attention_counts,
     render_signals,
 )
-from knotica.core.config import ConfiguredVault, VaultProblem
+from knotica.core.catalog.state import (
+    CatalogProblem,
+    CatalogState,
+    Connected,
+    Connection,
+    Stale,
+    Standalone,
+    StandaloneReason,
+)
+from knotica.core.config import VaultProblem
 from knotica.core.goals.project import GoalsSummary, summary_dict
 from knotica.core.last_activity import ActivityUnavailable, Times
 from knotica.core.metrics import (
@@ -42,9 +55,12 @@ from knotica.core.topic_trend import Trend, render_trend
 __all__ = [
     "Activity",
     "Autonomy",
+    "CatalogHole",
+    "CatalogRow",
     "FlightUnavailable",
     "Managed",
     "Overview",
+    "OverviewEntry",
     "Score",
     "TopicEntry",
     "TopicHole",
@@ -55,7 +71,6 @@ __all__ = [
     "WorkInFlight",
     "evaluations_newest_first",
     "is_evaluation",
-    "managed_of",
     "render_overview",
     "score_of",
 ]
@@ -74,14 +89,22 @@ Autonomy = Literal["on", "off"]
 
 
 class Managed(StrEnum):
-    """How a vault relates to the catalog; a later member is added for a vault it manages."""
+    """How a vault stands with the catalog; ``catalog`` is the catalog's own word for itself."""
 
     STANDALONE = "standalone"
+    CONNECTED = "connected"
+    STALE = "stale"
+    CATALOG = "catalog"
 
 
-def managed_of(entry: ConfiguredVault) -> Managed:
-    """How a configured vault is managed: derived here for every entry, never configured."""
-    return Managed.STANDALONE
+def _managed_by(connection: Connection) -> Managed:
+    match connection:
+        case Connected():
+            return Managed.CONNECTED
+        case Stale():
+            return Managed.STALE
+        case Standalone():
+            return Managed.STANDALONE
 
 
 @dataclass(frozen=True)
@@ -166,9 +189,18 @@ class VaultRead:
 
     name: str
     default: bool
-    managed: Managed
+    connection: Connection
     last_activity: Activity
     topics: tuple[TopicEntry, ...]
+
+    @property
+    def managed(self) -> Managed:
+        return _managed_by(self.connection)
+
+    @property
+    def managed_reason(self) -> StandaloneReason | None:
+        """Why the vault is on its own; ``None`` for a vault that is not."""
+        return self.connection.reason if isinstance(self.connection, Standalone) else None
 
     @property
     def attention(self) -> AttentionCounts:
@@ -195,25 +227,84 @@ VaultEntry = VaultRead | VaultHole
 
 
 @dataclass(frozen=True)
-class Overview:
-    """Every configured vault, in the order the listing gives them."""
+class CatalogRow:
+    """The registered catalog as it stands: its state, its newest build and how many vaults it lists.
 
-    vaults: tuple[VaultEntry, ...]
+    It holds no topics and no attention counts, so it cannot be read as a knowledge vault.
+    """
+
+    name: str
+    default: bool
+    state: CatalogState
+    built_at: str | None
+    built_commit: str | None
+    vaults_listed: int
+
+
+@dataclass(frozen=True)
+class CatalogHole:
+    """A registered catalog that cannot be read: why, from a closed set, and nothing else."""
+
+    name: str
+    default: bool
+    reason: VaultProblem | CatalogProblem
+
+
+OverviewEntry = VaultEntry | CatalogRow | CatalogHole
+
+
+@dataclass(frozen=True)
+class Overview:
+    """Every configured vault, the catalog among them, in the order the listing gives them."""
+
+    vaults: tuple[OverviewEntry, ...]
 
 
 def render_overview(overview: Overview) -> dict[str, object]:
     """The answer as plain values; the one rendering every surface prints."""
-    return {"vaults": [_render_vault(vault) for vault in overview.vaults]}
+    return {"vaults": [_render_entry(entry) for entry in overview.vaults]}
 
 
-def _render_vault(vault: VaultEntry) -> dict[str, object]:
-    identity: dict[str, object] = {
-        "name": vault.name,
-        "default": vault.default,
-        "managed": vault.managed.value,
+def _render_entry(entry: OverviewEntry) -> dict[str, object]:
+    match entry:
+        case CatalogRow():
+            return _render_catalog(entry)
+        case CatalogHole():
+            return {
+                **_identity(entry.name, entry.default, Managed.CATALOG),
+                "status": "unavailable",
+                "reason": entry.reason.value,
+            }
+        case VaultHole():
+            return {
+                **_identity(entry.name, entry.default, entry.managed),
+                "status": "unavailable",
+                "reason": entry.reason.value,
+            }
+        case VaultRead():
+            return _render_vault(entry)
+
+
+def _identity(name: str, default: bool, managed: Managed) -> dict[str, object]:
+    return {"name": name, "default": default, "managed": managed.value}
+
+
+def _render_catalog(catalog: CatalogRow) -> dict[str, object]:
+    return {
+        **_identity(catalog.name, catalog.default, Managed.CATALOG),
+        "status": "catalog",
+        "catalog_state": catalog.state.value,
+        "built_at": catalog.built_at,
+        "built_commit": catalog.built_commit,
+        "vaults_listed": catalog.vaults_listed,
     }
-    if isinstance(vault, VaultHole):
-        return {**identity, "status": "unavailable", "reason": vault.reason.value}
+
+
+def _render_vault(vault: VaultRead) -> dict[str, object]:
+    identity = _identity(vault.name, vault.default, vault.managed)
+    reason = vault.managed_reason
+    if reason is not None:
+        identity["managed_reason"] = reason.value
     attention = vault.attention
     return {
         **identity,

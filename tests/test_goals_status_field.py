@@ -27,12 +27,13 @@ from knotica.core.goals.record import (
     render_charter,
     render_goals,
 )
-from knotica.core.overview import Managed, Overview, TopicRead, VaultRead, render_overview
+from knotica.core.overview import Overview, TopicRead, VaultRead, render_overview
 from knotica.core.overview_read import VaultReads, read_topic
 from knotica.core.status import gather_wiki_status
 from knotica.core.unattended_read import HistoryUnavailable
 from knotica.core.last_activity import ActivityUnavailable
 from knotica.core.autonomy import Off
+from knotica.core.catalog.state import Connected
 from knotica.store import LocalFSStore
 
 TOPIC = "agentic-systems"
@@ -106,7 +107,7 @@ def _overview_row(vault: Path) -> dict[str, Any]:
 
 
 def _vault_of(topic: TopicRead) -> VaultRead:
-    return VaultRead(VAULT, True, Managed.STANDALONE, ActivityUnavailable(), (topic,))
+    return VaultRead(VAULT, True, Connected(), ActivityUnavailable(), (topic,))
 
 
 def _status_row(vault: Path) -> dict[str, Any]:
