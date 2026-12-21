@@ -20,21 +20,24 @@ from knotica.core.catalog.listing import (
     coverage_text,
 )
 from knotica.core.catalog.stamp import STAMP_PATH, render_stamp, stamp_of
+from knotica.core.lock import LOCK_RELATIVE_PATH
+from knotica.core.vault_layout import FORMAT_RECORD_PATH
 
 CONSTITUTION_PATH = "SCHEMA.md"
 GITIGNORE_PATH = ".gitignore"
 LOG_PATH = "log.md"
-FORMAT_PATH = ".knotica/format.json"
 #: The two tracked files a build neither writes nor deletes: the transaction appends the log's
 #: entry and raises the format record, and a build that deleted either would never settle.
-EXEMPT_PATHS = (LOG_PATH, FORMAT_PATH)
+EXEMPT_PATHS = (LOG_PATH, FORMAT_RECORD_PATH)
 
 #: The only folder the search scans for the check: nothing but scored pages lives under it.
 SCORED_FOLDER = "vaults"
 #: What is not scored: everything a reader needs that no question should match.
 ABOUT_FOLDER = "about"
 
-GITIGNORE = ".knotica/locks/\n"
+#: The one folder a transaction makes in the catalog that git must not see, named by the
+#: lock's own module: the lock's folder is that module's to move.
+GITIGNORE = f"{LOCK_RELATIVE_PATH.parent.as_posix()}/\n"
 CONSTITUTION = f"""# Catalog
 
 This vault is generated. A knotica catalog build lists the knowledge vaults configured on this

@@ -135,6 +135,9 @@ _MACHINE_DIR = ".knotica"
 #: with a topic's (``charter.json``) and differs by depth alone.
 _FORMAT_FILENAME = "format.json"
 _VAULT_CHARTER_FILENAME = "charter.json"
+#: The format record's path, for a reader that must leave the record alone (the catalog's
+#: build exempts it from its delete rule). Its writers name it by ``writer_floor.FLOOR_PATH``.
+FORMAT_RECORD_PATH = f"{_MACHINE_DIR}/{_FORMAT_FILENAME}"
 _NOISE_DIR = "noise"
 #: The name of a topic's canary folder, below its machine folder: the one name every
 #: reader of the canary imports.

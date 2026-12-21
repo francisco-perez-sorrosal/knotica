@@ -32,6 +32,7 @@ from knotica.core.catalog.render import (
     generated_paths,
     render,
 )
+from knotica.core import writer_floor
 from knotica.core.catalog.stamp import STAMP_PATH, parse_stamp, render_stamp, stamp_of
 from knotica.core.config import VaultProblem
 
@@ -138,6 +139,7 @@ def test_the_two_files_a_build_never_writes_nor_deletes_are_named_as_exempt() ->
     listing = two_vaults_and_a_hole()
 
     assert set(EXEMPT_PATHS) == {"log.md", ".knotica/format.json"}
+    assert writer_floor.FLOOR_PATH in EXEMPT_PATHS
     assert not set(EXEMPT_PATHS) & generated_paths(listing)
 
 
