@@ -96,6 +96,134 @@ class Levels:
         return len(self.entries) - len(self.listed)
 
 
+@dataclass(frozen=True, slots=True)
+class Want:
+    """What a ready report still needs before it can be filed, the act offered and its words.
+
+    ``offer`` names the report's vault where ``{vault}`` stands.
+    """
+
+    word: str
+    act: str
+    offer: str
+
+
+NOTHING_WANTED = Want(
+    "none",
+    "offer_gap",
+    "Tell the user this question is not answered here and offer the ready gap report. File it"
+    " with gap_report, passing its four fields, only on the user's go-ahead: filing is a separate"
+    " write. Creating a topic or a vault is a person's act.",
+)
+NEW_TOPIC = Want(
+    "new_topic",
+    "offer_new_topic",
+    "Tell the user this question is not answered here and that a new topic in {vault} is wanted."
+    " Creating a topic or a vault is a person's act; once the person names an existing topic or"
+    " creates one, file the report with gap_report, a separate write, on their go-ahead.",
+)
+NEW_TOPIC_OR_VAULT = Want(
+    "new_topic_or_vault",
+    "offer_new_vault",
+    "Tell the user this question is not answered here: nothing knotica holds covers it, and a new"
+    " topic or a new vault is wanted. Creating either is a person's act. Nothing can be filed"
+    " until a person names a topic; filing then is a separate write with gap_report, on their"
+    " go-ahead.",
+)
+_NOT_ANSWERED = " It is not answered here: do not answer it from a vault as if it were covered."
+
+
+@dataclass(frozen=True, slots=True)
+class Next:
+    """The act the answer offers its reader, and the words that offer it."""
+
+    act: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReadyGapReport:
+    """A gap report in the form ``gap_report`` takes, filed only on a person's go-ahead."""
+
+    vault: str | None
+    topic: str | None
+    question: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        if self.topic is not None and self.vault is None:
+            raise ValueError(f"a ready report that names a topic ({self.topic!r}) names its vault")
+
+    @property
+    def wanted(self) -> Want:
+        if self.vault is None:
+            return NEW_TOPIC_OR_VAULT
+        return NEW_TOPIC if self.topic is None else NOTHING_WANTED
+
+    @property
+    def next(self) -> Next:
+        return Next(self.wanted.act, self.wanted.offer.format(vault=self.vault))
+
+
+@dataclass(frozen=True, slots=True)
+class Covered:
+    """A topic's entry covers the question: the first listed such topic."""
+
+    vault: str
+    topic: str
+
+    @property
+    def message(self) -> str:
+        return f"{self.topic} of {self.vault} covers this question."
+
+    @property
+    def next(self) -> Next:
+        return Next(
+            "open",
+            f"Open {self.vault} for this question: pass vault={self.vault} and"
+            f" topic={self.topic} to search or query.",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class NoTopic:
+    """No topic covers the question and a vault's own entry does: that vault is its home."""
+
+    home: str
+    report: ReadyGapReport
+
+    @property
+    def message(self) -> str:
+        return (
+            f"{self.home} is this question's home, and none of its topics covers it.{_NOT_ANSWERED}"
+        )
+
+    @property
+    def next(self) -> Next:
+        return self.report.next
+
+
+@dataclass(frozen=True, slots=True)
+class Uncovered:
+    """No entry covers the question; the nearest vault is the first listed entry's, if any."""
+
+    nearest: str | None
+    report: ReadyGapReport
+
+    @property
+    def message(self) -> str:
+        if self.nearest is None:
+            return f"Nothing covers this question, and no vault is close.{_NOT_ANSWERED}"
+        return f"Nothing covers this question. The nearest vault is {self.nearest}.{_NOT_ANSWERED}"
+
+    @property
+    def next(self) -> Next:
+        return self.report.next
+
+
+Verdict = Covered | NoTopic | Uncovered
+
+
 def assess(
     catalog_root: Path,
     stamp: Stamp,
@@ -135,6 +263,25 @@ def unique_word_counts(question: str, texts: tuple[str, ...]) -> tuple[int, ...]
     return tuple(holders.count((index,)) for index in range(len(texts)))
 
 
+def verdict(levels: Levels, question: str) -> Verdict:
+    """The first that holds: a topic covers the question, a vault's own entry does, or nothing."""
+    covering = [entry for entry in levels.entries if entry.level is Level.COVERS]
+    for entry in covering:
+        if entry.topic is not None:
+            return Covered(entry.vault, entry.topic)
+    if covering:
+        home = covering[0].vault
+        reason = f"vault coverage: {home} is its home and no topic of it covers it."
+        return NoTopic(home, _ready_report(levels, question, home, reason))
+    # Nothing covers, so every entry with a level is close.
+    nearest = levels.listed[0].vault if levels.listed else None
+    if nearest is None:
+        reason = "vault coverage: nothing covers it, and no vault is close."
+    else:
+        reason = f"vault coverage: nothing covers it; the nearest vault is {nearest}."
+    return Uncovered(nearest, _ready_report(levels, question, nearest, reason))
+
+
 def rank(
     catalog_root: Path, stamp: Stamp, question: str, floor: float, *, in_process: bool = False
 ) -> Ranked:
@@ -167,6 +314,12 @@ def _level_of(found: Found, thresholds: Thresholds) -> Level | None:
 
 def _order(entry: Leveled) -> tuple[float, str, bool, str]:
     return (-entry.score, entry.vault, entry.topic is not None, entry.topic or "")
+
+
+def _ready_report(levels: Levels, question: str, vault: str | None, reason: str) -> ReadyGapReport:
+    """The report for ``vault``, naming its first listed topic; none of them covers here."""
+    topics = (entry.topic for entry in levels.listed if entry.vault == vault)
+    return ReadyGapReport(vault, next((t for t in topics if t is not None), None), question, reason)
 
 
 def _hole_reason(stamp: Stamp, vault: str) -> str | None:
