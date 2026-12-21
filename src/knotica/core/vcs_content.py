@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 #: A symbolic link and a gitlink: the two modes ``vcs_history`` reads a path's landing by.
 _LINK_MODES = frozenset({"120000", "160000"})
+#: A regular file, executable or not: the only modes a batched read of blobs may trust.
+_FILE_MODES = frozenset({"100644", "100755"})
 #: ``git config --get`` exits 1 for a key that is not set.
 _KEY_NOT_SET = 1
 
@@ -69,6 +71,18 @@ class VaultContentReads:
             return False
         mode = result.stdout.split(maxsplit=1)
         return bool(mode) and mode[0] in _LINK_MODES
+
+    def regular_files_at(self, ref: str, paths: Sequence[str]) -> frozenset[str]:
+        """Return which of ``paths`` are regular files at ``ref``, from one listing (read-only).
+
+        A link, a folder and a path git does not list are left out, so a batched read of what
+        remains never takes a link's target text for a file's content.
+        """
+        if not paths:
+            return frozenset()
+        listing = self._run(["ls-tree", "-z", ref, "--", *paths], optional_locks=False)
+        records = (record.partition("\t") for record in listing.stdout.split("\0") if record)
+        return frozenset(path for meta, _, path in records if meta.split(" ", 1)[0] in _FILE_MODES)
 
     def text_at(self, ref: str, path: str) -> TextRead:
         """Return the text at ``ref:path``, never following a link (read-only).

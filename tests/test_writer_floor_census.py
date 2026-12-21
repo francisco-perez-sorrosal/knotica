@@ -102,6 +102,7 @@ NOT_REF_MOVERS = frozenset(
         "read_file_at",
         "records_added",
         "ref_sha",
+        "regular_files_at",
         "remove_worktree",
         "rollback_paths",
         "staged_entries",

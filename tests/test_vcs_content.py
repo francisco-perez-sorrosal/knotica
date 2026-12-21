@@ -92,6 +92,44 @@ def test_a_path_is_a_link_at_a_commit_when_git_lists_it_with_a_link_mode(
     assert VaultVcs(repo).is_link_at(commit, path) is is_link
 
 
+def test_only_regular_files_are_named_among_the_paths_asked_at_a_commit(tmp_path: Path) -> None:
+    repo, commit = _world(tmp_path)
+    asked = [
+        "real.md",
+        "folder/inner.md",
+        "binary.md",
+        "folder",
+        "lnk.md",
+        "dangling.md",
+        "linkdir",
+        ".knotica/charter.json",
+        "submodule",
+        "missing.md",
+    ]
+
+    regular = VaultVcs(repo).regular_files_at(commit, asked)
+
+    assert regular == {"real.md", "folder/inner.md", "binary.md"}
+
+
+def test_no_path_asked_names_no_regular_file_and_never_lists_the_whole_tree(
+    tmp_path: Path,
+) -> None:
+    repo, commit = _world(tmp_path)
+
+    assert VaultVcs(repo).regular_files_at(commit, []) == frozenset()
+
+
+def test_a_file_made_executable_is_still_a_regular_file(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "tool.sh").write_text("echo\n", encoding="utf-8")
+    run_git(repo, "add", "-A")
+    run_git(repo, "update-index", "--chmod=+x", "tool.sh")
+    run_git(repo, "commit", "-q", "-m", "tool")
+
+    assert VaultVcs(repo).regular_files_at(git_head_sha(repo), ["tool.sh"]) == {"tool.sh"}
+
+
 def test_a_link_is_read_at_the_commit_and_not_in_the_working_tree(tmp_path: Path) -> None:
     repo, commit = _world(tmp_path)
     (repo / "lnk.md").unlink()

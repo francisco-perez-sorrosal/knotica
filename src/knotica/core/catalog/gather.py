@@ -40,8 +40,6 @@ from knotica.core.vcs_content import TextRead, TextUnreadable
 
 #: The folder that holds the vault's charter; a link in its place hides the charter behind it.
 _MACHINE_FOLDER = CHARTER_PATH.partition("/")[0]
-#: The modes of a regular file in a tree: a link (``120000``) or a gitlink is no file to read.
-_FILE_MODES = frozenset({"100644", "100755"})
 _NO_SECTION = IndexSection(None, ())
 #: What reading one vault can raise beyond what each read already maps: git failing, the file
 #: system failing, a name or a value git holds that is not UTF-8, a git process past its time.
@@ -165,7 +163,7 @@ def _file_texts(vcs: VaultVcs, tip: str, paths: Sequence[str]) -> dict[str, str]
     """The text of each of ``paths`` that is a regular file holding UTF-8, in one batched read."""
     if not paths:
         return {}
-    regular = _regular_files(vcs, tip, paths)
+    regular = vcs.regular_files_at(tip, paths)
     files = [path for path in paths if path in regular]
     if not files:
         return {}
@@ -175,16 +173,6 @@ def _file_texts(vcs: VaultVcs, tip: str, paths: Sequence[str]) -> dict[str, str]
         # Bytes that are not UTF-8 fail the whole batch; the damaged file alone is then unread.
         answers = [_text_of(vcs.text_at(tip, path)) for path in files]
     return {path: text for path, text in zip(files, answers, strict=True) if text is not None}
-
-
-def _regular_files(vcs: VaultVcs, tip: str, paths: Sequence[str]) -> frozenset[str]:
-    """Which of ``paths`` are regular files at ``tip``, from one ``git ls-tree``.
-
-    A path git does not list is left out, so a name the listing cannot match is never trusted.
-    """
-    listing = vcs._run(["ls-tree", "-z", tip, "--", *paths], optional_locks=False)  # noqa: SLF001
-    records = (record.partition("\t") for record in listing.stdout.split("\0") if record)
-    return frozenset(path for meta, _, path in records if meta.split(" ", 1)[0] in _FILE_MODES)
 
 
 def _text_of(read: TextRead) -> str | None:
