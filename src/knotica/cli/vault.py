@@ -6,6 +6,8 @@ standard error and no document. Exit ``0`` an answer, ``1`` a refusal, ``2`` mis
 that cannot be asked, ``3`` no vault configured (or none by that name), ``6`` a principal lacking
 the class. ``catalog`` with no catalog registered offers to create one: it asks at a terminal as
 ``knotica init`` asks, creates with ``--yes``, and otherwise prints the offer and exits ``2``.
+``coverage`` answers, whatever the verdict (or no catalog), with exit ``0``. The bare group prints
+its five commands and writes nothing.
 """
 
 from __future__ import annotations
@@ -25,11 +27,16 @@ from knotica.core.principal import Principal
 __all__ = [
     "add_catalog_command",
     "add_charter_commands",
+    "add_coverage_command",
     "approval_lines",
     "catalog_lines",
     "charter_lines",
+    "configure",
+    "coverage_lines",
+    "run",
     "run_catalog",
     "run_charter",
+    "run_coverage",
 ]
 
 _WIDTH = 80
@@ -61,15 +68,33 @@ _CANNOT_ASK = (
     " nothing was written."
 )
 _NOTHING_CREATED = "The catalog was not created; nothing was written."
+_COVERAGE = "coverage"
+_BUILD_COMMAND = "knotica vault catalog --apply"
+_ENTRY_PREFIX = "  {level:<6} {score:7.4f}  "
+_NOT_CONFIGURED_MARK = " (not configured)"
+_REPORT_TITLE = "ready gap report (filed only on a person's go-ahead, with gap_report):"
+_REPORT_LABEL_COLUMN = 10
+_NOT_BUILT = "none is built on this machine."
+_COMMAND_COLUMN = 38
+_GROUP_COMMANDS = (
+    ("charter --vault NAME", "print a vault's charter"),
+    ("charter approve --vault NAME", "draft a charter; --apply approves it"),
+    ("catalog", "build the catalog; --apply commits it"),
+    ("catalog create --name NAME --path PATH", "create the catalog"),
+    ("coverage QUESTION", "which vault covers a question"),
+)
 
 
 def add_charter_commands(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser], *, nested: bool = False
 ) -> argparse.ArgumentParser:
-    """Register ``charter`` (the read) with its ``approve`` subcommand; returns ``charter``."""
+    """Register ``charter`` (the read) with its ``approve`` subcommand; returns ``charter``.
+
+    ``nested`` is true under the ``vault`` group, so a flag typed before the command is kept.
+    """
     charter = subparsers.add_parser(
         _CHARTER,
-        parents=[common.common_parent()],
+        parents=[common.common_parent(nested=nested)],
         help="print a vault's charter, or draft and approve it (see `charter approve`)",
         description="Print a vault's charter: its kind, summary, covers and the owner's words.",
     )
@@ -230,12 +255,12 @@ def _outcome(answer: Mapping[str, Any]) -> str:
 
 
 def add_catalog_command(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser], *, nested: bool = False
 ) -> argparse.ArgumentParser:
     """Register ``catalog``: the build, or the offer to create the catalog when none is registered."""
     catalog = subparsers.add_parser(
         _CATALOG,
-        parents=[common.common_parent()],
+        parents=[common.common_parent(nested=nested)],
         help="build the catalog of the configured vaults, or offer to create it",
         description=(
             "Build the catalog: a dry run writes nothing and says what would change; --apply "
@@ -334,23 +359,23 @@ def _offer_printed(console: common.Console, as_json: bool, answer: Mapping[str, 
     if as_json:
         _print_json(console, answer)
     else:
-        console.data(
-            "\n".join(
-                [
-                    answer["message"],
-                    offer["question"],
-                    f"  name    {proposed['name']}",
-                    f"  folder  {proposed['path']}",
-                    offer["note"],
-                ]
-            )
-        )
+        console.data("\n".join([answer["message"], *_offer_lines(offer)]))
     console.error(_CANNOT_ASK)
     creating = _CREATING.format(
         name=shlex.quote(proposed["name"]), path=shlex.quote(proposed["path"])
     )
     console.error(f"To create it: {creating}")
     return common.EXIT_MISUSE
+
+
+def _offer_lines(offer: Mapping[str, Any]) -> list[str]:
+    proposed = offer["proposed"]
+    return [
+        offer["question"],
+        f"  name    {proposed['name']}",
+        f"  folder  {proposed['path']}",
+        offer["note"],
+    ]
 
 
 def _asked(console: common.Console, offer: Mapping[str, Any], principal: Principal) -> int:
@@ -475,3 +500,139 @@ def _cut_in_the_middle(text: str, width: int) -> str:
 
 def _print_json(console: common.Console, answer: Mapping[str, Any]) -> None:
     console.data(json.dumps(answer, indent=2, ensure_ascii=False))
+
+
+def add_coverage_command(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser], *, nested: bool = False
+) -> argparse.ArgumentParser:
+    """Register ``coverage``: which vault and topic cover a question; a read, nothing is written."""
+    coverage = subparsers.add_parser(
+        _COVERAGE,
+        parents=[common.common_parent(nested=nested)],
+        help="which vault and topic cover a question (read-only)",
+        description="Say which vault and topic the catalog says cover a question, and when none "
+        "does, the gap report ready to file. Nothing is written and no model is asked.",
+    )
+    coverage.add_argument(
+        "question", metavar="QUESTION", help="the question, 1 to 1,000 characters"
+    )
+    coverage.add_argument("--json", action="store_true", help="print the tool's answer as JSON")
+    return coverage
+
+
+def run_coverage(args: argparse.Namespace) -> int:
+    """Print the check's answer, whatever its verdict, or with no catalog where to look instead."""
+    from knotica.mcp_server.tools_dispatch_vault_catalog import coverage_payload
+
+    console = common.console_from_args(args)
+    try:
+        answer = transport_safe(coverage_payload(args.question))
+    except KnoticaError as refusal:
+        return _refused(console, refusal)
+    if args.json:
+        _print_json(console, answer)
+    else:
+        console.data("\n".join(coverage_lines(answer)))
+    return common.EXIT_SUCCESS
+
+
+def coverage_lines(answer: Mapping[str, Any]) -> list[str]:
+    """The check's text: verdict, entries, thresholds, the catalog, then the report or where to open."""
+    if answer["state"] == "no_catalog":
+        return _no_catalog_lines(answer)
+    sentence = answer["message"]
+    if answer["verdict"] == "uncovered":
+        sentence = sentence[0].lower() + sentence[1:]
+    lines = _wrap("", "  ", f"{answer['verdict'].replace('_', ' ')}: {sentence}")
+    lines += [_entry_line(entry) for entry in answer["entries"]]
+    if answer["further_entries"]:
+        lines.append(f"  and {answer['further_entries']} more at or above the close threshold")
+    cover, close = answer["thresholds"]["cover"], answer["thresholds"]["close"]
+    lines.append(f"thresholds: covers from {cover:.4f}, close from {close:.4f}")
+    lines += _catalog_lines(answer["catalog"])
+    if answer["verdict"] == "covered":
+        found = answer["covered_by"]
+        lines.append(f"next: open {found['vault']}: vault={found['vault']} topic={found['topic']}")
+    else:
+        lines += _report_lines(answer["gap_report"])
+    return lines
+
+
+def _entry_line(entry: Mapping[str, Any]) -> str:
+    """``  <level> <score>  <vault> / <topic>``, the name cut to keep the line within 80 columns."""
+    prefix = _ENTRY_PREFIX.format(level=entry["level"], score=entry["score"])
+    name = entry["vault"] if entry["topic"] is None else f"{entry['vault']} / {entry['topic']}"
+    mark = "" if entry["configured"] else _NOT_CONFIGURED_MARK
+    return prefix + common.truncate(name, _WIDTH - len(prefix) - len(mark)) + mark
+
+
+def _catalog_lines(catalog: Mapping[str, Any]) -> list[str]:
+    """The catalog's line, then what a build would refresh or restore, wrapped at 80 columns."""
+    title = f"catalog {catalog['name']}: {catalog['state'].replace('_', ' ')}"
+    if catalog["built_at"]:
+        title += f", built {catalog['built_at'][:10]} {catalog['commit'][:_COMMIT_CHARS]}"
+    clauses = [
+        f"{label}: {', '.join(names)}"
+        for label, names in (
+            ("listed at an older commit", catalog["listed_older"]),
+            ("not listed", catalog["not_listed"]),
+            ("no longer configured", catalog["no_longer_configured"]),
+        )
+        if names
+    ]
+    said = ["; ".join(clauses) + "."] if clauses else []
+    if catalog["changed_by_hand"]:
+        said.append("Changed by hand since its newest build.")
+    if said:
+        said.append(f"A build {'refreshes them' if clauses else 'restores it'}: {_BUILD_COMMAND}")
+    return [title, *_wrap("  ", "  ", " ".join(said))] if said else [title]
+
+
+def _report_lines(report: Mapping[str, Any]) -> list[str]:
+    """The ready gap report: its four fields, a vault or topic nothing is close to as ``(none)``."""
+    fields = {key: report[key] or "(none)" for key in ("vault", "topic", "question", "reason")}
+    return [
+        _REPORT_TITLE,
+        *(
+            line
+            for label, value in fields.items()
+            for line in _wrap(f"  {label:<{_REPORT_LABEL_COLUMN}}", " " * 12, value)
+        ),
+    ]
+
+
+def _no_catalog_lines(answer: Mapping[str, Any]) -> list[str]:
+    """With no catalog: why, the offer to create one, and where to look instead."""
+    said = _NOT_BUILT if answer["reason"] == "not_built" else f"{answer['catalog']} cannot be read."
+    offer = _offer_lines(answer["offer"]) if "offer" in answer else []
+    lines = [f"no catalog: {said}", *offer, answer["next"]["message"]]
+    return [w for line in lines for w in ([line] if line.startswith("  ") else _wrap("", "", line))]
+
+
+def configure(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> argparse.ArgumentParser:
+    """Register ``vault`` and its commands; the group alone prints the five it holds."""
+    group = subparsers.add_parser(
+        "vault",
+        parents=[common.common_parent()],
+        help="a vault's charter, the catalog of the vaults, and which vault covers a question",
+        description="A vault's charter, the catalog of the vaults and the coverage check.",
+    )
+    commands = group.add_subparsers(dest="vault_command", metavar="<command>")
+    for add in (add_charter_commands, add_catalog_command, add_coverage_command):
+        add(commands, nested=True)
+    return group
+
+
+def run(args: argparse.Namespace) -> int:
+    """Run the chosen command; the bare group prints its commands and writes nothing."""
+    chosen = {_CHARTER: run_charter, _CATALOG: run_catalog, _COVERAGE: run_coverage}.get(
+        getattr(args, "vault_command", None) or ""
+    )
+    if chosen is not None:
+        return chosen(args)
+    lines = ["knotica vault <command>"]
+    lines += [f"  {command:<{_COMMAND_COLUMN}}  {what}" for command, what in _GROUP_COMMANDS]
+    common.console_from_args(args).data("\n".join(lines))
+    return common.EXIT_SUCCESS
