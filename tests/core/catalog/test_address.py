@@ -129,6 +129,41 @@ def test_no_address_is_listed_as_no_repository(raw: str | None) -> None:
     assert listed_address(raw) is None
 
 
+# A password holding a raw ``?``, ``#`` or ``/`` ends the authority before its ``@``: what is left
+# where the host belongs is a piece of the secret. Git cannot use such an address.
+NOT_A_HOST = [
+    pytest.param(f"https://user:pa?{PASSWORD}@example.invalid/x", id="question-mark-in-password"),
+    pytest.param(f"https://user:pa#{PASSWORD}@example.invalid/x", id="hash-in-password"),
+    pytest.param(f"https://user:pa/{PASSWORD}@example.invalid/x", id="slash-in-password"),
+    pytest.param(f"ssh://user:pa/{PASSWORD}@example.invalid/x", id="ssh-slash-in-password"),
+    pytest.param(f"hg::https://user:pa?{PASSWORD}@example.invalid/x", id="behind-a-helper"),
+    pytest.param("https://example.invalid:80a/x", id="port-with-a-letter"),
+    pytest.param("https://[2001:db8::1]x:8443/x", id="text-after-a-bracket"),
+    pytest.param("https://[2001:db8::1/x", id="bracket-never-closed"),
+]
+
+
+@pytest.mark.parametrize("raw", NOT_A_HOST)
+def test_an_address_whose_host_and_port_cannot_be_read_is_listed_as_no_repository(raw: str) -> None:
+    assert listed_address(raw) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "https://example.invalid:/x",
+        "https://example.invalid:8443",
+        "ssh://git@example.invalid:22/x",
+        "git://[2001:db8::1]/x",
+        "git://[2001:db8::1]:9418/x",
+        "file:///srv/a.git",
+        "file://C:/srv/a.git",
+    ],
+)
+def test_a_host_with_a_number_for_a_port_or_none_is_listed(raw: str) -> None:
+    assert listed_address(raw) == raw
+
+
 USER_PARTS = [TOKEN, f"user:{PASSWORD}", f"me%40corp:{PASSWORD}", f"a@b:{PASSWORD}", f":{PASSWORD}"]
 HOSTS = ["example.invalid", "10.0.0.7", "[2001:db8::1]"]
 PORTS = ["", ":8443"]
