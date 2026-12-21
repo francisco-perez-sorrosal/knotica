@@ -9,6 +9,10 @@ An entry's level comes from its score and the thresholds, with one guarantee the
 give: an entry whose coverage text alone holds ten distinct words of the question covers it,
 whatever the cover threshold. That is a count over the pages of the hits, because the search
 reads back no per-word data.
+
+``check`` is the one entry: it refuses a question that breaks its rule and a machine with no
+knowledge vault, answers that there is no catalog rather than "nothing covers", and otherwise
+answers from the catalog as it stands with how current it is. It writes nothing and asks no model.
 """
 
 from __future__ import annotations
@@ -16,9 +20,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from knotica.core.catalog import state
+from knotica.core.catalog.offer import CatalogOffer, propose_offer
 from knotica.core.catalog.render import SCORED_FOLDER
 from knotica.core.catalog.stamp import HoleEntry, Stamp
-from knotica.core.catalog.thresholds import Level, Thresholds
+from knotica.core.catalog.state import CatalogProblem, CatalogRead, CatalogUnreadable
+from knotica.core.catalog.thresholds import THRESHOLDS, Level, Thresholds
+from knotica.core.config import ConfigProblem, ConfiguredVaults, VaultProblem
+from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.search import MAX_PAGE_SIZE, RipgrepBackend, SearchResult
 
 # The two page shapes ``render`` writes under the scored folder; a test renders a listing and
@@ -33,6 +42,13 @@ _FLOOR_WORDS = 10
 _LISTED_AT_MOST = 20
 # The floor's count needs every entry holding a word of the question, whatever it scores.
 _EVERY_SCORE = 0.0
+
+_QUESTION_AT_MOST = 1000
+_QUESTION_REFUSED = "vault action=coverage failed because the question {}."
+_QUESTION_FIX = "Pass the user's question in their own words, 1 to 1,000 characters."
+_NO_VAULT = "No knowledge vault is configured, so no vault can cover a question."
+_REFRESH = "A build would refresh them: vault action=catalog_build mode=apply."
+_BY_HAND = "The catalog was changed by hand since its newest build; the next build restores it."
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +240,81 @@ class Uncovered:
 Verdict = Covered | NoTopic | Uncovered
 
 
+@dataclass(frozen=True, slots=True)
+class NoneBuilt:
+    """No catalog is registered: the build's own offer, ``None`` with no vault folder to sit by."""
+
+    offer: CatalogOffer | None
+    reason = "not_built"
+
+
+@dataclass(frozen=True, slots=True)
+class CannotBeRead:
+    """The registered ``catalog`` cannot be read, for ``problem``, so nothing may rely on it."""
+
+    catalog: str
+    problem: VaultProblem | CatalogProblem
+    reason = "unreadable"
+
+
+#: No catalog to answer from: never a refusal, and never an entry, a verdict or a report.
+NoCatalog = NoneBuilt | CannotBeRead
+
+
+@dataclass(frozen=True, slots=True)
+class Answered:
+    """The verdict from the catalog as it stands, its listed entries, and how current it is.
+
+    ``further`` counts the entries with a level past the listed ones; ``freshness`` is the
+    catalog's own read: its state, the vaults a build would refresh and its newest build.
+    """
+
+    verdict: Verdict
+    entries: tuple[Leveled, ...]
+    further: int
+    thresholds: Thresholds
+    catalog: str
+    freshness: CatalogRead
+
+    @property
+    def freshness_message(self) -> str | None:
+        """What a build would refresh and whether a person changed the catalog, else ``None``."""
+        return _freshness_message(self.freshness)
+
+
+def check(configured: ConfiguredVaults | ConfigProblem, question: str) -> Answered | NoCatalog:
+    """Which vaults and topics cover ``question``, from the catalog alone.
+
+    Refuses ``INVALID_ARGUMENT`` for a question that breaks its rule and ``NOT_CONFIGURED`` with no
+    knowledge vault; reads each knowledge vault's tip and none of its content.
+    """
+    _require_a_question(question)
+    vaults = _with_knowledge(configured)
+    match state.read_catalog(vaults):
+        case state.NoCatalog():
+            return NoneBuilt(propose_offer(vaults))
+        case CatalogUnreadable(reason=problem):
+            return CannotBeRead(vaults.catalog_name, problem)
+        case CatalogRead() as read:
+            # The question stays in this process: no word of it reaches a command line.
+            found = assess(
+                _folder_of_catalog(vaults),
+                read.stamp,
+                question,
+                THRESHOLDS,
+                frozenset(vault.name for vault in vaults.knowledge),
+                in_process=True,
+            )
+            return Answered(
+                verdict(found, question),
+                found.listed,
+                found.further,
+                THRESHOLDS,
+                vaults.catalog_name,
+                read,
+            )
+
+
 def assess(
     catalog_root: Path,
     stamp: Stamp,
@@ -379,3 +470,53 @@ def _topic_named_by(text: str | None) -> str | None:
     first_line = (text or "").split("\n", 1)[0]
     name = first_line.removeprefix(_HEADING) if first_line.startswith(_HEADING) else ""
     return name or None
+
+
+def _require_a_question(question: str) -> None:
+    if not question:
+        rule = "is empty"
+    elif not question.strip():
+        rule = "holds only spaces"
+    elif len(question) > _QUESTION_AT_MOST:
+        rule = f"is {len(question):,} characters, at most {_QUESTION_AT_MOST:,}"
+    else:
+        return
+    raise KnoticaError(ErrorCode.INVALID_ARGUMENT, _QUESTION_REFUSED.format(rule), _QUESTION_FIX)
+
+
+def _with_knowledge(configured: ConfiguredVaults | ConfigProblem) -> ConfiguredVaults:
+    if isinstance(configured, ConfigProblem):
+        raise KnoticaError(ErrorCode.NOT_CONFIGURED, configured.detail, cause=configured.kind)
+    if not configured.knowledge:
+        raise KnoticaError(ErrorCode.NOT_CONFIGURED, _NO_VAULT, cause=NotConfiguredCause.NO_VAULT)
+    return configured
+
+
+def _folder_of_catalog(vaults: ConfiguredVaults) -> Path:
+    """The catalog's folder; a catalog that reads always has one."""
+    entry = vaults.catalog
+    if entry is None or entry.root is None:
+        raise ValueError("a catalog that reads has a folder")
+    return entry.root
+
+
+def _freshness_message(read: CatalogRead) -> str | None:
+    lists = read.freshness
+    clauses = [
+        form.format(_names(names))
+        for names, form in (
+            (lists.listed_older, "lists {} at an older commit"),
+            (lists.not_listed, "does not list {}"),
+            (lists.no_longer_configured, "lists {}, which the configuration no longer names"),
+        )
+        if names
+    ]
+    sentences = [f"The catalog {_names(clauses)}. {_REFRESH}"] if clauses else []
+    if read.changed_by_hand:
+        sentences.append(_BY_HAND)
+    return " ".join(sentences) or None
+
+
+def _names(items: tuple[str, ...] | list[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"

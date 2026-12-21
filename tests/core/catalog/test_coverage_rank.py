@@ -300,7 +300,7 @@ def test_the_ripgrep_engine_and_the_in_process_engine_rank_the_same_catalog_alik
     assert in_process == with_ripgrep
 
 
-def test_the_module_reaches_the_search_and_the_catalogs_own_modules_only() -> None:
+def test_the_module_reaches_the_search_the_catalog_the_configuration_and_the_errors_only() -> None:
     source = Path(coverage.__file__).read_text("utf-8")
 
     imported = {
@@ -310,6 +310,7 @@ def test_the_module_reaches_the_search_and_the_catalogs_own_modules_only() -> No
     assert all(
         name == "__future__"
         or name.startswith(("knotica.search", "knotica.core.catalog"))
+        or name in {"knotica.core.config", "knotica.core.errors"}
         or name in {"dataclasses", "pathlib"}
         for name in imported
     ), imported
