@@ -8,7 +8,12 @@ generate, so a knowledge vault named so would lose its pages), holds a stamp of 
 or is in the middle of a merge. It refuses two configured names that differ only in letter case,
 a machine with no knowledge vault, and a listing whose pages could not be files. Files changed and
 not committed are reported, and refuse an apply. Then it renders the listing and compares it with
-the tracked files at the catalog's tip. It opens no file for writing and takes no lock.
+the tracked files at the catalog's tip, refusing a tracked link it would write or delete. It opens
+no file for writing and takes no lock.
+
+``apply_build`` looks the same way and, with something to change, takes the catalog's lock and
+looks and gathers again under it, so what it commits is the catalog as it stands once no other
+build can write, never as it stood before the wait.
 """
 
 from __future__ import annotations
@@ -32,8 +37,12 @@ from knotica.core.catalog.state import (
 )
 from knotica.core.config import ConfiguredVault, ConfiguredVaults, VaultProblem
 from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError, NotConfiguredCause
-from knotica.core.lock import LOCK_RELATIVE_PATH
+from knotica.core.lock import DEFAULT_ACQUIRE_TIMEOUT_SECONDS, LOCK_RELATIVE_PATH
+from knotica.core.operation_classes import TransactionOperation
+from knotica.core.principal import Principal
+from knotica.core.transaction import MergeRefusal, VaultTransaction
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.store import LocalFSStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,6 +51,9 @@ BuildMode = Literal["dry-run", "apply"]
 Gather = Callable[[ConfiguredVaults], Listing | FolderCollision]
 
 _DOING = "Building the catalog"
+#: The transaction's slot: no top-level folder of a catalog is named so, so the autonomy switch,
+#: which binds a slot naming a topic folder, never binds a build.
+_SLOT = "root"
 #: The longest file name a file system takes, in bytes; a page's name is its folder and ``.md``.
 _FILE_NAME_MAX_BYTES = 255
 _PAGE_SUFFIX = ".md"
@@ -89,6 +101,18 @@ class BuildPlan:
         return bool(self.writes or self.deletes)
 
 
+@dataclass(frozen=True)
+class Built:
+    """An apply's answer: the plan it carried out under the lock, and its commit, or none."""
+
+    plan: BuildPlan
+    commit: str | None
+
+    @property
+    def committed(self) -> bool:
+        return self.commit is not None
+
+
 def plan_build(
     configured: ConfiguredVaults, gather: Gather, mode: BuildMode
 ) -> NoCatalog | BuildPlan:
@@ -100,10 +124,70 @@ def plan_build(
     catalog = configured.catalog
     if catalog is None:
         return _offered(configured)
+    return _planned(configured, _opened(configured, catalog), gather, mode)
+
+
+def apply_build(
+    configured: ConfiguredVaults,
+    gather: Gather,
+    principal: Principal,
+    *,
+    lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
+) -> NoCatalog | Built:
+    """Make the catalog exactly what the build generates, in one commit, or none when it is.
+
+    With nothing to change it opens no transaction. Otherwise the plan is made again under the
+    catalog's lock (the look, the gather and the comparison), so a build that committed while this
+    one waited leaves it nothing to commit, or the newer listing.
+    """
+    catalog = configured.catalog
+    if catalog is None:
+        return _offered(configured)
+    opened = _opened(configured, catalog)
+    looked = _planned(configured, opened, gather, "apply")
+    if not looked.would_commit:
+        return Built(looked, None)
+    root = opened.vcs.root
+    with VaultTransaction(
+        LocalFSStore(root),
+        root,
+        TransactionOperation.CATALOG_BUILD,
+        _SLOT,
+        f"build lists {len(looked.listing.vaults)} vaults",
+        principal=principal,
+        lock_timeout=lock_timeout,
+        refuse_a_merge=MergeRefusal(_DOING, catalog.name),
+    ) as txn:
+        _refuse_off_default(opened.vcs, catalog.name)
+        planned = _planned(configured, _opened(configured, catalog), gather, "apply")
+        for path, text in planned.writes.items():
+            txn.write(path, text)
+        for path in planned.deletes:
+            txn.delete(path)
+    result = txn.result
+    return Built(planned, result.commit_sha if result.changed else None)
+
+
+@dataclass(frozen=True)
+class _Opened:
+    """A registered catalog read at its tip, and its repository."""
+
+    catalog: ConfiguredVault
+    read: CatalogRead
+    vcs: VaultVcs
+
+
+def _opened(configured: ConfiguredVaults, catalog: ConfiguredVault) -> _Opened:
     read = read_catalog(configured)
     if not isinstance(read, CatalogRead) or catalog.root is None:
         raise _unbuildable(catalog, read.reason if isinstance(read, CatalogUnreadable) else None)
-    vcs = VaultVcs(catalog.root)
+    return _Opened(catalog, read, VaultVcs(catalog.root))
+
+
+def _planned(
+    configured: ConfiguredVaults, opened: _Opened, gather: Gather, mode: BuildMode
+) -> BuildPlan:
+    catalog, read, vcs = opened.catalog, opened.read, opened.vcs
     with _read_or_refuse(catalog):
         _refuse_a_merge(vcs, catalog.name)
     _refuse_a_case_collision(configured.entries)
@@ -201,6 +285,20 @@ def _refuse_a_merge(vcs: VaultVcs, catalog: str) -> None:
         )
 
 
+def _refuse_off_default(vcs: VaultVcs, catalog: str) -> None:
+    """A build compares with the default branch's tip, so it commits only with that checked out."""
+    default = vcs.default_branch()
+    checked_out = vcs.current_branch()
+    if checked_out == default:
+        return
+    standing = "a detached head" if checked_out is None else f"{checked_out} checked out"
+    raise KnoticaError(
+        ErrorCode.INVALID_ARGUMENT,
+        f"{_DOING} failed because {catalog} has {standing}, not its default branch {default}.",
+        fix=f"Check out {default} in the catalog (a person's act), then run it again.",
+    )
+
+
 def _refuse_a_case_collision(entries: Iterable[ConfiguredVault]) -> None:
     """Two configured names equal once case is folded would share a folder on many file systems."""
     first_of: dict[str, str] = {}
@@ -292,10 +390,13 @@ def _refuse_a_long_name(name: str, folder: str, what: str) -> None:
 def _differences(
     vcs: VaultVcs, files: Mapping[str, str], catalog: ConfiguredVault
 ) -> tuple[dict[str, str], tuple[str, ...]]:
-    """The generated files the tip does not hold as rendered, and the tracked files not generated.
+    """The delete rule: the generated files the tip does not hold as rendered, to write, and every
+    other tracked file, to delete.
 
-    ``log.md`` and the format record are neither: the transaction appends the log's entry and
-    raises the format record, and a build that wrote or deleted either would never settle.
+    ``log.md`` and the format record are neither written nor deleted: the transaction appends the
+    log's dated entry and raises the format record, so a build that wrote or deleted either would
+    make a second commit on every run and never settle. A tracked link either list would touch is
+    refused: the store never writes or deletes through a link.
     """
     tip = vcs.default_tip()
     if tip is None:
@@ -303,7 +404,21 @@ def _differences(
     tracked = _tracked_files(vcs, tip) - set(EXEMPT_PATHS)
     held = _texts_at(vcs, tip, sorted(tracked & files.keys()))
     writes = {path: text for path, text in files.items() if held.get(path) != text}
-    return writes, tuple(sorted(tracked - files.keys()))
+    deletes = tuple(sorted(tracked - files.keys()))
+    _refuse_a_link(vcs, tip, sorted((tracked & writes.keys()).union(deletes)), catalog)
+    return writes, deletes
+
+
+def _refuse_a_link(vcs: VaultVcs, tip: str, paths: Iterable[str], catalog: ConfiguredVault) -> None:
+    for path in paths:
+        if vcs.is_link_at(tip, path):
+            raise KnoticaError(
+                ErrorCode.INVALID_ARGUMENT,
+                f"{_DOING} failed because {catalog.root} tracks a link at {path}, and a build"
+                " never writes or deletes through a link.",
+                fix=f"A person removes the link from the catalog and commits that ({path}), then"
+                " builds again.",
+            )
 
 
 def _tracked_files(vcs: VaultVcs, tip: str) -> set[str]:
