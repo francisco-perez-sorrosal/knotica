@@ -510,7 +510,8 @@ NEW_UNITS = {
 #: The census at the step's base, as the specification records it.
 BASE_TOTALS = {"admin": 8, "instrument": 16, "operate": 16, "read": 52, "write": 32}
 #: What later steps added, kept apart so this step's own growth stays readable: step 2.1's twelve
-#: units (goals, the hot layer, progress) and its four operations.
+#: units (goals, the hot layer, progress) and its four operations; then the two operations of a
+#: vault's charter and the catalog's build.
 LATER_UNITS = {"read": 6 + 2, "write": 3 + 4, "operate": 2, "instrument": 1}  # + session protocol
 LATER_OPERATIONS = 6
 AFTER_THIS_STEP = {**BASE_TOTALS, "instrument": 20, "read": 54}
