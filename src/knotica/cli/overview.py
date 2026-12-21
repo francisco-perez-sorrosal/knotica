@@ -6,7 +6,8 @@ two cannot differ. Nothing here reads a vault, bills, writes or keeps anything.
 
 The table is built by :func:`table_lines`, a pure function of the answer and a clock; the
 clock is read once, in :func:`run`. Colour carries no state: every state is a word, and no
-line passes 80 columns.
+line passes 80 columns. Under a vault that is not connected one line says why and what changes
+it; the catalog is a row of its own, with its build and, when it needs one, the act.
 
 Exit ``0`` when it answered (a vault or a topic that could not be read is a line of the
 answer, not a failure), ``3`` when no vault is configured.
@@ -58,6 +59,8 @@ MANAGED_WIDTH = 12
 COUNT_WIDTH = 7
 SCORE_WIDTH = 16
 TOPIC_INDENT = 2
+#: A build's commit is shown to this many characters.
+COMMIT_WIDTH = 8
 #: The ``needs`` lines sit under the score column, deeper than the topic's own line.
 NEEDS_INDENT = TOPIC_INDENT + NAME_WIDTH
 DECIMALS = 4
@@ -71,6 +74,22 @@ _GOALS_WORDS = {
     "unreadable": "goals unreadable",
 }
 _COUNTS = ("blocked", "waiting", "running")
+_BUILD = "knotica vault catalog --apply"
+#: Why a vault is on its own and the act that changes it, as a line under the vault.
+_ON_ITS_OWN = {
+    "no_charter": "no charter. A person approves one: /knotica:charter --vault {name}",
+    "charter_unreadable": (
+        "charter unreadable. A person approves it again: /knotica:charter --vault {name}"
+    ),
+    "no_catalog": "no catalog. Creating one is a person's act: knotica vault catalog create",
+    "catalog_unreadable": "catalog unreadable. knotica overview shows why on the catalog's line",
+    "not_listed": f"not listed. A build lists it: {_BUILD}",
+}
+#: The act a catalog that is not current needs, by its state.
+_CATALOG_ACTS = {
+    "stale": f"A build refreshes it: {_BUILD}",
+    "changed_by_hand": f"A build restores it: {_BUILD}",
+}
 #: The author kinds a vault line names, as the answer spells them and as a reader says them.
 _PEOPLE = (("human", "person"), ("agent", "agent"))
 _DATED_AFTER = timedelta(days=30)
@@ -148,6 +167,7 @@ def table_lines(answer: Mapping[str, Any], now: datetime) -> list[str]:
     ]
     for vault in vaults:
         lines.append(_vault_line(vault, now))
+        lines += _state_lines(vault, now)
         if vault["status"] == "read":
             lines += _topic_lines(vault["topics"]) or [f"{' ' * TOPIC_INDENT}(no topics)"]
     return [*lines, "", *_FOOTER]
@@ -159,10 +179,49 @@ def _vault_line(vault: Mapping[str, Any], now: datetime) -> str:
         + ("default" if vault["default"] else "").ljust(DEFAULT_WIDTH)
         + str(vault["managed"]).ljust(MANAGED_WIDTH)
     )
+    if vault["status"] == "catalog":
+        return identity + _spaced(vault["catalog_state"])
     if vault["status"] != "read":
         return identity + _unavailable(vault["reason"])
     counts = " ".join(str(vault["attention"][count]).rjust(COUNT_WIDTH) for count in _COUNTS)
     return f"{identity}{counts} {_newest_by_a_person_or_agent(vault['last_activity'], now)}"
+
+
+def _state_lines(vault: Mapping[str, Any], now: datetime) -> list[str]:
+    """What the table says under a vault or the catalog, before any topic.
+
+    A connected vault, a hole and a vault whose answer carries no ``managed_reason`` (a server
+    before the field) get nothing: the table claims no reason it was not told.
+    """
+    if vault["status"] == "catalog":
+        return _catalog_lines(vault, now)
+    if vault["status"] != "read":
+        return []
+    if vault["managed"] == "stale":
+        return _wrapped(f"stale: a build refreshes it: {_BUILD}", TOPIC_INDENT)
+    reason = vault.get("managed_reason")
+    if vault["managed"] != "standalone" or reason is None:
+        return []
+    words = _ON_ITS_OWN.get(reason, _spaced(reason)).replace("{name}", vault["name"])
+    return _wrapped(f"on its own: {words}", TOPIC_INDENT)
+
+
+def _catalog_lines(catalog: Mapping[str, Any], now: datetime) -> list[str]:
+    """The build's age, commit and count, then the act when the catalog is not current."""
+    listed = catalog["vaults_listed"]
+    count = f"lists {listed} {'vault' if listed == 1 else 'vaults'}."
+    if catalog["built_at"] is None:
+        built = f"no build yet, {count}"
+    else:
+        age = _age(datetime.fromisoformat(catalog["built_at"]), now)
+        built = f"built {age} {catalog['built_commit'][:COMMIT_WIDTH]}, {count}"
+    act = _CATALOG_ACTS.get(catalog["catalog_state"])
+    return [*_wrapped(built, TOPIC_INDENT), *(_wrapped(act, TOPIC_INDENT) if act else [])]
+
+
+def _spaced(word: str) -> str:
+    """A closed word of the answer as a reader says it; a word this build does not know too."""
+    return str(word).replace("_", " ")
 
 
 def _topic_lines(topics: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -195,7 +254,7 @@ def _goals_words(goals: Mapping[str, Any]) -> str:
     state = goals["state"]
     if state == "counted":
         return f"goals {goals['passing']} of {goals['total']} passing"
-    return _GOALS_WORDS.get(state) or str(state).replace("_", " ")
+    return _GOALS_WORDS.get(state) or _spaced(state)
 
 
 def _name_cell(name: str) -> str:
@@ -238,13 +297,21 @@ def _in_flight_lines(counts: Mapping[str, int] | None) -> list[str]:
 
 def _needs_lines(kinds: Sequence[str]) -> list[str]:
     """The kinds after ``needs:``, wrapped between two kinds at the same indent."""
-    indent = " " * NEEDS_INDENT
+    return _wrapped(" ".join(["needs:", *kinds]), NEEDS_INDENT)
+
+
+def _wrapped(text: str, indent: int) -> list[str]:
+    """``text`` in lines of at most 80 columns, broken between words and kept at ``indent``.
+
+    A single word longer than the line (a vault name past 70 characters) is the one thing
+    broken inside, so the width holds whatever the name is.
+    """
+    pad = " " * indent
     return textwrap.wrap(
-        " ".join(["needs:", *kinds]),
+        text,
         width=TABLE_WIDTH,
-        initial_indent=indent,
-        subsequent_indent=indent,
-        break_long_words=False,
+        initial_indent=pad,
+        subsequent_indent=pad,
         break_on_hyphens=False,
     )
 
