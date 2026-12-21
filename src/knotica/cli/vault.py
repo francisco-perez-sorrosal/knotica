@@ -43,6 +43,7 @@ _EXIT_OF_THE_CODE = {
 }
 _NEWER_NOTE = "written by a newer knotica: an approval is refused until that knotica approves it."
 _CATALOG = "catalog"
+_CREATE = "create"
 _NAME_COLUMN = 18
 _CHARTER_COLUMN = 14
 _REPOSITORY_COLUMN = 38
@@ -254,7 +255,35 @@ def add_catalog_command(
     # never read as a subcommand's name by the parser.
     catalog.add_argument("--name", dest="given_name", help=argparse.SUPPRESS)
     catalog.add_argument("--path", dest="given_path", help=argparse.SUPPRESS)
+    _add_create_command(catalog.add_subparsers(dest="catalog_command", metavar="<subcommand>"))
     return catalog
+
+
+def _add_create_command(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """``create``: a dry run unless ``--apply``. Its ``--apply`` and ``--json`` suppress their
+    defaults so the ones typed before the subcommand stand, as ``charter approve``'s do."""
+    create = subparsers.add_parser(
+        _CREATE,
+        parents=[common.common_parent(nested=True)],
+        help="create the catalog and register it, or --apply to do it (a person's act)",
+        description=(
+            "Create the catalog: a dry run writes nothing and says what would be made; --apply "
+            "makes the folder with its first build in one commit and registers it. Only a person may."
+        ),
+    )
+    create.add_argument("--name", required=True, metavar="NAME", help="the catalog's vault name")
+    create.add_argument(
+        "--path", required=True, metavar="PATH", help="a folder that does not exist"
+    )
+    create.add_argument(
+        "--apply", action="store_true", default=argparse.SUPPRESS, help="create it (default: off)"
+    )
+    create.add_argument(
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="print the tool's answer as one JSON document",
+    )
 
 
 def run_catalog(args: argparse.Namespace) -> int:
@@ -262,10 +291,12 @@ def run_catalog(args: argparse.Namespace) -> int:
     from knotica.mcp_server.tools_dispatch_vault_catalog import catalog_build_payload
 
     console = common.console_from_args(args)
+    principal = common.principal_from_args(args)
+    if getattr(args, "catalog_command", None) == _CREATE:
+        return _run_create(console, args, principal)
     if args.given_name is not None or args.given_path is not None:
         console.error(_NO_NAME_OR_FOLDER)
         return common.EXIT_MISUSE
-    principal = common.principal_from_args(args)
     try:
         answer = transport_safe(
             catalog_build_payload("", "", "apply" if args.apply else "dry-run", principal)
@@ -324,15 +355,13 @@ def _offer_printed(console: common.Console, as_json: bool, answer: Mapping[str, 
 
 def _asked(console: common.Console, offer: Mapping[str, Any], principal: Principal) -> int:
     """The four questions; anything but yes, or the end of input, at any of them writes nothing."""
-    from knotica.mcp_server.tools_dispatch_vault_catalog import catalog_create_payload
-
     proposed = offer["proposed"]
     try:
         if not _confirmed(console, offer["question"]):
             return _nothing_created(console)
         name = _ask(console, "Name", proposed["name"])
         path = _ask(console, "Folder", proposed["path"])
-        console.data(catalog_create_payload(name, path, "dry-run", principal)["message"])
+        _create(console, False, name, path, principal, "dry-run")
         if not _confirmed(console, "Create it?"):
             return _nothing_created(console)
     except EOFError:
@@ -355,17 +384,37 @@ def _nothing_created(console: common.Console) -> int:
     return common.EXIT_SUCCESS
 
 
+def _run_create(console: common.Console, args: argparse.Namespace, principal: Principal) -> int:
+    """``catalog create``: a dry run, or with ``--apply`` the creation; a refusal is its exit."""
+    try:
+        return _create(
+            console,
+            args.json,
+            args.name,
+            args.path,
+            principal,
+            "apply" if args.apply else "dry-run",
+        )
+    except KnoticaError as refusal:
+        return _refused(console, refusal)
+
+
 def _create(
-    console: common.Console, as_json: bool, name: str, path: str, principal: Principal
+    console: common.Console,
+    as_json: bool,
+    name: str,
+    path: str,
+    principal: Principal,
+    mode: str = "apply",
 ) -> int:
-    """Create the catalog as ``principal``; its first build is the creation's one commit."""
+    """Create the catalog as ``principal``, or say what that would do; the creation is one commit."""
     from knotica.mcp_server.tools_dispatch_vault_catalog import catalog_create_payload
 
-    created = transport_safe(catalog_create_payload(name, path, "apply", principal))
+    answer = transport_safe(catalog_create_payload(name, path, mode, principal))
     if as_json:
-        _print_json(console, created)
+        _print_json(console, answer)
     else:
-        console.data(_created_line(created))
+        console.data(answer["message"] if mode == "dry-run" else _created_line(answer))
     return common.EXIT_SUCCESS
 
 
