@@ -121,11 +121,13 @@ def upsert_vault(
 
     Raises :class:`~knotica.core.errors.KnoticaError` (``INVALID_ARGUMENT``) when
     ``name`` is not a TOML bare key, *before* the file is touched -- the write is
-    all-or-nothing, so a rejected name leaves the config byte-identical.
+    all-or-nothing, so a rejected name leaves the config byte-identical. Making
+    the registered catalog the default is refused the same way.
     """
     data = read_config(config_path)
     data["schema_version"] = SCHEMA_VERSION
     if make_default:
+        _refuse_the_catalog_as_default(data, name)
         data["default_vault"] = name
     vaults = data.setdefault("vaults", {})
     vaults[name] = {"path": str(vault_path)}
@@ -141,9 +143,10 @@ def set_default_vault(config_path: Path, name: str) -> None:
     unknown vault would write a config that resolves to ``NOT_CONFIGURED`` on the
     very next call. Switching to a *configured-but-not-yet-initialized* vault is
     allowed (that surfaces as a readiness problem in ``vault status``/``doctor``,
-    not a write error).
+    not a write error). The registered catalog is refused too: it holds nothing to work in.
     """
     data = read_config(config_path)
+    _refuse_the_catalog_as_default(data, name)
     vaults = data.get("vaults")
     if not isinstance(vaults, dict) or name not in vaults:
         configured = sorted(vaults) if isinstance(vaults, dict) else []
@@ -159,6 +162,26 @@ def set_default_vault(config_path: Path, name: str) -> None:
     data["default_vault"] = name
     config_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(config_path, dump_config_toml(data))
+
+
+def _refuse_the_catalog_as_default(data: dict[str, Any], name: str) -> None:
+    """Raise ``INVALID_ARGUMENT`` when ``name`` is the catalog ``data`` registers.
+
+    The one guard of ``default_vault``: both writers of the key call it before
+    they change anything, so ``vault action=use``, ``add`` and ``create`` asked
+    to make it the default, and ``knotica init`` all refuse the catalog. A
+    default a person set to the catalog by hand is not rewritten here.
+    """
+    catalog = _catalog_name(data)
+    if catalog and name == catalog:
+        raise KnoticaError(
+            code=ErrorCode.INVALID_ARGUMENT,
+            message=(
+                f"Making {name} the default vault failed because it is the catalog, "
+                "which holds nothing to work in."
+            ),
+            fix="Choose a knowledge vault: vault action=list names them.",
+        )
 
 
 def register_catalog(config_path: Path, name: str, vault_path: Path | str) -> None:

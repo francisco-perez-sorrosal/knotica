@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from knotica.core import config as config_mod
+from knotica.core import config_write
 from support.vault import git_commit_count, git_head_sha, git_status_porcelain
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -360,6 +361,51 @@ def test_mcp_from_source_falls_back_to_package_name_outside_any_checkout(
     monkeypatch.chdir(tmp_path)
 
     assert init_mod.mcp_from_source() == "knotica"
+
+
+# ---------------------------------------------------------------------------
+# The catalog is never made the default
+# ---------------------------------------------------------------------------
+
+
+def _config_with_a_catalog(name: str, folder: Path) -> Path:
+    """A configuration holding only a catalog registered as ``name``; returns the file."""
+    config_file = config_mod.config_file_path()
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_write.register_catalog(config_file, name, folder)
+    return config_file
+
+
+def test_init_refuses_to_make_the_catalog_the_default_with_its_message_and_fix(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+):
+    """init always registers its vault as ``main`` and makes it the default, so a
+    catalog registered as ``main`` is refused, and the configuration is left as it was."""
+    config_file = _config_with_a_catalog("main", tmp_path / "catalog")
+    before = config_file.read_bytes()
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(tmp_path / "vault"))
+
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr
+    assert (
+        "Making main the default vault failed because it is the catalog, "
+        "which holds nothing to work in." in result.stderr
+    )
+    assert "Choose a knowledge vault: vault action=list names them." in result.stderr
+    assert config_file.read_bytes() == before
+
+
+def test_init_with_a_catalog_registered_under_another_name_keeps_it(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+):
+    _config_with_a_catalog("cat", tmp_path / "catalog")
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(tmp_path / "vault"))
+
+    assert result.returncode == 0, result.stderr
+    listing = config_mod.list_vaults()
+    assert (listing["default_vault"], listing["catalog_vault"]) == ("main", "cat")
 
 
 # ---------------------------------------------------------------------------

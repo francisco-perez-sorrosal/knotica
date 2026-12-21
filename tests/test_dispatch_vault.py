@@ -9,6 +9,7 @@ the headless report is deterministic regardless of the host's real environment.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -239,6 +240,89 @@ def test_create_produces_a_bare_vault_without_the_demo_topic(
         "a dashboard-created KB must be bare — no packaged demo topic"
     )
     assert not (target / "sources" / "agentic-systems").exists()
+
+
+# ---------------------------------------------------------------------------
+# the catalog is never made the default
+# ---------------------------------------------------------------------------
+
+_CATALOG_AS_DEFAULT = (
+    "Making cat the default vault failed because it is the catalog, which holds nothing to work in."
+)
+
+
+@pytest.fixture
+def catalog_registered(vault_config: Path, tmp_path: Path) -> Path:
+    """``vault_config`` with a catalog ``cat`` registered beside ``main``; returns the config."""
+    config_write.register_catalog(vault_config, "cat", tmp_path / "cat")
+    return vault_config
+
+
+def _refusal_of(route: Callable[[], object]) -> KnoticaError:
+    with pytest.raises(KnoticaError) as exc:
+        route()
+    return exc.value
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        pytest.param(lambda folder: vd._use_payload("cat"), id="use"),
+        pytest.param(lambda folder: vd._add_payload("cat", str(folder), True), id="add"),
+        pytest.param(
+            lambda folder: _create_payload("cat", str(folder), "", make_default=True), id="create"
+        ),
+    ],
+)
+def test_no_action_makes_the_catalog_the_default_and_the_configuration_is_unchanged(
+    catalog_registered: Path, tmp_path: Path, route: Callable[[Path], object]
+) -> None:
+    before = catalog_registered.read_bytes()
+
+    refusal = _refusal_of(lambda: route(tmp_path / "elsewhere"))
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT
+    assert refusal.message == _CATALOG_AS_DEFAULT
+    assert refusal.fix == "Choose a knowledge vault: vault action=list names them."
+    assert catalog_registered.read_bytes() == before
+
+
+def test_use_of_a_knowledge_vault_works_with_a_catalog_registered(
+    catalog_registered: Path, template_vault: Path
+) -> None:
+    config_write.upsert_vault(catalog_registered, "research", template_vault, make_default=False)
+
+    payload = vd._use_payload("research")
+
+    assert payload["ready"] is True
+    assert config_mod.list_vaults()["default_vault"] == "research"
+    assert config_mod.list_vaults()["catalog_vault"] == "cat"
+
+
+def test_add_and_create_make_a_knowledge_vault_the_default_with_a_catalog_registered(
+    catalog_registered: Path, template_vault: Path, tmp_path: Path
+) -> None:
+    vd._add_payload("research", str(template_vault), True)
+    after_add = config_mod.list_vaults()["default_vault"]
+
+    _create_payload("scratch", str(tmp_path / "new-vault"), "", make_default=True)
+
+    assert (after_add, config_mod.list_vaults()["default_vault"]) == ("research", "scratch")
+    assert config_mod.list_vaults()["catalog_vault"] == "cat"
+
+
+def test_a_default_set_by_hand_to_the_catalog_is_left_alone_until_a_person_uses_another(
+    catalog_registered: Path, template_vault: Path
+) -> None:
+    data = config_write.read_config(catalog_registered)
+    data["default_vault"] = "cat"
+    config_write.atomic_write(catalog_registered, config_write.dump_config_toml(data))
+
+    vd._add_payload("research", str(template_vault), False)
+    kept = config_mod.list_vaults()["default_vault"]
+    vd._use_payload("main")
+
+    assert (kept, config_mod.list_vaults()["default_vault"]) == ("cat", "main")
 
 
 # ---------------------------------------------------------------------------

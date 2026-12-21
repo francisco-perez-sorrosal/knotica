@@ -248,9 +248,16 @@ def _setup_remote(console: Console, vault_path: Path, remote: str) -> None:
 
 
 def _write_config(console: Console, vault_name: str, vault_path: Path) -> None:
-    """Write ``config.toml`` additively -- preserves any pre-existing vaults."""
+    """Write ``config.toml`` additively -- preserves any pre-existing vaults.
+
+    A refused write (the catalog registered under ``vault_name``) leaves the file
+    as it was and ends the wizard with the writer's own message and fix.
+    """
     path = config_file_path()
-    config_write.upsert_vault(path, vault_name, vault_path, make_default=True)
+    try:
+        config_write.upsert_vault(path, vault_name, vault_path, make_default=True)
+    except KnoticaError as refusal:
+        raise _InitError(f"{refusal.message} To fix: {refusal.fix}") from refusal
     console.info(f"wrote config → {path}")
 
 

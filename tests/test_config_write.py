@@ -481,3 +481,72 @@ def test_registering_the_catalog_drops_comments_as_every_writer_does(tmp_path: P
     config_write.register_catalog(cfg, "cat", "/data/cat")
 
     assert "#" not in cfg.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# The catalog is never made the default vault
+# ---------------------------------------------------------------------------
+
+_CATALOG_AS_DEFAULT = (
+    "Making cat the default vault failed because it is the catalog, which holds nothing to work in."
+)
+_CHOOSE_A_KNOWLEDGE_VAULT = "Choose a knowledge vault: vault action=list names them."
+
+
+def _config_with_a_catalog(path: Path) -> Path:
+    config_write.register_catalog(_knowledge_config(path), "cat", "/data/cat")
+    return path
+
+
+def test_switching_the_default_to_the_catalog_is_refused_leaving_the_file_as_it_was(
+    tmp_path: Path,
+):
+    cfg = _config_with_a_catalog(tmp_path / "config.toml")
+    before = cfg.read_bytes()
+
+    with pytest.raises(KnoticaError) as exc:
+        config_write.set_default_vault(cfg, "cat")
+
+    assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+    assert exc.value.message == _CATALOG_AS_DEFAULT
+    assert exc.value.fix == _CHOOSE_A_KNOWLEDGE_VAULT
+    assert cfg.read_bytes() == before
+
+
+def test_upserting_the_catalog_as_the_default_is_refused_leaving_the_file_as_it_was(
+    tmp_path: Path,
+):
+    cfg = _config_with_a_catalog(tmp_path / "config.toml")
+    before = cfg.read_bytes()
+
+    with pytest.raises(KnoticaError) as exc:
+        config_write.upsert_vault(cfg, "cat", "/data/elsewhere", make_default=True)
+
+    assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+    assert exc.value.message == _CATALOG_AS_DEFAULT
+    assert exc.value.fix == _CHOOSE_A_KNOWLEDGE_VAULT
+    assert cfg.read_bytes() == before
+
+
+def test_a_knowledge_vault_still_becomes_the_default_with_a_catalog_registered(tmp_path: Path):
+    cfg = _config_with_a_catalog(tmp_path / "config.toml")
+
+    config_write.upsert_vault(cfg, "kv2", "/data/kv2", make_default=True)
+    after_upsert = _load(cfg)["default_vault"]
+    config_write.set_default_vault(cfg, "kv")
+
+    assert (after_upsert, _load(cfg)["default_vault"]) == ("kv2", "kv")
+    assert _load(cfg)["catalog_vault"] == "cat"
+
+
+def test_a_default_set_by_hand_to_the_catalog_is_kept_by_writes_that_do_not_move_it(
+    tmp_path: Path,
+):
+    cfg = _config_with_a_catalog(tmp_path / "config.toml")
+    data = config_write.read_config(cfg)
+    data["default_vault"] = "cat"
+    config_write.atomic_write(cfg, config_write.dump_config_toml(data))
+
+    config_write.upsert_vault(cfg, "kv2", "/data/kv2", make_default=False)
+
+    assert _load(cfg)["default_vault"] == "cat", "no writer rewrites a person's own default"
