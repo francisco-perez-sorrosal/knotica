@@ -145,3 +145,15 @@ def test_an_existing_vault_is_decided_against_its_floor_and_never_rewritten(
         "writer_floor": 3,
         "kept": True,
     }
+
+
+def test_a_vault_scaffolded_for_knowledge_still_commits_as_an_initialization(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+
+    vault_scaffold.scaffold_vault(vault)
+
+    message = run_git(vault, "log", "-1", "--format=%B")
+    assert message.startswith("Initialize knotica vault")
+    assert "Knotica-Operation: vault-init" in message

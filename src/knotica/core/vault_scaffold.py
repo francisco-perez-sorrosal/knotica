@@ -26,24 +26,37 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from knotica.core import format_level, writer_floor
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.kept_whole import Absent
-from knotica.core.operation_classes import InitOperation, render_trailer_block
+from knotica.core.operation_classes import (
+    CommitOperation,
+    InitOperation,
+    TransactionOperation,
+    render_trailer_block,
+)
 from knotica.core.principal import Principal
+from knotica.core.records import format_commit_subject
 from knotica.core.template import TemplateNotFoundError
 from knotica.core.template import packaged_template_path as _locate_template
+from knotica.core.transaction import LOG_PATH, log_with_entry
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES as RESERVED_TOPIC_NAMES
 
-__all__ = ["RESERVED_TOPIC_NAMES", "ScaffoldResult", "scaffold_vault"]
+__all__ = ["RESERVED_TOPIC_NAMES", "ScaffoldResult", "scaffold_catalog", "scaffold_vault"]
 
 #: Timeout for every bootstrap subprocess call.
 _SUBPROCESS_TIMEOUT_SECONDS = 120.0
 
 _INITIAL_COMMIT_SUBJECT = "Initialize knotica vault"
+
+#: The catalog's first commit is the build's, in the slot every later build uses.
+_CATALOG_SLOT = "root"
+_CATALOG_LOG_HEADER = "# Log\n"
 
 _EMPTY_OVERLAY = """\
 ---
@@ -123,6 +136,73 @@ def scaffold_vault(
     writer_floor.admit(vault_path)  # an existing vault is decided against, never rewritten
     committed = _git_bootstrap(vault_path, principal)
     return ScaffoldResult(path=vault_path, created=created, committed=committed)
+
+
+def scaffold_catalog(
+    root: Path, files: Mapping[str, str], principal: Principal, vault_count: int
+) -> str:
+    """Make the catalog's folder at ``root`` in one commit, and return that commit's sha.
+
+    The commit is made here, before any transaction can open on the folder (a transaction on a
+    folder with no commit fails on git's own error). It holds ``files`` (the rendered listing,
+    the stamp, the constitution and the ignore line for the lock folder), this build's format
+    record, and a ``log.md`` of one dated entry in the form a transaction appends. Its subject,
+    operation and trailers are a build's, carrying ``principal``. A folder that exists and holds
+    anything is refused untouched; on any failure what this call made is removed.
+
+    Raises:
+        KnoticaError: ``INVALID_ARGUMENT`` for a folder that holds files; ``GIT_ERROR`` when the
+            bootstrap fails.
+        ValueError: ``files`` names ``log.md`` or the format record, which this call writes itself.
+    """
+    own = {LOG_PATH, writer_floor.FLOOR_PATH}.intersection(files)
+    if own:
+        raise ValueError(f"files must not name {', '.join(sorted(own))}: the scaffold writes them")
+    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        raise KnoticaError(
+            code=ErrorCode.INVALID_ARGUMENT,
+            message=f"{root} already holds files, so a catalog cannot be made there.",
+            fix="Choose a folder that does not exist or is empty.",
+        )
+    made = not root.exists()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        _git(root, "init", "-q")
+        _write_files(root, files)
+        _record_format_level(root)
+        operation = TransactionOperation.CATALOG_BUILD
+        title = f"build lists {vault_count} vaults"
+        pages = tuple(sorted(files))
+        log = log_with_entry(
+            _CATALOG_LOG_HEADER, operation, _CATALOG_SLOT, title, pages, datetime.now(UTC)
+        )
+        (root / LOG_PATH).write_text(log, encoding="utf-8")
+        subject = format_commit_subject(operation.subject_op, _CATALOG_SLOT, title)
+        _git_bootstrap(root, principal, subject, operation)
+        return _git(root, "rev-parse", "HEAD").stdout.strip()
+    except BaseException:
+        _remove_what_was_made(root, made)
+        raise
+
+
+def _write_files(root: Path, files: Mapping[str, str]) -> None:
+    """Write each of ``files`` under ``root``, making the folders between."""
+    for path, text in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+
+def _remove_what_was_made(root: Path, made: bool) -> None:
+    """Undo a failed scaffold: the folder if this call made it, else what it put in the empty one."""
+    if made:
+        shutil.rmtree(root, ignore_errors=True)
+        return
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
 
 def _strip_demo(vault_path: Path) -> None:
@@ -208,12 +288,18 @@ def _record_format_level(vault_path: Path) -> None:
     )
 
 
-def _git_bootstrap(vault_path: Path, principal: Principal) -> bool:
+def _git_bootstrap(
+    vault_path: Path,
+    principal: Principal,
+    subject: str = _INITIAL_COMMIT_SUBJECT,
+    operation: CommitOperation = InitOperation.VAULT_INIT,
+) -> bool:
     """Initialize the vault repo and make the initial commit (idempotent).
 
     Returns whether a commit was made. Re-running is safe: ``init`` is skipped
     when a repo exists and the commit is skipped when there is nothing to
-    commit.
+    commit. ``subject`` and ``operation`` are the commit's own (a vault's
+    initialization by default).
     """
     if not (vault_path / ".git").exists():
         _git(vault_path, "init", "-q")
@@ -224,9 +310,9 @@ def _git_bootstrap(vault_path: Path, principal: Principal) -> bool:
         "commit",
         "-q",
         "-m",
-        _INITIAL_COMMIT_SUBJECT,
+        subject,
         "-m",
-        render_trailer_block(principal, InitOperation.VAULT_INIT),
+        render_trailer_block(principal, operation),
     ]
     if not _has_git_identity(vault_path):
         commit = ["-c", "user.name=knotica", "-c", "user.email=knotica@localhost", *commit]

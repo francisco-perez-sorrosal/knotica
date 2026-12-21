@@ -103,7 +103,7 @@ import re
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import PurePath
 from types import TracebackType
 from typing import Literal, NoReturn
@@ -170,6 +170,16 @@ def neutralize_wikilinks(title: str) -> str:
     flattened = _WIKILINK_RE.sub(lambda match: match.group("target").rpartition("|")[2], title)
     flattened = _RESIDUAL_WIKILINK_BRACKETS_RE.sub("", flattened)
     return flattened if flattened.strip() else _UNTITLED
+
+
+def log_with_entry(
+    log: str, op: TransactionOperation, topic: str, title: str, pages: tuple[str, ...], on: date
+) -> str:
+    """``log`` with this operation's dated entry on top: the one entry form, which the catalog's
+    first commit (made before any transaction can open on the folder) shares."""
+    return prepend_operation_log(
+        log, entry_date=f"{on:%Y-%m-%d}", op=op.subject_op, topic=topic, title=title, pages=pages
+    )
 
 
 @dataclass(frozen=True)
@@ -653,13 +663,8 @@ class VaultTransaction:
             existing = self._store.read_text(LOG_PATH)
         else:
             existing = ""
-        return prepend_operation_log(
-            existing,
-            entry_date=datetime.now(UTC).strftime("%Y-%m-%d"),
-            op=self._op,
-            topic=self._topic,
-            title=self._title,
-            pages=pages,
+        return log_with_entry(
+            existing, self._operation, self._topic, self._title, pages, on=datetime.now(UTC)
         )
 
 
