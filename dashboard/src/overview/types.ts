@@ -114,6 +114,10 @@ interface OverviewVaultIdentity {
 
 export interface OverviewVaultRead extends OverviewVaultIdentity {
   status: "read";
+  /** Why the vault is on its own: present exactly when `managed` is
+   *  `standalone`, and absent on a server that predates it (claim nothing). A
+   *  closed set the server may grow. */
+  managed_reason?: string;
   last_activity: OverviewActivity;
   attention: OverviewAttention;
   topics: OverviewTopic[];
@@ -124,7 +128,25 @@ export interface OverviewVaultHole extends OverviewVaultIdentity {
   reason: string;
 }
 
-export type OverviewVault = OverviewVaultRead | OverviewVaultHole;
+/**
+ * The catalog's own row, one more entry of the list and never a knowledge
+ * vault: no topics and no attention. `catalog_state` is a closed set the server
+ * may grow; `built_at` and `built_commit` are the newest build's, `null` when
+ * the catalog's history holds none. An unreadable catalog is an
+ * `OverviewVaultHole` whose `managed` is `catalog`.
+ */
+export interface OverviewCatalogRead extends OverviewVaultIdentity {
+  status: "catalog";
+  catalog_state: string;
+  built_at: string | null;
+  built_commit: string | null;
+  vaults_listed: number;
+}
+
+export type OverviewVault =
+  | OverviewVaultRead
+  | OverviewVaultHole
+  | OverviewCatalogRead;
 
 /** Every configured vault, in the order the server lists them. */
 export interface VaultOverview {

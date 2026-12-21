@@ -350,6 +350,7 @@ export type {
   OverviewAttention,
   OverviewVaultRead,
   OverviewVaultHole,
+  OverviewCatalogRead,
   OverviewVault,
   VaultOverview,
 } from "./overview/types";

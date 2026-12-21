@@ -409,6 +409,7 @@ const OVERVIEW_TYPES: readonly string[] = [
   "OverviewAttention",
   "OverviewVaultRead",
   "OverviewVaultHole",
+  "OverviewCatalogRead",
   "OverviewVault",
   "VaultOverview",
 ];

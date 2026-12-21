@@ -163,14 +163,16 @@ describe("the default mark", () => {
 
 describe("how the vault is managed", () => {
   it("is said as words, with the sentence behind a button named by its term", () => {
-    const { card, getByRole } = show(readVault("a"));
-    const button = getByRole("button", { name: /^standalone/ });
+    const { card, getByRole } = show(
+      readVault("a", { managed_reason: "no_charter" }),
+    );
+    const button = getByRole("button", { name: /^standalone — no charter/ });
     expect(card.querySelector(".vault-card-head")?.textContent).toContain(
-      "standalone",
+      "standalone — no charter",
     );
     fireEvent.click(button);
     expect(getByRole("note").textContent).toContain(
-      "Managed on its own. Connecting a vault to a catalog comes later.",
+      "A person approves one with /knotica:charter --vault a.",
     );
   });
 

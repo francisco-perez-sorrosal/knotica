@@ -6,7 +6,8 @@ import {
   ACTIVITY_ORDER,
   ACTIVITY_WORDS,
   autonomyWords,
-  managedHint,
+  CATALOG_BUILD_COMMAND,
+  catalogStateWords,
   managedWords,
   relativeTime,
   scoreHint,
@@ -234,13 +235,121 @@ describe("an identifier as words", () => {
   });
 });
 
-describe("how a vault is managed", () => {
-  it("reads standalone as the word", () => {
-    expect(managedWords("standalone")).toBe("standalone");
+describe("how a vault stands with the catalog", () => {
+  const BUILD = "knotica vault catalog --apply";
+
+  it("says a connected vault is listed at its newest commit, in a good tone", () => {
+    expect(managedWords("connected", undefined, "alpha")).toEqual({
+      text: "connected",
+      tone: "good",
+      sentence:
+        "The catalog lists this vault at its newest commit, with its approved charter.",
+    });
   });
 
-  it("shows a value it does not know as itself with its spaces", () => {
-    expect(managedWords("catalog_linked")).toBe("catalog linked");
+  it("says a stale vault is refreshed by a build, and names the build", () => {
+    expect(managedWords("stale", undefined, "alpha")).toEqual({
+      text: "stale",
+      tone: "neutral",
+      sentence: `The catalog lists an older commit of this vault. A build refreshes it: ${BUILD}.`,
+    });
+  });
+
+  it.each([
+    [
+      "no_charter",
+      "no charter",
+      "Managed on its own: the catalog cannot speak for a vault with no approved charter. A person approves one with /knotica:charter --vault alpha.",
+    ],
+    [
+      "charter_unreadable",
+      "charter unreadable",
+      "Managed on its own: its charter cannot be read. A person approves it again with /knotica:charter --vault alpha.",
+    ],
+    [
+      "no_catalog",
+      "no catalog",
+      "Managed on its own: this machine has no catalog. Creating one is a person's act: knotica vault catalog create --name NAME --path PATH.",
+    ],
+    [
+      "catalog_unreadable",
+      "catalog unreadable",
+      "Managed on its own: the registered catalog cannot be read; its card says why.",
+    ],
+    [
+      "not_listed",
+      "not listed",
+      `Managed on its own: the catalog was built before this vault was configured. A build lists it: ${BUILD}.`,
+    ],
+  ])(
+    "tells a vault on its own for %s, its reason after a dash",
+    (reason, words, sentence) => {
+      expect(managedWords("standalone", reason, "alpha")).toEqual({
+        text: `standalone — ${words}`,
+        tone: "muted",
+        sentence,
+      });
+    },
+  );
+
+  it("names the vault in the act a person runs for its charter", () => {
+    const { sentence } = managedWords("standalone", "no_charter", "my-notes");
+    expect(sentence).toContain("/knotica:charter --vault my-notes.");
+  });
+
+  it("shows a reason it does not know as itself, spaced, with no sentence", () => {
+    expect(managedWords("standalone", "needs_review", "alpha")).toEqual({
+      text: "standalone — needs review",
+      tone: "muted",
+      sentence: null,
+    });
+  });
+
+  it("claims no reason when the server sends none", () => {
+    expect(managedWords("standalone", undefined, "alpha")).toEqual({
+      text: "standalone",
+      tone: "muted",
+      sentence: null,
+    });
+  });
+
+  it("shows a state it does not know as itself, spaced, whatever reason comes with it", () => {
+    expect(managedWords("catalog_linked", "no_charter", "alpha")).toEqual({
+      text: "catalog linked",
+      tone: "neutral",
+      sentence: null,
+    });
+  });
+
+  it("promises no connection for later in any sentence", () => {
+    const states: [string, string | undefined][] = [
+      ["connected", undefined],
+      ["stale", undefined],
+      ["standalone", "no_charter"],
+      ["standalone", "charter_unreadable"],
+      ["standalone", "no_catalog"],
+      ["standalone", "catalog_unreadable"],
+      ["standalone", "not_listed"],
+    ];
+    const told = states.map(([managed, reason]) =>
+      String(managedWords(managed, reason, "alpha").sentence),
+    );
+    expect(told.filter((sentence) => /later/.test(sentence))).toEqual([]);
+  });
+});
+
+describe("how the catalog stands", () => {
+  it.each([
+    ["current", "current", "good"],
+    ["stale", "stale", "neutral"],
+    ["changed_by_hand", "changed by hand", "warn"],
+    ["rebuilt_elsewhere", "rebuilt elsewhere", "neutral"],
+  ])("tells %s as %s in a %s tone", (state, text, tone) => {
+    expect(catalogStateWords(state)).toEqual({ text, tone });
+  });
+
+  it("names the one command that builds it", () => {
+    expect(CATALOG_BUILD_COMMAND).toBe("knotica vault catalog --apply");
   });
 });
 
@@ -334,13 +443,6 @@ describe("the second looks", () => {
     timestamp: "t",
     harness_version: "h",
   };
-
-  it("tells a standalone vault what that means, and an unknown value nothing", () => {
-    expect(managedHint("standalone")).toBe(
-      "Managed on its own. Connecting a vault to a catalog comes later.",
-    );
-    expect(managedHint("catalogued")).toBeNull();
-  });
 
   it("says why two evaluations are not compared", () => {
     expect(trendHint({ direction: "unknown", reason: "not_comparable" })).toBe(

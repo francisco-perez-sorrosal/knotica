@@ -256,15 +256,96 @@ export const vaultReasonWords = (reason: string): string =>
 export const topicReasonWords = (reason: string): string =>
   unavailable(TOPIC_REASONS, reason);
 
-/** How a vault relates to the catalog, as words. */
-export const managedWords = spaced;
+/** The command that builds the catalog, which lists a vault again at its newest commit. */
+export const CATALOG_BUILD_COMMAND = "knotica vault catalog --apply";
 
-const STANDALONE_HINT =
-  "Managed on its own. Connecting a vault to a catalog comes later.";
+/** How a vault stands with the catalog, as the card tells it. */
+export interface ManagedWords {
+  /** The state, and for a vault on its own its reason after a dash. */
+  text: string;
+  tone: WordTone;
+  /** What it means and the act that changes it; null for a state or reason
+   *  this build does not know, or a server that sends no reason: it claims nothing. */
+  sentence: string | null;
+}
 
-/** Only a value known has a sentence; any other is shown as itself. */
-export const managedHint = (managed: string): string | null =>
-  managed === "standalone" ? STANDALONE_HINT : null;
+const CONNECTED_SENTENCE =
+  "The catalog lists this vault at its newest commit, with its approved charter.";
+
+const STALE_SENTENCE = `The catalog lists an older commit of this vault. A build refreshes it: ${CATALOG_BUILD_COMMAND}.`;
+
+// The acts name the vault, so a person copies one as it stands.
+const STANDALONE_SENTENCES = new Map<string, (vault: string) => string>([
+  [
+    "no_charter",
+    (vault) =>
+      `Managed on its own: the catalog cannot speak for a vault with no approved charter. A person approves one with /knotica:charter --vault ${vault}.`,
+  ],
+  [
+    "charter_unreadable",
+    (vault) =>
+      `Managed on its own: its charter cannot be read. A person approves it again with /knotica:charter --vault ${vault}.`,
+  ],
+  [
+    "no_catalog",
+    () =>
+      "Managed on its own: this machine has no catalog. Creating one is a person's act: knotica vault catalog create --name NAME --path PATH.",
+  ],
+  [
+    "catalog_unreadable",
+    () =>
+      "Managed on its own: the registered catalog cannot be read; its card says why.",
+  ],
+  [
+    "not_listed",
+    () =>
+      `Managed on its own: the catalog was built before this vault was configured. A build lists it: ${CATALOG_BUILD_COMMAND}.`,
+  ],
+]);
+
+/** `reason` is the vault's `managed_reason`, read only for `standalone`; a
+ *  state not known is shown as itself, whatever comes with it. */
+export function managedWords(
+  managed: string,
+  reason: string | undefined,
+  vault: string,
+): ManagedWords {
+  switch (managed) {
+    case "connected":
+      return { text: managed, tone: "good", sentence: CONNECTED_SENTENCE };
+    case "stale":
+      return { text: managed, tone: "neutral", sentence: STALE_SENTENCE };
+    case "standalone":
+      return reason === undefined
+        ? { text: managed, tone: "muted", sentence: null }
+        : {
+            text: `${managed} — ${spaced(reason)}`,
+            tone: "muted",
+            sentence: STANDALONE_SENTENCES.get(reason)?.(vault) ?? null,
+          };
+    default:
+      return { text: spaced(managed), tone: "neutral", sentence: null };
+  }
+}
+
+/** The catalog's own state as words. */
+export interface CatalogStateWords {
+  text: string;
+  tone: WordTone;
+}
+
+// A catalog changed by hand is the one to look at; a stale one only needs a build.
+const CATALOG_STATE_TONES = new Map<string, WordTone>([
+  ["current", "good"],
+  ["stale", "neutral"],
+  ["changed_by_hand", "warn"],
+]);
+
+/** A state this build does not know is shown as itself, spaced. */
+export const catalogStateWords = (state: string): CatalogStateWords => ({
+  text: spaced(state),
+  tone: CATALOG_STATE_TONES.get(state) ?? "neutral",
+});
 
 /** The policy's commits are the loop's, so a person sees `loop`, not `policy`. */
 export const ACTIVITY_WORDS: Record<ActivityKind, string> = {

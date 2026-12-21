@@ -7,7 +7,6 @@ import { ActivityHint, type ReadActivity } from "./ActivityHint";
 import {
   ACTIVITY_ORDER,
   ACTIVITY_WORDS,
-  managedHint,
   managedWords,
   relativeTime,
   VAULT_HOLE_FIX,
@@ -50,8 +49,11 @@ export function VaultCard({
     },
     base,
   );
-  const managed = managedWords(vault.managed);
-  const managedSentence = managedHint(vault.managed);
+  const managed = managedWords(
+    vault.managed,
+    vault.status === "read" ? vault.managed_reason : undefined,
+    vault.name,
+  );
   return (
     <section
       class="vault-card"
@@ -70,14 +72,14 @@ export function VaultCard({
           )}
         </h2>
         {vault.default ? <span class="vault-card-mark">default</span> : null}
-        {managedSentence === null ? (
-          managed
+        {managed.sentence === null ? (
+          managed.text
         ) : (
           <TermHint
             id={`overview:${vault.name}:managed`}
-            term={managed}
+            term={managed.text}
             title="Managed"
-            body={managedSentence}
+            body={managed.sentence}
           />
         )}
         {makeDefault}
@@ -103,12 +105,12 @@ export function VaultCard({
             />
           )}
         </div>
-      ) : (
+      ) : vault.status === "unavailable" ? (
         <p class="vault-card-hole">
           <Icon name="state:unknown" /> {vaultReasonWords(vault.reason)}{" "}
           <span class="vault-card-fix">{VAULT_HOLE_FIX}</span>
         </p>
-      )}
+      ) : null}
     </section>
   );
 }
