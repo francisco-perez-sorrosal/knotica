@@ -407,6 +407,7 @@ selectors:
       - tests/test_vault_metadata_tree.py
       - tests/test_vault_scaffold.py
       - tests/test_vcs.py
+      - tests/test_vcs_content.py
       - tests/test_vcs_merge_trailers.py
       - tests/test_vcs_activity_rows.py
       - tests/test_vcs_history.py
@@ -472,6 +473,7 @@ file_dependencies:
   - "src/knotica/core/vault_scaffold.py"
   - "src/knotica/core/vcs.py"
   - "src/knotica/core/vcs_branches.py"
+  - "src/knotica/core/vcs_content.py"
   - "src/knotica/core/vcs_history.py"
   - "src/knotica/core/operations/__init__.py"
   - "src/knotica/core/operations/create_topic.py"

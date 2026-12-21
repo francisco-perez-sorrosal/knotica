@@ -39,6 +39,7 @@ from knotica.core.operation_classes import (
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import merge_refusal
 from knotica.core.vcs_branches import VaultBranchOps
+from knotica.core.vcs_content import VaultContentReads
 from knotica.core.vcs_history import IncomingEntry, VaultHistoryQueries
 from knotica.core.vcs_refs import VaultRefMoves
 
@@ -112,7 +113,7 @@ class MachineRecordMergeError(GitError):
         )
 
 
-class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps):
+class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps, VaultContentReads):
     """Path-scoped git wrapper bound to one vault repository.
 
     Args:
