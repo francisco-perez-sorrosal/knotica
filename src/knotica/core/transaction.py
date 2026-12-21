@@ -403,11 +403,10 @@ class VaultTransaction:
             # ``__exit__`` never runs when ``__enter__`` raises: release here.
             lock.__exit__(None, None, None)
             raise
-        # A mutator that died mid-merge leaves MERGE_HEAD/index.lock behind
-        # (the flock auto-releases on death), and every later scoped commit
-        # then fails with "cannot do a partial commit during a merge". Heal
-        # AFTER acquiring -- never while nested inside a live span, whose own
-        # merge may be legitimately in flight.
+        # A mutator that died mid-merge leaves MERGE_HEAD/index.lock behind (the flock
+        # auto-releases on death), and every later scoped commit then fails with "cannot do a
+        # partial commit during a merge". Heal AFTER acquiring -- never while nested inside a
+        # live span, whose own merge may be legitimately in flight.
         if not span_is_active(self._lock_root):
             _heal(self._vcs, self._refuse_a_merge)
         self._lock = lock
@@ -648,14 +647,12 @@ class VaultTransaction:
     def _appended_log(self, pages: tuple[str, ...]) -> str:
         """The full new log content: the current log with this operation prepended (newest first).
 
-        "Current" means the log this transaction is about to leave behind, not
-        the one still on disk. An operation that legitimately re-renders the
-        whole log declares it via :meth:`rewrite_log`, and *that* is the base
-        the new entry prepends to: reading disk here instead would apply the
-        declared rewrite and then immediately overwrite it with a render built
-        from stale bytes, silently discarding the operation's own work. With no
-        declared rewrite -- every other operation -- the base is disk, exactly
-        as before.
+        "Current" means the log this transaction is about to leave behind, not the one still on
+        disk. An operation that legitimately re-renders the whole log declares it via
+        :meth:`rewrite_log`, and *that* is the base the new entry prepends to: reading disk here
+        instead would apply the declared rewrite and then immediately overwrite it with a render
+        built from stale bytes, silently discarding the operation's own work. With no declared
+        rewrite -- every other operation -- the base is disk, exactly as before.
         """
         if self._log_rewrite is not None:
             existing = self._log_rewrite
