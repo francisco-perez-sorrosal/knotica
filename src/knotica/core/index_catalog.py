@@ -4,6 +4,8 @@ from __future__ import annotations
 
 INDEX_PATH = "index.md"
 REPORTS_SECTION = "Reports"
+#: Placeholder shown under a freshly created topic that has no pages yet.
+NO_PAGES_NOTE = "*(new topic -- no pages yet)*"
 
 
 def upsert_index_bullet(

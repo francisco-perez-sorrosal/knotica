@@ -16,6 +16,7 @@ overlay is preserved). A reserved top-level name fails fast with
 from pathlib import PurePath
 
 from knotica.core.errors import ErrorCode, KnoticaError, err, ok
+from knotica.core.index_catalog import NO_PAGES_NOTE
 from knotica.core.lint import INDEX_PATH, RESERVED_TOP_LEVEL_NAMES
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import serialize_frontmatter
@@ -152,14 +153,8 @@ def _appended_topic_section(index_text: str, topic: str, description: str | None
     A new topic has no pages yet, so the section carries only its heading and an
     optional one-line description; page bullets are added later by ``write_page``.
     """
-    description_line = (
-        description.strip() if description and description.strip() else _NO_PAGES_NOTE
-    )
+    description_line = description.strip() if description and description.strip() else NO_PAGES_NOTE
     section = f"### {topic}\n\n{description_line}"
     if not index_text.strip():
         return section + "\n"
     return index_text.rstrip("\n") + "\n\n" + section + "\n"
-
-
-#: Placeholder shown under a freshly created topic that has no pages yet.
-_NO_PAGES_NOTE = "*(new topic -- no pages yet)*"
