@@ -300,8 +300,8 @@ class TestWhatTheApplyRefuses:
                 held.set()
                 release.wait(timeout=10)
 
-        def span_with_a_short_wait(vault_root: Path) -> Any:
-            return vault_mutation_span(vault_root, lock_timeout=SHORT_WAIT)
+        def span_with_a_short_wait(vault_root: Path, **options: Any) -> Any:
+            return vault_mutation_span(vault_root, lock_timeout=SHORT_WAIT, **options)
 
         monkeypatch.setattr(claim_module, "vault_mutation_span", span_with_a_short_wait)
         holder = threading.Thread(target=hold)

@@ -22,7 +22,7 @@ from knotica.core.goals.record import SCHEMA_VERSION, Absent, Unreadable, UtcSec
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.goals_record import CheckoutProblem, checkout_standing, _utc_second
 from knotica.core.principal import Principal
-from knotica.core.transaction import VaultTransaction
+from knotica.core.transaction import MergeRefusal, VaultTransaction
 from knotica.core.vault_charter import (
     CHARTER_PATH,
     FIELDS,
@@ -143,9 +143,9 @@ def apply(  # noqa: PLR0913 -- the apply's whole input, the dry run's own
     2. ``INVALID_ARGUMENT`` for any problem the dry run answers, the draft's or the checkout's,
        and ``INVALID_FRONTMATTER`` for a stored charter that is newer or unreadable: both
        before the lock, so a refused call never waits on it nor leaves a lock file.
-    3. ``GIT_ERROR`` for a merge in progress, before the lock and again under it: the
-       transaction clears a merge as a crash's remnant once it holds the lock, which would lose
-       a person's merge, or a promote's left to be continued, begun while the apply waited.
+    3. ``GIT_ERROR`` for a merge in progress, by the transaction before the lock and again under
+       it: unasked, it clears a merge as a crash's remnant once it holds the lock, which would
+       lose a person's merge, or a promote's left to be continued, begun while the apply waited.
     4. ``WRITER_FLOOR`` and ``LOCK_BUSY``, from the transaction as it takes the lock.
     5. Under the lock, 2 again: the checkout and the stored charter are read where the commit
        is made, so one that moved since the first look is refused with the plan's words.
@@ -159,8 +159,7 @@ def apply(  # noqa: PLR0913 -- the apply's whole input, the dry run's own
     _admitted(read_in(store), vcs, drafted, principal, now, name)
     with txn:
         planned = _admitted(read_in(store), vcs, drafted, principal, now, name)
-        if planned.would_commit:
-            assert planned.draft is not None  # a plan that would commit holds its draft
+        if planned.would_commit and planned.draft is not None:
             txn.write(CHARTER_PATH, render(planned.draft))
     result = txn.result
     return CharterApplied(planned, result.commit_sha if result.changed else None, result.warnings())
@@ -226,36 +225,20 @@ def _changes(fields: DraftFields, stored: CharterSet | Absent | Unreadable) -> C
 # --- the apply's refusals ------------------------------------------------------------------
 
 
-class _CharterTransaction(VaultTransaction):
-    """The apply's transaction: it admits no write while a merge is in progress.
-
-    ``VaultTransaction.__enter__`` admits before it takes the lock and again under it, and only
-    then clears a merge it finds; refusing in the admission is what keeps a merge begun between.
-    """
-
-    def __init__(self, store: VaultStore, vcs: VaultVcs, principal: Principal, name: str) -> None:
-        super().__init__(
+def _transaction(
+    store: VaultStore, vcs: VaultVcs, principal: Principal, name: str
+) -> VaultTransaction:
+    """The apply's one transaction, built before anything is read: its backstop speaks first."""
+    try:
+        return VaultTransaction(
             store,
             vcs.root,
             TransactionOperation.VAULT_CHARTER_APPROVE,
             _ROOT_SLOT,
             _TITLE,
             principal=principal,
+            refuse_a_merge=MergeRefusal(f"Approving {name}'s charter", name),
         )
-        self._merge_vcs = vcs
-        self._vault_name = name
-
-    def _admit(self) -> int | None:
-        _refuse_a_merge(self._merge_vcs, self._vault_name)
-        return super()._admit()
-
-
-def _transaction(
-    store: VaultStore, vcs: VaultVcs, principal: Principal, name: str
-) -> VaultTransaction:
-    """The apply's one transaction, built before anything is read: its backstop speaks first."""
-    try:
-        return _CharterTransaction(store, vcs, principal, name)
     except KnoticaError as refused:
         if refused.code is not ErrorCode.ACCESS_DENIED:
             raise
@@ -319,12 +302,3 @@ def _refuse_an_unwritable(stored: VaultCharterRead, name: str) -> None:
                 f"{failed} was written by a newer knotica (schema_version {held.schema_version}).",
                 fix="Approve it with that newer knotica.",
             )
-
-
-def _refuse_a_merge(vcs: VaultVcs, name: str) -> None:
-    if vcs.is_merge_in_progress():
-        raise KnoticaError(
-            ErrorCode.GIT_ERROR,
-            f"Approving {name}'s charter failed because a merge is in progress in {name}.",
-            fix="Finish or abort the merge (a person's act), then run it again.",
-        )

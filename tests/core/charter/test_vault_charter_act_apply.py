@@ -202,6 +202,16 @@ def test_the_commit_holds_the_charter_and_the_log_and_nothing_else(
     assert git_status_porcelain(template_vault) == ""
 
 
+@pytest.mark.usefixtures("no_floor")
+def test_on_a_vault_with_no_format_record_the_commit_also_holds_the_floors_record_alone(
+    template_vault: Path,
+) -> None:
+    apply_of(template_vault, a_draft())
+
+    assert files_of_the_last_commit(template_vault) == {CHARTER_PATH, "log.md", FLOOR_PATH}
+    assert git_status_porcelain(template_vault) == ""
+
+
 def test_the_answer_is_the_plan_made_where_the_commit_was_made(template_vault: Path) -> None:
     applied = apply_of(template_vault, a_draft())
 

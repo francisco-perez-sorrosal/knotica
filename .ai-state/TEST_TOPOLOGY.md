@@ -404,6 +404,7 @@ selectors:
       - tests/test_text_reflow.py
       - tests/test_touch_metric.py
       - tests/test_transaction.py
+      - tests/test_transaction_merge_refusal.py
       - tests/test_vault_metadata_tree.py
       - tests/test_vault_scaffold.py
       - tests/test_vcs.py

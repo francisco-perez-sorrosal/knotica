@@ -45,6 +45,10 @@ Invariants (each is load-bearing; the module structure makes them evident):
   :class:`~knotica.core.autonomy.Acting` makes the same refusal at its outermost
   entry, so a merge is held to it too, and a pass in flight when a person switches its
   topic off commits nothing after the switch. An attended principal is not held to it.
+* **A merge in progress is a person's when the caller says so.** Both entries clear a merge
+  they find under the lock, as a crash's remnant; given ``refuse_a_merge``, they refuse one
+  instead (``GIT_ERROR``, the lock released), at both reads and before the floor. Nested in a
+  live span the option changes nothing: the span's own merge may be in flight.
 * **Writes are buffered, then applied at exit.** :meth:`VaultTransaction.write`
   only records intent (scrubbing the content as it does). Nothing touches the
   filesystem until the block exits cleanly, which keeps the window between the
@@ -167,6 +171,23 @@ def neutralize_wikilinks(title: str) -> str:
     return flattened if flattened.strip() else _UNTITLED
 
 
+@dataclass(frozen=True)
+class MergeRefusal:
+    """A caller's words for refusing a merge in progress: ``<doing> failed ... in <vault>.``"""
+
+    doing: str
+    vault: str
+
+
+def _refuse_a_merge(vcs: VaultVcs, refusal: MergeRefusal | None) -> None:
+    if refusal is not None and vcs.is_merge_in_progress():
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            f"{refusal.doing} failed because a merge is in progress in {refusal.vault}.",
+            fix="Finish or abort the merge (a person's act), then run it again.",
+        )
+
+
 def _refuse_instrument_to_a_non_person(
     operation: TransactionOperation, principal: Principal
 ) -> None:
@@ -286,6 +307,7 @@ class VaultTransaction:
         clone: ``True`` when ``vault_root`` is a throwaway clone the loop works
             in, not the live vault. Its floor is the clone's own record, which
             is what ``vault_root`` names for any transaction without ``work_dir``.
+        refuse_a_merge: When set, a merge in progress is refused in these words, not healed.
 
     Raises:
         KnoticaError: With code ``ACCESS_DENIED`` at construction, when an
@@ -311,6 +333,7 @@ class VaultTransaction:
         lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
         work_dir: str | PurePath | None = None,
         clone: bool = False,
+        refuse_a_merge: MergeRefusal | None = None,
     ) -> None:
         _refuse_instrument_to_a_non_person(operation, principal)
         self._store = store
@@ -337,6 +360,7 @@ class VaultTransaction:
         self._operation = operation
         self._topic = topic
         self._clone = clone
+        self._refuse_a_merge = refuse_a_merge
         self._lock_timeout = lock_timeout
         self._writes: dict[str, str] = {}
         self._deletes: set[str] = set()
@@ -374,12 +398,14 @@ class VaultTransaction:
         return self
 
     def _admit(self) -> int | None:
-        """Refuse a write the floor or the topic's switch forbids; the level to raise the floor to.
+        """Refuse a write a merge, the floor or the topic's switch forbids; the floor's new level.
 
         Read-only. The switch binds, and the floor rises with, only a write made on the
         canonical vault itself: a ``work_dir`` write lands on a branch of its own and a
         ``clone`` one in a throwaway copy, neither a commit on the default branch.
         """
+        if not span_is_active(self._lock_root):
+            _refuse_a_merge(self._vcs, self._refuse_a_merge)
         raise_to = writer_floor.admit(self._lock_root)
         if self._clone or self._vcs.root != self._lock_root:
             return None
@@ -634,6 +660,7 @@ def vault_mutation_span(
     *,
     lock_timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
     acting: Acting | None = None,
+    refuse_a_merge: MergeRefusal | None = None,
 ) -> Iterator[None]:
     """Bracket a contiguous real-vault git-mutation span under the vault flock.
 
@@ -657,6 +684,7 @@ def vault_mutation_span(
     A span that carries ``acting`` (who merges, and for which topic) makes the switch's
     refusal there too: an unattended merge for a topic that does not read ``on`` is
     refused before it begins. A span nested in another is admitted by the outer one.
+    Given ``refuse_a_merge``, a merge in progress is refused there instead of healed.
 
     Raises:
         KnoticaError: ``LOCK_BUSY`` (retryable) when the span flock is contended
@@ -665,7 +693,8 @@ def vault_mutation_span(
             the vault's floor or cannot read it (the span is released).
     """
     vcs = VaultVcs(vault_root)
-    _admit_span(vcs, acting)  # the early look: see the module docstring
+    refusal = None if span_is_active(vcs.root) else refuse_a_merge
+    _admit_span(vcs, acting, refusal)  # the early look: see the module docstring
     span = vault_span_lock(vcs.root, timeout=lock_timeout)
     try:
         is_outermost = span.__enter__()
@@ -673,15 +702,16 @@ def vault_mutation_span(
         raise KnoticaError(ErrorCode.LOCK_BUSY, str(error)) from error
     try:
         if is_outermost:
-            _admit_span(vcs, acting)
+            _admit_span(vcs, acting, refusal)
             vcs.heal_git_mutation_state()
         yield
     finally:
         span.__exit__(None, None, None)
 
 
-def _admit_span(vcs: VaultVcs, acting: Acting | None) -> None:
-    """Refuse a merge the floor, or the switch of the topic ``acting`` names, forbids."""
+def _admit_span(vcs: VaultVcs, acting: Acting | None, refusal: MergeRefusal | None) -> None:
+    """Refuse a span a merge in progress, the floor, or the switch of ``acting``'s topic forbids."""
+    _refuse_a_merge(vcs, refusal)
     writer_floor.admit(vcs.root)
     if acting is not None:
         autonomy.refuse_if_switched_off(vcs, acting)

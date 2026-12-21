@@ -40,7 +40,7 @@ from knotica.core.session.work_item import (
     holder_of,
     parse_work_item,
 )
-from knotica.core.transaction import vault_mutation_span
+from knotica.core.transaction import MergeRefusal, vault_mutation_span
 from knotica.core.vault_layout import WORKTREES_FOLDER
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
@@ -151,8 +151,9 @@ def claim(
 def _refuse_over_a_merge(vcs: VaultVcs, topic: str, item: WorkItemName) -> None:
     """A person's merge in the vault's own checkout stops the claim, in both modes.
 
-    The span an apply runs in clears a merge in progress as the crash remnant it normally is, which
-    would lose this person's merge; so the claim looks first and leaves the merge to its owner.
+    Unasked, the span an apply runs in clears a merge in progress as the crash remnant it normally
+    is, which would lose this person's merge; so the claim looks first and leaves the merge to its
+    owner, and its apply asks the span to refuse one begun while it waited for the lock.
     """
     if vcs.is_merge_in_progress():
         raise KnoticaError(
@@ -213,7 +214,8 @@ def _apply(
     branch is made), which would hold the item for ever: the claim takes it back, so it is
     neither made nor refused half way.
     """
-    with vault_mutation_span(vault_root):
+    refusal = MergeRefusal(f"claim of {item} on {topic}", vcs.root.name)
+    with vault_mutation_span(vault_root, refuse_a_merge=refusal):
         start, notes = _decide(vcs, topic, item)
         copy = _copy_path(vcs.root, topic, item)
         branch_was_there = vcs.branch_exists(start.candidate)
