@@ -143,8 +143,9 @@ def apply(  # noqa: PLR0913 -- the apply's whole input, the dry run's own
     2. ``INVALID_ARGUMENT`` for any problem the dry run answers, the draft's or the checkout's,
        and ``INVALID_FRONTMATTER`` for a stored charter that is newer or unreadable: both
        before the lock, so a refused call never waits on it nor leaves a lock file.
-    3. ``GIT_ERROR`` for a merge in progress, still before the lock: the transaction clears a
-       merge as a crash's remnant when it takes the lock, which would lose a person's merge.
+    3. ``GIT_ERROR`` for a merge in progress, before the lock and again under it: the
+       transaction clears a merge as a crash's remnant once it holds the lock, which would lose
+       a person's merge, or a promote's left to be continued, begun while the apply waited.
     4. ``WRITER_FLOOR`` and ``LOCK_BUSY``, from the transaction as it takes the lock.
     5. Under the lock, 2 again: the checkout and the stored charter are read where the commit
        is made, so one that moved since the first look is refused with the plan's words.
@@ -156,7 +157,6 @@ def apply(  # noqa: PLR0913 -- the apply's whole input, the dry run's own
     now = _utc_second(clock())
     txn = _transaction(store, vcs, principal, name)
     _admitted(read_in(store), vcs, drafted, principal, now, name)
-    _refuse_a_merge(vcs, name)
     with txn:
         planned = _admitted(read_in(store), vcs, drafted, principal, now, name)
         if planned.would_commit:
@@ -226,12 +226,15 @@ def _changes(fields: DraftFields, stored: CharterSet | Absent | Unreadable) -> C
 # --- the apply's refusals ------------------------------------------------------------------
 
 
-def _transaction(
-    store: VaultStore, vcs: VaultVcs, principal: Principal, name: str
-) -> VaultTransaction:
-    """The apply's one transaction, built before anything is read: its backstop speaks first."""
-    try:
-        return VaultTransaction(
+class _CharterTransaction(VaultTransaction):
+    """The apply's transaction: it admits no write while a merge is in progress.
+
+    ``VaultTransaction.__enter__`` admits before it takes the lock and again under it, and only
+    then clears a merge it finds; refusing in the admission is what keeps a merge begun between.
+    """
+
+    def __init__(self, store: VaultStore, vcs: VaultVcs, principal: Principal, name: str) -> None:
+        super().__init__(
             store,
             vcs.root,
             TransactionOperation.VAULT_CHARTER_APPROVE,
@@ -239,6 +242,20 @@ def _transaction(
             _TITLE,
             principal=principal,
         )
+        self._merge_vcs = vcs
+        self._vault_name = name
+
+    def _admit(self) -> int | None:
+        _refuse_a_merge(self._merge_vcs, self._vault_name)
+        return super()._admit()
+
+
+def _transaction(
+    store: VaultStore, vcs: VaultVcs, principal: Principal, name: str
+) -> VaultTransaction:
+    """The apply's one transaction, built before anything is read: its backstop speaks first."""
+    try:
+        return _CharterTransaction(store, vcs, principal, name)
     except KnoticaError as refused:
         if refused.code is not ErrorCode.ACCESS_DENIED:
             raise

@@ -20,7 +20,6 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.goals.record import SCHEMA_VERSION
 from knotica.core.lock import LOCK_RELATIVE_PATH, vault_lock
 from knotica.core.operation_classes import TransactionOperation, read_trailer_block
-from knotica.core.operations import vault_charter_approve
 from knotica.core.operations.vault_charter_approve import CharterApplied, apply, plan
 from knotica.core.principal import Principal, parse_declaration
 from knotica.core.vault_charter import CHARTER_PATH, VaultCharter, VaultKind, render
@@ -471,15 +470,37 @@ def test_the_dry_run_names_the_vault_by_the_name_it_was_called_with(template_vau
 
 @contextlib.contextmanager
 def before_the_lock(monkeypatch: pytest.MonkeyPatch, act: Callable[[], object]) -> Iterator[None]:
-    """Run ``act`` after the apply's first look and before its transaction takes the lock."""
+    """Run ``act`` after the apply's first look, as its transaction goes to take the lock."""
+    taking = transaction.vault_lock
 
-    class Interrupted(transaction.VaultTransaction):
-        def __enter__(self) -> transaction.VaultTransaction:
-            act()
-            return super().__enter__()
+    def acting_then_taking(root: Any, timeout: float) -> Any:
+        act()
+        return taking(root, timeout=timeout)
 
-    monkeypatch.setattr(vault_charter_approve, "VaultTransaction", Interrupted)
+    monkeypatch.setattr(transaction, "vault_lock", acting_then_taking)
     yield
+
+
+def test_a_merge_begun_while_the_apply_waits_for_the_lock_is_refused_and_left_in_progress(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun: list[tuple[str, ...]] = []
+
+    def begin_a_merge() -> None:
+        merge_in_progress(template_vault)
+        begun.append(vault_state(template_vault))
+
+    with before_the_lock(monkeypatch, begin_a_merge):
+        refused = refusal_of(template_vault, a_draft(), name="keel")
+
+    assert refused.code is ErrorCode.GIT_ERROR
+    assert refused.message == (
+        "Approving keel's charter failed because a merge is in progress in keel."
+    )
+    assert (template_vault / ".git" / "MERGE_HEAD").exists(), "the merge was aborted"
+    assert vault_state(template_vault) == begun[0]
+    with vault_lock(template_vault, 0):
+        pass  # the refusal under the lock released it
 
 
 @pytest.mark.parametrize(("checkout", "standing"), OFF_THE_DEFAULT)
