@@ -5,9 +5,10 @@ whatever its arguments: this is the refusal where the folder and the configurati
 so no policy that grants ``instrument`` to another kind reaches either. A person's call is refused,
 writing nothing, for a name or a folder it cannot use, a catalog already registered and a machine
 with no knowledge vault; every refusal holds in both modes, so a dry run never answers what an
-apply would refuse. A dry run writes nothing. An apply gathers and renders the first listing, then
-makes its effects in the order the ``_apply`` list gives. It opens no transaction and runs no build
-after the first commit.
+apply would refuse. A folder another configured vault names is refused before it is made: an
+entry left on the catalog's folder would be read as its alias. Any mode but apply writes nothing.
+An apply gathers and renders the first listing, then makes its effects in the order the ``_apply``
+list gives. It opens no transaction and runs no build after the first commit.
 """
 
 from __future__ import annotations
@@ -19,7 +20,13 @@ from pathlib import Path
 from knotica.core.catalog.build import BuildMode, Gather, _buildable
 from knotica.core.catalog.listing import Listing
 from knotica.core.catalog.render import render
-from knotica.core.config import ConfigProblem, ConfiguredVaults, _root_of, configured_vaults
+from knotica.core.config import (
+    ConfigProblem,
+    ConfiguredVaults,
+    _folder_identity,
+    _root_of,
+    configured_vaults,
+)
 from knotica.core.config_write import BARE_KEY_DESCRIPTION, is_bare_key, register_catalog
 from knotica.core.errors import DEFAULT_FIX, ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.core.principal import Principal
@@ -31,7 +38,9 @@ _PERSONS_ACT = (
     " --name NAME --path PATH."
 )
 _ARGUMENTS_FIX = "Pass name=<a new vault name> and path=<a folder that does not exist yet>."
+_ABSOLUTE_FIX = "Pass the folder's absolute path, or one under ~."
 _FOLDER_FIX = "Choose a folder that does not exist yet, or an empty one."
+_SHARED_FIX = "Choose another folder: a folder belongs to one configured vault."
 
 
 @dataclass(frozen=True)
@@ -88,9 +97,10 @@ def create_catalog(
         )
     folder = _folder(name, path)
     configured = _configured(config_path, name)
+    _refuse_a_shared(folder, configured)
     _refuse_an_occupied(folder)
     listing = _buildable(gather(configured))
-    if mode == "dry-run":
+    if mode != "apply":
         return WouldCreate(name, folder, listing)
     return _apply(config_path, name, folder, principal, listing)
 
@@ -120,11 +130,14 @@ def _folder(name: str, path: str | Path) -> Path:
     raw = os.fspath(path)
     if not raw:
         raise _refused("it was given no folder", _ARGUMENTS_FIX)
-    folder = _root_of(raw)
+    if "\0" in raw:
+        raise _refused(f"{raw!r} is not a path: it holds a NUL byte", _ABSOLUTE_FIX)
+    try:
+        folder = _root_of(raw)
+    except RuntimeError as error:  # ``~user`` for a user this machine does not know
+        raise _refused(f"{raw} names no home folder", _ABSOLUTE_FIX) from error
     if not folder.is_absolute():
-        raise _refused(
-            f"{raw} is not an absolute path", "Pass the folder's absolute path, or one under ~."
-        )
+        raise _refused(f"{raw} is not an absolute path", _ABSOLUTE_FIX)
     return folder
 
 
@@ -162,13 +175,44 @@ def _refuse_a_case_collision(names: list[str]) -> None:
         first_of[folded] = name
 
 
+def _refuse_a_shared(folder: Path, configured: ConfiguredVaults) -> None:
+    """Refuse ``folder`` when a configured vault's root is the same place on disk, made or not."""
+    place = _place(folder)
+    for entry in configured.entries:
+        if entry.root is not None and place == _place(entry.root):
+            raise _refused(
+                f"{folder} is already the folder of the configured vault {entry.name}", _SHARED_FIX
+            )
+
+
+def _place(root: Path) -> tuple[tuple[int, int] | None, tuple[str, ...]] | None:
+    """Where ``root`` is, before it exists too: its nearest existing ancestor's identity (links
+    followed) and the names below it case folded, as a volume that ignores case would read them.
+    A path holding a NUL byte, which TOML admits, is nowhere."""
+    try:
+        real = Path(os.path.realpath(root))
+    except ValueError:
+        return None
+    ancestor = next(path for path in (real, *real.parents) if os.path.exists(path))
+    below = real.parts[len(ancestor.parts) :]
+    return _folder_identity(ancestor), tuple(part.casefold() for part in below)
+
+
 def _refuse_an_occupied(folder: Path) -> None:
-    """A folder may be absent or empty; a link, a file or a folder holding anything is refused."""
+    """A folder may be absent or empty; a link, a file or a folder holding anything is refused,
+    and so is an absent folder whose nearest existing ancestor is not a folder."""
     if not os.path.lexists(folder):
+        ancestor = next(path for path in folder.parents if os.path.lexists(path))
+        if not ancestor.is_dir():
+            raise _refused(f"{ancestor} is not a folder", _FOLDER_FIX)
         return
     if folder.is_symlink() or not folder.is_dir():
         raise _refused(f"{folder} is not a folder", _FOLDER_FIX)
-    if any(folder.iterdir()):
+    try:
+        occupied = any(folder.iterdir())
+    except OSError as error:
+        raise _refused(f"{folder} cannot be read ({error.strerror})", _FOLDER_FIX) from error
+    if occupied:
         raise _refused(f"{folder} holds files", _FOLDER_FIX)
 
 

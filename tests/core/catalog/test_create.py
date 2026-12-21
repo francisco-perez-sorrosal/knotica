@@ -13,6 +13,7 @@ no topic, and a vault with no folder as the hole a gather would list.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -252,15 +253,15 @@ def test_a_bad_argument_is_refused_naming_its_cause_and_fix(
 
 
 @MODES
-@pytest.mark.parametrize("occupant", ["a-file", "a-folder"])
+@pytest.mark.parametrize("occupant", ["note.md", "inner/", ".DS_Store", ".git/"])
 def test_a_folder_that_holds_files_is_refused_naming_it(
     occupant: str, mode: Any, machine: Machine
 ) -> None:
     machine.folder.mkdir()
-    if occupant == "a-file":
-        (machine.folder / "note.md").write_text("here\n", encoding="utf-8")
+    if occupant.endswith("/"):
+        (machine.folder / occupant).mkdir()
     else:
-        (machine.folder / "inner").mkdir()
+        (machine.folder / occupant).write_text("here\n", encoding="utf-8")
 
     refusal = machine.refused(mode=mode, gather=gather_never)
 
@@ -286,6 +287,100 @@ def test_a_path_that_is_not_a_folder_is_refused(what: str, mode: Any, machine: M
         refusal.message == f"Creating the catalog failed because {machine.folder} is not a folder."
     )
     assert list(target.iterdir()) == []
+
+
+@MODES
+@pytest.mark.parametrize(
+    "entry", ["absent", "empty", "its-case", "a-dangling-link", "a-knowledge-vault"]
+)
+def test_a_folder_another_configured_vault_names_is_refused_naming_that_vault(
+    entry: str, mode: Any, machine: Machine
+) -> None:
+    target = machine.vaults["alpha"] if entry == "a-knowledge-vault" else machine.folder
+    owner = "alpha" if entry == "a-knowledge-vault" else "wiki"
+    if entry == "empty":
+        machine.folder.mkdir()
+    wiki = {
+        "its-case": machine.root / CATALOG.upper(),
+        "a-dangling-link": machine.root / "wiki-link",
+    }.get(entry, machine.folder)
+    if entry == "a-dangling-link":
+        wiki.symlink_to(machine.folder)
+    configure(machine.config, {**machine.vaults, "wiki": wiki}, default="alpha")
+
+    refusal = machine.refused(path=target, mode=mode, gather=gather_never)
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT, refusal
+    assert refusal.message == (
+        f"Creating the catalog failed because {target} is already the folder of the configured"
+        f" vault {owner}."
+    )
+    assert refusal.fix == "Choose another folder: a folder belongs to one configured vault."
+
+
+@MODES
+def test_a_folder_inside_a_file_is_refused_in_both_modes(mode: Any, machine: Machine) -> None:
+    plain = machine.root / "plain.txt"
+    plain.write_text("a file\n", encoding="utf-8")
+
+    refusal = machine.refused(path=plain / CATALOG, mode=mode, gather=gather_never)
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT, refusal
+    assert refusal.message == f"Creating the catalog failed because {plain} is not a folder."
+
+
+@MODES
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser reads every folder")
+def test_a_folder_that_cannot_be_read_is_refused_in_both_modes(mode: Any, machine: Machine) -> None:
+    machine.folder.mkdir()
+    configuration = machine.config.read_bytes()
+    machine.folder.chmod(0)
+    try:
+        with pytest.raises(KnoticaError) as raised:
+            machine.create(mode=mode, gather=gather_never)
+    finally:
+        machine.folder.chmod(0o755)
+
+    assert raised.value.code is ErrorCode.INVALID_ARGUMENT, raised.value
+    assert raised.value.message.startswith(
+        f"Creating the catalog failed because {machine.folder} cannot be read"
+    )
+    assert machine.config.read_bytes() == configuration and not any(machine.folder.iterdir())
+
+
+@MODES
+def test_a_home_folder_of_no_user_is_refused_in_both_modes(mode: Any, machine: Machine) -> None:
+    given = "~no-such-user-of-this-machine/catalog"
+
+    refusal = machine.refused(path=given, mode=mode, gather=gather_never)
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT, refusal
+    assert given in refusal.message and refusal.fix
+
+
+@MODES
+def test_a_path_holding_a_nul_byte_is_refused_in_both_modes(mode: Any, machine: Machine) -> None:
+    refusal = machine.refused(path=f"{machine.folder}\0x", mode=mode, gather=gather_never)
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT, refusal
+    assert "is not a path" in refusal.message and refusal.fix
+
+
+def test_a_configured_vault_whose_path_holds_a_nul_byte_shares_no_folder(machine: Machine) -> None:
+    configure(
+        machine.config, {**machine.vaults, "odd": Path(f"{machine.folder}\0x")}, default="alpha"
+    )
+
+    assert isinstance(machine.create(mode="dry-run"), WouldCreate)
+
+
+def test_a_mode_that_is_not_apply_writes_nothing(machine: Machine) -> None:
+    before = machine.written()
+
+    answered = machine.create(mode="dryrun")
+
+    assert isinstance(answered, WouldCreate), answered
+    assert machine.written() == before
 
 
 @MODES
