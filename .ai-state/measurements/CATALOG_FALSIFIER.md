@@ -119,11 +119,31 @@ Each reading is quoted in a dated row of `ROADMAP.md` section 4.
 
 ## Reading
 
-`not read`
+The first reading, at 100 pages for each vault, made on 2026-12-21 by `scripts/measure_catalog_routing.py`
+at commit `90d1d38a`, offline, with the seed and the size the parameters above fix. The script's whole
+output:
+
+```
+catalog falsifier: generator 1, seed 20261219
+100 pages: reading half 60; catalog correct 58; direct correct 58; b 2; c 2; verdict fired; cover threshold 2.8935; direct threshold 15.5052; close threshold 1.4467
+1000 pages: cannot tell (read at step 3.6)
+10000 pages: cannot tell (read at step 3.6)
+catalog: in scope 46 of 48, out of scope 12 of 12; first covering topic is the question's topic for 15 of 48
+direct: in scope 46 of 48, out of scope 12 of 12
+```
 
 | Date | Size | Catalog correct | Direct correct | b | c | Cover threshold | Verdict |
 |---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 2026-12-21 | 100 pages | 58 | 58 | 2 | 2 | 2.8935 | fired |
+
+### What the owner decided
+
+On 2026-12-21 the owner read the verdict above and answered "Record it, keep building": the reading is
+written as it is, the check's cover threshold is set from it, step 2.3 is finished whole, and step 3.6
+gives the step's verdict at 1,000 and 10,000 pages. One disclosure goes with it: before the script was
+committed an earlier draft was run once and also read fired (catalog 50, direct 58, b 2, c 10); the script
+was then shortened to its line bound, which changed the order of its random draws; nothing was changed
+after either reading to move the verdict. The rule and the parameters of this record are not touched.
 
 ## What the rule cannot tell
 

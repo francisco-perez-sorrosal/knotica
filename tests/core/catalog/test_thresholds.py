@@ -8,6 +8,7 @@ the close threshold it has no level at all and is not listed.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,16 @@ def test_the_close_fraction_is_the_one_the_falsifiers_record_fixes() -> None:
 
     assert "| Close fraction | one half:" in record
     assert CLOSE_FRACTION == 1 / 2
+
+
+def test_the_declared_cover_is_the_first_decimal_the_record_gives_after_cover_threshold() -> None:
+    record = RECORD.read_text(encoding="utf-8")
+
+    found = re.search(r"(?i)cover threshold[^.\n]{0,60}?(\d+\.\d+)", record)
+
+    assert found, "the record's reading states no cover threshold as a number"
+    assert COVER == float(found.group(1))
+    assert THRESHOLDS.cover == COVER
 
 
 def test_thresholds_are_values_that_compare_by_their_cover() -> None:

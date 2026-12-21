@@ -14,9 +14,8 @@ from enum import StrEnum
 # The close threshold is the cover threshold times this, as the falsifier's record fixes it.
 CLOSE_FRACTION = 0.5
 
-# Provisional: the falsifier record's first reading replaces this value with the cover threshold
-# it measures on the calibration half.
-COVER = 1.0
+# The cover threshold the falsifier record's first reading set on the calibration half, at 100 pages.
+COVER = 2.8935
 
 
 class Level(StrEnum):
