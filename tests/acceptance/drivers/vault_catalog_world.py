@@ -410,6 +410,15 @@ def add_to_config(config: Path, name: str, path: Path) -> None:
     config.write_text(f'{text}\n\n[vaults.{name}]\npath = "{path}"\n', encoding="utf-8")
 
 
+def repoint_in_config(config: Path, folder: Path, to: Path) -> None:
+    """The configuration edited by hand so that what it names at ``folder`` (the catalog's
+    registration among them) names ``to`` instead, leaving every other line as it is."""
+    text = config.read_text(encoding="utf-8")
+    edited = text.replace(str(folder.resolve()), str(to)).replace(str(folder), str(to))
+    assert edited != text, f"the configuration names no vault at {folder}:\n{text}"
+    config.write_text(edited, encoding="utf-8")
+
+
 def remove_from_config(config: Path, name: str) -> None:
     """Remove one vault's table from the configuration, leaving every other line as it is."""
     kept, inside = [], False

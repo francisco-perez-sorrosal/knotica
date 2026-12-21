@@ -23,6 +23,7 @@ from drivers.vault_catalog_acts import (
     APPLY,
     CATALOG,
     DRY_RUN,
+    EVERY_KIND,
     approved,
     build,
     catalog_created,
@@ -58,6 +59,7 @@ from drivers.vault_catalog_world import (
     machine_written,
     newest_commit,
     page_on_a_claim_branch,
+    repoint_in_config,
     set_remote,
     set_remotes,
     t1_topic_charter,
@@ -248,6 +250,8 @@ def test_an_index_that_is_a_link_outside_the_vault_is_not_followed(
 # --- a vault's repository -----------------------------------------------------------------------
 
 TOKEN, PASSWORD = "tok" + "3n", "s3" + "cret"
+#: Stands for the path of a bare repository the scenario makes in its own folder.
+BARE = "{bare-repository}"
 REMOTES = [
     pytest.param(
         ("origin", "https://example.invalid/team/a.git"),
@@ -269,16 +273,53 @@ REMOTES = [
         "git@example.invalid:team/a.git",
         id="scp-form",
     ),
+    pytest.param(
+        ("origin", "ssh://git@example.invalid/team/a.git"),
+        "ssh://git@example.invalid/team/a.git",
+        id="ssh-with-a-user",
+    ),
+    pytest.param(
+        ("origin", f"ssh://user:{PASSWORD}@example.invalid/team/a.git"),
+        "ssh://user@example.invalid/team/a.git",
+        id="ssh-with-a-user-and-password",
+    ),
+    pytest.param(
+        ("origin", f"https://example.invalid/team/a.git?access_token={TOKEN}#readme"),
+        "https://example.invalid/team/a.git",
+        id="query-and-fragment",
+    ),
+    pytest.param(("origin", BARE), BARE, id="local-bare-path"),
     pytest.param((), None, id="no-remote"),
     pytest.param(("upstream", "https://example.invalid/team/a.git"), None, id="only-upstream"),
 ]
 
 
+def _bare_repository(root: Path) -> str:
+    """A bare repository made at a local path, with no scheme; its path."""
+    bare = root / "bare" / "a.git"
+    run_git(root, "init", "-q", "--bare", str(bare))
+    return str(bare)
+
+
+def _at(repository: str | None, bare: str) -> str | None:
+    return repository and repository.replace(BARE, bare)
+
+
+def _vaults_with_origins(vault_seed: Path, root: Path, addresses: list[str]) -> dict[str, Path]:
+    """One knowledge vault for each address, with that address as its ``origin``."""
+    vaults = {f"v{n}": knowledge_vault(vault_seed, root, f"v{n}") for n in range(len(addresses))}
+    for vault, address in zip(vaults.values(), addresses, strict=True):
+        set_remote(vault, "origin", address)
+    return vaults
+
+
 @pytest.mark.parametrize(("remote", "repository"), REMOTES)
-def test_the_catalog_lists_the_origins_address_without_its_user_part_and_none_without_origin(
+def test_the_catalog_lists_the_origins_address_with_no_credential_and_none_without_origin(
     remote: tuple[str, ...], repository: str | None,
     vault_config: Path, vault_seed: Path, tmp_path: Path,
 ) -> None:  # fmt: skip
+    bare = _bare_repository(tmp_path)
+    remote, repository = tuple(part.replace(BARE, bare) for part in remote), _at(repository, bare)
     solo = knowledge_vault(vault_seed, tmp_path, "solo")
     configure(vault_config, {"solo": solo})
     set_remotes(solo, remote)
@@ -293,13 +334,13 @@ def test_the_catalog_lists_the_origins_address_without_its_user_part_and_none_wi
 def test_no_file_of_the_catalog_holds_a_credential_from_an_address(
     vault_config: Path, vault_seed: Path, tmp_path: Path
 ) -> None:
-    v0, v1 = (
-        knowledge_vault(vault_seed, tmp_path, "v0"),
-        knowledge_vault(vault_seed, tmp_path, "v1"),
-    )
-    set_remote(v0, "origin", f"https://{TOKEN}@example.invalid/a.git")
-    set_remote(v1, "origin", f"https://u:{PASSWORD}@example.invalid/a.git")
-    configure(vault_config, {"v0": v0, "v1": v1})
+    addresses = [
+        f"https://{TOKEN}@example.invalid/a.git",
+        f"https://u:{PASSWORD}@example.invalid/a.git",
+        f"ssh://u:{PASSWORD}@example.invalid/a.git",
+        f"https://example.invalid/a.git?access_token={TOKEN}#readme",
+    ]
+    configure(vault_config, _vaults_with_origins(vault_seed, tmp_path, addresses))
 
     catalog_created(tmp_path / CATALOG)
 
@@ -584,6 +625,61 @@ def test_an_apply_over_an_uncommitted_change_in_the_catalog_is_refused_naming_fi
     message, fix = refusal(reply)
     assert changed in message + fix and fix.strip()
     assert _written(machine) == before
+
+
+# --- a configuration that names as the catalog a folder that is not one ------------------------
+
+
+def _not_a_repository(root: Path) -> Path:
+    """A folder that holds a page and is not a git repository."""
+    folder = root / "plain-folder"
+    folder.mkdir()
+    (folder / "notes.md").write_text("A page kept outside git.\n", encoding="utf-8")
+    return folder
+
+
+def _as_it_stands(folder: Path) -> tuple[Any, ...]:
+    """Every file of ``folder`` with its bytes, ignored ones included, and, for a repository,
+    its ``git status``, what ``HEAD`` names and points at, and every ref."""
+    files = files_of(folder)
+    if not (folder / ".git").exists():
+        return (files, "not a repository")
+    return (
+        files,
+        run_git(folder, "status", "--porcelain", "--ignored", "--untracked-files=all"),
+        run_git(folder, "rev-parse", "--symbolic-full-name", "HEAD"),
+        run_git(folder, "rev-parse", "HEAD"),
+        run_git(folder, "for-each-ref", "--format=%(refname) %(objectname)"),
+    )
+
+
+def _names(text: str, folder: Path) -> bool:
+    return str(folder) in text or str(folder.resolve()) in text
+
+
+@pytest.mark.parametrize("mode", [DRY_RUN, APPLY])
+@pytest.mark.parametrize("declaration", EVERY_KIND, ids=lambda d: d.kind)
+@pytest.mark.parametrize(
+    "named",
+    [
+        pytest.param(lambda machine: machine.path(ALPHA), id="a-knowledge-vault"),
+        pytest.param(lambda machine: _not_a_repository(machine.root), id="not-a-repository"),
+    ],
+)
+def test_a_build_is_refused_when_the_configuration_names_a_folder_that_is_no_catalog_and_leaves_it(
+    named: Any, declaration: Any, mode: str, machine: Machine
+) -> None:
+    folder = named(machine)
+    catalog_created(machine.root / CATALOG)
+    repoint_in_config(machine.config, machine.root / CATALOG, folder)
+    before, config = _as_it_stands(folder), machine.config.read_bytes()
+
+    reply = build(mode=mode, declaration=declaration)
+
+    message, fix = refusal(reply)
+    assert reply.code == "INVALID_ARGUMENT", reply.text
+    assert _names(message + fix, folder) and fix.strip(), (message, fix)
+    assert _as_it_stands(folder) == before and machine.config.read_bytes() == config
 
 
 # --- the search reads the catalog by name -------------------------------------------------------
