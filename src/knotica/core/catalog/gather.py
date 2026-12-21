@@ -4,11 +4,14 @@
 and not committed, a claim's branch and a checkout left elsewhere change nothing. It follows no
 link: a charter or an index that is a link says nothing, and a topic whose own charter cannot be
 used is listed from the index alone. What it reads costs the same git processes for two topics as
-for two hundred.
+for two hundred. It is the one place a vault that cannot be read becomes a closed reason: the
+configured path's problem, a default branch git cannot name, or a failure part way through the
+read, and no raw git or decoding error leaves it.
 """
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Collection, Mapping, Sequence
 
 from knotica.core.catalog.address import listed_address
@@ -17,16 +20,18 @@ from knotica.core.catalog.listing import (
     CharterCoverage,
     Chartered,
     ListedTopic,
+    ListedVault,
     ReadVault,
     Uncharted,
+    UnreadableVault,
     folder_of,
 )
-from knotica.core.config import ConfiguredVault
+from knotica.core.config import ConfiguredVault, VaultProblem
 from knotica.core.goals.record import Charter, charter_path, parse_charter
 from knotica.core.index_catalog import INDEX_PATH
 from knotica.core.vault_charter import CHARTER_PATH, CharterSet, parse
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.vcs_content import TextRead, TextUnreadable
 
 #: The folder that holds the vault's charter; a link in its place hides the charter behind it.
@@ -34,17 +39,33 @@ _MACHINE_FOLDER = CHARTER_PATH.partition("/")[0]
 #: The modes of a regular file in a tree: a link (``120000``) or a gitlink is no file to read.
 _FILE_MODES = frozenset({"100644", "100755"})
 _NO_SECTION = IndexSection(None, ())
+#: What reading one vault can raise beyond what each read already maps: git failing, the file
+#: system failing, a name or a value git holds that is not UTF-8, a git process past its time.
+#: A ``ValueError`` of any other kind is a defect and is not hidden as an unreadable vault.
+_READ_FAILURES = (GitError, OSError, UnicodeDecodeError, subprocess.TimeoutExpired)
 
 
-def gather_vault(entry: ConfiguredVault) -> ReadVault:
+def gather_vault(entry: ConfiguredVault) -> ListedVault:
     """Return ``entry``'s vault as the catalog lists it, read at its default branch's tip.
 
-    The entry must read: a root, no configured problem, and a default branch with a commit.
+    A vault that cannot be read is listed with its reason alone: the configured path's problem,
+    or ``unreadable`` when git cannot name a default branch with a commit, or fails part way.
     """
-    vcs, tip = _open(entry)
+    if entry.root is None or entry.problem is not None:
+        return _unreadable(entry.name, entry.problem or VaultProblem.NO_PATH)
+    try:
+        return _read(entry.name, VaultVcs(entry.root))
+    except _READ_FAILURES:
+        return _unreadable(entry.name, VaultProblem.UNREADABLE)
+
+
+def _read(name: str, vcs: VaultVcs) -> ListedVault:
+    tip = vcs.default_tip()
+    if tip is None:
+        return _unreadable(name, VaultProblem.UNREADABLE)
     return ReadVault(
-        name=entry.name,
-        folder=folder_of(entry.name),
+        name=name,
+        folder=folder_of(name),
         charter=_vault_charter(vcs, tip),
         repository=listed_address(vcs.origin_address()),
         commit=tip,
@@ -52,14 +73,8 @@ def gather_vault(entry: ConfiguredVault) -> ReadVault:
     )
 
 
-def _open(entry: ConfiguredVault) -> tuple[VaultVcs, str]:
-    if entry.root is None or entry.problem is not None:
-        raise ValueError(f"vault {entry.name!r} is not readable: {entry.problem}")
-    vcs = VaultVcs(entry.root)
-    tip = vcs.default_tip()
-    if tip is None:
-        raise ValueError(f"vault {entry.name!r} has no default branch with a commit")
-    return vcs, tip
+def _unreadable(name: str, reason: VaultProblem) -> UnreadableVault:
+    return UnreadableVault(name=name, folder=folder_of(name), reason=reason)
 
 
 def _vault_charter(vcs: VaultVcs, tip: str) -> Chartered | Uncharted:
