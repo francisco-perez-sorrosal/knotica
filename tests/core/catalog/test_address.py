@@ -93,6 +93,24 @@ EDGES = [
         f"{TOKEN}@example.invalid:team/a.git",
         id="scp-unchanged",
     ),
+    pytest.param(
+        f"hg::https://user:{PASSWORD}@example.invalid/team/a.git",
+        "hg::https://example.invalid/team/a.git",
+        id="remote-helper-https",
+    ),
+    pytest.param(
+        f"hg::ssh://user:{PASSWORD}@example.invalid/x?t={TOKEN}",
+        "hg::ssh://user@example.invalid/x",
+        id="remote-helper-ssh",
+    ),
+    pytest.param(
+        f"9p://user:{PASSWORD}@example.invalid/x", "9p://user@example.invalid/x", id="digit-scheme"
+    ),
+    pytest.param(
+        "ext::ssh -i key user@example.invalid %S a.git",
+        "ext::ssh -i key user@example.invalid %S a.git",
+        id="remote-helper-command-unchanged",
+    ),
 ]
 
 
