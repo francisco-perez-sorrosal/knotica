@@ -517,12 +517,16 @@ class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps, VaultContentR
         the merge because ``git merge --abort`` itself needs the index.
         Idempotent: a no-op on an already-clean tree.
         """
-        self._clear_stale_index_lock()
+        self.clear_stale_index_lock()
         if self.is_merge_in_progress():
             self.abort_merge()
 
-    def _clear_stale_index_lock(self) -> None:
-        """Remove a leftover ``.git/index.lock`` (safe only under the vault flock)."""
+    def clear_stale_index_lock(self) -> None:
+        """Remove a leftover ``.git/index.lock`` (safe only under the vault flock).
+
+        The whole heal of a caller that refuses a merge in progress: it aborts none, so a
+        person's merge that appears after the caller looked is left to its owner.
+        """
         git_dir = self._root / ".git"
         if not git_dir.is_dir():
             return

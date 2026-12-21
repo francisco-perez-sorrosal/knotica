@@ -60,6 +60,7 @@ NOT_REF_MOVERS = frozenset(
         "changed_paths",
         "checkout_branch",
         "checkout_merge_side",
+        "clear_stale_index_lock",
         "clone_to",
         "commit_present",
         "commit_rows",

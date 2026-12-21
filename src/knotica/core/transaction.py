@@ -47,8 +47,8 @@ Invariants (each is load-bearing; the module structure makes them evident):
   topic off commits nothing after the switch. An attended principal is not held to it.
 * **A merge in progress is a person's when the caller says so.** Both entries clear a merge
   they find under the lock, as a crash's remnant; given ``refuse_a_merge``, they refuse one
-  instead (``GIT_ERROR``, the lock released), at both reads and before the floor. Nested in a
-  live span the option changes nothing: the span's own merge may be in flight.
+  instead (``GIT_ERROR``, the lock released), at both reads and before the floor, and the heal
+  aborts none. Nested in a live span the option changes nothing: its own merge may be in flight.
 * **Writes are buffered, then applied at exit.** :meth:`VaultTransaction.write`
   only records intent (scrubbing the content as it does). Nothing touches the
   filesystem until the block exits cleanly, which keeps the window between the
@@ -186,6 +186,12 @@ def _refuse_a_merge(vcs: VaultVcs, refusal: MergeRefusal | None) -> None:
             f"{refusal.doing} failed because a merge is in progress in {refusal.vault}.",
             fix="Finish or abort the merge (a person's act), then run it again.",
         )
+
+
+def _heal(vcs: VaultVcs, refusal: MergeRefusal | None) -> None:
+    """Clear a crash's remnant under the lock; a caller that refuses a merge aborts none."""
+    heal = vcs.heal_git_mutation_state if refusal is None else vcs.clear_stale_index_lock
+    heal()
 
 
 def _refuse_instrument_to_a_non_person(
@@ -392,7 +398,7 @@ class VaultTransaction:
         # AFTER acquiring -- never while nested inside a live span, whose own
         # merge may be legitimately in flight.
         if not span_is_active(self._lock_root):
-            self._vcs.heal_git_mutation_state()
+            _heal(self._vcs, self._refuse_a_merge)
         self._lock = lock
         self._active = True
         return self
@@ -703,7 +709,7 @@ def vault_mutation_span(
     try:
         if is_outermost:
             _admit_span(vcs, acting, refusal)
-            vcs.heal_git_mutation_state()
+            _heal(vcs, refusal)
         yield
     finally:
         span.__exit__(None, None, None)

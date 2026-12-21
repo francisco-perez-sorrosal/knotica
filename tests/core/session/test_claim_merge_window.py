@@ -7,6 +7,7 @@ again under the lock, so a merge begun between the two is neither aborted nor cl
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from support.vault import git_status_porcelain, run_git
 from knotica.core import branch_namespaces as names
 from knotica.core import transaction
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.lock import vault_lock
+from knotica.core.lock import LockBusyError, span_is_active, vault_lock
 from knotica.core.session.claim import claim
 from knotica.core.vault_layout import WORKTREES_FOLDER
 from knotica.core.vcs import VaultVcs
@@ -73,6 +74,24 @@ def at_the_spans_lock(monkeypatch: pytest.MonkeyPatch, act: Callable[[], object]
     yield
 
 
+def lock_is_free(vault: Path) -> bool:
+    """No span is live here, and a fresh thread can take the lock at once (this one would pass
+    a lock it leaked itself)."""
+    taken: list[bool] = []
+
+    def probe() -> None:
+        try:
+            with vault_lock(vault, 0):
+                taken.append(True)
+        except LockBusyError:
+            taken.append(False)
+
+    thread = threading.Thread(target=probe)
+    thread.start()
+    thread.join()
+    return taken == [True] and not span_is_active(vault)
+
+
 def apply_the_claim(vault: Path) -> dict[str, Any]:
     return claim(LocalFSStore(vault), vault, TOPIC, ITEM, mode="apply")
 
@@ -97,8 +116,7 @@ def test_a_merge_begun_while_the_claim_waits_for_the_lock_is_refused_and_left_in
     assert merging(template_vault), "the claim's span aborted the person's merge"
     assert what_a_person_sees(template_vault) == seen[0], "a branch was made"
     assert not (template_vault / WORKTREES_FOLDER).exists(), "a copy was made"
-    with vault_lock(template_vault, 0):
-        pass  # the refusal under the lock released it
+    assert lock_is_free(template_vault), "the refusal under the lock kept it"
 
 
 def test_a_merge_that_ends_while_the_claim_waits_lets_the_claim_be_made(

@@ -9,6 +9,7 @@ span the option changes nothing: the span's own merge may be in flight.
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from support.vault import git_commit_count, git_status_porcelain, run_git
 
 from knotica.core import transaction
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.lock import LOCK_RELATIVE_PATH, vault_lock
+from knotica.core.lock import LOCK_RELATIVE_PATH, LockBusyError, span_is_active, vault_lock
 from knotica.core.transaction import MergeRefusal, vault_mutation_span
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore
@@ -69,8 +70,24 @@ def what_a_person_sees(vault: Path) -> tuple[str, ...]:
 
 
 def lock_is_free(vault: Path) -> bool:
-    with vault_lock(vault, 0):
-        return True
+    """No span is live here, and a fresh thread can take the lock at once.
+
+    This thread would pass a lock it leaked itself (the span's depth is the thread's own), so
+    the probe runs in another.
+    """
+    taken: list[bool] = []
+
+    def probe() -> None:
+        try:
+            with vault_lock(vault, 0):
+                taken.append(True)
+        except LockBusyError:
+            taken.append(False)
+
+    thread = threading.Thread(target=probe)
+    thread.start()
+    thread.join()
+    return taken == [True] and not span_is_active(vault)
 
 
 @contextlib.contextmanager
@@ -85,6 +102,24 @@ def at_the_lock(
         return taking(root, **kwargs)
 
     monkeypatch.setattr(transaction, lock_name, acting_then_taking)
+    yield
+
+
+@contextlib.contextmanager
+def after_the_look_under_the_lock(
+    monkeypatch: pytest.MonkeyPatch, act: Callable[[], object]
+) -> Iterator[None]:
+    """Run ``act`` in the floor's read that follows the entry's second look, the lock held."""
+    reading = transaction.writer_floor.admit
+    reads: list[Any] = []
+
+    def acting_on_the_second_read(root: Any) -> Any:
+        reads.append(root)
+        if len(reads) == 2:  # the first read is the early look's, before the lock
+            act()
+        return reading(root)
+
+    monkeypatch.setattr(transaction.writer_floor, "admit", acting_on_the_second_read)
     yield
 
 
@@ -203,6 +238,25 @@ def test_inside_a_live_span_a_transaction_with_the_option_refuses_nothing(
     assert merging(template_vault), "a nested transaction healed the span's own merge"
 
 
+def test_a_merge_begun_after_the_look_under_the_lock_is_kept_and_the_write_fails(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, ...]] = []
+
+    def begin() -> None:
+        begin_a_merge(template_vault)
+        seen.append(what_a_person_sees(template_vault))
+
+    with after_the_look_under_the_lock(monkeypatch, begin):
+        refused = refusal_of(lambda: write_a_page(template_vault))
+
+    assert refused.code is ErrorCode.GIT_ERROR
+    assert merging(template_vault), "the heal aborted a merge the caller asked to refuse"
+    assert what_a_person_sees(template_vault) == seen[0]
+    assert not (template_vault / PAGE).exists()
+    assert lock_is_free(template_vault)
+
+
 # --- the span -------------------------------------------------------------------------------
 
 
@@ -272,3 +326,13 @@ def test_a_span_nested_in_a_live_span_refuses_nothing_with_the_option(
 
     assert entered == [True]
     assert merging(template_vault), "a nested span healed the outer span's own merge"
+
+
+def test_a_merge_begun_after_a_spans_look_under_the_lock_is_kept(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with after_the_look_under_the_lock(monkeypatch, lambda: begin_a_merge(template_vault)):
+        enter_a_span(template_vault)
+
+    assert merging(template_vault), "the heal aborted a merge the caller asked to refuse"
+    assert lock_is_free(template_vault)
