@@ -8,10 +8,11 @@ import type { Mount } from "../lanes/hostCapabilities";
 import { startVisibilityPausedPoll } from "../lanes/visibilityPausedPoll";
 import type { ToolClient } from "../toolClient";
 import { ToolRefusal } from "../toolClientCore";
+import { CatalogCard, isCatalogEntry } from "./CatalogCard";
 import { MakeDefaultControl, useMakeDefault } from "./MakeDefaultControl";
 import { nextReadDelay, OVERVIEW_READ_INTERVAL_MS } from "./overviewSchedule";
 import { relativeTime } from "./overviewWords";
-import type { VaultOverview } from "./types";
+import type { OverviewVault, VaultOverview } from "./types";
 import { VaultCard } from "./VaultCard";
 
 // The overview level: one read of every configured vault, kept fresh while it
@@ -74,28 +75,32 @@ export function OverviewView({
       <p class="overview-meta">{metaText(mount, state, now)}</p>
       {answer ? (
         <>
-          <SectionLine count={answer.vaults.length} />
+          <SectionLine count={answer.vaults.filter(isVault).length} />
           {failure ? (
             <p class="overview-alert" role="alert">
               {failedRead(failure, state.readAt ?? now, now)}
             </p>
           ) : null}
-          {answer.vaults.map((vault) => (
-            <VaultCard
-              key={vault.name}
-              vault={vault}
-              now={now}
-              base={base}
-              makeDefault={
-                <MakeDefaultControl
-                  vault={vault}
-                  defaultNow={defaultNow}
-                  act={act}
-                  onMake={make}
-                />
-              }
-            />
-          ))}
+          {catalogFirst(answer.vaults).map((vault) =>
+            isCatalogEntry(vault) ? (
+              <CatalogCard key={vault.name} catalog={vault} now={now} />
+            ) : (
+              <VaultCard
+                key={vault.name}
+                vault={vault}
+                now={now}
+                base={base}
+                makeDefault={
+                  <MakeDefaultControl
+                    vault={vault}
+                    defaultNow={defaultNow}
+                    act={act}
+                    onMake={make}
+                  />
+                }
+              />
+            ),
+          )}
         </>
       ) : (
         <Unanswered failure={failure} />
@@ -103,6 +108,14 @@ export function OverviewView({
     </main>
   );
 }
+
+const isVault = (vault: OverviewVault): boolean => !isCatalogEntry(vault);
+
+/** The catalog's card heads the list wherever the answer holds it; the rest keep their order. */
+const catalogFirst = (vaults: OverviewVault[]): OverviewVault[] => [
+  ...vaults.filter(isCatalogEntry),
+  ...vaults.filter(isVault),
+];
 
 /**
  * Reads when shown, then again 10 s after each read settles. A chained

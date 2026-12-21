@@ -611,6 +611,82 @@ describe("OverviewView tells the two unattended kinds and each topic's autonomy"
   });
 });
 
+describe("OverviewView shows the catalog apart from the vaults", () => {
+  const catalogRow: OverviewVault = {
+    name: "memory-catalog",
+    default: false,
+    managed: "catalog",
+    status: "catalog",
+    catalog_state: "stale",
+    built_at: "2026-12-15T19:00:00",
+    built_commit: "a1b2c3d4e5f6",
+    vaults_listed: 2,
+  };
+  const catalogHole: OverviewVault = {
+    name: "memory-catalog",
+    default: false,
+    managed: "catalog",
+    status: "unavailable",
+    reason: "no_stamp",
+  };
+  const answering = (entries: OverviewVault[]) =>
+    stubClient(() => Promise.resolve({ vaults: entries })).client;
+
+  it("puts the catalog's card first, wherever the catalog sorts", async () => {
+    const view = mount(
+      answering([readVault("alpha", true), readVault("beta"), catalogRow]),
+    );
+    await elapse(0);
+
+    const cards = [...view.container.querySelectorAll("section h2")].map(
+      (heading) => heading.textContent,
+    );
+    expect(cards).toEqual(["Catalog memory-catalog", "alpha", "beta"]);
+  });
+
+  it("puts a catalog that cannot be read first as well, in the hole's words", async () => {
+    const view = mount(answering([readVault("alpha"), catalogHole]));
+    await elapse(0);
+
+    const first = view.container.querySelector("section") as HTMLElement;
+    expect(first.querySelector("h2")?.textContent).toBe(
+      "Catalog memory-catalog",
+    );
+    expect(first.textContent).toContain("unavailable — no stamp");
+  });
+
+  it("offers the catalog as no vault to open or to make the default", async () => {
+    const view = mount(answering([readVault("alpha", true), catalogRow]));
+    await elapse(0);
+
+    const card = view.container.querySelector(".catalog-card") as HTMLElement;
+    expect(card.querySelector("a")).toBeNull();
+    expect(card.querySelector(".make-default")).toBeNull();
+    expect(view.container.querySelectorAll(".make-default-act")).toHaveLength(
+      0,
+    );
+  });
+
+  it("counts the knowledge vaults only on the section line", async () => {
+    const view = mount(
+      answering([readVault("alpha", true), readVault("beta"), catalogRow]),
+    );
+    await elapse(0);
+
+    expect(text(view.container, ".overview-section > span:nth-child(2)")).toBe(
+      "2 vaults configured on this machine",
+    );
+  });
+
+  it("shows no catalog card on a machine with no catalog, and the vault cards as before", async () => {
+    const view = mount(answering([readVault("alpha", true)]));
+    await elapse(0);
+
+    expect(view.container.querySelector(".catalog-card")).toBeNull();
+    expect(view.container.querySelectorAll(".vault-card")).toHaveLength(1);
+  });
+});
+
 function topicRow(
   name: string,
   autonomy: string,

@@ -5371,6 +5371,9 @@ button.process-outcome-go:hover {
 .vault-card-managed[data-tone="muted"] {
   color: var(--muted);
 }
+.vault-card-managed[data-tone="warn"] {
+  color: var(--warn);
+}
 @media (max-width: 600px) {
   .vault-card-managed {
     flex-basis: 100%;
@@ -5395,6 +5398,17 @@ button.process-outcome-go:hover {
 }
 .vault-card-empty {
   color: var(--muted);
+}
+/* The catalog's facts wrap at their dots on a narrow page, as any text wraps. */
+.catalog-card-facts {
+  font-family: var(--mono);
+}
+.catalog-card-act {
+  display: grid;
+  gap: var(--space-2);
+}
+.catalog-card-act > p {
+  margin: 0;
 }
 .vault-attention {
   font-family: var(--mono);
