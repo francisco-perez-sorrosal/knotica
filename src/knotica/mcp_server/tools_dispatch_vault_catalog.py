@@ -5,19 +5,31 @@ Each answer is here, as a function of the call's plain values, so the ``vault`` 
 answers resolve their vault by name (the catalog is declined by resolution) and read or approve
 through :mod:`knotica.core.operations.vault_charter_approve`. The build's and the creation's
 answers read the configuration afresh and list the knowledge vaults with the real gather; the
-principal reaches them resolved, as every act of the dispatcher receives it. Nothing imports this
-module until the surfaces are registered.
+principal reaches them resolved, as every act of the dispatcher receives it. The check's answer
+reads the configuration afresh and asks the catalog alone: it takes no principal and writes
+nothing. Nothing imports this module until the surfaces are registered.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from knotica.core.catalog import build
 from knotica.core.catalog.build import BuildMode, BuildPlan, Built, Changes, NoCatalog
+from knotica.core.catalog.coverage import (
+    Answered,
+    CannotBeRead,
+    Covered,
+    NoneBuilt,
+    NoTopic,
+    ReadyGapReport,
+    Uncovered,
+    Verdict,
+    check,
+)
 from knotica.core.catalog.create import Created, WouldCreate, create_catalog
 from knotica.core.catalog.gather import gather_listing
 from knotica.core.catalog.listing import (
@@ -28,6 +40,7 @@ from knotica.core.catalog.listing import (
     UnreadableVault,
 )
 from knotica.core.catalog.offer import offer_payload
+from knotica.core.catalog.state import Freshness
 from knotica.core.config import (
     ConfigProblem,
     ConfiguredVaults,
@@ -51,6 +64,7 @@ __all__ = [
     "catalog_create_payload",
     "charter_payload",
     "charter_read_payload",
+    "coverage_payload",
 ]
 
 #: Not ``CharterDraft``: there an omitted draft keeps the stored charter; here it is an empty one.
@@ -69,6 +83,21 @@ _APPLY: BuildMode = "apply"
 _MODES: tuple[BuildMode, ...] = (_DRY_RUN, _APPLY)
 _ASK_THE_PERSON = "/knotica:charter --vault"
 _NO_CATALOG_MESSAGE = "This machine has no catalog, so the build listed nothing and wrote nothing."
+_NOT_BUILT_MESSAGE = (
+    "No catalog is built on this machine, so knotica cannot say which vault covers a question."
+)
+_UNREADABLE_MESSAGE = "The registered catalog {name} cannot be read."
+# The next act of a check with no catalog to answer from: route with one vault meanwhile.
+_SCOPE_ONE_VAULT = {
+    "act": "scope_one_vault",
+    "message": (
+        "Call wiki_status(view='scope') to learn one vault's topics. Creating the catalog is a"
+        " person's act: ask the person to run knotica vault catalog create --name NAME"
+        " --path PATH."
+    ),
+}
+# A message names this many vaults of a list and counts the rest, so sixty vaults stay small.
+_NAMED_AT_MOST = 5
 
 
 def _clock() -> datetime:
@@ -138,6 +167,34 @@ def catalog_create_payload(name: str, path: str, mode: str, principal: Principal
     if isinstance(made, WouldCreate):
         return ok({**head, "would_create": True, "message": made.message})
     return ok({**head, "created": True, "commit": made.commit, "build": _first_build(made)})
+
+
+def coverage_payload(question: str) -> dict[str, Any]:
+    """The answer of ``coverage``: which vault and topic cover ``question``, or why none can say.
+
+    The check refuses a question that breaks its rule and a machine with no knowledge vault; a
+    machine with no catalog, or one whose catalog cannot be read, is an answer, never a refusal.
+    """
+    match check(configured_vaults(), question):
+        case NoneBuilt(offer=offer):
+            offered = {} if offer is None else {"offer": offer_payload(offer)}
+            return ok(
+                {"state": "no_catalog", "reason": "not_built", "message": _NOT_BUILT_MESSAGE}
+                | offered
+                | {"next": dict(_SCOPE_ONE_VAULT)}
+            )
+        case CannotBeRead(catalog=catalog):
+            return ok(
+                {
+                    "state": "no_catalog",
+                    "reason": "unreadable",
+                    "catalog": catalog,
+                    "message": _UNREADABLE_MESSAGE.format(name=catalog),
+                    "next": dict(_SCOPE_ONE_VAULT),
+                }
+            )
+        case Answered() as answered:
+            return ok(_answered(answered))
 
 
 def _checked_mode(action: str, mode: str) -> BuildMode:
@@ -283,3 +340,99 @@ def _listed(vault: ListedVault) -> dict[str, Any]:
         "commit": vault.commit,
         "topics": [topic.name for topic in vault.topics],
     }
+
+
+def _answered(answered: Answered) -> dict[str, Any]:
+    """The check's answer from a catalog, in the interface's order; a covered one holds no report."""
+    verdict = answered.verdict
+    answer: dict[str, Any] = {
+        "state": "answered",
+        "verdict": _verdict_name(verdict),
+        "message": verdict.message,
+        **_where(verdict),
+        "entries": [
+            {
+                "vault": entry.vault,
+                "topic": entry.topic,
+                "level": entry.level.value,
+                "score": entry.score,
+                "configured": entry.configured,
+            }
+            for entry in answered.entries
+        ],
+        "further_entries": answered.further,
+        "thresholds": {"cover": answered.thresholds.cover, "close": answered.thresholds.close},
+        "catalog": _catalog_field(answered),
+    }
+    if not isinstance(verdict, Covered):
+        answer.update(gap_report=_report_fields(verdict.report), wanted=verdict.report.wanted.word)
+    answer["next"] = {"act": verdict.next.act, "message": verdict.next.message}
+    return answer
+
+
+def _verdict_name(verdict: Verdict) -> str:
+    match verdict:
+        case Covered():
+            return "covered"
+        case NoTopic():
+            return "no_topic"
+        case Uncovered():
+            return "uncovered"
+
+
+def _where(verdict: Verdict) -> dict[str, Any]:
+    """``covered_by``, ``home`` and ``nearest``: exactly one is meaningful, the others are null."""
+    match verdict:
+        case Covered(vault=vault, topic=topic):
+            return {"covered_by": {"vault": vault, "topic": topic}, "home": None, "nearest": None}
+        case NoTopic(home=home):
+            return {"covered_by": None, "home": home, "nearest": None}
+        case Uncovered(nearest=nearest):
+            return {"covered_by": None, "home": None, "nearest": nearest}
+
+
+def _report_fields(report: ReadyGapReport) -> dict[str, Any]:
+    """The report as ``gap_report`` takes it."""
+    return {
+        "vault": report.vault,
+        "topic": report.topic,
+        "question": report.question,
+        "reason": report.reason,
+    }
+
+
+def _catalog_field(answered: Answered) -> dict[str, Any]:
+    read = answered.freshness
+    lists = read.freshness
+    return {
+        "name": answered.catalog,
+        "state": read.state.value,
+        "built_at": read.built_at,
+        "commit": read.built_commit,
+        "changed_by_hand": read.changed_by_hand,
+        "listed_older": list(lists.listed_older),
+        "not_listed": list(lists.not_listed),
+        "no_longer_configured": list(lists.no_longer_configured),
+        "message": _bounded_message(answered),
+    }
+
+
+def _bounded_message(answered: Answered) -> str | None:
+    """The core's freshness message with each list cut to its first names and a count of the rest.
+
+    The core words the message once; a list past the bound has its tail replaced by one item,
+    ``15 more vaults``, so the same sentence reads on and a long list cannot swell the answer.
+    """
+    lists = answered.freshness.freshness
+    cut = Freshness(
+        _first_names(lists.listed_older),
+        _first_names(lists.not_listed),
+        _first_names(lists.no_longer_configured),
+    )
+    return replace(answered, freshness=replace(answered.freshness, freshness=cut)).freshness_message
+
+
+def _first_names(names: tuple[str, ...]) -> tuple[str, ...]:
+    if len(names) <= _NAMED_AT_MOST:
+        return names
+    return (*names[:_NAMED_AT_MOST], f"{len(names) - _NAMED_AT_MOST} more vaults")
