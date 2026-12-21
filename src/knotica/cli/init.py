@@ -136,6 +136,7 @@ def run(args: argparse.Namespace) -> int:
 def _scaffold_and_wire(console: Console, inputs: _Inputs, principal: Principal) -> None:
     """Run every wizard stage in order (config resolved fresh, never cached)."""
     from_source = mcp_from_source()
+    _refuse_an_entry_on_the_catalog(_DEFAULT_VAULT_NAME, inputs.vault_path)
     result = _run_scaffold(inputs.vault_path, inputs.topic, principal)
     _report_scaffold(console, inputs, result)
     _setup_remote(console, inputs.vault_path, inputs.remote)
@@ -247,6 +248,20 @@ def _setup_remote(console: Console, vault_path: Path, remote: str) -> None:
         console.info(f"created private GitHub remote 'origin' for {vault_path.name}")
 
 
+def _refuse_an_entry_on_the_catalog(vault_name: str, vault_path: Path) -> None:
+    """End the wizard before the scaffold when the config write would refuse the entry.
+
+    The entry is refused when it would be the registered catalog, by its name or on
+    its folder; checked first, so a refusal leaves no folder made or filled.
+    """
+    try:
+        config_write.refuse_an_entry_on_the_catalog(
+            config_file_path(), vault_name, vault_path, make_default=True
+        )
+    except KnoticaError as refusal:
+        raise _wizard_refusal(refusal) from refusal
+
+
 def _write_config(console: Console, vault_name: str, vault_path: Path) -> None:
     """Write ``config.toml`` additively -- preserves any pre-existing vaults.
 
@@ -257,8 +272,13 @@ def _write_config(console: Console, vault_name: str, vault_path: Path) -> None:
     try:
         config_write.upsert_vault(path, vault_name, vault_path, make_default=True)
     except KnoticaError as refusal:
-        raise _InitError(f"{refusal.message} To fix: {refusal.fix}") from refusal
+        raise _wizard_refusal(refusal) from refusal
     console.info(f"wrote config → {path}")
+
+
+def _wizard_refusal(refusal: KnoticaError) -> _InitError:
+    """A config writer's refusal in the wizard's grammar: its message, then its fix."""
+    return _InitError(f"{refusal.message} To fix: {refusal.fix}")
 
 
 def _register_mcp(console: Console, from_source: str) -> None:

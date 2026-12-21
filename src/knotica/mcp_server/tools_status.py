@@ -38,7 +38,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
 from knotica.core.baseline_probe import run_baseline_probe
-from knotica.core.config import list_vaults
+from knotica.core.config import ConfigProblem, configured_vaults, listing_of
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.loop_state import read_loop_state
@@ -236,18 +236,18 @@ def _wiki_payload(
 ) -> dict[str, Any]:
     if view in _LISTING_FREE_VIEWS:
         return gather_wiki_status(store, vault_path, topic=topic, vault_name=vault_name, view=view)
-    listing = list_vaults()
-    # The switcher offers the knowledge vaults: the catalog is read, never switched to.
-    catalog = listing.get("catalog_vault")
+    vaults = configured_vaults()
+    listing = listing_of(vaults)
+    # The switcher offers the knowledge vaults: the catalog, under any name, is read, never
+    # switched to.
+    knowledge = set() if isinstance(vaults, ConfigProblem) else {v.name for v in vaults.knowledge}
     return gather_wiki_status(
         store,
         vault_path,
         topic=topic,
         vault_name=vault_name,
         default_vault=str(listing.get("default_vault") or vault_name),
-        available_vaults=[
-            entry for entry in listing.get("vaults") or [] if entry.get("name") != catalog
-        ],
+        available_vaults=[entry for entry in listing["vaults"] if entry["name"] in knowledge],
         view=view,
     )
 

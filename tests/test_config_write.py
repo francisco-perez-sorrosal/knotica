@@ -550,3 +550,127 @@ def test_a_default_set_by_hand_to_the_catalog_is_kept_by_writes_that_do_not_move
     config_write.upsert_vault(cfg, "kv2", "/data/kv2", make_default=False)
 
     assert _load(cfg)["default_vault"] == "cat", "no writer rewrites a person's own default"
+
+
+# No writer leaves a second entry on the catalog's folder
+# ---------------------------------------------------------------------------
+
+
+def _config_with_a_catalog_on_disk(tmp_path: Path) -> tuple[Path, Path]:
+    """A knowledge vault and a catalog ``cat`` whose folder exists; the file and the folder."""
+    folder = tmp_path / "cat"
+    folder.mkdir()
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    config_write.register_catalog(cfg, "cat", folder)
+    return cfg, folder
+
+
+def _refused(write: object) -> KnoticaError:
+    with pytest.raises(KnoticaError) as exc:
+        write()  # type: ignore[operator]
+    assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+    return exc.value
+
+
+def test_adding_the_catalogs_name_again_is_refused_leaving_the_file_as_it_was(
+    tmp_path: Path,
+):
+    cfg, _folder = _config_with_a_catalog_on_disk(tmp_path)
+    before = cfg.read_bytes()
+
+    refusal = _refused(
+        lambda: config_write.upsert_vault(cfg, "cat", "/data/elsewhere", make_default=False)
+    )
+
+    assert refusal.message == "Adding cat failed because it is the catalog."
+    assert refusal.fix == (
+        "Choose another name; the catalog's entry is written once, by creating the catalog."
+    )
+    assert cfg.read_bytes() == before
+
+
+def test_adding_an_entry_on_the_catalogs_folder_is_refused_leaving_the_file_as_it_was(
+    tmp_path: Path,
+):
+    cfg, folder = _config_with_a_catalog_on_disk(tmp_path)
+    link = tmp_path / "link-to-the-catalog"
+    link.symlink_to(folder, target_is_directory=True)
+    before = cfg.read_bytes()
+
+    refusal = _refused(lambda: config_write.upsert_vault(cfg, "alias", link, make_default=False))
+
+    assert refusal.message == f"Adding alias failed because {link} is the catalog's folder (cat)."
+    assert refusal.fix == (
+        "Choose a knowledge vault's folder; read the catalog with search or read_page and"
+        " vault=cat."
+    )
+    assert cfg.read_bytes() == before
+
+
+def test_an_entry_on_the_catalogs_folder_asked_to_be_the_default_is_refused_naming_the_folder(
+    tmp_path: Path,
+):
+    cfg, folder = _config_with_a_catalog_on_disk(tmp_path)
+    before = cfg.read_bytes()
+
+    refusal = _refused(lambda: config_write.upsert_vault(cfg, "alias", folder, make_default=True))
+
+    assert refusal.message == f"Adding alias failed because {folder} is the catalog's folder (cat)."
+    assert cfg.read_bytes() == before
+
+
+def test_switching_the_default_to_an_entry_on_the_catalogs_folder_is_refused(tmp_path: Path):
+    cfg, folder = _config_with_a_catalog_on_disk(tmp_path)
+    data = config_write.read_config(cfg)
+    data["vaults"]["alias"] = {"path": str(folder)}
+    config_write.atomic_write(cfg, config_write.dump_config_toml(data))
+    before = cfg.read_bytes()
+
+    refusal = _refused(lambda: config_write.set_default_vault(cfg, "alias"))
+
+    assert refusal.message == (
+        "Making alias the default vault failed because it is the catalog, "
+        "which holds nothing to work in."
+    )
+    assert refusal.fix == _CHOOSE_A_KNOWLEDGE_VAULT
+    assert cfg.read_bytes() == before
+
+
+def test_the_check_answers_what_the_writer_would_and_writes_nothing(tmp_path: Path):
+    cfg, folder = _config_with_a_catalog_on_disk(tmp_path)
+    before = cfg.read_bytes()
+
+    for name, path, make_default in (
+        ("cat", "/data/elsewhere", False),
+        ("cat", "/data/elsewhere", True),
+        ("alias", folder, False),
+        ("alias", folder, True),
+    ):
+        checked = _refused(
+            lambda: config_write.refuse_an_entry_on_the_catalog(
+                cfg, name, path, make_default=make_default
+            )
+        )
+        written = _refused(
+            lambda: config_write.upsert_vault(cfg, name, path, make_default=make_default)
+        )
+        assert (checked.message, checked.fix) == (written.message, written.fix)
+    config_write.refuse_an_entry_on_the_catalog(cfg, "kv2", "/data/kv2", make_default=True)
+    assert cfg.read_bytes() == before
+
+
+def test_with_no_catalog_registered_the_check_stats_no_vaults_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = _knowledge_config(tmp_path / "config.toml")
+    stats: list[object] = []
+    real_stat = config_write.os.stat
+
+    def _spy(path: object, *args: object, **kwargs: object) -> object:
+        stats.append(path)
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(config_write.os, "stat", _spy)
+    config_write.refuse_an_entry_on_the_catalog(cfg, "kv2", tmp_path, make_default=True)
+
+    assert [path for path in stats if Path(str(path)) != cfg] == [], "only the file is read"

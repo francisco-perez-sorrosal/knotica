@@ -403,3 +403,85 @@ def test_validate_action_rejects_an_unknown_action() -> None:
         vd._validate_action("frobnicate")
 
     assert exc.value.code is ErrorCode.INVALID_ARGUMENT
+
+
+# ---------------------------------------------------------------------------
+# no action leaves a second entry on the catalog's folder, nor makes a folder first
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def catalog_on_disk(vault_config: Path, tmp_path: Path) -> Path:
+    """``vault_config`` with a catalog ``cat`` registered on an empty folder; returns the folder."""
+    folder = tmp_path / "cat"
+    folder.mkdir()
+    config_write.register_catalog(vault_config, "cat", folder)
+    return folder
+
+
+def _add(name: str, path: Path, make_default: bool) -> object:
+    return vd._add_payload(name, str(path), make_default)
+
+
+def _create(name: str, path: Path, make_default: bool) -> object:
+    return _create_payload(name, str(path), "", make_default=make_default)
+
+
+@pytest.mark.parametrize("make_default", [False, True], ids=["registered", "made-default"])
+@pytest.mark.parametrize("route", [_add, _create], ids=["add", "create"])
+def test_add_and_create_refuse_the_catalogs_name_and_create_no_folder(
+    catalog_on_disk: Path,
+    vault_config: Path,
+    tmp_path: Path,
+    route: Callable[[str, Path, bool], object],
+    make_default: bool,
+) -> None:
+    before = vault_config.read_bytes()
+    elsewhere = tmp_path / "elsewhere"
+
+    refusal = _refusal_of(lambda: route("cat", elsewhere, make_default))
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT
+    expected = (
+        _CATALOG_AS_DEFAULT if make_default else "Adding cat failed because it is the catalog."
+    )
+    assert refusal.message == expected
+    assert vault_config.read_bytes() == before
+    assert not elsewhere.exists(), "no folder is made before the refusal"
+
+
+@pytest.mark.parametrize("route", [_add, _create], ids=["add", "create"])
+def test_add_and_create_refuse_the_catalogs_folder_and_scaffold_nothing_in_it(
+    catalog_on_disk: Path,
+    vault_config: Path,
+    route: Callable[[str, Path, bool], object],
+) -> None:
+    before = vault_config.read_bytes()
+
+    refusal = _refusal_of(lambda: route("alias", catalog_on_disk, False))
+
+    assert refusal.code is ErrorCode.INVALID_ARGUMENT
+    assert refusal.message == (
+        f"Adding alias failed because {catalog_on_disk} is the catalog's folder (cat)."
+    )
+    assert "vault=cat" in refusal.fix
+    assert vault_config.read_bytes() == before
+    assert list(catalog_on_disk.iterdir()) == [], "nothing is scaffolded in the catalog's folder"
+
+
+def test_misconfig_names_a_default_set_by_hand_to_the_catalogs_folder_and_the_catalog() -> None:
+    listing = {
+        "default_vault": "alias",
+        "catalog_vault": "cat",
+        "vaults": [
+            {"name": "alias", "path": "/c", "ready": True},
+            {"name": "cat", "path": "/c", "ready": True},
+        ],
+    }
+    headless = {"credential_mode": "none", "deps_installed": False}
+
+    issues = vd._collect_misconfig(_ready_diag(), listing, headless, aliases=frozenset({"alias"}))
+
+    assert len(issues) == 1, issues
+    assert "'alias'" in issues[0] and "(cat)" in issues[0]
+    assert "choose a knowledge vault" in issues[0]

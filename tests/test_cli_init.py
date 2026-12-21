@@ -408,6 +408,35 @@ def test_init_with_a_catalog_registered_under_another_name_keeps_it(
     assert (listing["default_vault"], listing["catalog_vault"]) == ("main", "cat")
 
 
+def test_init_refused_for_the_catalog_registered_as_main_scaffolds_no_folder(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+):
+    _config_with_a_catalog("main", tmp_path / "catalog")
+    vault = tmp_path / "vault"
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(vault))
+
+    assert result.returncode == 1, result.stderr
+    assert not vault.exists(), "the refusal comes before the scaffold"
+
+
+def test_init_on_the_catalogs_folder_is_refused_leaving_it_and_the_configuration_as_they_were(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+):
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    config_file = _config_with_a_catalog("cat", catalog)
+    before = config_file.read_bytes()
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(catalog))
+
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr
+    assert f"Adding main failed because {catalog} is the catalog's folder (cat)." in (result.stderr)
+    assert config_file.read_bytes() == before
+    assert list(catalog.iterdir()) == [], "nothing is scaffolded in the catalog's folder"
+
+
 # ---------------------------------------------------------------------------
 # Containment: nothing escapes the temp sandbox
 # ---------------------------------------------------------------------------

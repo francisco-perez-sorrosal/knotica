@@ -628,3 +628,136 @@ def test_the_listing_with_no_catalog_names_it_empty(tmp_path: Path) -> None:
     file = _write_config(tmp_path / "config.toml", {"kv": _vault(tmp_path, "kv")}, "kv")
 
     assert list_vaults(file)["catalog_vault"] == ""
+
+
+# ---------------------------------------------------------------------------
+# The catalog's folder under another name is declined as the catalog is
+# ---------------------------------------------------------------------------
+
+ALIAS_DECLINED = (
+    "Using alias as the vault failed because its folder is the catalog's (cat), which only"
+    " search and read_page read and only its build writes."
+)
+
+
+def _linked(catalog: Path) -> Path:
+    link = catalog.with_name("link-to-the-catalog")
+    link.symlink_to(catalog, target_is_directory=True)
+    return link
+
+
+def _cased(catalog: Path) -> Path:
+    variant = catalog.with_name(catalog.name.upper())
+    if not variant.is_dir():
+        pytest.skip("this volume tells the cases of a path apart")
+    return variant
+
+
+SPELLINGS = [
+    pytest.param(lambda catalog: catalog, id="the-same-path"),
+    pytest.param(_linked, id="a-link-to-it"),
+    pytest.param(_cased, id="its-path-in-another-case"),
+]
+
+
+def _machine_with_an_alias(
+    tmp_path: Path, spelled: Callable[[Path], Path], default: str
+) -> tuple[Path, Path]:
+    """``_machine`` plus ``alias``, an entry whose path spells the catalog's folder; and that path."""
+    file = _machine(tmp_path, default=default)
+    alias = spelled(tmp_path / "cat")
+    file.write_text(
+        file.read_text("utf-8") + f"[vaults.alias]\npath = {json.dumps(str(alias))}\n", "utf-8"
+    )
+    return file, alias
+
+
+@pytest.mark.parametrize("spelled", SPELLINGS)
+def test_an_entry_on_the_catalogs_folder_is_declined_as_the_catalog_is(
+    spelled: Callable[[Path], Path], tmp_path: Path
+) -> None:
+    file, _alias = _machine_with_an_alias(tmp_path, spelled, default="alias")
+    declined = ConfigDiagnosis(
+        state=ConfigState.CONFIGURED_NO_VAULT,
+        detail=ALIAS_DECLINED,
+        remediation=DECLINED_FIX,
+        catalog="cat",
+    )
+
+    assert diagnose("alias", file) == declined
+    assert diagnose(config_path=file) == declined, "a default set by hand to it"
+    with pytest.raises(KnoticaError) as refused:
+        resolve("alias", file)
+    assert (refused.value.code, refused.value.message) == (
+        ErrorCode.INVALID_ARGUMENT,
+        ALIAS_DECLINED,
+    )
+
+
+@pytest.mark.parametrize("spelled", SPELLINGS)
+def test_a_reader_of_the_catalog_resolves_its_folder_under_another_name(
+    spelled: Callable[[Path], Path], tmp_path: Path
+) -> None:
+    file, alias = _machine_with_an_alias(tmp_path, spelled, default="kv")
+
+    diagnosis = diagnose("alias", file, reads_catalog=True)
+
+    assert (diagnosis.state, diagnosis.catalog) == (ConfigState.READY, "")
+    assert diagnosis.vault == ResolvedVault("alias", alias)
+
+
+def test_the_name_is_declined_before_any_folder_is_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file, _alias = _machine_with_an_alias(tmp_path, lambda catalog: catalog, default="kv")
+    looked_at = _stats_of(monkeypatch)
+
+    assert diagnose("cat", file).detail == DECLINED
+    assert looked_at == []
+
+
+def test_with_no_catalog_registered_resolution_stats_no_other_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    roots = {name: _vault(tmp_path, name) for name in ("cat", "kv")}
+    file = _write_config(tmp_path / "config.toml", roots, "kv")
+    looked_at = _stats_of(monkeypatch)
+
+    assert diagnose("kv", file).state is ConfigState.READY
+    assert looked_at and all(path.is_relative_to(tmp_path / "kv") for path in looked_at)
+
+
+def test_with_a_catalog_registered_resolution_stats_its_folder_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = _machine(tmp_path)
+    looked_at = _stats_of(monkeypatch)
+
+    assert diagnose("kv", file).state is ConfigState.READY
+    assert [path for path in looked_at if not path.is_relative_to(tmp_path / "kv")] == [
+        tmp_path / "cat"
+    ]
+
+
+def test_a_catalog_whose_folder_is_missing_has_no_alias(tmp_path: Path) -> None:
+    file, _alias = _machine_with_an_alias(tmp_path, lambda catalog: catalog, default="kv")
+    shutil.rmtree(tmp_path / "cat")
+
+    diagnosis = diagnose("alias", file)
+
+    assert (diagnosis.state, diagnosis.catalog) == (ConfigState.CONFIGURED_NO_VAULT, "")
+    assert VaultProblem.MISSING.detail in diagnosis.detail
+    assert _configured(file).catalog_aliases == frozenset()
+
+
+def _stats_of(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record every path ``os.stat`` is asked about from now on, in order."""
+    seen: list[Path] = []
+    real_stat = os.stat
+
+    def _spy(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        seen.append(Path(os.fspath(path)))  # type: ignore[arg-type]
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "stat", _spy)
+    return seen

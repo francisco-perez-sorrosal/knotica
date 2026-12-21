@@ -401,3 +401,121 @@ def test_home_with_a_default_set_by_hand_to_the_catalog_reports_it_and_reads_not
     assert "is the catalog" in said.out + said.err
     assert f"{CATALOGS_FOLDER}:" not in said.out
     assert _written(vault_config, catalog, template_vault) == before
+
+
+# --- the catalog's folder under another name is declined as the catalog is ----------------------
+
+ALIAS = "alias"
+
+
+def _linked(catalog: Path) -> Path:
+    link = catalog.with_name("link-to-the-catalog")
+    link.symlink_to(catalog, target_is_directory=True)
+    return link
+
+
+def _cased(catalog: Path) -> Path:
+    variant = catalog.with_name(catalog.name.upper())
+    if not variant.is_dir():
+        pytest.skip("this volume tells the cases of a path apart")
+    return variant
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(lambda folder: folder, id="the-same-path"),
+        pytest.param(_linked, id="a-link-to-it"),
+        pytest.param(_cased, id="its-path-in-another-case"),
+    ]
+)
+def alias(request: pytest.FixtureRequest, catalog: Path, vault_config: Path) -> Path:
+    """The catalog's folder spelled one way, configured as the entry ``alias``; returns it."""
+    spelled: Path = request.param(catalog)
+    with vault_config.open("a", encoding="utf-8") as config:
+        config.write(f'\n[vaults.{ALIAS}]\npath = "{spelled}"\n')
+    return spelled
+
+
+def _reach_the_alias(config: Path, reached: str) -> dict[str, str]:
+    if reached == "named":
+        return {"vault": ALIAS}
+    _default_by_hand(config, ALIAS)
+    return {}
+
+
+@pytest.mark.parametrize("reached", REACHED)
+def test_a_unit_given_the_catalogs_folder_under_another_name_is_refused_writing_nothing(
+    reached: str, server: Any, alias: Path, catalog: Path, vault_config: Path, template_vault: Path
+) -> None:
+    named = _reach_the_alias(vault_config, reached)
+    before = _written(vault_config, catalog, template_vault)
+
+    error = payload_of(
+        call_tool(server, "learn", {"action": "create_topic", "topic": "fresh", **named})
+    )["error"]
+
+    assert error["code"] == "INVALID_ARGUMENT", error
+    assert error["message"] == (
+        f"Using {ALIAS} as the vault failed because its folder is the catalog's ({CATALOG}),"
+        " which only search and read_page read and only its build writes."
+    )
+    assert "knowledge vault" in error["fix"], error
+    assert _written(vault_config, catalog, template_vault) == before
+
+
+def test_a_billed_command_given_the_catalogs_folder_under_another_name_exits_3(
+    alias: Path,
+    catalog: Path,
+    vault_config: Path,
+    template_vault: Path,
+    fake_model: FakeLLMClient,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = _written(vault_config, catalog, template_vault)
+
+    code = cli_mod.main(["improve", "eval", "--topic", CATALOGS_FOLDER, "--vault", ALIAS])
+
+    said = capsys.readouterr()
+    assert code == 3, said
+    assert f"its folder is the catalog's ({CATALOG})" in said.err
+    assert fake_model.calls == [], "a model was asked"
+    assert _written(vault_config, catalog, template_vault) == before
+
+
+def test_search_and_read_page_answer_through_the_catalogs_folder_under_another_name(
+    server: Any, alias: Path, catalog: Path, vault_config: Path, template_vault: Path
+) -> None:
+    named = {"vault": ALIAS}
+
+    found = payload_of(call_tool(server, "search", {"query": LISTING_WORD, **named}))
+    page = payload_of(
+        call_tool(server, "read_page", {"topic": CATALOGS_FOLDER, "page": LISTING_PAGE, **named})
+    )
+
+    assert "error" not in found and LISTING_WORD in str(found), found
+    assert "error" not in page and LISTING_WORD in page["content"], page
+
+
+def test_the_switcher_never_offers_the_catalogs_folder_under_another_name(
+    server: Any, alias: Path
+) -> None:
+    status = payload_of(call_tool(server, "wiki_status", {"vault": KNOWLEDGE}))
+
+    assert [entry["name"] for entry in status["available_vaults"]] == [KNOWLEDGE]
+
+
+def test_the_vaults_status_with_a_default_set_by_hand_to_the_alias_answers_as_for_the_catalog(
+    alias: Path, catalog: Path, vault_config: Path, template_vault: Path
+) -> None:
+    _default_by_hand(vault_config, ALIAS)
+    before = _written(vault_config, catalog, template_vault)
+
+    status = tools_dispatch_vault._status_payload()
+
+    assert status["config_state"] == "READY", status
+    assert status["active_vault"] == {"name": ALIAS, "path": str(alias), "ready": True}
+    assert status["default_vault"] == ALIAS
+    named = [issue for issue in status["misconfig"] if f"'{ALIAS}'" in issue]
+    assert len(named) == 1, status["misconfig"]
+    assert f"({CATALOG})" in named[0] and "choose a knowledge vault" in named[0].lower()
+    assert _written(vault_config, catalog, template_vault) == before

@@ -228,7 +228,8 @@ def diagnose(
     Never raises for configuration problems -- every failure shape maps to a
     diagnosis, so ``doctor`` can distinguish the states that :func:`resolve`
     collapses into one external contract. A name that is the catalog is declined
-    before its folder is looked at, unless the caller ``reads_catalog``.
+    before its folder is looked at, unless the caller ``reads_catalog``; so is a name
+    whose folder is the catalog's, by the folder's identity.
     """
     file = config_file_path(config_path)
     config = _load_toml(file)
@@ -241,12 +242,14 @@ def diagnose(
             f"Config file {file} names no usable default_vault and no vault was requested."
         )
     if not reads_catalog and vault_name == _catalog_name(config):
-        return _declined(vault_name)
+        return _declined(vault_name, vault_name)
     raw_path = _vault_path_entry(config, vault_name)
     if raw_path is None:
         return _unconfigured(f"Vault '{vault_name}' has no [vaults.{vault_name}] path in {file}.")
 
-    root = Path(os.path.expandvars(raw_path)).expanduser()
+    root = _root_of(raw_path)
+    if not reads_catalog and (catalog := catalog_on_folder(config, root)):
+        return _declined(vault_name, catalog)
     problem = _vault_problem(root)
     if problem is not None:
         return ConfigDiagnosis(
@@ -293,7 +296,11 @@ def list_vaults(
     paths expanded (``""`` for no path), the catalog among the vaults. Never raises for an
     unconfigured host (empty listing) or a vault that cannot be read.
     """
-    vaults = configured_vaults(config_path)
+    return listing_of(configured_vaults(config_path))
+
+
+def listing_of(vaults: ConfiguredVaults | ConfigProblem) -> dict[str, Any]:
+    """The listing :func:`list_vaults` answers, projected from a list already read."""
     if isinstance(vaults, ConfigProblem):
         return {"default_vault": "", "catalog_vault": "", "vaults": []}
     return {
@@ -353,6 +360,29 @@ def _folder_identity(root: Path) -> tuple[int, int] | None:
     return (found.st_dev, found.st_ino)
 
 
+def catalog_on_folder(config: Mapping[str, Any], root: Path) -> str:
+    """The registered catalog's name when ``root`` is its folder on disk, or ``""``.
+
+    Told by the folder's identity, as the daemon's walk tells it: the same path, a link to it,
+    or another case of it on a volume that ignores case. No folder is looked at when no
+    catalog with a path is registered; otherwise the catalog's folder, then ``root``. A folder
+    that cannot be read is nobody's.
+    """
+    catalog = _catalog_name(config)
+    raw_path = _vault_path_entry(config, catalog) if catalog else None
+    if raw_path is None:
+        return ""
+    folder = _folder_identity(_root_of(raw_path))
+    if folder is None or _folder_identity(root) != folder:
+        return ""
+    return catalog
+
+
+def _root_of(raw_path: str) -> Path:
+    """A configured path as resolution reads it: ``$ENV`` and ``~`` expanded."""
+    return Path(os.path.expandvars(raw_path)).expanduser()
+
+
 def _catalog_name(config: Mapping[str, Any]) -> str:
     """The name ``catalog_vault`` gives, or ``""``: a value that is not text names no catalog."""
     name = config.get("catalog_vault")
@@ -363,7 +393,7 @@ def _configured_vault(config: dict[str, Any], name: str) -> ConfiguredVault:
     raw_path = _vault_path_entry(config, name)
     if raw_path is None:
         return ConfiguredVault(name=name, root=None, problem=VaultProblem.NO_PATH)
-    root = Path(os.path.expandvars(raw_path)).expanduser()
+    root = _root_of(raw_path)
     return ConfiguredVault(name=name, root=root, problem=_first_problem(root))
 
 
@@ -476,7 +506,7 @@ def _nested_vault_names(prefix: str, table: dict[str, Any]) -> list[MangledVault
     return found
 
 
-def _vault_path_entry(config: dict[str, Any], vault_name: str) -> str | None:
+def _vault_path_entry(config: Mapping[str, Any], vault_name: str) -> str | None:
     """Return the raw ``[vaults.<name>] path`` string, or None if absent/invalid."""
     vaults = config.get("vaults")
     entry = vaults.get(vault_name) if isinstance(vaults, dict) else None
@@ -502,12 +532,15 @@ def _vault_problem(root: Path) -> str | None:
     return None
 
 
-def _declined(catalog: str) -> ConfigDiagnosis:
-    """Resolution's one refusal of the catalog, to every caller that does not read it."""
+def _declined(vault_name: str, catalog: str) -> ConfigDiagnosis:
+    """Resolution's one refusal of the catalog, by its name or by its folder under another."""
+    what = (
+        "it is the catalog" if vault_name == catalog else f"its folder is the catalog's ({catalog})"
+    )
     return ConfigDiagnosis(
         state=ConfigState.CONFIGURED_NO_VAULT,
         detail=(
-            f"Using {catalog} as the vault failed because it is the catalog, which only"
+            f"Using {vault_name} as the vault failed because {what}, which only"
             " search and read_page read and only its build writes."
         ),
         remediation=(

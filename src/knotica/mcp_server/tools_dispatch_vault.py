@@ -28,8 +28,10 @@ from knotica.core.config import (
     ResolvedVault,
     VaultProblem,
     config_file_path,
+    configured_vaults,
     diagnose,
     list_vaults,
+    listing_of,
 )
 from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.core.overview import render_overview
@@ -199,7 +201,9 @@ def _no_vault_configured(detail: str, cause: NotConfiguredCause) -> KnoticaError
 def _status_payload() -> dict[str, Any]:
     # The status reports the default as it stands, the catalog too; misconfig says what is wrong.
     diagnosis = diagnose(reads_catalog=True)
-    listing = list_vaults()
+    vaults = configured_vaults()
+    listing = listing_of(vaults)
+    aliases = frozenset() if isinstance(vaults, ConfigProblem) else vaults.catalog_aliases
     if diagnosis.vault is not None:
         active = {"name": diagnosis.vault.name, "path": str(diagnosis.vault.path), "ready": True}
     else:
@@ -214,7 +218,7 @@ def _status_payload() -> dict[str, Any]:
             "default_vault": listing["default_vault"],
             "vaults": listing["vaults"],
             "headless": headless,
-            "misconfig": _collect_misconfig(diagnosis, listing, headless),
+            "misconfig": _collect_misconfig(diagnosis, listing, headless, aliases=aliases),
         }
     )
 
@@ -326,6 +330,9 @@ def _create_payload(
             fix="Pass path=<filesystem path> for the new vault.",
         )
     expanded = Path(os.path.expandvars(cleaned_path)).expanduser()
+    config_write.refuse_an_entry_on_the_catalog(
+        config_file_path(), cleaned, expanded, make_default=make_default
+    )
     result = vault_scaffold.scaffold_vault(
         expanded, topic=topic.strip() or None, principal=principal
     )
@@ -384,21 +391,33 @@ def _headless_status() -> dict[str, Any]:
 
 
 def _collect_misconfig(
-    diagnosis: Any, listing: dict[str, Any], headless: dict[str, Any]
+    diagnosis: Any,
+    listing: dict[str, Any],
+    headless: dict[str, Any],
+    *,
+    aliases: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Human-readable problems worth surfacing; empty list == all good.
 
     Pure lean mode (no headless deps/credential) is NOT a misconfig — only an
     *inconsistent* headless setup (credential present but deps missing) is. A
-    default set by hand to the catalog is reported here and never rewritten.
+    default set by hand to the catalog, or to another entry on its folder
+    (``aliases``), is reported here and never rewritten.
     """
     issues: list[str] = []
     if diagnosis.state is ConfigState.UNCONFIGURED:
         issues.append(f"{diagnosis.detail} {diagnosis.remediation}".strip())
-    if listing["catalog_vault"] and listing["default_vault"] == listing["catalog_vault"]:
+    default, catalog = listing["default_vault"], listing["catalog_vault"]
+    if catalog and default == catalog:
+        what = "is the catalog"
+    elif default in aliases:
+        what = f"is the catalog's folder under another name ({catalog})"
+    else:
+        what = ""
+    if what:
         issues.append(
-            f"default_vault '{listing['default_vault']}' is the catalog, which holds nothing to"
-            " work in: choose a knowledge vault (vault action=list names them)"
+            f"default_vault '{default}' {what}, which holds nothing to work in:"
+            " choose a knowledge vault (vault action=list names them)"
         )
     for entry in listing["vaults"]:
         if not entry.get("ready"):
