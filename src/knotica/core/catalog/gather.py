@@ -13,20 +13,24 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 
 from knotica.core.catalog.address import listed_address
 from knotica.core.catalog.index_sections import IndexSection, sections_of
 from knotica.core.catalog.listing import (
     CharterCoverage,
     Chartered,
+    FolderCollision,
     ListedTopic,
     ListedVault,
+    Listing,
     ReadVault,
     Uncharted,
     UnreadableVault,
     folder_of,
 )
-from knotica.core.config import ConfiguredVault, VaultProblem
+from knotica.core.catalog.stamp import STAMP_PATH
+from knotica.core.config import ConfiguredVault, ConfiguredVaults, VaultProblem
 from knotica.core.goals.record import Charter, charter_path, parse_charter
 from knotica.core.index_catalog import INDEX_PATH
 from knotica.core.vault_charter import CHARTER_PATH, CharterSet, parse
@@ -45,11 +49,32 @@ _NO_SECTION = IndexSection(None, ())
 _READ_FAILURES = (GitError, OSError, UnicodeDecodeError, subprocess.TimeoutExpired)
 
 
-def gather_vault(entry: ConfiguredVault) -> ListedVault:
+@dataclass(frozen=True)
+class SecondCatalog:
+    """A knowledge vault whose default tip holds a catalog's stamp: a catalog made by hand.
+
+    The listing never holds it, so no catalog lists another catalog's pages as topics.
+    """
+
+    name: str
+
+
+def gather_listing(configured: ConfiguredVaults) -> Listing | FolderCollision:
+    """The listing of every knowledge vault ``configured`` names, or the first folder collision.
+
+    The registered catalog and an entry on its folder under another name are never read; a
+    vault holding a stamp is left out.
+    """
+    gathered = (gather_vault(entry) for entry in configured.knowledge)
+    return Listing.of(vault for vault in gathered if not isinstance(vault, SecondCatalog))
+
+
+def gather_vault(entry: ConfiguredVault) -> ListedVault | SecondCatalog:
     """Return ``entry``'s vault as the catalog lists it, read at its default branch's tip.
 
     A vault that cannot be read is listed with its reason alone: the configured path's problem,
     or ``unreadable`` when git cannot name a default branch with a commit, or fails part way.
+    A vault whose tip holds a stamp answers ``SecondCatalog``.
     """
     if entry.root is None or entry.problem is not None:
         return _unreadable(entry.name, entry.problem or VaultProblem.NO_PATH)
@@ -59,17 +84,20 @@ def gather_vault(entry: ConfiguredVault) -> ListedVault:
         return _unreadable(entry.name, VaultProblem.UNREADABLE)
 
 
-def _read(name: str, vcs: VaultVcs) -> ListedVault:
+def _read(name: str, vcs: VaultVcs) -> ListedVault | SecondCatalog:
     tip = vcs.default_tip()
     if tip is None:
         return _unreadable(name, VaultProblem.UNREADABLE)
+    tracked = vcs.entry_names_under(tip, "")
+    if STAMP_PATH in tracked:
+        return SecondCatalog(name)
     return ReadVault(
         name=name,
         folder=folder_of(name),
         charter=_vault_charter(vcs, tip),
         repository=listed_address(vcs.origin_address()),
         commit=tip,
-        topics=_topics(vcs, tip, _index_sections(vcs, tip)),
+        topics=_topics(vcs, tip, tracked, _index_sections(vcs, tip)),
     )
 
 
@@ -101,10 +129,9 @@ def _index_sections(vcs: VaultVcs, tip: str) -> Mapping[str, IndexSection]:
 
 
 def _topics(
-    vcs: VaultVcs, tip: str, sections: Mapping[str, IndexSection]
+    vcs: VaultVcs, tip: str, names: Collection[str], sections: Mapping[str, IndexSection]
 ) -> tuple[ListedTopic, ...]:
-    """The topics of the tree at ``tip`` in name order, each with what describes it."""
-    names = vcs.entry_names_under(tip, "")
+    """The topics among ``names``, the tree at ``tip``, in name order, each with what describes it."""
     topics = sorted(_topic_names(names))
     charters = _topic_charters(vcs, tip, [t for t in topics if charter_path(t) in names])
     return tuple(
