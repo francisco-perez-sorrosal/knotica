@@ -24,6 +24,7 @@ from knotica.core.errors import ErrorCode
 from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.operations import goals_record
 from knotica.core.transaction import VaultTransaction
+from knotica.core.vcs import VaultVcs
 
 PROBLEM_FIX = "Run mode=dry-run and correct every listed problem."
 
@@ -65,3 +66,33 @@ def test_an_apply_whose_problems_appear_under_the_lock_is_refused_and_writes_not
     assert refused.message.startswith("1 problem; the first: ")
     assert not (template_vault / GOALS).exists()
     assert run_git(template_vault, "rev-parse", "HEAD").strip() == removed
+
+
+def test_a_vault_on_its_default_branch_has_no_checkout_standing(template_vault: Path) -> None:
+    assert goals_record.checkout_standing(VaultVcs(template_vault), template_vault) is None
+
+
+def test_a_vault_on_another_branch_is_told_which_one_and_what_to_do(template_vault: Path) -> None:
+    default = VaultVcs(template_vault).default_branch()
+    run_git(template_vault, "checkout", "-q", "-b", "side")
+
+    standing = goals_record.checkout_standing(VaultVcs(template_vault), template_vault)
+
+    assert standing is not None
+    assert standing.message == (
+        f"{template_vault.name} has side checked out, not its default branch {default}."
+    )
+    assert standing.fix == f"Check out {default} in the vault and call again."
+
+
+def test_a_vault_on_a_detached_head_is_told_so_and_what_to_do(template_vault: Path) -> None:
+    default = VaultVcs(template_vault).default_branch()
+    run_git(template_vault, "checkout", "-q", "--detach")
+
+    standing = goals_record.checkout_standing(VaultVcs(template_vault), template_vault)
+
+    assert standing is not None
+    assert standing.message == (
+        f"{template_vault.name} has a detached head, not its default branch {default}."
+    )
+    assert standing.fix == f"Check out {default} in the vault and call again."

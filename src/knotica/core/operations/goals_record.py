@@ -71,10 +71,12 @@ __all__ = [
     "GATE_ID",
     "AnswerGiven",
     "CheckOutcome",
+    "CheckoutProblem",
     "Clock",
     "NotRecorded",
     "Recorded",
     "approve_goals",
+    "checkout_standing",
     "record_goal_verdict",
 ]
 
@@ -529,17 +531,37 @@ def _utc_second(moment: datetime) -> UtcSecond:
     return UtcSecond(moment.astimezone(UTC).strftime(_UTC_FORMAT))
 
 
+@dataclass(frozen=True)
+class CheckoutProblem:
+    """What is wrong with a vault's checkout, in the words both charters' acts use."""
+
+    message: str
+    fix: str
+
+
+def checkout_standing(vcs: VaultVcs, vault_root: str | PurePath) -> CheckoutProblem | None:
+    """Say what is wrong when the default branch is not the one checked out; nothing otherwise.
+
+    Pure: it reads two refs and writes nothing, so a dry run reports it as a problem and an apply
+    raises it with the lock held (``_refuse_off_default_branch``) from the one set of words.
+    """
+    default = vcs.default_branch()
+    checked_out = vcs.current_branch()
+    if checked_out == default:
+        return None
+    standing = "a detached head" if checked_out is None else f"{checked_out} checked out"
+    return CheckoutProblem(
+        message=f"{PurePath(vault_root).name} has {standing}, not its default branch {default}.",
+        fix=f"Check out {default} in the vault and call again.",
+    )
+
+
 def _refuse_off_default_branch(
     vcs: VaultVcs, vault_root: str | PurePath, *, consequence: str = ""
 ) -> None:
     """Refuse unless the default branch is the one checked out, now, with the lock held."""
-    default = vcs.default_branch()
-    checked_out = vcs.current_branch()
-    if checked_out == default:
-        return
-    standing = "a detached head" if checked_out is None else f"{checked_out} checked out"
-    raise KnoticaError(
-        ErrorCode.INVALID_ARGUMENT,
-        f"{PurePath(vault_root).name} has {standing}, not its default branch {default}.",
-        fix=f"Check out {default} in the vault and call again.{consequence}",
-    )
+    problem = checkout_standing(vcs, vault_root)
+    if problem is not None:
+        raise KnoticaError(
+            ErrorCode.INVALID_ARGUMENT, problem.message, fix=f"{problem.fix}{consequence}"
+        )
