@@ -50,7 +50,7 @@ auto-detects which transport to use; `?mount=bridge`/`?mount=http` forces one.
 ## The overview
 
 The overview is the level above the vaults. It opens when the address names no vault, topic, lane,
-pane or focus, and it shows one card for each vault the machine's configuration names. Each card is the
+pane or focus, and it shows one card for each vault the machine's configuration names, and one for the catalog when there is one. Each card is the
 server's read of its vault. A line above the cards gives the mount, the time of the last read and its
 age.
 
@@ -63,10 +63,26 @@ the answer shown and its age. The next read is 10 seconds away.
 
 ### Vault cards
 
-Each card is headed by the vault's name, a `default` mark on the configured default, and a
-`managed` label. A vault that was read links to its own lanes. The label reads `standalone` for a
-vault managed on its own, with the sentence "Managed on its own. Connecting a vault to a catalog
-comes later." Any other value is shown as itself.
+Each card is headed by the vault's name, a `default` mark on the configured default, and a word for
+how the vault stands with the catalog. A vault that was read links to its own lanes. The word is one of:
+
+- **`connected`**: the catalog lists this vault at its newest commit, with its approved charter.
+- **`stale`**: the catalog lists an older commit of this vault. A build refreshes it, and the
+  popover on the word gives the command: `knotica vault catalog --apply`.
+- **`standalone`**, followed by its reason after a dash: the vault is managed on its own, and the
+  popover on the word says why and the act that changes it. Any other word is shown as itself.
+
+| Reason | What it says | The act |
+|---|---|---|
+| `no charter` | the catalog cannot speak for a vault with no approved charter | a person approves one with `/knotica:charter --vault <name>` |
+| `charter unreadable` | its charter cannot be read | a person approves it again with `/knotica:charter --vault <name>` |
+| `no catalog` | this machine has no catalog | a person creates one with `knotica vault catalog create --name NAME --path PATH` |
+| `catalog unreadable` | the registered catalog cannot be read | none: the catalog's own card says why |
+| `not listed` | the catalog was built before this vault was configured | a build lists it: `knotica vault catalog --apply` |
+
+A reason the dashboard does not know is shown spaced, with no sentence, and a server that sends no
+reason leaves the word alone. The word colours its own text only (`connected` green, `stale` neutral,
+`standalone` muted); the card's border is the attention line's, which no state touches.
 
 A card for a vault that was read shows, in order:
 
@@ -102,6 +118,22 @@ A vault with no topics says so, and says that opening it creates one. A vault th
 card gives the reason (no path is configured, its folder is missing, its folder is not a git
 repository, its folder has no `SCHEMA.md` at its root, or it cannot be read) and the fix, which is to
 run `/knotica:use` with no name.
+
+### The catalog's card
+
+The catalog is not a vault, so it has a card of its own, first in the list above the vault cards
+wherever it sorts. The card is headed by the word `Catalog` and the catalog's name, with no link into
+the lanes and no make default control, and the catalog is never offered as a vault to open. The line
+above the cards counts the knowledge vaults only.
+
+The card gives the catalog's state in words, and by colour only beside them: `current` (green),
+`stale` (neutral) or `changed by hand` (a warning). Below it one line says when the newest build was
+made, the first eight characters of the commit it was made at, and how many vaults it lists, as
+`built 2 d ago · a1b2c3d4 · lists 3 vaults`; a catalog whose history holds no build reads
+`no build yet`. For `stale` the card says that a build refreshes it, and for `changed by hand` that a
+build restores it, and holds the command `knotica vault catalog --apply` with a button that copies it.
+A catalog that cannot be read gets the hole's layout, `unavailable` and its reason. With no catalog
+registered there is no card, and each vault's card says `standalone — no catalog`.
 
 ### Make default
 
