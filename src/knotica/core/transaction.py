@@ -110,6 +110,7 @@ from typing import Literal, NoReturn
 
 from knotica.core import autonomy, writer_floor
 from knotica.core.autonomy import Acting
+from knotica.core.catalog.guard import refuse_unless_build
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.kept_whole import Unreadable, read_for_rewrite
@@ -404,12 +405,14 @@ class VaultTransaction:
         return self
 
     def _admit(self) -> int | None:
-        """Refuse a write a merge, the floor or the topic's switch forbids; the floor's new level.
+        """Refuse a write the catalog, a merge, the floor or the switch forbids; the floor's new level.
 
-        Read-only. The switch binds, and the floor rises with, only a write made on the
-        canonical vault itself: a ``work_dir`` write lands on a branch of its own and a
-        ``clone`` one in a throwaway copy, neither a commit on the default branch.
+        Read-only. The catalog's guard comes first: it reads the root alone, never git. The
+        switch binds, and the floor rises with, only a write made on the canonical vault itself:
+        a ``work_dir`` write lands on a branch of its own and a ``clone`` one in a throwaway
+        copy, neither a commit on the default branch.
         """
+        refuse_unless_build(self._lock_root, self._operation)
         if not span_is_active(self._lock_root):
             _refuse_a_merge(self._vcs, self._refuse_a_merge)
         raise_to = writer_floor.admit(self._lock_root)
