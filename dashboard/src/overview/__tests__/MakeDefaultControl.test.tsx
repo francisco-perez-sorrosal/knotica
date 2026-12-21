@@ -191,6 +191,39 @@ describe("where the make-default control is offered", () => {
     ).toBeNull();
   });
 
+  it("is offered on no entry of the catalog, whether it was read or not", async () => {
+    const catalogRow: OverviewVault = {
+      name: "knotica-catalog",
+      default: false,
+      managed: "catalog",
+      status: "catalog",
+      catalog_state: "current",
+      built_at: "2026-12-15T10:00:00Z",
+      built_commit: "a1b2c3d4e5f6",
+      vaults_listed: 3,
+    };
+    const catalogHole: OverviewVault = {
+      name: "other-catalog",
+      default: false,
+      managed: "catalog",
+      status: "unavailable",
+      reason: "missing",
+    };
+    const wire = host();
+    const overview = withDefault("decision-making");
+    wire.answerOverview(
+      answered({ vaults: [catalogRow, ...overview.vaults, catalogHole] }),
+    );
+    await shown(wire);
+    const offered = screen
+      .getAllByRole("button", { name: /^Make .* the default$/ })
+      .map((offer) => offer.getAttribute("aria-label"));
+    expect(offered).toEqual([
+      "Make knotica-memory the default",
+      "Make agentic-systems the default",
+    ]);
+  });
+
   it("is a control of its own, apart from the link that opens the vault", async () => {
     await shown();
     const control = controlOf("knotica-memory");

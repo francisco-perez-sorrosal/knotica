@@ -27,6 +27,34 @@ afterEach(() => {
   cleanup();
 });
 
+interface FsModule {
+  readFileSync(path: string, encoding: string): string;
+}
+interface PathModule {
+  dirname(path: string): string;
+  join(...parts: string[]): string;
+}
+interface UrlModule {
+  fileURLToPath(url: string): string;
+}
+
+// Node's modules by a variable specifier, as the census tests do: the
+// dashboard's types carry no Node declarations.
+const FS_MODULE_NAME = "fs";
+const PATH_MODULE_NAME = "path";
+const URL_MODULE_NAME = "url";
+
+async function pageStyles(): Promise<string> {
+  const fsModule = (await import(FS_MODULE_NAME)) as unknown as FsModule;
+  const pathModule = (await import(PATH_MODULE_NAME)) as unknown as PathModule;
+  const urlModule = (await import(URL_MODULE_NAME)) as unknown as UrlModule;
+  const here = pathModule.dirname(urlModule.fileURLToPath(import.meta.url));
+  return fsModule.readFileSync(
+    pathModule.join(here, "..", "..", "app.css"),
+    "utf-8",
+  );
+}
+
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const BASE = "http://localhost:8765/?mcp=http";
 
@@ -162,17 +190,68 @@ describe("the default mark", () => {
 });
 
 describe("how the vault is managed", () => {
-  it("is said as words, with the sentence behind a button named by its term", () => {
-    const { card, getByRole } = show(
+  const managedOf = (card: Element) =>
+    card.querySelector(".vault-card-head > .vault-card-managed");
+
+  it.each([
+    ["connected", undefined, "connected", "good"],
+    ["stale", undefined, "stale", "neutral"],
+    ["standalone", "no_charter", "standalone — no charter", "muted"],
+    ["standalone", "not_listed", "standalone — not listed", "muted"],
+  ])(
+    "says %s (%s) as %s, in a %s text tone",
+    (managed, reason, words, tone) => {
+      const { card } = show(
+        readVault("a", { managed, managed_reason: reason }),
+      );
+      expect(managedOf(card)?.textContent).toBe(words);
+      expect(managedOf(card)?.getAttribute("data-tone")).toBe(tone);
+    },
+  );
+
+  it("holds the state and its reason in one element, so they wrap together", () => {
+    const { card } = show(readVault("a", { managed_reason: "no_catalog" }));
+    expect(
+      card.querySelectorAll(".vault-card-head .vault-card-managed"),
+    ).toHaveLength(1);
+    expect(managedOf(card)?.querySelectorAll("button")).toHaveLength(1);
+  });
+
+  it("is one button named by its term, whose popover is the sentence", () => {
+    const { getByRole } = show(
       readVault("a", { managed_reason: "no_charter" }),
     );
-    const button = getByRole("button", { name: /^standalone — no charter/ });
-    expect(card.querySelector(".vault-card-head")?.textContent).toContain(
-      "standalone — no charter",
-    );
-    fireEvent.click(button);
+    fireEvent.click(getByRole("button", { name: /^standalone — no charter/ }));
     expect(getByRole("note").textContent).toContain(
       "A person approves one with /knotica:charter --vault a.",
+    );
+  });
+
+  it.each([
+    ["no_charter", "/knotica:charter --vault a"],
+    ["charter_unreadable", "/knotica:charter --vault a"],
+    ["no_catalog", "knotica vault catalog create --name NAME --path PATH"],
+    ["catalog_unreadable", "its card says why"],
+    ["not_listed", "knotica vault catalog --apply"],
+  ])("tells a vault on its own for %s, with what to do", (reason, act) => {
+    const { getByRole } = show(readVault("a", { managed_reason: reason }));
+    fireEvent.click(getByRole("button", { name: /^standalone — / }));
+    expect(getByRole("note").textContent).toContain(act);
+  });
+
+  it("tells a stale vault that a build refreshes it, with the command", () => {
+    const { getByRole } = show(readVault("a", { managed: "stale" }));
+    fireEvent.click(getByRole("button", { name: /^stale/ }));
+    expect(getByRole("note").textContent).toBe(
+      "ManagedThe catalog lists an older commit of this vault. A build refreshes it: knotica vault catalog --apply.",
+    );
+  });
+
+  it("tells a connected vault what the catalog lists", () => {
+    const { getByRole } = show(readVault("a", { managed: "connected" }));
+    fireEvent.click(getByRole("button", { name: /^connected/ }));
+    expect(getByRole("note").textContent).toContain(
+      "The catalog lists this vault at its newest commit",
     );
   });
 
@@ -180,8 +259,46 @@ describe("how the vault is managed", () => {
     const { card, queryByRole } = show(
       readVault("a", { managed: "catalog_linked" }),
     );
-    expect(text(card, ".vault-card-head")).toContain("catalog linked");
+    expect(managedOf(card)?.textContent).toBe("catalog linked");
     expect(queryByRole("button", { name: /catalog linked/ })).toBeNull();
+  });
+
+  it("claims no reason from a server that sends none", () => {
+    const { card, queryByRole } = show(readVault("a"));
+    expect(managedOf(card)?.textContent).toBe("standalone");
+    expect(queryByRole("button", { name: /standalone/ })).toBeNull();
+  });
+
+  it("shows a reason it does not know, spaced, with no sentence", () => {
+    const { card } = show(readVault("a", { managed_reason: "needs_review" }));
+    expect(managedOf(card)?.textContent).toBe("standalone — needs review");
+    expect(managedOf(card)?.querySelector("button")).toBeNull();
+  });
+
+  it("says it on the card of a vault that could not be read, as on its own", () => {
+    const { card } = show(hole("old-notes", "missing"));
+    expect(managedOf(card)?.textContent).toBe("standalone");
+    expect(managedOf(card)?.getAttribute("data-tone")).toBe("muted");
+    expect(managedOf(card)?.querySelector("button")).toBeNull();
+  });
+
+  it.each(["connected", "stale", "standalone"])(
+    "leaves the card's attention as the topics set it when it is %s",
+    (managed) => {
+      const quiet = show(readVault("a", { managed })).card;
+      expect(quiet.getAttribute("data-tone")).toBeNull();
+      cleanup();
+      const waiting = show(
+        readVault("a", { managed, attention: attention({ waiting: 1 }) }),
+      ).card;
+      expect(waiting.getAttribute("data-tone")).toBe("warn");
+    },
+  );
+
+  it("takes its own line under 600 px, as a rule of the page's styles", async () => {
+    const narrow =
+      /@media \(max-width: 600px\) \{\s*\.vault-card-managed \{[^}]*flex-basis: 100%/;
+    expect(await pageStyles()).toMatch(narrow);
   });
 });
 

@@ -72,16 +72,18 @@ export function VaultCard({
           )}
         </h2>
         {vault.default ? <span class="vault-card-mark">default</span> : null}
-        {managed.sentence === null ? (
-          managed.text
-        ) : (
-          <TermHint
-            id={`overview:${vault.name}:managed`}
-            term={managed.text}
-            title="Managed"
-            body={managed.sentence}
-          />
-        )}
+        <span class="vault-card-managed" data-tone={managed.tone}>
+          {managed.sentence === null ? (
+            managed.text
+          ) : (
+            <TermHint
+              id={`overview:${vault.name}:managed`}
+              term={managed.text}
+              title="Managed"
+              body={managed.sentence}
+            />
+          )}
+        </span>
         {makeDefault}
       </header>
       {vault.status === "read" ? (

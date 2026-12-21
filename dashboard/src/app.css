@@ -5360,6 +5360,22 @@ button.process-outcome-go:hover {
   letter-spacing: var(--tracking-micro);
   text-transform: uppercase;
 }
+/* The state with the catalog colours its words only; the card's border is the
+   attention line's, which no state touches. */
+.vault-card-managed[data-tone="good"] {
+  color: var(--good);
+}
+.vault-card-managed[data-tone="neutral"] {
+  color: var(--neutral);
+}
+.vault-card-managed[data-tone="muted"] {
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .vault-card-managed {
+    flex-basis: 100%;
+  }
+}
 .vault-card-body {
   display: grid;
   gap: var(--space-3);
