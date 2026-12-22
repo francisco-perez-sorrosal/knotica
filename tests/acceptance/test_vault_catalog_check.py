@@ -65,6 +65,7 @@ from drivers.vault_catalog_world import (
     machine_written,
     many_topics,
     three_vaults,
+    twin_charter,
     twin_vaults,
 )
 
@@ -248,7 +249,7 @@ def test_equal_scores_order_by_vault_name_then_the_vault_before_its_topics_then_
     vault_config: Path, vault_seed: Path, tmp_path: Path
 ) -> None:
     twin_vaults(vault_config, vault_seed, tmp_path, ["north", "south"])
-    charter = {**alpha_charter(), "covers": ["estuary delta fjord"]}
+    charter = twin_charter()
     approved("north", charter)
     approved("south", charter)
     catalog_created(tmp_path / CATALOG)

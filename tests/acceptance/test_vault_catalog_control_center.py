@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,9 +56,21 @@ from drivers.vault_catalog_world import (
 SUBJECT, TWIN, OTHER = "subject", "twin", "other"
 
 
+@contextmanager
+def _at_one_time() -> Iterator[None]:
+    """Every commit made in the body carries one time, read once: a topic row names the time of
+    its newest commit, so the twins' commits made a second apart would read apart."""
+    at = f"@{int(datetime.now(UTC).timestamp())} +0000"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GIT_AUTHOR_DATE", at)
+        patch.setenv("GIT_COMMITTER_DATE", at)
+        yield
+
+
 class World:
-    """A subject vault and its twin, built alike through the same bound acts; the step's own
-    acts touch the subject alone, so the twin holds none of the step's records."""
+    """A subject vault and its twin, built alike through the same bound acts, each pair of
+    their commits at one time; the step's own acts touch the subject alone, so the twin holds
+    none of the step's records."""
 
     def __init__(self, config: Path, seed: Path, root: Path) -> None:
         self.config, self.root, self.seed = config, root, seed
@@ -65,8 +79,9 @@ class World:
             TWIN: knowledge_vault(seed, root, TWIN),
         }
         self.configure()
-        for name in (SUBJECT, TWIN):
-            create_topic(name, "rivers", "Water and its course.")
+        with _at_one_time():
+            for name in (SUBJECT, TWIN):
+                create_topic(name, "rivers", "Water and its course.")
 
     def configure(self) -> None:
         """Rewrite the configuration: only before the catalog is created, which registers itself."""
@@ -77,10 +92,11 @@ class World:
         return self.root / CATALOG
 
     def page_in_both(self) -> None:
-        for name in (SUBJECT, TWIN):
-            path = self.paths[name]
-            assert path is not None
-            commit_page(path, "rivers", "later", "A later page.\n")
+        with _at_one_time():
+            for name in (SUBJECT, TWIN):
+                path = self.paths[name]
+                assert path is not None
+                commit_page(path, "rivers", "later", "A later page.\n")
 
     def knowledge(self) -> list[str]:
         return sorted(self.paths)

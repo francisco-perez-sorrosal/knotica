@@ -55,6 +55,7 @@ from drivers.vault_catalog_world import (
     Machine,
     alpha_charter,
     commit_page,
+    files_of,
     knowledge_vault,
     machine_written,
     newest_commit,
@@ -439,22 +440,35 @@ def test_making_the_catalog_the_default_vault_is_refused_naming_it_and_leaves_th
     _refused_naming_the_catalog(reply, config, machine)
 
 
-def test_knotica_init_given_the_catalogs_name_is_refused_and_leaves_the_configuration(
-    machine: Machine, hermetic_bin: Path
+@pytest.mark.parametrize(
+    ("registered_as", "given"),
+    [
+        pytest.param("main", "a-new-folder", id="the-catalog-registered-under-inits-name"),
+        pytest.param(CATALOG, "the-catalogs-folder", id="init-on-the-catalogs-own-folder"),
+    ],
+)
+def test_knotica_init_given_the_catalogs_name_or_folder_is_refused_and_leaves_the_configuration(
+    registered_as: str, given: str, machine: Machine, hermetic_bin: Path
 ) -> None:
+    """``knotica init`` registers its vault under one name, ``main``: it is given the catalog's
+    name when the catalog is registered as ``main``, and the catalog's folder as its own."""
     from drivers.diagnostics import child_environment, knotica_command
 
-    _catalogued(machine)
+    catalog_created(machine.root / "the-catalogs-folder", name=registered_as)
     config = machine.config.read_bytes()
+    target = machine.root / given
+    held = files_of(target) if target.exists() else None
     env = {**child_environment(), "PATH": str(hermetic_bin)}
 
     run = subprocess.run(
-        [*knotica_command(), "init", "--yes", "--vault", str(machine.root / "fresh" / CATALOG)],
+        [*knotica_command(), "init", "--yes", "--vault", str(target)],
         capture_output=True, text=True, env=env, timeout=180, stdin=subprocess.DEVNULL,
     )  # fmt: skip
 
-    assert run.returncode != 0 and CATALOG in run.stderr, run.stderr
+    told = run.stderr.replace(str(target), "")
+    assert run.returncode != 0 and re.search(rf"\b{registered_as}\b", told), run.stderr
     assert machine.config.read_bytes() == config
+    assert (files_of(target) if target.exists() else None) == held
 
 
 def test_use_on_a_knowledge_vault_answers_as_at_the_base_with_a_catalog_registered(

@@ -10,6 +10,8 @@ existing search under its configured name.
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +65,7 @@ from drivers.vault_catalog_world import (
     set_remote,
     set_remotes,
     t1_topic_charter,
+    the_clock_on,
     three_vaults,
 )
 from support.vault import run_git
@@ -462,17 +465,39 @@ def test_two_catalogs_built_apart_from_the_same_commits_hold_the_same_bytes_and_
     assert timed == []
 
 
-def test_each_build_of_a_catalog_adds_one_dated_entry_to_its_log(machine: Machine) -> None:
-    import re
+FIRST_DAY = datetime(2026, 12, 19, 8, 30, tzinfo=UTC)
+SECOND_DAY = datetime(2026, 12, 20, 8, 30, tzinfo=UTC)
 
+
+def _newest_entry(folder: Path) -> tuple[str, str, str]:
+    """The day, operation and title of the newest entry of the catalog's ``log.md``."""
+    log = (folder / "log.md").read_text("utf-8")
+    found = re.search(r"(?m)^## (\S+)\n\* \*\*\w+\*\*: (\S+) · \S+ — (.+?)(?: \(\[\[.*)?$", log)
+    assert found is not None, log
+    return found[1], found[2], found[3]
+
+
+def _operation_and_title(folder: Path, commit: str) -> tuple[str, str]:
+    """The operation and title ``commit``'s subject names."""
+    subject = run_git(folder, "log", "-1", "--format=%s", commit).strip()
+    found = re.fullmatch(r"knotica\((\S+)\): \S+ — (.+)", subject)
+    assert found is not None, subject
+    return found[1], found[2]
+
+
+def test_after_each_build_that_commits_the_log_opens_with_that_builds_entry_on_its_day(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    the_clock_on(monkeypatch, FIRST_DAY)
     folder = _catalogued(machine)
+    first = _newest_entry(folder)
     commit_page(machine.path(ALPHA), T2, "later", "A later page.\n")
+    the_clock_on(monkeypatch, SECOND_DAY)
 
     rebuilt(_knowledge(machine))
 
-    builds = len(run_git(folder, "rev-list", "HEAD").split())
-    dated = re.findall(r"(?m)^## \d{4}-\d{2}-\d{2}", (folder / "log.md").read_text("utf-8"))
-    assert (builds, len(dated)) == (2, 2), (folder / "log.md").read_text("utf-8")
+    assert first == ("2026-12-19", *_operation_and_title(folder, "HEAD~1"))
+    assert _newest_entry(folder) == ("2026-12-20", *_operation_and_title(folder, "HEAD"))
 
 
 def test_a_catalog_built_through_ten_states_scores_a_question_as_one_built_once(

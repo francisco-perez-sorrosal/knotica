@@ -245,7 +245,17 @@ def test_search_read_page_and_scope_answer_alike_before_and_after_a_charter_and_
     approved(ALPHA, alpha_charter())
     catalog_created(machine.root / CATALOG)
 
-    assert _reads_of_alpha() == before
+    after = _reads_of_alpha()
+    assert (after["read_page"], after["scope"]) == (before["read_page"], before["scope"])
+    assert [_unscored(hit) for hit in after["search"]] == [_unscored(h) for h in before["search"]]
+    # The charter's entry in the vault's log moves the search's length statistics a little.
+    assert [hit["score"] for hit in after["search"]] == pytest.approx(
+        [hit["score"] for hit in before["search"]], abs=1e-3
+    )
+
+
+def _unscored(hit: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in hit.items() if key != "score"}
 
 
 def test_gap_report_files_on_a_knowledge_vault_as_at_the_base_once_a_catalog_is_built(

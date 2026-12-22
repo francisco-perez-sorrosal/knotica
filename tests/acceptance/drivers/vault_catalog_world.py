@@ -20,7 +20,10 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any
+
+import pytest
 
 from drivers.control_center import Configured, write_config
 from drivers.entry_points import McpClient, McpResult, _data
@@ -167,6 +170,21 @@ def topic_charter(vault: str, topic: str, charter: Mapping[str, Any]) -> None:
     assert applied.get("committed") is True, applied
 
 
+def the_clock_on(monkeypatch: pytest.MonkeyPatch, day: datetime) -> None:
+    """The specification's injected clock: every writer of a dated log entry reads ``day`` as
+    now, until the test ends or the clock is set again. A commit's own time stays the
+    machine's."""
+    from knotica.core import transaction, vault_scaffold
+
+    class OnTheDay(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> OnTheDay:
+            return cls.fromtimestamp(day.timestamp(), UTC)
+
+    monkeypatch.setattr(transaction, "datetime", OnTheDay)
+    monkeypatch.setattr(vault_scaffold, "datetime", OnTheDay)
+
+
 def commit_page(vault: Path, topic: str, page: str, text: str = "A page.\n") -> str:
     """A page committed by hand on the default branch; the commit."""
     (vault / topic).mkdir(parents=True, exist_ok=True)
@@ -275,16 +293,32 @@ def three_vaults(config: Path, vault_seed: Path, root: Path) -> Machine:
     return Machine(config, {ALPHA: alpha, BETA: beta, GAMMA: gamma}, root)
 
 
+def twin_charter() -> dict[str, Any]:
+    """The twins' vault charter: alpha's, covering estuary, delta and fjord alone."""
+    return {**alpha_charter(), "covers": ["estuary delta fjord"]}
+
+
 def twin_vaults(config: Path, vault_seed: Path, root: Path, names: Sequence[str]) -> Machine:
-    """Vaults whose names have the same length, each with the same topics and pages, so
-    their entries score alike; the vault charters (identical) are the scenario's to approve."""
+    """Vaults whose names have the same length, each with the same two topics, beside a vault of
+    other topics; the vault charters (``twin_charter``) are the scenario's to approve.
+
+    Every vault and topic holds estuary and fjord once, and each topic's description is filled
+    out so that its page (its name and its description, a line each) is as long as its vault's
+    page (its name, the charter's summary and its cover, a line each): a score weighs a page's
+    length, so the six entries score alike. The other vault makes the two words rare in the
+    catalog, so that they score at or above the close threshold."""
+    charter = twin_charter()
+    vault_page = len("".join(f"{line}\n" for line in (f"# {names[0]}", charter["summary"],
+                                                     *charter["covers"])))  # fmt: skip
     folders: dict[str, Path | None] = {}
     for name in names:
         folders[name] = knowledge_vault(vault_seed, root, name)
-    configure(config, folders)
+    configure(config, {**folders, "other": _other_topics(vault_seed, root)})
     for name in names:
         for topic in ("rivers", "lakes"):
-            create_topic(name, topic, "Water: estuary and delta and fjord.")
+            size = vault_page - len(f"# {topic}\n\n")
+            filled = ("Water: estuary and delta and fjord" + ", and still water" * 9)[: size - 1]
+            create_topic(name, topic, filled + ".")
     return Machine(config, folders, root)
 
 

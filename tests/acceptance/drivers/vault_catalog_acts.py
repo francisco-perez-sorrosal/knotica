@@ -5,8 +5,9 @@ The specification names none of these acts on any surface, nor their arguments' 
 those belong to the design, which names them here and only here. On the tool surface each act
 is an action of ``vault`` (``charter``, ``charter_read``, ``catalog_create``,
 ``catalog_build``, ``coverage``); on the command line each is a command under ``knotica
-vault``. No clock can be injected: a scenario about a time reads the time before and after
-the act and holds the act's time between the two readings.
+vault``. No clock is injected into an act here: a scenario about a time reads the time before
+and after the act and holds the act's time between the two readings (the day a log entry
+carries is set by ``drivers.vault_catalog_world.the_clock_on``).
 
 What the specification names is bound as it says: the existing tools (``vault``, ``search``,
 ``read_page``, ``gap_report``, ``wiki_status``), the record's place
