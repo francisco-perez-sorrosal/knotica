@@ -49,8 +49,9 @@ principal field empty: the owner is the one acting.
    drafting rules; follow them exactly.
 3. Draft from the owner's words: `kind`, `summary`, `covers` and `leaves_out`. Put the owner's
    sentences in `owner_words` verbatim, never your paraphrase.
-4. Call `vault action=charter mode=dry-run` with the draft. Fix every entry of `problems` and
-   repeat until it is empty.
+4. Call `vault action=charter mode=dry-run` with the draft. Fix every entry of `problems` that is
+   about the draft and repeat until none is left. A problem that is not about the draft (the
+   vault's checkout is off its default branch) is the owner's to fix: say what it is and stop.
 5. Show the owner the draft and its `changes`, then ask with AskUserQuestion: Approve, Edit, or
    Cancel. On Edit, return to step 3.
 6. Only after Approve, call `vault action=charter mode=apply` with the same draft. Report the
