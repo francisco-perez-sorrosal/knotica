@@ -12,6 +12,7 @@ the order, at most twenty entries) and to the sentences every verdict but covere
 from __future__ import annotations
 
 import shutil
+import re
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from drivers.vault_catalog_acts import (
 from drivers.vault_catalog_answers import (
     CANNOT_BE_READ,
     COVERED,
+    COVERS,
     HOME_VAULT,
     NEW_TOPIC,
     NEW_TOPIC_OR_VAULT,
@@ -57,10 +59,14 @@ from drivers.vault_catalog_world import (
     T1_LEAVES_OUT_WORDS,
     T2,
     T2_PAGE_ENTRY_WORDS,
+    T3,
     UNCOVERED_WORDS,
     Machine,
     alpha_charter,
+    commit_all,
     commit_page,
+    configure,
+    create_topic,
     knowledge_vault,
     machine_written,
     many_topics,
@@ -437,6 +443,54 @@ def test_a_report_naming_no_topic_cannot_be_filed_into_a_topic_that_does_not_exi
 
     assert error_code(filed) == "TOPIC_NOT_FOUND"
     assert _written(machine) == before
+
+
+#: Ten words, each found in one of t3's entries and in no other text of the catalog.
+T3_ENTRY_WORDS = ("wolframite", "scheelite", "cassiterite", "chalcopyrite", "sphalerite",
+                  "molybdenite", "stibnite", "cinnabar", "galena", "bornite")  # fmt: skip
+
+#: t3 has no section and its entries stand above the first one; t2's entries stand in t1's.
+REGROUPED_INDEX = f"""\
+- [[t3/ore-one]] — {" ".join(T3_ENTRY_WORDS[:5])}.
+- [[t3/ore-two]] — {" ".join(T3_ENTRY_WORDS[5:])}.
+
+### t1
+
+Plants with no flowers.
+
+- [[t1/moss]] — liverwort on stones.
+- [[t2/bird-one]] — kestrel over fields.
+- [[t2/bird-two]] — merlin over moors.
+"""
+
+
+def _alpha_regrouped_and_catalogued(config: Path, vault_seed: Path, root: Path) -> None:
+    """alpha alone, with the topics t1, t2 and t3, its index's sections replaced by hand with
+    ``REGROUPED_INDEX`` below the template's preamble and a page for every entry, all committed
+    by hand; then the catalog created and built."""
+    alpha = knowledge_vault(vault_seed, root, ALPHA)
+    configure(config, {ALPHA: alpha})
+    for topic in (T1, T2, T3):
+        create_topic(ALPHA, topic)
+    index = alpha / "index.md"
+    preamble = index.read_text(encoding="utf-8").split("\n### ", 1)[0].rstrip()
+    index.write_text(f"{preamble}\n\n{REGROUPED_INDEX}", encoding="utf-8")
+    for link in re.findall(r"\[\[([^\]]+)\]\]", REGROUPED_INDEX):
+        (alpha / f"{link}.md").write_text(f"# {link}\n\nA page.\n", encoding="utf-8")
+    commit_all(alpha, "by hand: the index regrouped")
+    catalog_created(root / CATALOG)
+
+
+def test_words_only_entries_above_the_first_section_hold_are_covered_by_the_topic_their_links_name(
+    vault_config: Path, vault_seed: Path, tmp_path: Path
+) -> None:
+    _alpha_regrouped_and_catalogued(vault_config, vault_seed, tmp_path)
+
+    answered = asked(" ".join(T3_ENTRY_WORDS))
+
+    assert answered.verdict == COVERED, answered
+    first = answered.entries[0]
+    assert (first.vault, first.topic, first.level) == (ALPHA, T3, COVERS), answered.entries
 
 
 # --- no catalog, and a catalog that is not current ----------------------------------------------
