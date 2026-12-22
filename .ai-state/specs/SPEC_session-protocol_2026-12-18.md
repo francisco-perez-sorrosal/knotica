@@ -650,10 +650,10 @@ The verifier judged each changed assertion against the specification's words and
 
 Four decision drafts carry the step's reasoning, each with its `dissent:`. They are numbered when the branch merges to `main`; until then they are files under `.ai-state/decisions/drafts/`.
 
-- `dec-draft-254f5863`: the session protocol is one verb of the `improve` lane, `session`, whose `begin` answers the recommendation first and eight stated bearings. Amended during the build for the overview row's unread state.
-- `dec-draft-30980460`: the protocol's logic is a package of its own, `core/session/`, below every adapter and on the lean path.
-- `dec-draft-565e3c76`: `core/vcs.py` is split before the step builds on it; the branch, ref and worktree operations became the mixin `core/vcs_branches.py`.
-- `dec-draft-4bbfa52d`: work-item branches have their own roots, and the gate judges published work as its own kind. Amended after the trial and again as built.
+- `dec-166`: the session protocol is one verb of the `improve` lane, `session`, whose `begin` answers the recommendation first and eight stated bearings. Amended during the build for the overview row's unread state.
+- `dec-167`: the protocol's logic is a package of its own, `core/session/`, below every adapter and on the lean path.
+- `dec-168`: `core/vcs.py` is split before the step builds on it; the branch, ref and worktree operations became the mixin `core/vcs_branches.py`.
+- `dec-169`: work-item branches have their own roots, and the gate judges published work as its own kind. Amended after the trial and again as built.
 
 ## Verification
 

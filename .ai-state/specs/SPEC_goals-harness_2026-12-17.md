@@ -329,14 +329,14 @@ No other file under `tests/acceptance/` has changed since `a336e9c`.
 
 Eight decision drafts carry the step's architectural and behavioral reasoning. They are numbered when the branch merges to `main`; until then they are these files under `.ai-state/decisions/drafts/`. Each architectural one names the measurement that would refute it, in its `dissent:`.
 
-- `dec-draft-c37237fe`: a topic's goals and charter are two merge-guarded JSON records in its `.knotica/`, with one writer, additive, carrying the fields a writer does not know.
-- `dec-draft-c2ce0302`: a goal closes only by its check; the verdict is recorded as the gate by the record's one writer.
-- `dec-draft-68e8773f`: verdicts move a goal both ways; its first close is stamped once and counted once.
-- `dec-draft-a97903f7`: each goal carries a sibling question drafted with the charter, sealed until the goal first closes and answered then.
-- `dec-draft-25fa753d`: the goal check answers through `query`'s own path and decides by exact citation keys.
-- `dec-draft-83bef758`: approving a charter and its goals is an `instrument` act, a person's.
-- `dec-draft-0fb227f4`: one append-only progress journal per topic.
-- `dec-draft-f430e977`: the goals and session-layer surface: three lane-only verbs of `improve` and their commands.
+- `dec-157`: a topic's goals and charter are two merge-guarded JSON records in its `.knotica/`, with one writer, additive, carrying the fields a writer does not know.
+- `dec-155`: a goal closes only by its check; the verdict is recorded as the gate by the record's one writer.
+- `dec-156`: verdicts move a goal both ways; its first close is stamped once and counted once.
+- `dec-161`: each goal carries a sibling question drafted with the charter, sealed until the goal first closes and answered then.
+- `dec-154`: the goal check answers through `query`'s own path and decides by exact citation keys.
+- `dec-151`: approving a charter and its goals is an `instrument` act, a person's.
+- `dec-159`: one append-only progress journal per topic.
+- `dec-150`: the goals and session-layer surface: three lane-only verbs of `improve` and their commands.
 
 ## Verification
 
