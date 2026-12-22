@@ -91,7 +91,7 @@ The catalog's own row has `managed: catalog` and a `catalog_state`: `current`, `
 
 ## Limits
 
-Every limit, every default and every refusal with its code and fix is in the [reference](reference.md). Limits that bear on what a person can rely on:
+Every limit, every default and every refusal with its code and fix is in the [reference](reference.md#the-vault-charter-and-the-catalog). Limits that bear on what a person can rely on:
 
 - The check answers from the catalog's last build.
 - The check uses search's own score; it asks no model.
