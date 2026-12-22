@@ -25,7 +25,7 @@ A rehearsal on copies of the owner's three vaults, on 2026-12-22, measured the e
 
 ## Decision
 
-A bullet that opens with a link is listed for the topic its link names, when the link's first path segment is the name of a topic of the vault and the bullet stands in that topic's section, in the section of another topic of the vault, or above the first section. A bullet whose link names no topic of the vault is listed for the topic whose section holds it. A bullet in a section that names no topic of the vault is not listed. A topic's entries keep the index's order. Its description line is the paragraph of its own section, so a topic with no section has none.
+A bullet that opens with a link is listed for the topic its link names, when the link's first path segment is the name of a topic of the vault and the bullet stands in that topic's section, in the section of another topic of the vault, or above the first section. A bullet whose link names no topic of the vault is listed for the topic whose section holds it. A bullet in a section that names no topic of the vault is not listed. A link is a wikilink, and an entry says something after it, as before. A topic's entries keep the index's order, entries standing in a later section of the same name included. Its description line is the paragraph of its own section, the first of that name, so a topic with no section has none.
 
 The owner chose the fix in code on 2026-12-22 and approved this rule and its design before any test or code was written.
 
@@ -45,4 +45,4 @@ Simpler to state. It would list the bullets of the reports' section as their top
 
 ## Consequences
 
-The listing no longer shows that an index is grouped wrongly: the index writer's behaviour and a unit that regroups an index are filed as debt. A bullet above the first section is now listed where it was dropped before, which changes the listing of a vault that kept such bullets out on purpose; none is known.
+The listing no longer shows that an index is grouped wrongly: the index writer's behaviour and a unit that regroups an index are filed as debt. A bullet above the first section is now listed where it was dropped before, which changes the listing of a vault that kept such bullets out on purpose; none is known. Of two sections of one name the build listed the first's entries only; it now lists both, and an index whose every entry stands in its own topic's one section is listed exactly as before.
