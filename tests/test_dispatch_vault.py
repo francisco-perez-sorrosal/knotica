@@ -20,6 +20,7 @@ from knotica.core.config import ConfigDiagnosis, ConfigState, ResolvedVault
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.evals.llm import API_KEY_ENV_VAR, OAUTH_TOKEN_ENV_VAR
 from knotica.mcp_server import tools_dispatch_vault as vd
+from support.dispatch import build_dispatch_server, call_tool, payload_of
 from support.principal import TEST_PRINCIPAL
 
 _create_payload = functools.partial(vd._create_payload, principal=TEST_PRINCIPAL)
@@ -549,6 +550,18 @@ def test_creating_the_catalog_in_a_dry_run_makes_nothing(
     folder = tmp_path / "the-catalog"
 
     payload = _routed("catalog_create", name="the-catalog", path=str(folder))
+
+    assert (payload["would_create"], folder.exists()) == (True, False)
+
+
+def test_the_published_tool_called_with_no_mode_is_a_dry_run(
+    vault_config: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "the-catalog"
+    server = build_dispatch_server(vd.register_dispatch_vault_tools)
+    call = {"action": "catalog_create", "name": "the-catalog", "path": str(folder)}
+
+    payload = payload_of(call_tool(server, "vault", call))
 
     assert (payload["would_create"], folder.exists()) == (True, False)
 

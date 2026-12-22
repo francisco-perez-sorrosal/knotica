@@ -54,10 +54,10 @@ _SUBPROCESS_TIMEOUT_SECONDS = 120.0
 
 _INITIAL_COMMIT_SUBJECT = "Initialize knotica vault"
 
-#: The catalog's first commit is the build's, in the slot every later build uses.
 #: The committer of a commit knotica makes on a machine that has no git identity.
 _COMMITTER = "knotica"
 _COMMITTER_EMAIL = "knotica@localhost"
+#: The catalog's first commit is the build's, in the slot every later build uses.
 _CATALOG_SLOT = "root"
 _CATALOG_LOG_HEADER = "# Log\n"
 
