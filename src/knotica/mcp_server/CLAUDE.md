@@ -6,6 +6,8 @@ The package is named `mcp_server`, not `mcp`, to avoid shadowing the `mcp` SDK (
 
 13 Tier-1 conversational tools, the two unlaned Tier-2 tools (`vault`, `open_dashboard`), and the 6 process-lane dispatchers — 21 registrations. Full action lists: [`docs/reference.md`](../../../docs/reference.md).
 
+The `vault` dispatcher's charter and catalog actions (`charter_read`, `charter`, `catalog_build`, `catalog_create`, `coverage`) are answered by `tools_dispatch_vault_catalog.py`. That module registers no tool: it holds one payload function per action, built from core, and `tools_dispatch_vault.py` routes to it. `charter` and `catalog_create` are instrument units, a person's acts; `coverage` takes no principal and writes nothing.
+
 **The lane dispatchers are generated.** `home`, `learn`, `answer`, `improve`, `fill`, `tend` are projections of `core/process_model.py`: `tools_dispatch_lane_common.py` builds each one's action table, call shape and description action list from `LANE_MEMBERSHIP`, and routes every action to the same function object the verb's own `@mcp.tool` defines — so a lane call and a direct call on the verb are equal by construction, not by convention. Nothing about a lane dispatcher is hand-maintained; to change a lane's actions, change the declaration.
 
 **A `tools_*.py` module `server.py` does not import is not on the surface — and that is deliberate.** The ~20 operator-tier verbs the lanes absorbed keep their `@mcp.tool` registration, because that registration *is* the seam `tools_dispatch_lane_common.register_verb_handlers` collects handlers through; it simply runs against a capture stand-in rather than the real server. Five modules whose verbs split across the two tiers carry a second registrar for the lane-only half (`register_read_lane_tools`, `register_write_lane_tools`, `register_status_lane_tools`, `register_gaps_lane_tools`, `register_ingest_lane_tools`). **There is no alias layer**: a removed flat name returns an unknown-tool error, loudly (`dec-050`).
@@ -17,6 +19,7 @@ The package is named `mcp_server`, not `mcp`, to avoid shadowing the `mcp` SDK (
 - **Delegate every mutation to `core.operations.*`.** This layer is an adapter; it owns no write logic.
 - **Publish the principal declaration through `tool_params`** (`PrincipalKind`, `PrincipalId`, `PrincipalSurface`) on every tool but `home`; the access decision runs once in `RecordingServer.call_tool`, so a handler never decides access itself.
 - **Take `topic` and `vault` explicitly.** The one sanctioned exception is `read_protocol`, which resolves the default vault per call.
+- **A read names the catalog only with `reads_catalog=True`.** `_read` in `tools_read.py` passes the name to `resolve`, which declines the catalog unless the call says so; only `search` and `read_page` do.
 - The server must boot cleanly **unconfigured** — tools return "not configured", they do not crash.
 
 ## Adding a dispatcher action

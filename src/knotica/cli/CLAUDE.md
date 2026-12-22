@@ -1,6 +1,8 @@
 # `cli/` — the `knotica` entry point
 
-A self-registering registry, two levels deep. **`__init__.py::COMMAND_NAMES` is the single declaration of the top-level subcommand set** — 13 of them: `init`, `desktop`, `mcp`, `status`, `overview`, `prompt`, the six process lanes (spliced in from `core/process_model.py::LANES`), and `service`. Read it there; never trust a copy in a doc or a test.
+A self-registering registry, two levels deep. **`__init__.py::COMMAND_NAMES` is the single declaration of the top-level subcommand set** — 14 of them: `init`, `desktop`, `mcp`, `status`, `overview`, `prompt`, the six process lanes (spliced in from `core/process_model.py::LANES`), `service`, and `vault`. Read it there; never trust a copy in a doc or a test.
+
+`vault` is the one group that is not a lane. `vault.py` holds its five commands: `charter --vault NAME`, `charter approve`, `catalog`, `catalog create` and `coverage`. Each prints the answer the `vault` tool gives, imported from `mcp_server/tools_dispatch_vault_catalog.py` (as `session_layer.py` and `goals.py` import theirs), so the two surfaces share one answer. A mutating command defaults to a dry run and commits only with `--apply`; `charter approve` and `catalog create` are instrument units, so a principal that is not a person is refused.
 
 A lane owns no behavior. `common.py::LaneCommand` registers the lane parser, renders that lane's rail from the process model in its help, and re-parents its member command modules one level deeper through the same `configure(subparsers)` contract — so a command module moves under a lane **unedited**. Membership is resolved by observing which parsers each member registers, which is why `compile` can contribute both `compile` and `promote` without declaring anything.
 

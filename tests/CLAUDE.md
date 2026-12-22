@@ -12,6 +12,8 @@ make test-group GROUP=<id> ARGS="-x -q"
 
 Group membership derives from [`.ai-state/TEST_TOPOLOGY.md`](../.ai-state/TEST_TOPOLOGY.md) and is **never restated elsewhere**. `make verify`'s first step is `scripts/test_group.py --check`, which fails when the topology and the suite drift apart — so a new test file usually means a topology entry too.
 
+The vault catalog's tests live in `tests/core/catalog/` and the vault charter's in `tests/core/charter/`; their groups are in the topology.
+
 ## Naming
 
 Test names describe the **behavior under test**, in full sentences. `test_a_heading_bounds_the_block_before_it_even_with_no_blank_line_between` is the house style — long and specific beats short and cryptic.
