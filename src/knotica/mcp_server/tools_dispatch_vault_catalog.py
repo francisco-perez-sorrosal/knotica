@@ -1,4 +1,4 @@
-"""The vault dispatcher's charter and catalog actions: their payloads, built from core and unregistered.
+"""The vault dispatcher's charter, catalog and coverage actions: their answers, built from core.
 
 Each answer is here, as a function of the call's plain values, so the ``vault`` tool and
 ``knotica vault`` print the one answer in the field order the interface fixes. The charter's two
@@ -7,7 +7,7 @@ through :mod:`knotica.core.operations.vault_charter_approve`. The build's and th
 answers read the configuration afresh and list the knowledge vaults with the real gather; the
 principal reaches them resolved, as every act of the dispatcher receives it. The check's answer
 reads the configuration afresh and asks the catalog alone: it takes no principal and writes
-nothing. Nothing imports this module until the surfaces are registered.
+nothing. The dispatcher (:mod:`tools_dispatch_vault`) and ``cli/vault.py`` are its two callers.
 """
 
 from __future__ import annotations
