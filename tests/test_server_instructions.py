@@ -182,3 +182,46 @@ def test_building_the_server_touches_no_vault_path_that_was_never_created(
     server = _build_server()
 
     assert server.instructions
+
+
+# ---------------------------------------------------------------------------
+# The catalog's routing sentence: where a client with no vault open looks first.
+# ---------------------------------------------------------------------------
+
+
+def _routing_passage() -> str:
+    """The detection passage: from the routing clause to its last decision."""
+    text = _instructions_text()
+    start = text.index("Route into knotica")
+    return text[start : text.index("answer normally.", start)]
+
+
+def test_instructions_send_a_question_to_the_check_before_any_vault_is_opened() -> None:
+    text = _instructions_text()
+    assert "vault action=coverage" in text
+    assert re.search(r"several vaults", text)
+    assert re.search(r"before opening any vault", text)
+
+
+def test_instructions_never_answer_from_the_wiki_a_question_nothing_covers() -> None:
+    text = _instructions_text()
+    assert re.search(r"never answer from the wiki as if it were covered", text)
+    assert "gap_report" in text
+    assert "go-ahead" in text
+
+
+def test_instructions_name_both_uncovered_cases_of_the_check() -> None:
+    text = _instructions_text()
+    assert "nothing covers the question" in text
+    assert re.search(r"a vault does and no topic of it does", text)
+
+
+def test_instructions_fall_back_to_the_one_vault_scope_view_when_no_catalog_is_built() -> None:
+    text = _instructions_text()
+    assert re.search(r"no catalog is built[^.]*wiki_status\(view='scope'\)", text)
+
+
+def test_instructions_keep_the_routing_passage_short() -> None:
+    words = _routing_passage().split()
+    assert "vault action=coverage" in " ".join(words)
+    assert len(words) <= 140

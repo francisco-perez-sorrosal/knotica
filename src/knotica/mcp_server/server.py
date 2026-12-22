@@ -56,7 +56,8 @@ _SERVER_NAME = "knotica"
 #: knotica is client-as-brain, and this is the only router on skill-less clients
 #: (e.g. Claude Desktop). It carries four things and *no* enumerated protocol
 #: steps: (a) a detection heuristic (route on the symptoms of wiki-relevant
-#: conversation, confirmed by a cheap scope-check), (a2) the lane map, (b) the
+#: conversation, confirmed by the catalog's coverage check, or by a cheap scope-check
+#: when no catalog is built), (a2) the lane map, (b) the
 #: stable invariant guards that must hold even if the client never loads a
 #: protocol (full-text source storage, explicit topic,
 #: deterministic-tools/you-do-the-cognition), and (c) a pointer to
@@ -74,9 +75,14 @@ _INSTRUCTIONS = (
     "knotica maintains a compounding, AI-curated knowledge wiki in a git-backed Obsidian "
     "vault. The tools are deterministic; you do the cognitive work. "
     # (a) Detection heuristic -- the skill-less fallback router (e.g. Claude Desktop).
-    "Route into knotica when the conversation concerns a topic the vault may cover, a source "
-    "the user wants captured, or a reported wiki gap or error — call `wiki_status(view='scope')` "
-    "to learn which topics the vault covers, then decide: in scope, route to a knotica operation "
+    "Route into knotica when the conversation concerns something a vault may cover, a source "
+    "the user wants captured, or a reported wiki gap or error. knotica may hold several vaults: "
+    "before opening any vault for a question, call `vault action=coverage` with the question; "
+    "it names the vaults and topics that cover it. When it answers that nothing covers the "
+    "question, or that a vault does and no topic of it does, never answer from the wiki as if "
+    "it were covered: offer the user its ready gap report, filed with `gap_report` only on the "
+    "user's go-ahead. When it answers that no catalog is built, call `wiki_status(view='scope')` "
+    "to learn one vault's topics, then decide: in scope, route to a knotica operation "
     "(read/offer only — never mutate without the user's go-ahead); out of scope, answer normally. "
     # (a2) The lane map -- the one copy of routing prose. Each lane's own
     # description carries its action table (the second and only other copy);
