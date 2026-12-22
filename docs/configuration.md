@@ -122,6 +122,14 @@ Switching the default, or adding a named vault, is a mutation through the `vault
 or `knotica init`, not a hand edit. See [reference.md](reference.md) for the full `vault` action
 set, and [install.md](install.md) for `knotica init`'s vault-scaffolding flow.
 
+### The catalog's entry: `catalog_vault`
+
+A top-level key `catalog_vault = "NAME"` names the registered catalog, whose entry is `[vaults.NAME]` like any vault's. The key is **absent by default**: a machine with no catalog has no `catalog_vault` line, and `vault action=coverage` answers that none is built. The name follows the vault name rule above.
+
+Only creating the catalog writes the key, with its entry, in one write: `knotica vault catalog create --name NAME --path PATH`, or `vault action=catalog_create mode="apply"`, a person's act. The default vault is never the catalog: a default set to it is refused, and the creation does not change `default_vault`. A machine holds one catalog; a second creation is refused.
+
+Every rewrite of the configuration drops its comments, and the creation is one such rewrite. The creation's refusals are in [the reference](reference.md#the-vault-charter-and-the-catalog), and the catalog's limits are in [its limits](reference.md#limits-of-the-catalog-and-the-check).
+
 ## `[models]`: per-task model selection
 
 Three independent snapshot overrides, each optional:
