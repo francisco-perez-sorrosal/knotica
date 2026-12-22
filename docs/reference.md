@@ -17,6 +17,7 @@ layout, and the error codes a caller can actually hit. For a guided first run, s
 - [Working sessions: `begin`, `claim` and `end`](#working-sessions-begin-claim-and-end)
 - [Capability classes](#capability-classes)
 - [Vault layout](#vault-layout)
+- [The vault charter and the catalog](#the-vault-charter-and-the-catalog)
 - [Error envelope](#error-envelope)
 
 ## CLI
@@ -1168,7 +1169,7 @@ or of two topics.
 |---|---|
 | `name` | The vault's name in `config.toml`. |
 | `default` | `true` for the one vault `default_vault` names, `false` for every other; `false` for all when `default_vault` names no configured vault. |
-| `managed` | How the vault relates to the catalog, which knotica does not have yet: `standalone` for every vault, read or not, derived at each call and never stored or configured. The set is closed and a later release adds a value; a reader shows a value it does not know as it is. |
+| `managed` | How the vault relates to the catalog: `connected`, `stale` or `standalone` for a knowledge vault, and `catalog` for the catalog's own row; derived at each call and never stored or configured. `managed_reason` is present only when `standalone`, one of five values listed in [the catalog's section](#overview-how-each-vault-stands-with-the-catalog). The set is closed and a later release adds a value; a reader shows a value it does not know as it is. |
 | `status` | `read` or `unavailable`. |
 | `reason` | Only when `unavailable`: one of the five values below. |
 | `last_activity` | Only when `read`: [when the vault was last touched](#last-activity). |
@@ -1988,6 +1989,112 @@ without the change; a person who means to make such a change makes it on the def
 This is a list of what knotica's merges refuse, not a check of everything a branch built with raw git can
 do to a vault. Such a branch can still disturb a vault in ways the list does not name, as a commit made by
 hand can.
+
+## The vault charter and the catalog
+
+A vault's charter says what the vault covers and which kind it is, in its owner's words. The catalog is one generated vault that lists every configured vault with its charter; the coverage check asks the catalog which vault covers a question. Five units and their five command-line forms make the surface, plus the bare `knotica vault` group. Nothing here asks a model, and nothing is billed.
+
+### The units
+
+| Unit | `vault` action | Command line | Class | Arguments and defaults | Writes |
+|---|---|---|---|---|---|
+| Read a charter | `charter_read` | `knotica vault charter --vault NAME` | read | `name` required. `--json` off. | nothing |
+| Draft or approve a charter | `charter` | `knotica vault charter approve --vault NAME` | instrument (a person's act) | `name` required. `mode="dry-run"`. `charter` (an object with `kind`, `summary`, `covers`, `leaves_out`, `owner_words`); omitted, nothing is drafted and the dry run answers the rules. CLI: `--kind`, `--summary`, `--owner-words` (text), `--covers` and `--leaves-out` (repeatable, none by default), `--apply` off, `--json` off. | one `vault-charter-approve` commit, and only with `mode="apply"` |
+| Answer a question | `coverage` | `knotica vault coverage QUESTION` | read | `question` required, 1 to 1,000 characters. CLI `--json` off. | nothing |
+| Build the catalog | `catalog_build` | `knotica vault catalog` | write | `mode="dry-run"`. CLI: `--apply` off, `--yes` off. `name` and `path` are ignored over MCP. The CLI refuses `--name` and `--path` on the bare command. | one `catalog-build` commit, and only when something the build writes changed |
+| Create the catalog | `catalog_create` | `knotica vault catalog create --name NAME --path PATH` | instrument (a person's act) | `name` and `path` required; `mode="dry-run"`. CLI: `--apply` off, `--json` off. The folder must not exist yet, or be empty. | one commit holding the new folder's first build, and the configuration gains the catalog's entry |
+
+The bare `knotica vault` prints its five commands and writes nothing. The `vault` tool's `list` answer gains `catalog_vault`: the registered catalog's name, or `""` when none is registered.
+
+`--json` on a command prints the tool's answer as one JSON document.
+
+### Charter answers
+
+- `charter_read` answers `{vault, state: "set", kind, summary, covers, leaves_out, owner_words, approved_at, approved_by: {kind, id}}`. It adds `newer: true` when a newer knotica wrote the charter. With no charter, `state` is `absent` and `note` says a person approves one. With a charter this build cannot read, `state` is `unreadable`, with `reason` and `note`.
+- `charter` answers `{vault, mode, problems, rules, draft, changes, would_commit}`. Each problem is `{kind, where, message, fix}`; `kind` is one of the seven draft problems below or `checkout_off_default`. `rules` holds the five field rules below. `draft` is the drafted charter's fields, or `null` when there are problems. `changes.state` is `new`, `replaced` or `unchanged`, and `changes.fields` names the fields that differ. An apply adds `committed` and `commit`.
+- A dry run writes nothing and exits `0` even when it lists problems. An apply writes only when the dry run has none.
+
+The charter's rules, as `rules` states them:
+
+| Field | Rule |
+|---|---|
+| `kind` | Exactly one of `subject` (a field of knowledge), `project` (one piece of work) or `personal` (one person's own), in lower case. |
+| `summary` | One paragraph, at most 1,024 characters: what the vault is for and when to ask it. |
+| `covers` | 1 to 12 short phrases, each one line of at most 120 characters, none repeated. |
+| `leaves_out` | 0 to 12 short phrases, with the same limits as `covers`. |
+| `owner_words` | The owner's own sentences, verbatim, at most 2,000 characters. |
+
+The draft problem kinds are `field_empty`, `field_too_long`, `too_many_items`, `kind_unknown`, `item_has_line_break`, `item_repeated` and `field_unknown`.
+
+A charter is stored at `.knotica/charter.json` at the vault's root, and only the charter act writes it. The default branch is the only one an approval writes to: a vault with another branch checked out, or a detached head, has the problem `checkout_off_default`.
+
+### Coverage answers
+
+`coverage` answers `{state, ...}`:
+
+- `state: "no_catalog"` with `reason` `not_built` (no catalog is registered on this machine) or `unreadable` (the registered catalog cannot be read, with its name in `catalog`). Each has a `message`, a `next` that routes to one vault, and `not_built` adds `offer` when a folder can be proposed.
+- `state: "answered"` with `verdict` `covered`, `no_topic` or `uncovered`, a `message`, and `covered_by`, `home` and `nearest` (exactly one is set, the others `null`). It holds `entries` (each `{vault, topic, level, score, configured}`, at most 20, at or above the close threshold, the best first), `further_entries`, `thresholds` (`{cover, close}`), and `catalog` (the catalog's `name`, `state`, `built_at`, `commit`, `changed_by_hand`, the three lists of vaults the stamp no longer matches, and a bounded `message`). A verdict other than `covered` adds `gap_report` (`{vault, topic, question, reason}`), `wanted` and `next`.
+
+| Verdict | Meaning | `wanted` |
+|---|---|---|
+| `covered` | A topic's entry covers the question. `covered_by` names it. | not present |
+| `no_topic` | A vault covers it and no topic of that vault does. The vault is `home`. | `new_topic` |
+| `uncovered` | No entry covers it. `nearest` names the nearest vault, or `null`. | `new_topic_or_vault` when `nearest` is `null`; `none` when the report names a topic of `nearest`, `new_topic` otherwise |
+
+A question is refused, not answered, when it is empty, holds only spaces, or is longer than 1,000 characters. The check writes nothing and files nothing: filing a ready gap report is a separate write through `gap_report`, on a person's go-ahead.
+
+The thresholds, stated as the check applies them:
+
+- The cover threshold is `2.8935`. It is the first reading of the falsifier record at 100 pages, on its calibration half (`COVER` in the catalog's threshold module). Every answered check echoes both.
+- The close threshold is one half of the cover threshold, `1.4467`. An entry at or above it is listed as close and never covers.
+- An entry also covers when ten distinct words of the question occur in its coverage text and in no other entry's. The count is over the coverage texts of the hits. The floor is ten words whatever the score.
+
+A vault the build could not read is listed with its reason, is never named as a question's home or nearest vault, and its entry never covers.
+
+### Catalog answers
+
+The build answers `{catalog, mode, catalog_state, uncommitted, changes, would_commit, vaults}`. `catalog_state` is the catalog's state before the call, or `null` when the call creates it. `changes` holds `added`, `changed` and `removed` (vault names). Each vault in `vaults` is `{name, status: "read", charter, kind, repository, commit, topics}`, where `charter` is `set`, `absent` or `unreadable`, or `{name, status: "unavailable", reason}`. An apply adds `committed` and `commit` (`null` when nothing changed).
+
+| Build answer | Shape |
+|---|---|
+| No catalog registered | `{state: "no_catalog", reason: "not_built", message, offer}`; `offer` holds `question`, `proposed` (`name`, `path`) and `note`. |
+| Dry run | the fields above, `committed` absent. |
+| Apply | the fields above, with `committed` and `commit`. |
+
+The creation answers `{mode, name, path}` and then either `would_create: true` with a `message` (dry run), or `created: true`, `commit` and `build`. `build` is the first build, its `catalog_state` `null`, every listed vault in `added`.
+
+The catalog's `catalog_state` is one of:
+
+| Value | Meaning |
+|---|---|
+| `current` | The newest build holds what the vaults now say, and no tracked file outside the generated set changed by hand. |
+| `stale` | A knowledge vault has a newer tip than its listing, is not listed, or is no longer configured. A build rebuilds it. |
+| `changed_by_hand` | No build is in the history, or the newest commit is not a build's and a tracked file other than the log and the format record differs from the newest build's commit. The next build restores it. |
+
+The catalog's own row in `overview` is `{name, default, managed: "catalog", status: "catalog", catalog_state, built_at, built_commit, vaults_listed}`. A registered catalog that cannot be read is `{name, default, managed: "catalog", status: "unavailable", reason}`.
+
+### Overview: how each vault stands with the catalog
+
+Each knowledge vault in `overview` carries `managed`, which is one of four values, derived at each call and never stored:
+
+| `managed` | Meaning |
+|---|---|
+| `connected` | The catalog lists the vault at its newest commit. |
+| `stale` | The catalog lists the vault, at an older commit. |
+| `standalone` | Not connected. `managed_reason` says why, in this order: `no_charter`, `charter_unreadable`, `no_catalog`, `catalog_unreadable`, `not_listed`. |
+| `catalog` | The catalog's own row. |
+
+A vault with no charter is still listed by the catalog, and reads `standalone` with `no_charter`. The set is closed; a reader shows a value it does not know as it is.
+
+### Exit statuses
+
+| Status | When |
+|---|---|
+| `0` | Success, a dry run (with or without problems), any `coverage` verdict, a charter read that is absent or unreadable. |
+| `1` | A refusal with a code other than the ones below (for example `INVALID_ARGUMENT`, `INVALID_FRONTMATTER`, `GIT_ERROR`). |
+| `2` | Misuse: no `--vault` on a charter command; `--name` or `--path` on the bare `catalog`; no catalog and neither `--yes` nor a terminal, which prints the offer. |
+| `3` | `NOT_CONFIGURED`: the configuration cannot be used, or no knowledge vault is configured for a build. |
+| `6` | `ACCESS_DENIED`: a caller that is not a person asked for a charter approval (`--apply`) or a catalog creation. |
 
 ## Error envelope
 
