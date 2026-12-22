@@ -1,10 +1,12 @@
 ---
-description: "[Improve] Write a topic's charter with its owner: what it covers, what it leaves out, and the goals it is held to."
-argument-hint: "[topic] [vault]"
+description: "[Improve] Write a topic's or a vault's charter with its owner: what it covers and leaves out; for a topic, the goals it is held to."
+argument-hint: "[topic] [vault] | --vault <vault>"
 allowed-tools:
   - AskUserQuestion
   - mcp__plugin_knotica_knotica__*
 ---
+For a topic:
+
 Draft a topic's charter and goal list with the owner, then apply it only on their approval. The
 owner is the one acting: leave every principal field empty on every call.
 
@@ -35,3 +37,26 @@ If a vault was given (`$2`), pass `vault=$2` on every knotica call. Never hardco
    `knotica improve goals check --topic <topic> --failing`.
 
 Mutations stay user-gated: never apply a charter the owner has not approved in this conversation.
+
+**For a vault** (`$ARGUMENTS` starts with `--vault <vault>`; no topic): a vault's charter says what
+the whole vault covers and which kind it is. Pass `name=<vault>` on every `vault` call. Leave every
+principal field empty: the owner is the one acting.
+
+1. Call `vault action=charter_read name=<vault>`. If a charter is set, show it and ask what should
+   change. If not, ask the owner for a few sentences: what the vault is for, what it should hold,
+   and what it leaves out.
+2. Call `vault action=charter mode=dry-run name=<vault>` with no charter. Read `rules`: they are the
+   drafting rules; follow them exactly.
+3. Draft from the owner's words: `kind`, `summary`, `covers` and `leaves_out`. Put the owner's
+   sentences in `owner_words` verbatim, never your paraphrase.
+4. Call `vault action=charter mode=dry-run` with the draft. Fix every entry of `problems` and
+   repeat until it is empty.
+5. Show the owner the draft and its `changes`, then ask with AskUserQuestion: Approve, Edit, or
+   Cancel. On Edit, return to step 3.
+6. Only after Approve, call `vault action=charter mode=apply` with the same draft. Report the
+   commit, or that nothing changed.
+7. Offer the next step without taking it: building the catalog lists this vault with its charter
+   (`vault action=catalog_build`, a dry run first). With no catalog on the machine, creating one is
+   the owner's act: `knotica vault catalog create --name NAME --path PATH`.
+
+Never apply a charter the owner has not approved in this conversation.
