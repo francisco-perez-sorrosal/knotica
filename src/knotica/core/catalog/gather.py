@@ -16,7 +16,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from knotica.core.catalog.address import listed_address
-from knotica.core.catalog.index_sections import IndexSection, sections_of
+from knotica.core.catalog.index_sections import IndexSection, topic_sections
 from knotica.core.catalog.listing import (
     CharterCoverage,
     Chartered,
@@ -95,7 +95,7 @@ def _read(name: str, vcs: VaultVcs) -> ListedVault | SecondCatalog:
         charter=_vault_charter(vcs, tip),
         repository=listed_address(vcs.origin_address()),
         commit=tip,
-        topics=_topics(vcs, tip, tracked, _index_sections(vcs, tip)),
+        topics=_topics(vcs, tip, tracked, _index_sections(vcs, tip, _topic_names(tracked))),
     )
 
 
@@ -121,9 +121,9 @@ def _chartered(text: str) -> Chartered | Uncharted:
             return Uncharted("unreadable")
 
 
-def _index_sections(vcs: VaultVcs, tip: str) -> Mapping[str, IndexSection]:
+def _index_sections(vcs: VaultVcs, tip: str, topics: Collection[str]) -> Mapping[str, IndexSection]:
     text = vcs.text_at(tip, INDEX_PATH)
-    return sections_of(text) if isinstance(text, str) else {}
+    return topic_sections(text, topics) if isinstance(text, str) else {}
 
 
 def _topics(

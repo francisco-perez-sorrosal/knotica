@@ -4,7 +4,8 @@ The index is a person's file as much as knotica's, so the parse is tolerant: a s
 sits under a ``### <name>`` heading up to the next heading of any depth, a description is the
 paragraph before the first bullet (the placeholder a new topic carries is no description), and an
 entry is a bullet that opens with a wikilink, read as the text after it. A heading that names no
-topic of the vault is returned like any other; the gather ignores it.
+topic of the vault is returned like any other; the gather ignores it. ``topic_sections`` answers the
+sections of the vault's topics: an entry is listed for the topic its link names.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.catalog.index_sections import IndexSection, sections_of
+from knotica.core.catalog.index_sections import IndexSection, sections_of, topic_sections
 from knotica.core.index_catalog import NO_PAGES_NOTE
 from .worlds import Topic, knowledge_vault
 
@@ -197,3 +198,173 @@ def test_the_shipped_templates_index_reads_its_demo_topic() -> None:
     assert section.description.startswith("Agentic AI systems")
     assert len(section.entries) == 3
     assert all("[[" not in entry.split(" — ")[0] for entry in section.entries)
+
+
+# --- the sections of a vault's topics: an entry is listed for the topic its link names ------------
+
+
+def listed(text: str, *topics: str) -> dict[str, IndexSection]:
+    return topic_sections(text, set(topics))
+
+
+def entries_of(text: str, topic: str, *topics: str) -> tuple[str, ...]:
+    return listed(text, topic, *topics).get(topic, IndexSection(None, ())).entries
+
+
+def test_an_entry_in_its_own_topics_section_is_listed_for_that_topic() -> None:
+    text = "### t1\n\nD.\n\n- [[t1/a]] — warm.\n"
+    assert listed(text, "t1", "t2") == {"t1": IndexSection("D.", ("warm.",))}
+
+
+def test_an_entry_in_another_topics_section_is_listed_for_the_topic_its_link_names() -> None:
+    text = "### t1\n\nD.\n\n- [[t1/a]] — mine.\n- [[t2/b]] — theirs.\n"
+    assert entries_of(text, "t1", "t2") == ("mine.",)
+    assert entries_of(text, "t2", "t1") == ("theirs.",)
+
+
+def test_an_entry_above_the_first_section_is_listed_for_the_topic_its_link_names() -> None:
+    text = "# Index\n\nIntro.\n\n- [[t2/a]] — stray.\n\n### t1\n\nD.\n"
+    assert listed(text, "t1", "t2") == {
+        "t1": IndexSection("D.", ()),
+        "t2": IndexSection(None, ("stray.",)),
+    }
+
+
+def test_an_entry_below_a_heading_of_another_depth_above_the_first_section_is_listed() -> None:
+    text = "# Index\n\n## Topics\n\n- [[t2/a]] — stray.\n\n### t1\n\nD.\n"
+    assert entries_of(text, "t2", "t1") == ("stray.",)
+
+
+def test_every_entry_of_an_index_with_no_section_is_listed_for_the_topic_its_link_names() -> None:
+    text = "- [[t2/a]] — one.\n- [[t1/b]] — two.\n- [[t2/c]] — three.\n"
+    assert listed(text, "t1", "t2") == {
+        "t1": IndexSection(None, ("two.",)),
+        "t2": IndexSection(None, ("one.", "three.")),
+    }
+
+
+def test_an_entry_whose_link_names_no_topic_is_listed_for_the_topic_whose_section_holds_it() -> (
+    None
+):
+    text = "### t1\n\nD.\n\n- [[archive/old]] — kept.\n"
+    assert entries_of(text, "t1", "t2") == ("kept.",)
+
+
+def test_an_entry_above_the_first_section_whose_link_names_no_topic_is_not_listed() -> None:
+    text = "- [[archive/old]] — lost.\n\n### t1\n\nD.\n"
+    assert listed(text, "t1") == {"t1": IndexSection("D.", ())}
+
+
+@pytest.mark.parametrize("link", ["t1/a", "t2/a", "archive/a"])
+def test_an_entry_in_a_section_naming_no_topic_is_not_listed_whatever_its_link_names(
+    link: str,
+) -> None:
+    text = f"### t1\n\nD.\n\n### Reports\n\n- [[{link}]] — a report.\n"
+    assert listed(text, "t1", "t2") == {"t1": IndexSection("D.", ())}
+
+
+@pytest.mark.parametrize("heading", ["# Top", "## Topics", "#### Deeper", "###", "### "])
+def test_a_bullet_below_a_heading_that_ends_a_section_and_opens_none_is_not_listed(
+    heading: str,
+) -> None:
+    text = f"### t1\n\nD.\n\n{heading}\n\n- [[t1/a]] — orphan.\n- [[t2/b]] — orphan.\n"
+    assert listed(text, "t1", "t2") == {"t1": IndexSection("D.", ())}
+
+
+def test_a_bullet_straight_below_a_heading_that_ends_a_section_is_not_continued_from_it() -> None:
+    text = "### t1\n\nD.\n\n- [[t1/a]] — warm.\n## Elsewhere\n- [[t1/b]] — orphan.\n"
+    assert entries_of(text, "t1") == ("warm.",)
+
+
+@pytest.mark.parametrize(
+    "link", ["t2/a|Title", "t2/a#part", "t2#part|Title", "t2|Title", "t2", "t2/deep/page"]
+)
+def test_a_link_names_the_topic_before_its_alias_its_anchor_and_its_first_slash(link: str) -> None:
+    text = f"### t1\n\nD.\n\n- [[{link}]] — far.\n"
+    assert entries_of(text, "t2", "t1") == ("far.",)
+    assert entries_of(text, "t1", "t2") == ()
+
+
+def test_an_alias_that_holds_a_slash_does_not_change_the_topic_the_link_names() -> None:
+    text = "### t1\n\nD.\n\n- [[t1/a|t2/b]] — mine.\n"
+    assert entries_of(text, "t1", "t2") == ("mine.",)
+    assert entries_of(text, "t2", "t1") == ()
+
+
+def test_a_link_whose_first_segment_only_begins_like_a_topic_names_no_topic() -> None:
+    text = "### t1\n\nD.\n\n- [[t10/a]] — kept.\n"
+    assert entries_of(text, "t1", "t2") == ("kept.",)
+
+
+def test_entries_of_a_section_of_the_same_name_standing_later_are_entries_too() -> None:
+    text = "### t1\n\nFirst.\n\n- [[t1/a]] — one.\n\n### t2\n\nM.\n\n### t1\n\nSecond.\n\n- [[t1/b]] — two.\n"
+    assert listed(text, "t1", "t2")["t1"] == IndexSection("First.", ("one.", "two."))
+
+
+def test_a_topics_entries_keep_the_indexs_order_wherever_they_stand() -> None:
+    text = (
+        "- [[t2/a]] — first.\n\n"
+        "### t1\n\nD.\n\n- [[t2/b]] — second.\n- [[t1/c]] — mine.\n\n"
+        "### t3\n\nE.\n\n- [[t2/d]] — third.\n\n"
+        "### t2\n\nF.\n\n- [[t2/e]] — fourth.\n"
+    )
+    assert entries_of(text, "t2", "t1", "t3") == ("first.", "second.", "third.", "fourth.")
+
+
+def test_a_topics_description_is_the_paragraph_of_its_own_section_whatever_stands_in_it() -> None:
+    text = "### t1\n\nMammals.\n\n- [[t2/a]] — far.\n\n### t2\n\nRocks.\n"
+    assert listed(text, "t1", "t2") == {
+        "t1": IndexSection("Mammals.", ()),
+        "t2": IndexSection("Rocks.", ("far.",)),
+    }
+
+
+def test_a_topic_with_entries_and_no_section_has_no_description() -> None:
+    assert listed("- [[t2/a]] — far.\n", "t2")["t2"].description is None
+
+
+def test_the_paragraph_above_the_first_section_is_no_topics_description() -> None:
+    text = "# Index\n\nIntro.\n\n- [[t1/a]] — warm.\n"
+    assert listed(text, "t1") == {"t1": IndexSection(None, ("warm.",))}
+
+
+def test_a_topic_with_neither_a_section_nor_an_entry_is_not_answered() -> None:
+    assert "t3" not in listed("### t1\n\nD.\n", "t1", "t3")
+
+
+def test_a_section_of_a_name_that_is_no_topic_is_not_answered() -> None:
+    assert listed("### t1\n\nD.\n\n### gone\n\nG.\n", "t1") == {"t1": IndexSection("D.", ())}
+
+
+def test_a_bullet_with_no_wikilink_or_nothing_after_it_is_not_listed_wherever_it_stands() -> None:
+    text = "- [[t2/a]]\n- plain\n\n### t1\n\nD.\n\n- [[t2/b]] —\n- see [[t2/c]] — late.\n"
+    assert "t2" not in listed(text, "t1", "t2")
+
+
+def test_a_far_entrys_continuation_lines_are_joined_by_a_space() -> None:
+    text = "### t1\n\nD.\n\n- [[t2/a|Title]] — first part\n  second part.\n"
+    assert entries_of(text, "t2", "t1") == ("first part second part.",)
+
+
+def test_crlf_line_ends_read_as_lf_when_an_entry_stands_in_another_section() -> None:
+    text = "### t1\r\n\r\nTwo\r\nlines.\r\n\r\n- [[t2/a]] — first\r\n  and more.\r\n"
+    assert listed(text, "t1", "t2") == {
+        "t1": IndexSection("Two lines.", ()),
+        "t2": IndexSection(None, ("first and more.",)),
+    }
+
+
+def test_an_empty_index_answers_no_topic() -> None:
+    assert listed("", "t1") == {}
+
+
+def test_a_vault_with_no_topic_answers_none() -> None:
+    assert listed("### t1\n\nD.\n\n- [[t1/a]] — warm.\n") == {}
+
+
+def test_an_index_whose_entries_stand_in_their_own_sections_reads_as_its_sections_read() -> None:
+    text = (
+        "# Index\n\n### a\n\nA.\n\n- [[a/p]] — in a.\n- [[a/q]] — also.\n\n"
+        "### b\n\nB.\n\n- [[b/r]] — in b.\n\n### c\n\n_Nothing yet._\n"
+    )
+    assert listed(text, "a", "b", "c") == sections_of(text)

@@ -176,6 +176,23 @@ def test_a_topic_created_with_no_description_is_listed_with_its_name_alone(
     assert (t3.charter_coverage, t3.index_line, t3.page_entries) == (None, None, ())
 
 
+def test_an_entry_standing_in_another_topics_section_is_listed_on_the_topic_its_link_names(
+    vault_seed: Path, tmp_path: Path
+) -> None:
+    vault = alpha(vault_seed, tmp_path)
+    index = vault / "index.md"
+    text = index.read_text("utf-8").replace(
+        "### t3", "- [[t3/stray]] — Found above its heading.\n\n### t3"
+    )
+    index.write_text(text, encoding="utf-8")
+    commit_all(vault, "an entry of t3 under t2")
+
+    read = gathered(vault)
+
+    assert topic_of(read, "t2").page_entries == ("A river of ice.", "What it drops.")
+    assert topic_of(read, "t3").page_entries == ("Found above its heading.",)
+
+
 def test_a_vault_with_no_charter_is_uncharted_and_its_topics_come_from_the_index(
     vault_seed: Path, tmp_path: Path
 ) -> None:
