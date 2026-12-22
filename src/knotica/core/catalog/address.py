@@ -5,8 +5,8 @@ whole user part (a name, a token, or a name and a password). An address of any o
 its password and keeps the user's name, so it still clones. Every address with a scheme loses its
 query string and fragment, and one handed to a remote helper (``hg::https://...``) is read the same
 way after the helper's name. An address with a scheme whose host and port cannot be read (a port
-that is not a number) is listed as no repository: git cannot use it, and what stands there may be
-part of a password. Everything else, the short form ``user@host:path`` and a local path, is listed
+that is not a number, or a port with an ``@`` further on) is listed as no repository: git cannot
+use it as meant, and what stands where the host belongs may be part of a password. Everything else, the short form ``user@host:path`` and a local path, is listed
 as git holds it: the short form's user is a name, never a secret. Nothing here contacts the remote.
 
 The parse is by hand rather than ``urllib.parse``: ``urlsplit`` drops tabs and newlines and raises
@@ -28,19 +28,24 @@ _WITH_A_SCHEME = re.compile(
 _WHOLE_USER_PART_REMOVED = frozenset({"http", "https"})
 # A host, bracketed or not, and after it at most a port that is a number. Anything else where the
 # host belongs is not an address git can use, and may be a piece of a password (a raw ``?``, ``#``
-# or ``/`` in one ends the authority before its ``@``): such an address is listed as none.
-_HOST_AND_PORT = re.compile(r"(?:\[[^\[\]]*\]|[^:\[\]]*)(?::\d*)?")
+# or ``/`` in one ends the authority before its ``@``): such an address is listed as none. So is
+# one that reads as a host and a port and has an ``@`` further on: the port may be a password's
+# digits, with the real host after that ``@``.
+_HOST_AND_PORT = re.compile(r"(?:\[[^\[\]]*\]|[^:\[\]]*)(?P<port>:\d*)?")
 
 
 def listed_address(raw: str | None) -> str | None:
     """Return the address the catalog lists for ``raw``, or ``None`` when there is no address."""
-    if not raw:
+    address = raw.strip() if raw else ""
+    if not address:
         return None
-    parts = _WITH_A_SCHEME.match(raw)
+    parts = _WITH_A_SCHEME.match(address)
     if parts is None:
-        return raw
+        return address
     helpers, scheme, authority, path = parts.group("helpers", "scheme", "authority", "path")
-    if _HOST_AND_PORT.fullmatch(authority.rpartition("@")[2]) is None:
+    host = _HOST_AND_PORT.fullmatch(authority.rpartition("@")[2])
+    after_the_authority = address[parts.end("authority") :]
+    if host is None or (host.group("port") is not None and "@" in after_the_authority):
         return None
     return f"{helpers}{scheme}://{_listed_authority(scheme, authority)}{path}"
 

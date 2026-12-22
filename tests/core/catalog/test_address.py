@@ -67,7 +67,7 @@ EDGES = [
     ),
     pytest.param(
         f"https://u:{PASSWORD}@example.invalid/a.git\n",
-        "https://example.invalid/a.git\n",
+        "https://example.invalid/a.git",
         id="newline",
     ),
     pytest.param(
@@ -137,6 +137,10 @@ NOT_A_HOST = [
     pytest.param(f"https://user:pa/{PASSWORD}@example.invalid/x", id="slash-in-password"),
     pytest.param(f"ssh://user:pa/{PASSWORD}@example.invalid/x", id="ssh-slash-in-password"),
     pytest.param(f"hg::https://user:pa?{PASSWORD}@example.invalid/x", id="behind-a-helper"),
+    pytest.param(f"https://user:2024#{PASSWORD}@example.invalid/a.git", id="digits-then-a-hash"),
+    pytest.param(f"https://user:1234/{PASSWORD}@example.invalid/x", id="digits-then-a-slash"),
+    pytest.param(f"ssh://user:22?{PASSWORD}@example.invalid/x", id="ssh-digits-then-a-mark"),
+    pytest.param("https://example.invalid:8443/team/a@b.git", id="a-port-and-an-at-after-it"),
     pytest.param("https://example.invalid:80a/x", id="port-with-a-letter"),
     pytest.param("https://[2001:db8::1]x:8443/x", id="text-after-a-bracket"),
     pytest.param("https://[2001:db8::1/x", id="bracket-never-closed"),
@@ -148,9 +152,17 @@ def test_an_address_whose_host_and_port_cannot_be_read_is_listed_as_no_repositor
     assert listed_address(raw) is None
 
 
+def test_white_space_around_an_address_is_not_part_of_it() -> None:
+    raw = f"  https://{TOKEN}@example.invalid/team/a.git\n"
+
+    assert listed_address(raw) == PLAIN
+
+
 @pytest.mark.parametrize(
     "raw",
     [
+        "https://example.invalid:8443/team/a.git",
+        "https://example.invalid/team/a@b.git",
         "https://example.invalid:/x",
         "https://example.invalid:8443",
         "ssh://git@example.invalid:22/x",
@@ -171,30 +183,32 @@ PATHS = ["", "/", "/team/a.git", "/a@b.git"]
 TAILS = ["", f"?access_token={TOKEN}", f"#{PASSWORD}", f"?u=a@b#{TOKEN}"]
 
 
-def generated(schemes: list[str], kept_user: Callable[[str], str]) -> list[tuple[str, str]]:
+def generated(schemes: list[str], kept_user: Callable[[str], str]) -> list[tuple[str, str | None]]:
     """Every address of a bounded set of authorities, with the address the rule lists for it.
 
     ``kept_user`` answers what of a user part the scheme keeps before the ``@``.
     """
-    cases = []
+    cases: list[tuple[str, str | None]] = []
     for scheme, user, host, port, path, tail in product(
         schemes, USER_PARTS, HOSTS, PORTS, PATHS, TAILS
     ):
         kept = kept_user(user)
-        expected = (
+        listed = (
             f"{scheme}://{kept}@{host}{port}{path}" if kept else f"{scheme}://{host}{port}{path}"
         )
+        # A port, and an ``@`` after the authority: what reads as a port may be a password's digits.
+        expected = None if port and "@" in path + tail else listed
         cases.append((f"{scheme}://{user}@{host}{port}{path}{tail}", expected))
     return cases
 
 
-def mismatches(cases: list[tuple[str, str]]) -> list[tuple[str, str | None]]:
+def mismatches(cases: list[tuple[str, str | None]]) -> list[tuple[str, str | None]]:
     return [
         (raw, listed_address(raw)) for raw, expected in cases if listed_address(raw) != expected
     ]
 
 
-def holding(cases: list[tuple[str, str]], secret: str) -> list[str | None]:
+def holding(cases: list[tuple[str, str | None]], secret: str) -> list[str | None]:
     return [listed for raw, _ in cases if secret in str(listed := listed_address(raw))]
 
 
