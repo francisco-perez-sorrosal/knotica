@@ -512,7 +512,12 @@ BASE_TOTALS = {"admin": 8, "instrument": 16, "operate": 16, "read": 52, "write":
 #: What later steps added, kept apart so this step's own growth stays readable: step 2.1's twelve
 #: units (goals, the hot layer, progress) and its four operations; then the two operations of a
 #: vault's charter and the catalog's build.
-LATER_UNITS = {"read": 6 + 2, "write": 3 + 4, "operate": 2, "instrument": 1}  # + session protocol
+LATER_UNITS = {
+    "read": 6 + 2 + 5,
+    "write": 3 + 4 + 2,
+    "operate": 2,
+    "instrument": 1 + 4,
+}  # + session protocol
 LATER_OPERATIONS = 6
 AFTER_THIS_STEP = {**BASE_TOTALS, "instrument": 20, "read": 54}
 NOW = {cls: count + LATER_UNITS.get(cls, 0) for cls, count in AFTER_THIS_STEP.items()}
@@ -545,4 +550,4 @@ def test_the_operations_grow_by_autonomy_and_unattended_revert_each_a_persons_de
 def test_the_command_set_keeps_the_names_of_the_base() -> None:
     from knotica.cli import COMMAND_NAMES
 
-    assert tuple(COMMAND_NAMES) == BASE_COMMAND_NAMES
+    assert tuple(COMMAND_NAMES) == (*BASE_COMMAND_NAMES, "vault")

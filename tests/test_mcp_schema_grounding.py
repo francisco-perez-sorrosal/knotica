@@ -226,3 +226,13 @@ def test_the_candidate_text_names_both_handles_every_writer_takes(
     assert "an open claim's candidate (improve action=session session_action=claim)" in text
     assert "an open ingest session's (fill action=source_ingest_open)" in text
     assert "Empty (the default) writes to the default branch." in text
+
+
+def test_the_vault_tool_publishes_its_mode_charter_and_question_each_described(
+    surface: list[Any],
+) -> None:
+    props = _properties(tool_schema(build_full_server(), "vault"))
+
+    assert _published_enum(props["mode"]) == ["dry-run", "apply"]
+    assert (props["mode"].get("default"), props["question"].get("default")) == ("dry-run", "")
+    assert all(props[name].get("description") for name in ("mode", "charter", "question"))

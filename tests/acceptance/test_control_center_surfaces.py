@@ -396,8 +396,8 @@ def test_the_census_grows_by_exactly_two_read_units_from_the_base() -> None:
     classes = Counter(cls for _, cls in census_entries())
 
     assert (sum(classes.values()), dict(classes)) == (
-        148,
-        {"admin": 8, "instrument": 21, "operate": 18, "read": 62, "write": 39},
+        159,
+        {"admin": 8, "instrument": 25, "operate": 18, "read": 67, "write": 41},
     )
 
 
@@ -423,10 +423,10 @@ def test_the_published_tools_stay_21(isolated_home: Path) -> None:
     assert len(list_tool_names(build_full_server())) == 21
 
 
-def test_the_command_set_holds_13_names_overview_among_them() -> None:
+def test_the_command_set_holds_14_names_overview_among_them() -> None:
     from knotica.cli import COMMAND_NAMES
 
-    assert (len(COMMAND_NAMES), "overview" in COMMAND_NAMES) == (13, True)
+    assert (len(COMMAND_NAMES), "overview" in COMMAND_NAMES) == (14, True)
 
 
 # ---------------------------------------------------------------------------

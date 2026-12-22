@@ -142,15 +142,16 @@ def _invocation_id(tokens: tuple[str, ...]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_command_names_narrows_to_the_six_lanes_plus_the_seven_unlaned_commands() -> None:
-    """`COMMAND_NAMES` becomes exactly the six process lanes plus the seven
-    commands Shape C keeps unlaned -- everything else is reachable only
-    through a lane or a shim, never as a bare top-level entry."""
-    unlaned = {"init", "desktop", "mcp", "status", "overview", "prompt", "service"}
+def test_command_names_narrows_to_the_six_lanes_plus_the_eight_unlaned_commands() -> None:
+    """`COMMAND_NAMES` becomes exactly the six process lanes plus the eight
+    commands kept unlaned (`vault`, the `vault` tool's twin, among them) --
+    everything else is reachable only through a lane or a shim, never as a
+    bare top-level entry."""
+    unlaned = {"init", "desktop", "mcp", "status", "overview", "vault", "prompt", "service"}
     expected = unlaned | set(process_model.LANES)
 
     assert set(COMMAND_NAMES) == expected
-    assert len(COMMAND_NAMES) == 13
+    assert len(COMMAND_NAMES) == 14
 
 
 def test_deprecated_top_level_table_is_declared() -> None:

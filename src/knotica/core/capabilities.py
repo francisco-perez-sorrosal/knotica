@@ -152,7 +152,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
         "progress": ("read",),
         "session": ("begin",),
         "vault_health": ("doctor", "okf_check", "lint", "metadata_tree"),
-        "vault": ("list", "overview", "status"),
+        "vault": ("list", "overview", "status", "coverage", "charter_read"),
     },
     "write": {
         "branches": ("promote", "promote_loop", "delete"),
@@ -163,6 +163,7 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
         "session": ("claim", "end"),
         "vault_health": ("repair", "okf_repair"),
         "suggestions_review": ("approve", "reject", "defer", "mark_ingested", "withdraw"),
+        "vault": ("catalog_build",),
     },
     "operate": {
         "compile": ("run",),
@@ -176,6 +177,8 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
         "goals": ("charter",),
         "golden": ("save",),
         "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band", "autonomy"),
+        # Approving a vault's charter and creating the catalog are a person's acts.
+        "vault": ("charter", "catalog_create"),
     },
 }
 
@@ -215,6 +218,9 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "tend doctor unattended",
         "tend okf check",
         "service status",
+        "vault",
+        "vault charter",
+        "vault coverage",
     ),
     "write": (
         "improve hot write",
@@ -226,6 +232,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "tend okf repair",
         "tend migrate",
         "tend guillotine",
+        "vault catalog",
     ),
     "operate": (
         "improve eval",
@@ -235,7 +242,7 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "fill discover",
     ),
     "admin": ("init", "desktop install", "service install", "service uninstall"),
-    "instrument": ("improve freeze",),
+    "instrument": ("improve freeze", "vault charter approve", "vault catalog create"),
 }
 
 # One entry per mode of ``improve loop``; each is a different act, so each has its own class.

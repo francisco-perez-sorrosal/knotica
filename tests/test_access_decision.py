@@ -14,6 +14,7 @@ import pytest
 
 from knotica.core import access
 from knotica.core.access import SHIPPED_POLICY, AccessRequest, Policy, Refusal, decide
+from knotica.core.catalog.create import create_catalog
 from knotica.core.capabilities import (
     CLASSES,
     CLASSIFICATION,
@@ -31,11 +32,13 @@ from knotica.core.lock import LOCK_RELATIVE_PATH
 from knotica.core.loop import LoopRunner
 from knotica.core.loop_state import LoopState, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
+from knotica.core.operations import vault_charter_approve
 from knotica.core.operations.goals_record import approve_goals
 from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.operations.unattended_repair import revert
 from knotica.core.principal import Principal, PrincipalKind
 from knotica.core.records import MetricsComponents, MetricsRecord
+from knotica.core.vcs import VaultVcs
 from knotica.evals.golden import GoldenSetFloorWarning, freeze
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
@@ -491,6 +494,25 @@ def _approve_the_goals(vault: Path) -> None:
     )
 
 
+def _approve_the_vaults_charter(vault: Path) -> None:
+    # The act's own writer: the one commit it makes is what the class stands for.
+    draft = {
+        "kind": "subject",
+        "summary": "What agents keep between sessions.",
+        "covers": ["workflow memory"],
+        "leaves_out": [],
+        "owner_words": "I want this vault to say what an agent should remember.",
+    }
+    vault_charter_approve.apply(
+        LocalFSStore(vault),
+        VaultVcs(vault),
+        draft,
+        OWNER,
+        lambda: datetime(2026, 12, 17, tzinfo=UTC),
+        vault="main",
+    )
+
+
 def _apply_the_unattended_repair(vault: Path) -> None:
     # The apply's one commit is its revert; the other acts it makes are the band's and the switch's.
     head = git_head_sha(vault)
@@ -510,15 +532,22 @@ INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("loop", "baseline_policy"): _set_baseline_policy,
     McpUnit("loop", "adopt_band"): _adopt_band,
     McpUnit("loop", "autonomy"): _switch_autonomy,
+    McpUnit("vault", "charter"): _approve_the_vaults_charter,
     McpUnit("vault_health", "unattended", "apply"): _apply_the_unattended_repair,
 }
+
+#: Instrument units whose commit is no instrument operation: creating the catalog commits a
+#: build's record, so its own writer refuses a principal that is not a person, where it writes.
+WRITER_REFUSES_A_NON_PERSON: frozenset[McpUnit] = frozenset({McpUnit("vault", "catalog_create")})
 
 
 def test_every_mcp_unit_classed_instrument_has_a_driver_proving_its_commit() -> None:
     undriven = [
         census_name(unit)
         for unit in INSTRUMENT_UNITS
-        if isinstance(unit, McpUnit) and unit not in INSTRUMENT_DRIVERS
+        if isinstance(unit, McpUnit)
+        and unit not in INSTRUMENT_DRIVERS
+        and unit not in WRITER_REFUSES_A_NON_PERSON
     ]
 
     assert not undriven, f"no owner-driven proof that its commit is an instrument one: {undriven}"
@@ -534,6 +563,35 @@ def test_an_instrument_unit_driven_as_the_owner_commits_an_instrument_operation(
 
     committed = {member.trailer for member in INSTRUMENT_OPERATIONS}
     assert _commit_operation(template_vault) in committed
+
+
+def _no_listing(configured: object) -> object:
+    raise AssertionError("a refused creation lists no vault")
+
+
+@pytest.mark.parametrize("kind", NOT_A_PERSON)
+def test_creating_the_catalog_is_refused_to_a_non_person_where_it_writes_and_nothing_is_made(
+    vault_config: Path, tmp_path: Path, kind: PrincipalKind
+) -> None:
+    before = vault_config.read_bytes()
+    folder = tmp_path / "the-catalog"
+
+    with pytest.raises(KnoticaError) as refused:
+        create_catalog(
+            vault_config,
+            "the-catalog",
+            folder,
+            Principal(kind, "somebody", "mcp"),
+            "apply",
+            _no_listing,  # type: ignore[arg-type]
+        )
+
+    assert refused.value.code is ErrorCode.ACCESS_DENIED
+    assert (folder.exists(), vault_config.read_bytes()) == (False, before)
+
+
+def test_the_units_whose_writer_refuses_a_non_person_are_instrument_units() -> None:
+    assert {CLASSIFICATION[unit] for unit in WRITER_REFUSES_A_NON_PERSON} == {"instrument"}
 
 
 def test_a_non_instrument_unit_driven_as_the_owner_commits_no_instrument_operation(

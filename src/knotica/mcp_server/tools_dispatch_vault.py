@@ -1,13 +1,15 @@
-"""Operator dispatcher ``vault`` — inspect and switch the active knowledge base.
+"""Operator dispatcher ``vault`` -- which vaults this machine has, and which covers a question.
 
-Config-level only: every action reads or writes
-``~/.config/knotica/config.toml`` (never vault contents, never a git commit).
-Because the config is resolved *fresh on every tool call*, ``action=use`` takes
-effect immediately for every subsequent call — no server restart.
+``list``, ``overview`` and ``status`` read the configuration and the vaults; ``use`` and ``add``
+change only the configuration; ``create`` scaffolds a new vault and registers it. The charter's
+read and act, the catalog's build and creation, and the coverage check are routed to
+:mod:`knotica.mcp_server.tools_dispatch_vault_catalog`, which holds their answers. Because the
+configuration is resolved *fresh on every tool call*, ``action=use`` takes effect immediately for
+every subsequent call -- no server restart.
 
 The honest "which KB am I on, and is anything wrong?" surface lives in
 ``action=status``: it reports the *live* resolved active vault, all configured
-vaults, headless-LLM readiness (deps + credential mode), and a misconfig list —
+vaults, headless-LLM readiness (deps + credential mode), and a misconfig list --
 so the model answers from ground truth rather than assuming.
 """
 
@@ -39,6 +41,7 @@ from knotica.core.overview_read import read_overview
 from knotica.core.principal import Principal
 from knotica.evals.llm import API_KEY_ENV_VAR, OAUTH_TOKEN_ENV_VAR
 from knotica.mcp_server import envelope, tool_params
+from knotica.mcp_server import tools_dispatch_vault_catalog as catalog_acts
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.vault_ctx import resolve_principal
 
@@ -47,7 +50,19 @@ __all__ = ["register_dispatch_vault_tools"]
 ToolResult = CallToolResult
 
 _DISPATCHER = "vault"
-_ACTIONS = ("list", "overview", "status", "use", "add", "create")
+_ACTIONS = (
+    "list",
+    "overview",
+    "status",
+    "coverage",
+    "charter_read",
+    "charter",
+    "catalog_build",
+    "catalog_create",
+    "use",
+    "add",
+    "create",
+)
 
 _VaultAction = Annotated[
     str,
@@ -60,16 +75,27 @@ _VaultAction = Annotated[
 _VaultName = Annotated[
     str,
     tool_params.grounded(
-        "Configured vault name to act on. Required by vault_action=use/add/create; "
-        "ignored by 'list' and 'overview' and optional for 'status'.",
+        "Configured vault name to act on. Required by use, add, create, charter and "
+        "charter_read; for catalog_create, the name to register the new catalog under. "
+        "Optional for status; ignored by 'list' and 'overview', and by catalog_build and coverage.",
     ),
 ]
 
 _VaultPath = Annotated[
     str,
     tool_params.grounded(
-        "Absolute filesystem path of the vault repository. Required by "
-        "vault_action=add and vault_action=create.",
+        "Filesystem path of a vault's folder. Required by add (an existing vault), create "
+        "(a new vault) and catalog_create (a folder that does not exist yet, or an empty one).",
+    ),
+]
+
+_VaultMode = Annotated[
+    str,
+    tool_params.grounded(
+        "For charter, catalog_create and catalog_build: 'dry-run' (the default) answers what "
+        "the act would do and writes nothing; 'apply' does it once, or is refused while any "
+        "problem stands.",
+        ("dry-run", "apply"),
     ),
 ]
 
@@ -82,42 +108,28 @@ _MakeDefault = Annotated[
 ]
 
 _VAULT_DISPATCH_DESCRIPTION = (
-    "Inspect and switch the active knowledge base (vault). "
-    "action=status reports the LIVE active vault (name, path, readiness), all "
-    "configured vaults, headless-LLM readiness (deps installed + credential "
-    "mode), and a misconfig list — call this to honestly answer 'which KB am I "
-    "on, and is anything wrong?'; never assume the active vault, it is resolved "
-    "per call and can be switched at any time. action=list returns the "
-    "configured vaults and which is default. "
-    "action=overview answers, read-only and in one call, every configured vault in "
-    "action=list's order: name, default, managed, and status `read` or `unavailable` "
-    "(then one `reason`: no_path, missing, not_git, not_vault or unreadable, and no "
-    "other field; it never hides the other vaults). A read vault adds last_activity "
-    "(newest commit time in UTC per principal kind human, agent, gate, policy, plus "
-    "unattributed; null means no such commit), attention (its signal rows counted by "
-    "urgency) and topics. Each topic: score (newest evaluation record; null means "
-    "none yet, never zero), band (as improve action=metrics_read answers it), trend "
-    "(direction rising, falling, level or unknown; a reason only when unknown; a "
-    "move inside the band's noise is never a trend) and signals (kind, urgency, "
-    "lane, count: what needs attention, Home's rows). Each score is on its topic's "
-    "own golden set: never compare, rank or total two. It holds no path, changes "
-    "nothing (the default included: that is action=use) and refuses NOT_CONFIGURED "
-    "only when no vault is configured, naming its cause (no_file, unreadable_file, "
-    "invalid_file or no_vault). To act on a vault, pass vault=<name> to the "
-    "lane tools. action=use switches the active "
-    "vault by flipping default_vault (name required; effective immediately, no "
-    "restart). action=add registers an EXISTING vault path (name + path "
-    "required; pass make_default to also switch to it). action=create scaffolds "
-    "a NEW, BARE vault (constitution + optional first topic only — no demo "
-    "content) and registers it. Before calling create, ASK the user for the same "
-    "fields the dashboard's New KB form collects: path (required — where the "
-    "vault lives on disk), name (optional — default to the path's last segment), "
-    "and topic (optional first topic); pass make_default to switch to it. To "
-    "REGISTER an already-existing vault instead use action=add. Config-level "
-    "only: reads/writes "
-    "~/.config/knotica/config.toml, never vault contents, never a git commit "
-    "(action=create's one-time vault git-init/commit is the sole exception, "
-    "documented in knotica.core.vault_scaffold)."
+    "Which knowledge bases (vaults) this machine has, what each covers, and which one a "
+    "question belongs to. action=coverage answers, for a question, the vaults and topics whose "
+    "descriptions in the catalog cover it, how well, and when nothing does a gap report ready "
+    "to offer; call it before opening any vault for a question. It is a read: no model, nothing "
+    "billed, nothing written, and with no catalog built it says so. action=status reports the "
+    "LIVE active vault, every configured vault, headless-LLM readiness and a misconfig list: "
+    "never assume the active vault, it is resolved per call. action=list returns the configured "
+    "vaults, which is default and which is the catalog. action=overview answers every "
+    "configured vault in one read: name, default, managed (connected, stale or standalone with "
+    "a managed_reason; the catalog itself is managed=catalog), status read or unavailable (with "
+    "a reason), last_activity, attention and topics, each topic with its score, band, trend "
+    "and signals; never compare, rank or total two scores. action=charter_read reads one vault's "
+    "charter (name required). action=charter drafts a vault's charter (kind, summary, covers, "
+    "leaves_out, owner_words) and with mode=apply commits it: a person's act, dry run first. "
+    "action=catalog_build regenerates the catalog from every vault's charter and index, one "
+    "commit, none when nothing changed (dry run first). action=catalog_create creates and "
+    "registers the catalog: a person's act, once per machine. action=use switches the active "
+    "vault (name required). action=add registers an EXISTING vault (name and path). "
+    "action=create scaffolds a NEW, BARE vault and registers it: ASK the user for its path, "
+    "name and optional first topic first. Writes only through charter, catalog_build, "
+    "catalog_create and create; use and add change only config.toml. To act inside a vault, "
+    "pass vault=<name> to the lane tools."
 )
 
 
@@ -131,6 +143,9 @@ def register_dispatch_vault_tools(mcp: FastMCP) -> None:
         path: _VaultPath = "",
         make_default: _MakeDefault = False,
         topic: tool_params.Topic = "",
+        mode: _VaultMode = "dry-run",
+        charter: catalog_acts.VaultCharterDraft = None,  # type: ignore[assignment]
+        question: tool_params.Question = "",
         principal_kind: tool_params.PrincipalKind = "",
         principal_id: tool_params.PrincipalId = "",
         principal_surface: tool_params.PrincipalSurface = "",
@@ -142,6 +157,9 @@ def register_dispatch_vault_tools(mcp: FastMCP) -> None:
                 path=path,
                 make_default=make_default,
                 topic=topic,
+                mode=mode,
+                charter=charter,
+                question=question,
                 declaration=(principal_kind, principal_id, principal_surface),
             )
         except KnoticaError as error:
@@ -149,7 +167,7 @@ def register_dispatch_vault_tools(mcp: FastMCP) -> None:
         return envelope.success_result(payload)
 
 
-def _dispatch(
+def _dispatch(  # noqa: PLR0911, PLR0913 -- one route per action; the tool's whole argument set
     action: str,
     *,
     name: str,
@@ -157,6 +175,9 @@ def _dispatch(
     make_default: bool,
     topic: str,
     declaration: tuple[str, str, str],
+    mode: str = "dry-run",
+    charter: dict[str, Any] | None = None,
+    question: str = "",
 ) -> dict[str, Any]:
     cleaned_action = _validate_action(action)
     if cleaned_action == "list":
@@ -165,6 +186,18 @@ def _dispatch(
         return _overview_payload()
     if cleaned_action == "status":
         return _status_payload()
+    if cleaned_action == "coverage":
+        return catalog_acts.coverage_payload(question)
+    if cleaned_action == "charter_read":
+        return catalog_acts.charter_read_payload(name)
+    if cleaned_action == "charter":
+        return catalog_acts.charter_payload(name, mode, charter, resolve_principal(*declaration))
+    if cleaned_action == "catalog_build":
+        return catalog_acts.catalog_build_payload(name, path, mode, resolve_principal(*declaration))
+    if cleaned_action == "catalog_create":
+        return catalog_acts.catalog_create_payload(
+            name, path, mode, resolve_principal(*declaration)
+        )
     if cleaned_action == "use":
         return _use_payload(name)
     if cleaned_action == "create":

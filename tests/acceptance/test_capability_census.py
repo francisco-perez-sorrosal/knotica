@@ -49,6 +49,11 @@ INSTRUMENT_UNITS = {
     "cli: tend doctor unattended --apply",
     # Approving a topic's charter and goal list decides what is measured: a person's act.
     "goals.charter",
+    # Approving a vault's charter and creating the catalog are a person's acts too.
+    "vault.charter",
+    "vault.catalog_create",
+    "cli: vault charter approve",
+    "cli: vault catalog create",
 }
 
 CLASSES_FIXED_BY_NAME = [

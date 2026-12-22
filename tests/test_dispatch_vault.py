@@ -485,3 +485,87 @@ def test_misconfig_names_a_default_set_by_hand_to_the_catalogs_folder_and_the_ca
     assert len(issues) == 1, issues
     assert "'alias'" in issues[0] and "(cat)" in issues[0]
     assert "choose a knowledge vault" in issues[0]
+
+
+# ---------------------------------------------------------------------------
+# the charter's, the catalog's and the check's actions are routed to their answers
+# ---------------------------------------------------------------------------
+
+
+def _routed(action: str, **arguments: object) -> dict[str, object]:
+    call: dict[str, object] = {
+        "name": "",
+        "path": "",
+        "make_default": False,
+        "topic": "",
+        "declaration": ("", "", ""),
+    }
+    return vd._dispatch(action, **{**call, **arguments})  # type: ignore[arg-type]
+
+
+def test_the_actions_read_first_then_the_steps_acts_by_class_then_the_admin_acts() -> None:
+    assert vd._ACTIONS == (
+        "list",
+        "overview",
+        "status",
+        "coverage",
+        "charter_read",
+        "charter",
+        "catalog_build",
+        "catalog_create",
+        "use",
+        "add",
+        "create",
+    )
+
+
+def test_coverage_with_no_catalog_answers_so_and_routes_with_one_vault(vault_config: Path) -> None:
+    payload = _routed("coverage", question="what does workflow memory store")
+
+    assert (payload["state"], payload["reason"]) == ("no_catalog", "not_built")
+
+
+def test_charter_read_answers_the_named_vaults_charter(vault_config: Path) -> None:
+    payload = _routed("charter_read", name="main")
+
+    assert payload["vault"] == "main"
+
+
+def test_the_charters_dry_run_with_nothing_drafted_writes_nothing(vault_config: Path) -> None:
+    payload = _routed("charter", name="main", mode="dry-run")
+
+    assert (payload["mode"], payload["would_commit"]) == ("dry-run", False)
+
+
+def test_the_build_with_no_catalog_answers_the_offer(vault_config: Path) -> None:
+    payload = _routed("catalog_build", mode="dry-run")
+
+    assert (payload["state"], "offer" in payload) == ("no_catalog", True)
+
+
+def test_creating_the_catalog_in_a_dry_run_makes_nothing(
+    vault_config: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "the-catalog"
+
+    payload = _routed("catalog_create", name="the-catalog", path=str(folder))
+
+    assert (payload["would_create"], folder.exists()) == (True, False)
+
+
+@pytest.mark.parametrize("kind", ["agent", "gate", "policy"])
+def test_creating_the_catalog_as_a_non_person_is_refused_where_it_writes(
+    vault_config: Path, tmp_path: Path, kind: str
+) -> None:
+    folder = tmp_path / "the-catalog"
+
+    with pytest.raises(KnoticaError) as refused:
+        _routed(
+            "catalog_create",
+            name="the-catalog",
+            path=str(folder),
+            mode="apply",
+            declaration=(kind, "somebody", "mcp"),
+        )
+
+    assert (refused.value.code, folder.exists()) == (ErrorCode.ACCESS_DENIED, False)

@@ -68,6 +68,11 @@ INSTRUMENT_UNITS = {
     "cli: improve loop --adopt-band",
     "cli: improve loop --autonomy",
     "cli: improve loop --fake-scalar",
+    # Approving a vault's charter and creating the catalog are a person's acts.
+    "vault.charter",
+    "vault.catalog_create",
+    "cli: vault charter approve",
+    "cli: vault catalog create",
 }
 
 CLASS_BY_NAME = [
@@ -114,6 +119,21 @@ CLASS_BY_NAME = [
     ("session.begin", "read"),
     ("session.claim", "write"),
     ("session.end", "write"),
+    # The vault's charter, the catalog and the check: each act on the tool and on the command line.
+    ("vault.charter_read", "read"),
+    ("vault.coverage", "read"),
+    ("vault.catalog_build", "write"),
+    ("vault.charter", "instrument"),
+    ("vault.catalog_create", "instrument"),
+    ("cli: vault charter", "read"),
+    ("cli: vault coverage", "read"),
+    ("cli: vault catalog", "write"),
+    ("cli: vault charter approve", "instrument"),
+    ("cli: vault catalog create", "instrument"),
+    # Which vaults knotica knows stays an admin act.
+    ("vault.use", "admin"),
+    ("vault.add", "admin"),
+    ("vault.create", "admin"),
 ]
 
 SPELLINGS = [
@@ -584,7 +604,9 @@ def test_a_refusable_command_without_the_declaration_flags_is_reported_naming_it
     ]
 
 
-@pytest.mark.parametrize("command", ["improve", "tend", "desktop", "fill", "service", "tend okf"])
+@pytest.mark.parametrize(
+    "command", ["improve", "tend", "desktop", "fill", "service", "tend okf", "vault"]
+)
 def test_a_bare_lane_or_group_is_a_command_that_only_reads(command: str):
     assert CENSUS[f"cli: {command}"] == "read"
 
@@ -652,6 +674,20 @@ INVOCATIONS = [
         [*LOOP, "--mark-observed", "--fake-scalar", "0.9"],
         CommandUnit("improve loop", "--fake-scalar"),
     ),
+    # The vault group: each act is its own unit, whatever flags it travels with.
+    (["vault"], CommandUnit("vault")),
+    (["vault", "charter", "--vault", "a"], CommandUnit("vault charter")),
+    (
+        ["vault", "charter", "approve", "--vault", "a", "--apply"],
+        CommandUnit("vault charter approve"),
+    ),
+    (["vault", "catalog"], CommandUnit("vault catalog")),
+    (["vault", "catalog", "--apply", "--yes"], CommandUnit("vault catalog")),
+    (
+        ["vault", "catalog", "create", "--name", "c", "--path", "/c", "--apply"],
+        CommandUnit("vault catalog create"),
+    ),
+    (["vault", "coverage", "a question"], CommandUnit("vault coverage")),
 ]
 
 

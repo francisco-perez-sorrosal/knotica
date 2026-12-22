@@ -253,7 +253,7 @@ def test_the_overview_row_counts_two_open_claims_one_published_and_one_refused(
 def test_the_census_grows_by_exactly_six_units_two_read_and_four_write() -> None:
     classes = Counter(cls for _, cls in census_entries())
 
-    assert dict(classes) == {**BASE_CENSUS, "read": 62, "write": 39}
+    assert dict(classes) == {**BASE_CENSUS, "read": 67, "write": 41, "instrument": 25}
 
 
 def test_the_published_tools_and_the_top_level_command_names_are_as_at_the_base(
@@ -263,7 +263,7 @@ def test_the_published_tools_and_the_top_level_command_names_are_as_at_the_base(
     from support.dispatch import build_full_server, list_tools
 
     assert len(list_tools(build_full_server())) == BASE_PUBLISHED_TOOLS
-    assert frozenset(COMMAND_NAMES) == BASE_COMMAND_NAMES
+    assert frozenset(COMMAND_NAMES) == BASE_COMMAND_NAMES | {"vault"}
 
 
 def test_the_error_codes_grow_by_at_most_two() -> None:

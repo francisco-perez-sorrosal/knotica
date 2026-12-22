@@ -133,6 +133,7 @@ The `goals`, `hot` and `progress` verbs, and what a goal check costs, are explai
 | `service install` | Yes (idempotent) | `--vault NAME` configured default<br>`--dry-run` off | Installs the OS-managed loop daemon (launchd macOS, systemd Linux — "code-complete but untested"). Rolls back the partial unit on failure. **Never runs automatically** — a live install is something you run yourself. |
 | `service uninstall` | Yes | `--dry-run` off | Clean no-op if nothing installed. |
 | `service status` | No | `--vault NAME` configured default<br>`--json` off | Read-only: install state + per-topic runner liveness via the heartbeat convention. |
+| `vault` | Yes (`charter approve --apply`; `catalog --apply`; `catalog create --apply`, which also registers the catalog) | `charter --vault NAME` required<br>`charter approve --vault NAME` required, `--kind`, `--summary`, `--covers` (repeatable), `--leaves-out` (repeatable), `--owner-words` none, `--apply` off<br>`catalog` `--apply` off, `--yes` off<br>`catalog create --name NAME --path PATH` required, `--apply` off<br>`coverage QUESTION` positional, required<br>`--json` off on each | The `vault` tool's twin. Bare, it prints its five commands and writes nothing. `charter` reads a vault's charter (`vault action=charter_read`); `charter approve` drafts and, with `--apply`, commits it (a person's act); `catalog` builds the catalog, or offers to create it at a terminal; `catalog create` creates and registers it (a person's act); `coverage` asks the catalog which vaults and topics cover a question (a read: no model, nothing billed). Each prints with `--json` what its tool action answers. |
 
 ### Measuring the noise: `improve eval --repeats`
 
@@ -765,7 +766,7 @@ Every dispatcher validates `action` against a fixed tuple; an unrecognized actio
 
 | Dispatcher | Actions | `mode=` dry-run/apply? | Params beyond `action`/`topic`/`vault` |
 |---|---|---|---|
-| `vault` | `list`, `overview`, `status`, `use`, `add`, `create` | No | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False` — **no `vault` param**; this dispatcher IS the vault-selection surface. `overview` takes none of these and answers every vault ([the overview](#the-overview-every-configured-vault-in-one-read)); it refuses `NOT_CONFIGURED` only when no vault is configured, naming the case in its `cause` ([the four causes](#when-nothing-is-configured)) |
+| `vault` | `list`, `overview`, `status`, `coverage`, `charter_read`, `charter`, `catalog_build`, `catalog_create`, `use`, `add`, `create` | `charter`, `catalog_create` and `catalog_build` (`mode="dry-run"` default) | `name=""` (letters, digits, `-`, `_` only), `path=""`, `make_default=False`, `mode="dry-run"`, `charter=None` (the vault's charter: `kind`, `summary`, `covers`, `leaves_out`, `owner_words`; `charter` only), `question=""` (`coverage` only) — **no `vault` param**; this dispatcher IS the vault-selection surface. `overview` takes none of these and answers every vault ([the overview](#the-overview-every-configured-vault-in-one-read)); it refuses `NOT_CONFIGURED` only when no vault is configured, naming the case in its `cause` ([the four causes](#when-nothing-is-configured)) |
 | `home` | none — the router takes no arguments | No — read-only | none; returns every lane's rail and action table. Each `actions[]` entry is an object `{id, narration, stage}` — the verb, the same one-line narration the lane's own description renders, and the rail stage it acts on (`null` when the verb sits past the declared rail) — not a bare name |
 | `learn` | generated from the process model: `create_topic`, `store_source`, `ingest_progress`, `write_page`, `ingest_activity_read`, `curate_example` | Per wrapped verb | the union of its verbs' own params |
 | `answer` | generated: `query`, `curate_example`, `note_capture`, `gap_report`, `notes` | Per wrapped verb | the union of its verbs' own params |
@@ -1673,6 +1674,9 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: tend doctor unattended` | read |
 | `cli: tend okf` | read |
 | `cli: tend okf check` | read |
+| `cli: vault` | read |
+| `cli: vault charter` | read |
+| `cli: vault coverage` | read |
 | `compile.status` | read |
 | `datasets.inventory` | read |
 | `datasets.records` | read |
@@ -1700,6 +1704,8 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `session.begin` | read |
 | `session_status` | read |
 | `suggestions_read` | read |
+| `vault.charter_read` | read |
+| `vault.coverage` | read |
 | `vault.list` | read |
 | `vault.overview` | read |
 | `vault.status` | read |
@@ -1714,15 +1720,16 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `branches.promote` | write |
 | `branches.promote_loop` | write |
 | `cli: improve hot write` | write |
-| `cli: improve session claim` | write |
-| `cli: improve session end` | write |
 | `cli: improve loop --mark-observed` | write |
 | `cli: improve promote` | write |
+| `cli: improve session claim` | write |
+| `cli: improve session end` | write |
 | `cli: tend doctor repair` | write |
 | `cli: tend guillotine` | write |
 | `cli: tend migrate` | write |
 | `cli: tend okf export` | write |
 | `cli: tend okf repair` | write |
+| `cli: vault catalog` | write |
 | `compile.promote` | write |
 | `create_topic` | write |
 | `curate_example` | write |
@@ -1745,6 +1752,7 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `suggestions_review.mark_ingested` | write |
 | `suggestions_review.reject` | write |
 | `suggestions_review.withdraw` | write |
+| `vault.catalog_build` | write |
 | `vault_health.okf_repair` | write |
 | `vault_health.repair` | write |
 | `write_page` | write |
@@ -1786,6 +1794,8 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: improve loop --rebaseline` | instrument |
 | `cli: improve loop --set-baseline` | instrument |
 | `cli: tend doctor unattended --apply` | instrument |
+| `cli: vault catalog create` | instrument |
+| `cli: vault charter approve` | instrument |
 | `datasets.freeze` | instrument |
 | `goals.charter` | instrument |
 | `golden.save` | instrument |
@@ -1794,6 +1804,8 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `loop.baseline_policy` | instrument |
 | `loop.rebaseline` | instrument |
 | `loop.set_baseline` | instrument |
+| `vault.catalog_create` | instrument |
+| `vault.charter` | instrument |
 | `vault_health.unattended (apply)` | instrument |
 
 ### Shipped policy
