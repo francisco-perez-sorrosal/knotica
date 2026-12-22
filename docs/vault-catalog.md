@@ -17,7 +17,7 @@ A vault's charter lives at `.knotica/charter.json` at the vault's root. It holds
 knotica vault charter --vault main
 ```
 
-A charter is `set`, `absent` (the vault has none) or `unreadable`, with the reason in the answer. A charter written by a newer build of knotica is unreadable to this build.
+A charter is `set`, `absent` (the vault has none) or `unreadable`, with the reason in the answer. A charter written by a newer build of knotica reads `set`, with the fields this build knows and a mark that it is newer; this build refuses to approve over it.
 
 **Approve it.** Only a person approves a charter. A dry run is the default; `--apply` commits it.
 
@@ -35,7 +35,7 @@ Only the charter's own act writes `.knotica/charter.json`. The merge guard refus
 The catalog is a small git vault, registered in the machine's configuration under `catalog_vault`, beside `default_vault`. It holds:
 
 - `SCHEMA.md`, its fixed constitution, and `log.md`, its log;
-- `vaults/`, one listing page per knowledge vault, and nothing else in that folder;
+- `vaults/`, the scored listing and nothing else: for each knowledge vault a `vault.md`, and one page per topic under its `topics/`;
 - `about/`, the pages of what the check does not score;
 - `.knotica/catalog.json`, the stamp of what each build listed: each vault's commit, or the reason it could not be read.
 
@@ -46,7 +46,7 @@ knotica vault catalog
 knotica vault catalog --apply
 ```
 
-**Create it.** Creating the catalog is also a person's act (class `instrument`). It makes the folder, writes the first build in one commit and registers the catalog. The folder must not exist. A dry run is the default.
+**Create it.** Creating the catalog is also a person's act (class `instrument`). It makes the folder, writes the first build in one commit and registers the catalog. The folder must not exist yet, or must be empty. A dry run is the default.
 
 ```bash
 knotica vault catalog create --name catalog --path ~/vaults/catalog
@@ -55,7 +55,7 @@ knotica vault catalog create --name catalog --path ~/vaults/catalog --apply
 
 With no catalog registered, `knotica vault catalog` offers to create one. At a terminal it asks; `--yes` accepts the proposed name and folder without asking.
 
-**Keep it read-only.** The catalog is never a machine's default vault. Search, `read_page` and the status reads may read it by name. Other units refuse it. A person who edits the catalog by hand is reported as a change by hand; the next build restores the listing.
+**Keep it read-only.** The catalog is never a machine's default vault. `search`, `read_page` and `vault action=status` may read it by name. Other units refuse it. A person who edits the catalog by hand is reported as a change by hand; the next build restores the listing.
 
 ## The check
 

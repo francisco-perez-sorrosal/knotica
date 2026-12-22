@@ -2092,7 +2092,7 @@ A vault with no charter is still listed by the catalog, and reads `standalone` w
 
 | Status | When |
 |---|---|
-| `0` | Success, a dry run (with or without problems), any `coverage` verdict, a charter read that is absent or unreadable. |
+| `0` | Success; a charter's dry run, with or without problems; a build's or a creation's dry run that is not refused; any `coverage` verdict; a charter read that is absent or unreadable. |
 | `1` | A refusal with a code other than the ones below (for example `INVALID_ARGUMENT`, `INVALID_FRONTMATTER`, `GIT_ERROR`). |
 | `2` | Misuse: no `--vault` on a charter command; `--name` or `--path` on the bare `catalog`; no catalog and neither `--yes` nor a terminal, which prints the offer. |
 | `3` | `NOT_CONFIGURED`: the configuration cannot be used, or no knowledge vault is configured for a build. |
@@ -2100,7 +2100,7 @@ A vault with no charter is still listed by the catalog, and reads `standalone` w
 
 ### Refusals of the charter, the catalog and the check
 
-A refusal names what failed and the fix. A dry run refuses nothing; it lists what an apply would refuse. A refused apply writes nothing: the vault, the catalog, the configuration and the folders stay as they were.
+A refusal names what failed and the fix. The three acts differ in what a dry run does. The charter's dry run refuses nothing about the draft or the checkout: it lists, as `problems`, what its apply would refuse. The build's and the creation's dry runs are refused for the same conditions as their applies, with one exception: a generated file's uncommitted changes are listed by the build's dry run and refused by its apply. A refused call writes nothing: the vault, the catalog, the configuration and the folders stay as they were.
 
 **The charter (`charter` with `mode="apply"`, `knotica vault charter approve --apply`)**
 
@@ -2113,8 +2113,9 @@ A refusal names what failed and the fix. A dry run refuses nothing; it lists wha
 | `GIT_ERROR` | A merge is in progress in the vault. | Finish or abort the merge, then apply again. |
 | `ACCESS_DENIED` | The caller is not a person. | Ask the person to approve it with `/knotica:charter --vault NAME`. |
 | `LOCK_BUSY` | The vault's lock is held past the wait. | Run it again when the other writer has finished. |
+| `WRITER_FLOOR` | The vault's writer floor is above this build. | Run a build at or above the floor. |
 
-**The catalog's build (`catalog_build`, `knotica vault catalog`)**
+**The catalog's build (`catalog_build`, `knotica vault catalog`), in dry run and in apply**
 
 | Code | Refused when | Fix |
 |---|---|---|
@@ -2124,14 +2125,16 @@ A refusal names what failed and the fix. A dry run refuses nothing; it lists wha
 | `INVALID_ARGUMENT` | The registered folder cannot be read. | A person removes `catalog_vault` from the configuration, or restores the folder. |
 | `GIT_ERROR` | The catalog has no commit. | A person removes the folder and its registration, then creates the catalog again. |
 | `GIT_ERROR` | A merge is in progress in the catalog. | A person finishes or aborts the merge, then builds again. |
-| `GIT_ERROR` | A generated file holds changes not committed. | A person discards those changes by hand, then builds again. |
+| `GIT_ERROR` | A file of the catalog holds changes not committed (apply only; a dry run lists the files). | A person discards those changes by hand, then builds again. |
 | `INVALID_ARGUMENT` | The catalog's default branch is not checked out. | A person checks out the default branch in the catalog, then builds again. |
 | `INVALID_ARGUMENT` | Two configured vault names differ only in letter case. | Rename one in the configuration. |
 | `INVALID_ARGUMENT` | Two topics of one vault differ only in letter case, so their pages would share a file. | A person renames one of the two topics. |
 | `INVALID_ARGUMENT` | A page's file name would exceed 255 bytes. | A person renames the vault or topic to a shorter name. Each character other than an ASCII letter, a digit, `-` or `_` takes three to twelve bytes. |
-| `INVALID_ARGUMENT` | The catalog tracks a link at a path the build would write. | A person removes the link from the catalog and commits that. |
+| `INVALID_ARGUMENT` | The catalog tracks a link at a path the build would write or delete. | A person removes the link from the catalog and commits that. |
+| `LOCK_BUSY` | The catalog's lock is held past the wait (apply only). | Run it again when the other writer has finished. |
+| `WRITER_FLOOR` | The catalog's writer floor is above this build (apply only). | Run a build at or above the floor. |
 
-**The catalog's creation (`catalog_create`, `knotica vault catalog create`)**
+**The catalog's creation (`catalog_create`, `knotica vault catalog create`), in dry run and in apply**
 
 | Code | Refused when | Fix |
 |---|---|---|
@@ -2142,6 +2145,8 @@ A refusal names what failed and the fix. A dry run refuses nothing; it lists wha
 | `INVALID_ARGUMENT` | The folder is not a folder, holds files, or cannot be read. | Choose a folder that does not exist yet, or an empty one. |
 | `INVALID_ARGUMENT` | The folder belongs to a configured vault. | Choose another folder: a folder belongs to one configured vault. |
 | `INVALID_ARGUMENT` | This machine already has a catalog. | There is one catalog per machine; build the registered one. |
+| `NOT_CONFIGURED` | The configuration cannot be used, or names no knowledge vault. | The configuration's own fix. |
+| `INVALID_ARGUMENT` | The first listing cannot be built: two configured vault names, or two topics of one vault, differ only in letter case, or a page's file name would exceed 255 bytes. | The build's fix for the same condition, above. |
 
 **Naming the catalog elsewhere**
 
@@ -2176,7 +2181,7 @@ Each limit below is stated here only.
 - **Covered is not answered.** "Covers" means a coverage text matched the question, not that its pages hold the answer. The check routes; it never answers.
 - **Stale follows every commit.** A vault reads stale after any commit on its default branch, even one that changes nothing the catalog shows, until the next build. Stale is a state to rebuild, never an alarm.
 - **Committed state only.** The build reads each vault's default branch at its newest commit. Claims, refused work, other branches and uncommitted files are not read.
-- **The repository is what `origin` says.** The catalog contacts no remote; an address may be private, wrong or unreachable. A remote under another name is not read. In an http or https address the whole user part is removed. In an address of another scheme the password is removed and the user name kept; the query and the fragment are removed from every address with a scheme. A credential carried in any other form or place is not detected. An address handed to a remote helper (`hg::https://...`) is read by the same rule after the helper's name. An address with a scheme whose host and port cannot be read (a port that is not a number) is listed with no repository: git cannot use it, and what stands there may be part of a password.
+- **The repository is what `origin` says.** The catalog contacts no remote; an address may be private, wrong or unreachable. A remote under another name is not read. In an http or https address the whole user part is removed. In an address of another scheme the password is removed and the user name kept; the query and the fragment are removed from every address with a scheme. A credential carried in any other form or place is not detected. An address handed to a remote helper (`hg::https://...`) is read by the same rule after the helper's name. An address with a scheme whose host and port cannot be read (a port that is not a number, or a port with an `@` further on in the address) is listed with no repository: git cannot use it as meant, and what stands where the host belongs may be part of a password. White space around an address is not part of it.
 - **Hand edits.** knotica's own units refuse to write the catalog. A person editing its files or its git by hand is not stopped. A change to a file the build generates is shown as changed by hand and undone by the next build; a hand commit that changes only `log.md` or the format record, or changes nothing, is not reported.
 - **A moved catalog.** A catalog folder moved or removed by hand leaves its registration in the configuration; the check and the overview then say the catalog cannot be read.
 - **Principals are declared, not proven.** The class of the charter's act stops an honest agent's mistake, not forgery. A commit made by hand on the default branch can change the charter, its stamp included.
