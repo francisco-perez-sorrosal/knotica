@@ -11,6 +11,7 @@ The scratch vault is the template vault the fixtures build, configured as ``main
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from contextlib import nullcontext
@@ -146,9 +147,16 @@ def test_a_dry_run_writes_nothing_asks_no_model_and_answers_the_same_under_a_hel
         with vault_lock_held(template_vault):
             locked = drafted(charter_act(VAULT, a_draft()))
 
-    assert locked == free
+    assert _but_for_the_time(locked) == _but_for_the_time(free)
     assert fake.calls == []
     assert written_state(template_vault) == before
+
+
+def _but_for_the_time(answer: Any) -> Any:
+    """A dry run's answer without the time an apply would stamp: two calls can fall a second apart."""
+    draft = {**answer.draft, "approved_at": None} if answer.draft else None
+    stamp = (None, answer.stamp[1]) if answer.stamp else None
+    return dataclasses.replace(answer, draft=draft, stamp=stamp)
 
 
 # --- approving and revising ---------------------------------------------------------------------
