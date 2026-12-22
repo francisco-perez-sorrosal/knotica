@@ -253,6 +253,46 @@ def test_a_machine_with_no_git_identity_still_commits_as_knotica(
     assert run_git(folder, "log", "-1", "--format=%an").strip() == "knotica"
 
 
+def _no_git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("EMAIL", "")
+
+
+def test_on_a_machine_with_no_git_identity_a_later_build_commits_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_git_identity(monkeypatch)
+    folder = tmp_path / "catalog"
+    scaffold_catalog(folder, _files(), PERSON, 2)
+
+    with VaultTransaction(
+        LocalFSStore(folder), folder, BUILD, "root", "build lists 3 vaults", principal=PERSON
+    ) as built:
+        built.write("vaults/gamma/vault.md", "# gamma\n")
+
+    assert built.result.changed
+    assert run_git(folder, "log", "-1", "--format=%an").strip() == "knotica"
+
+
+def test_a_machine_with_a_git_identity_keeps_it_for_the_catalogs_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_git_identity(monkeypatch)
+    machine = tmp_path / "gitconfig"
+    machine.write_text("[user]\n\tname = Ada\n\temail = ada@example.invalid\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(machine))
+    folder = tmp_path / "catalog"
+
+    scaffold_catalog(folder, _files(), PERSON, 2)
+
+    assert run_git(folder, "log", "-1", "--format=%an").strip() == "Ada"
+    assert "user.email" not in run_git(folder, "config", "--local", "--list")
+
+
 @pytest.mark.parametrize("own", ["log.md", FLOOR_PATH])
 def test_the_files_given_never_name_the_two_the_scaffold_writes_itself(
     tmp_path: Path, own: str

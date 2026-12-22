@@ -55,6 +55,9 @@ _SUBPROCESS_TIMEOUT_SECONDS = 120.0
 _INITIAL_COMMIT_SUBJECT = "Initialize knotica vault"
 
 #: The catalog's first commit is the build's, in the slot every later build uses.
+#: The committer of a commit knotica makes on a machine that has no git identity.
+_COMMITTER = "knotica"
+_COMMITTER_EMAIL = "knotica@localhost"
 _CATALOG_SLOT = "root"
 _CATALOG_LOG_HEADER = "# Log\n"
 
@@ -168,6 +171,7 @@ def scaffold_catalog(
     try:
         root.mkdir(parents=True, exist_ok=True)
         _git(root, "init", "-q")
+        _keep_a_committer(root)
         _write_files(root, files)
         _record_format_level(root)
         operation = TransactionOperation.CATALOG_BUILD
@@ -315,9 +319,21 @@ def _git_bootstrap(
         render_trailer_block(principal, operation),
     ]
     if not _has_git_identity(vault_path):
-        commit = ["-c", "user.name=knotica", "-c", "user.email=knotica@localhost", *commit]
+        commit = ["-c", f"user.name={_COMMITTER}", "-c", f"user.email={_COMMITTER_EMAIL}", *commit]
     _git(vault_path, *commit)
     return True
+
+
+def _keep_a_committer(root: Path) -> None:
+    """Give a repository that only knotica writes a committer when the machine has none.
+
+    The catalog's build commits long after its folder is made: with no git identity on the
+    machine each of those commits would fail for want of an author. A person's own identity,
+    where there is one, is left to apply.
+    """
+    if not _has_git_identity(root):
+        _git(root, "config", "user.name", _COMMITTER)
+        _git(root, "config", "user.email", _COMMITTER_EMAIL)
 
 
 def _has_git_identity(vault_path: Path) -> bool:
