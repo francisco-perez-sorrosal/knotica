@@ -11,7 +11,9 @@ agent_type: systems-architect
 branch: wip-vault-catalog
 pipeline_tier: full
 affected_files:
-  - scripts/measure_read_latency.py
+  - scripts/measure_catalog_routing.py
+  - .ai-state/measurements/CATALOG_FALSIFIER.md
+  - src/knotica/core/catalog/thresholds.py
   - ROADMAP.md
 affected_reqs: []
 dissent: "Reading the falsifier on the owner's real vaults with questions he writes would measure what matters, but only three small vaults and never at step 3.6's sizes; a scaled generator now would pull 3.6's work forward."
@@ -38,6 +40,16 @@ Real, but small and not at 3.6's sizes.
 ## Consequences
 
 Positive: the threshold comes from a measurement. Negative: synthetic text sets it; questions made from page bodies favour direct search by design.
+
+## Amended during the build
+
+**The first reading, 2026-12-21.** At 100 pages for each vault the reading is fired: routing through the catalog routed 58 of 60 questions correctly and routing directly 58 of 60, each correct on 2 the other missed (b 2, c 2), and the rule fires when the catalog is not ahead. The cover threshold the calibration half set is 2.8935 (close 1.4467, direct 15.5052). Beside the verdict: both routers 46 of 48 in scope and 12 of 12 out of scope; the first covering topic was the question's for 15 of 48; a question took 0.0033 s through the catalog and 0.0315 s directly.
+
+**The owner's decision, the same day**: "Record it, keep building". The reading is written in the record as read, the check applies the threshold it set, step 2.3 is finished whole, and step 3.6 gives the step's verdict at 1,000 and 10,000 pages, as the record already says a reading at 100 pages cannot fire the falsifier on its own.
+
+**A disclosure that goes with the reading.** Before the script was committed, an earlier draft of it was run once and also read fired (catalog 50, direct 58, b 2, c 10). The script was then shortened to its line bound, which changed the order of its random draws. Nothing was changed after either reading to move the verdict. Between the two draws the catalog moved by 8 questions of 60, more than the difference between the routers: at this size both routers are near the ceiling and the sample decides.
+
+The script is `scripts/measure_catalog_routing.py` and the record `.ai-state/measurements/CATALOG_FALSIFIER.md`; this draft's list of files named another script by mistake and is corrected.
 
 ## Disconfirmation
 

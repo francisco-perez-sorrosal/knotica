@@ -45,6 +45,16 @@ Billed, two-phase, untestable offline.
 
 Positive: scores depend only on the listing. Negative: lexical; a question worded unlike the coverage text is not covered; scores move when a vault is added.
 
+## Amended during the build
+
+What the build fixed in the rule's open places, 2026-12-21.
+
+- **The cover threshold is 2.8935**, set by the first reading at 100 pages, and the close threshold is half of it. `core/catalog/thresholds.py` holds the one declaration; a test reads the record's number and asserts the module equals it.
+- **The floor of ten unique words is a count**: the words of the question, split on white space and lowercased, that occur in one entry's text and in no other's.
+- **A vault the build could not read is listed and never chosen**, recorded in the decision of that title.
+- **The check asks the search in process.** The question never reaches a child process's command line, so a question holding a control character is answered and not a crash.
+- **The answer's freshness message is bounded** to the first five names of each list and a count of the rest, so the answer stays under 8 KB with sixty vaults.
+
 ## Disconfirmation
 
 - **Falsifier.** Refuted if, on the falsifier's reading half, routing through the check is no more accurate than routing directly (b at most c) at step 3.6's sizes; and, for the scoping, if two catalogs with the same listing and different histories give different scores (AC-18).

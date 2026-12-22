@@ -56,6 +56,17 @@ No staleness and no new vault, but not the roadmap's form and no file for 6.8's 
 
 Positive: one writer, one commit a rebuild, no commit when nothing changed, history in git. Negative: a stale state after every commit to any vault; an older build sees the catalog as an ordinary vault; a crash between scaffold and registration leaves an unregistered folder (stated).
 
+## Amended during the build
+
+What the build and its forced reviews changed, 2026-12-21 and 2026-12-22. The decision stands; these are its rules as built.
+
+- **The build refuses a folder that is not a catalog.** A registered folder whose newest commit holds no `.knotica/catalog.json`, or that cannot be read, is refused before any transaction, lock or delete, in dry run and in apply. A configuration edited by hand to name a knowledge vault as the catalog would otherwise have had its pages deleted by the build's delete rule. The build also refuses when the record is removed while it holds the lock, and it never plans to delete a file under the ignored lock folder.
+- **The one-writer guard judges the repository, at both entries.** `core/catalog/guard.py` looks for the stamp at the nearest folder that holds `.git`, so a write given a subfolder of the catalog is refused, and it is the first line of a span's entry as well as a transaction's, so a merge or a loop state write aimed at the catalog is refused before any lock, git read or heal.
+- **The catalog is known by its folder as well as its name**, recorded in the decision of that title: a second entry on the catalog's folder is declined, unwalked and cannot be made by a published route.
+- **Creating refuses a folder another configured vault names**, absent, empty or differing only in letter case, in both modes; a dry run answers nothing an apply would refuse.
+- **The catalog's repository keeps a committer on a machine that has no git identity.** Its first commit was made as `knotica` by a one-off setting and every later build then failed for want of an author; the scaffold now stores that committer in the repository's own configuration when the machine has none.
+- **Changed by hand is read from what differs**, recorded in the decision of that title.
+
 ## Disconfirmation
 
 - **Falsifier.** Refuted if a catalog built twice from unchanged vaults commits twice, or if any commit in a catalog's history carries an operation other than catalog-build that knotica made: read from the catalog's history (Knotica-Operation trailers) on the owner's machine thirty days after landing.
