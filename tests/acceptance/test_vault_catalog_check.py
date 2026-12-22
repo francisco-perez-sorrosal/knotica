@@ -407,7 +407,7 @@ def _gaps(vault: str, topic: str) -> list[dict[str, Any]]:
         {"action": "gaps_read", "topic": topic, "vault": vault, "status": "all", "limit": 50},
     )
     assert not result.is_error, result.payload
-    return list(_data(result.payload)["items"])
+    return list(_data(result.payload)["gaps"])
 
 
 def test_the_check_leaves_every_vaults_gap_records_as_they_were(machine: Machine) -> None:

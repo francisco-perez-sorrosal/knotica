@@ -292,10 +292,28 @@ def many_topics(config: Path, vault_seed: Path, root: Path, count: int = 25) -> 
     """One vault whose ``count`` topics are each described by the same line, so more than
     twenty entries share one score."""
     vault = knowledge_vault(vault_seed, root, "many")
-    configure(config, {"many": vault})
+    folders: dict[str, Path | None] = {"many": vault, "other": _other_topics(vault_seed, root)}
+    configure(config, folders)
     for n in range(count):
         create_topic("many", f"topic-{n:02d}", "Lanterns: the lantern trade.")
-    return Machine(config, {"many": vault}, root)
+    return Machine(config, folders, root)
+
+
+def _other_topics(vault_seed: Path, root: Path, topics: int = 60) -> Path:
+    """A vault of ``topics`` topics that share no word with the scenarios' questions, built by
+    hand in one commit: a score is relative to the catalog's whole content, so a word every
+    listed entry holds scores nothing until the catalog holds other entries."""
+    vault = knowledge_vault(vault_seed, root, "other")
+    sections = []
+    for t in range(topics):
+        topic = f"other-{t:02d}"
+        (vault / topic).mkdir()
+        (vault / topic / "SCHEMA.md").write_text(f"# {topic}\n", encoding="utf-8")
+        sections.append(f"### {topic}\n\nPottery: glazes and kilns, number {t}.")
+    index = vault / "index.md"
+    index.write_text(index.read_text("utf-8") + "\n" + "\n\n".join(sections) + "\n", "utf-8")
+    commit_all(vault, "other topics")
+    return vault
 
 
 def large_machine(
@@ -358,11 +376,14 @@ def machine_written(config: Path, folders: Mapping[str, Path | None]) -> Machine
 
 
 def files_of(folder: Path) -> dict[str, bytes]:
-    """Every file under ``folder`` but git's own, by its path relative to ``folder``."""
+    """Every file under ``folder`` but git's own and the lock folder's (git ignores it, and a
+    transaction leaves its lock there), by its path relative to ``folder``."""
     return {
         str(path.relative_to(folder)): path.read_bytes()
         for path in sorted(folder.rglob("*"))
-        if path.is_file() and ".git" not in path.relative_to(folder).parts
+        if path.is_file()
+        and ".git" not in path.relative_to(folder).parts
+        and path.relative_to(folder).parts[:2] != (".knotica", "locks")
     }
 
 

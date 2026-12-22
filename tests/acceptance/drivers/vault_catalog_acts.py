@@ -349,8 +349,8 @@ def charter_bytes(fields: Mapping[str, Any], schema_version: int, **unknown: Any
     record = {
         "schema_version": schema_version,
         **stored_form(fields),
-        "approved_at": "2026-12-01T10:00:00+00:00",
-        "approved_by": "human:the-owner",
+        "approved_at": "2026-12-01T10:00:00Z",
+        "approved_by": {"kind": "human", "id": "the-owner", "surface": "cli"},
         **unknown,
     }
     return json.dumps(record, indent=2, ensure_ascii=False).encode("utf-8")
