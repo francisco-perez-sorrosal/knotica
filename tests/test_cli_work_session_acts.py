@@ -193,8 +193,11 @@ def test_the_flags_typed_before_the_subcommand_survive_it(
 ) -> None:
     rest = ["--work-item", ITEM] if act == "claim" else ENTRY
 
-    before = run("session", "--topic", TOPIC, "--vault", "main", "--json", act, *rest)
-    after = run("session", act, *rest, "--topic", TOPIC, "--vault", "main", "--json")
+    # One clock for both runs: a dry-run `end` answers the entry's time, and two calls can
+    # fall a second apart.
+    with patch(CLI_CLOCK, return_value=NOON):
+        before = run("session", "--topic", TOPIC, "--vault", "main", "--json", act, *rest)
+        after = run("session", act, *rest, "--topic", TOPIC, "--vault", "main", "--json")
 
     assert before.code == after.code == 0
     assert json.loads(before.out) == json.loads(after.out)
