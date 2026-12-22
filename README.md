@@ -71,6 +71,7 @@ Two walkthroughs, depending on what you want to build:
 | Keep personal notes that are never scored | [`docs/notes.md`](docs/notes.md) |
 | Retract or demote a claim that no longer holds | [`docs/guillotine.md`](docs/guillotine.md) |
 | Configure models, eval cadence, vaults | [`docs/configuration.md`](docs/configuration.md) |
+| Approve a vault's charter, build the catalog, find which vault covers a question | [`docs/vault-catalog.md`](docs/vault-catalog.md) |
 | Look up a CLI command, MCP tool, or vault path | [`docs/reference.md`](docs/reference.md) |
 | Use the dashboard | [`docs/dashboard.md`](docs/dashboard.md) |
 | Run knotica in Claude Desktop | [`docs/CLAUDE_DESKTOP.md`](docs/CLAUDE_DESKTOP.md) |
