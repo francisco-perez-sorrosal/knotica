@@ -1,7 +1,8 @@
 ---
-id: dec-draft-71409de7
+id: dec-185
+draft_id: dec-draft-71409de7
 title: "The catalog lists an index entry for the topic its link names"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-22
 summary: "A page's entry in a vault's index is listed for the topic its link names when it stands in that topic's section, in another topic's section or above the first section. The description line stays the paragraph of the topic's own section, and a section that names no topic is still not listed."
