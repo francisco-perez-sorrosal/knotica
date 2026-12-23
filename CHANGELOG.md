@@ -1,3 +1,489 @@
+## v0.5.0 (2026-12-23)
+
+### Feat
+
+- **plugin**: Write a vault's charter with its owner
+- **server**: Route a question to the catalog
+- **vault**: Publish the charter and the catalog
+- **cli**: Ask which vault covers a question
+- **cli**: Create the catalog, a person's act
+- **cli**: Build the catalog, or offer to make it
+- **catalog**: Answer the check as the interface fixes
+- **catalog**: Answer the build and the creation
+- **catalog**: Set cover from the first reading
+- **catalog**: Create and register the catalog as a person's act
+- **catalog**: Build the catalog in one commit
+- **catalog**: Look first, then plan the build
+- **scaffold**: Make the catalog in one commit
+- **catalog**: Refuse every write to a catalog but its build's
+- **scripts**: Measure the catalog's routing
+- **catalog**: Check a question against the catalog
+- **catalog**: Give a verdict and a ready report
+- **catalog**: Say how well each entry covers a question
+- **catalog**: Rank entries with the search
+- **catalog**: Gather the knowledge vaults' listing
+- **catalog**: Map every unreadable vault to a reason
+- **catalog**: Read a vault at its default tip
+- **catalog**: Read the topics' sections of an index
+- **catalog**: List a remote with no credential
+- **dashboard**: Rebuild the artifact
+- **dashboard**: Show the catalog on its own card
+- **dashboard**: Show a vault's state, reason, act
+- **dashboard**: Word each vault's catalog state
+- **cli**: Show each vault's state in overview
+- **overview**: Read each vault's connection
+- **overview**: Word each vault's connection
+- **catalog**: Offer to create a catalog
+- **cli**: Add the vault charter commands
+- **charter**: Answer the charter's act and read
+- **charter**: Approve a vault charter in one commit
+- **charter**: Plan a vault charter's approval
+- **catalog**: Derive the catalog's own state
+- **catalog**: Say how each vault stands with the catalog
+- **catalog**: Render the listing as pages and a stamp
+- **catalog**: Record what each build listed, with no time
+- **catalog**: Type what the catalog lists
+- **config**: Never make the catalog the default
+- **config**: Register the catalog in one write
+- **service**: Walk the knowledge vaults only
+- **resolution**: Open the catalog to three reads
+- **config**: Decline the catalog at resolution
+- **operations**: Name the approval and the build
+- **charter**: Parse, render and read a charter
+- **guard**: Protect a vault's charter
+- **vcs**: Read a text, a link and the tip at a commit
+- **plugin**: Add /knotica:begin and /knotica:end
+- **cli**: Wire improve session on the command line
+- **session**: Wire the session verb on the improve lane
+- **cli**: Claim and end a session from the shell
+- **mcp**: Claim and end a session at the tool edge
+- **session**: End a session in one commit
+- **session**: Decide what an end must refuse
+- **session**: Make a claim with its own copy
+- **session**: Decide whether a work item can be claimed
+- **session**: Read a claim's page by its handle
+- **session**: Resolve a claim's handle to its copy
+- **gate**: Route the work kind through the loop
+- **gate**: Keep work the gate refuses
+- **gate**: Judge published work as one merge
+- **cli**: Begin a session from the command line
+- **session**: Answer begin at the tool edge
+- **session**: Add claim_outcome, widen shared texts
+- **session**: Assemble the bearings in one answer
+- **session**: Type and read the bearings' parts
+- **session**: Choose the one recommendation
+- **session**: Check the six attention signals as health
+- **session**: Check the vault's own state for health
+- **dashboard**: Add an in flight column to topics
+- **cli**: Print a topic's work in flight
+- **overview**: Show a topic's work in flight
+- **session**: Read every topic's flight at once
+- **session**: Find refused work awaiting rework
+- **session**: Read a topic's work in flight
+- **session**: Read the topic's three checkout facts
+- **vcs**: Read a topic's log and a branch's work
+- **session**: Name a work item's branches
+- **session**: Add the closed sets and claim holder
+- **session**: Parse a work item's name
+- **errors**: Add CLAIM_HELD and UNCLEAN_EXIT codes
+- **session**: Scaffold the core/session package
+- **cli**: Read stdin and print JSON for session cmds
+- **dashboard**: Add the read-only GOALS card
+- **dashboard**: Show the goals pass rate
+- **plugin**: Add /knotica:charter
+- **cli**: Publish improve goals and its check
+- **goals**: Publish the goal check, two-phase
+- **cli**: Print hot layers in the session nudge
+- **cli**: Publish hot layer and progress commands
+- **mcp**: Publish the owner's charter approval
+- **mcp**: Publish goals read as a lane tool
+- **mcp**: Publish hot layer and progress verbs
+- **goals**: Show the goal pass rate on status
+- **core**: Guard goals and charter in a merge
+- **core**: Add the hot layer and journal writers
+- **goals**: Cap the bulk run of goal checks
+- **goals**: Quote and ask one goal's check
+- **core**: Add the goals and charter writer
+- **core**: Register the goals operations and code
+- **core**: Add the progress journal's grammar
+- **core**: Add the hot layer and its print
+- **goals**: Offer a revealed sibling to golden review
+- **goals**: Read goals through one guarded reader
+- **goals**: Add the charter step's drafting rules
+- **goals**: Project a goal to every answer shape
+- **goals**: Add stored-name listing and pre-canary rows
+- **goals**: Add the verdict rule and check moves
+- **goals**: Add the goals record's types and parser
+- **core**: Publish the repair plan and apply
+- **core**: Add the repair's undo and its revert
+- **core**: Add the repair's preview and its restore
+- **dashboard**: Show each topic's autonomy in words
+- **dashboard**: Tell the two unattended kinds on Home
+- **core**: Bundle a run and move a branch by a person
+- **core**: Plan the repair as a table of scenarios
+- **cli**: Nudge the two unattended kinds
+- **core**: Show a topic's autonomy, one history read
+- **core**: Raise the two unattended kinds
+- **core**: Read vault history into facts, fixed cost
+- **core**: Judge unattended facts without git
+- **core**: Raise the floor in a newer build's write
+- **core**: Refuse an unattended write where made
+- **core**: Keep a canary state's unknown fields
+- **core**: Keep arena and compile state fields
+- **cli**: Switch autonomy, hold the watcher to it
+- **service**: Work on topics switched on, end on new code
+- **core**: Switch a topic's autonomy, person-only
+- **core**: Add autonomy and revert, person-only
+- **core**: Fingerprint the code, end on a settled change
+- **core**: Admit every write against the floor
+- **core**: Add the format level and writer floor
+- **core**: Guard a topic's autonomy and the format record
+- **core**: Keep a loop state's unknown fields
+- **gapfill**: Refuse a gaps file that won't parse
+- **core**: Read a topic's autonomy, off unless on
+- **core**: Read vault history once with paths
+- **core**: Keep unknown fields on rewrite
+- **records**: Keep a gap evidence's unknown fields
+- The architecture documents describe the new level and agree with the code
+- `docs/dashboard.md` and the dashboard's guide describe the new level
+- `docs/reference.md` describes the overview
+- Three presentation choices, as the owner decided them
+- The overview tells a broken configuration in the server's words
+- The overview's refusal names its cause
+- `open_dashboard` opens the overview when given nothing
+- The human-touch metric in the vault's lanes
+- The handoff line names the vault shown
+- Topics and knowledge bases are created in the vault shown
+- The Home lane shows the server's signals
+- The Home lane's narration of a signal
+- The dashboard opens on the overview, and every lane returns to it
+- Selecting a vault is view only, and the dashboard stops following the default
+- The make-default control
+- The overview view and its reads
+- The vault card
+- The topic table
+- The overview's words
+- The overview's read schedule
+- The level above the lanes in the routing module
+- The overview's wire types and its client group
+- The client keeps a refusal's code
+- The handoff commands name a vault, and `knotica prompt` takes `--vault`
+- The nudge counts the server's signals
+- `knotica overview`, the command
+- `vault` with `action` `overview` over MCP
+- The reader of the vaults and the call: `read_overview`
+- The reader of one topic and the guard's set: `core/overview_read.py`
+- A runner heartbeat whose time carries no offset is read as no live runner
+- The attention view answers each topic's `signals`
+- The answer's value and its one renderer: `core/overview.py`
+- A topic listing that names a folder it cannot list: `topics.topic_listing`
+- The shared listing and a typed catalog of vaults in `core/config.py`
+- Last activity by kind of author: `core/last_activity.py`
+- The history read for last activity: `VaultVcs.activity_rows`
+- The trend as the comparison's fifteenth member: `core/topic_trend.py`
+- The attention rule as data: `core/attention_signals.py`
+- Let improve eval and improve freeze name the vault they act on
+- List every look in the canary's numbers script
+- Show the canary in the evaluation's table and JSON and give a look its alarm now
+- Run a canary measurement: K cold looks, stop at the amount, one record
+- Run a canary evaluation: score, pair, decide, commit, then show
+- Carry the report object in the status summary, the attention view and metrics_read
+- Put the canary's band into use from the command line, saying where the alarm stands
+- Take the two look modes on the command line: flags, misuse, previews, refusals and exit statuses
+- Render a look's and a measurement's previews, runs and refusals as the interface design sketches them
+- Adapt the dashboard to the built report shape, rebuild its committed artifact and document the panel
+- Add the false-alarm rates by simulation and by resampling, with their seeds, to the script's report
+- Compute the record's numbers from a vault's canary records, as a script that prints aggregates only
+- Put the canary's band and baseline into use in one band-adopt commit, from the canary's own repeats
+- Build the one report object every surface carries, and check it against the dashboard's fixtures
+- Decide the topic's alarm on read, from the stored decisions, keeping a firing
+- Take the freeze's flags on the command line, preview it and confirm it
+- Commit a look: one writer, numbered inside the lock, refused to a principal that is not a person
+- Answer and grade the canary's questions once, in this process only
+- Decide a look: the reasons in order, the two sides, the standard errors and the loss figures
+- Assemble the alarm's two comparisons: the canary's, and the main side's on answer quality
+- Declare the two units and the two operations, choose their modes, and document the census
+- Freeze the canary in one commit, sealed by the digest signed, then remove the local files
+- Run a confirmed generation to its end and print its summary
+- Walk the selection order, screen each candidate and stop at the right place
+- Plan a look or a measurement: where, against what, at what cost, and every refusal before a request
+- Declare the records of a look and of a measurement, and the one reader of the looks taken
+- Give the statistics a weight and the canary its band, baseline and state
+- Draw the canary's second panel in the trend card and state the alarm and the scalar in text
+- Give the dashboard the report's shapes, the canary's colour and the Home row, against fixtures of the designed shapes
+- Add the canary clause to the session nudge
+- Write every sentence a report says of the canary's alarm, as one pure module
+- Compute the canary band's upper bound from the bootstrap's draws, seeded by the measurement ids, never below the spread
+- Take generation's flags, its misuse list, its preview and its refusals on the command line
+- Add the canary-freeze operation as a hand-set instrument commit
+- Give the canary units their own refusal sentence and pin every other unit's
+- Lay out the local review sheet as the interface design sketches it
+- Compute the summary the person signs, and the digest of what would be stored
+- Plan a generation: sources at a commit, the order, the estimate and every refusal before a request
+- Refuse a golden freeze that holds a canary question
+- Refuse or skip a canary question in the trainset's two writers
+- Declare the two canary units: their flag, mode, class and census rows, with the acts stubbed
+- Ignore the two local files in a vault made before this part, by a rule in the vault's own exclude file
+- Write the staging file and remove it, the only raw writes of the canary
+- Render the freeze's preview, its run, its rerun and its refusals as the interface design sketches them
+- Render generation's preview, its run and its refusals as the interface design sketches them
+- Seal the process's channels and declare the act's closed output values
+- Write the packaged instructions, the request builders and the reply parsers
+- Read the first-parent line and who stored each record, at a commit
+- Flag candidates by the five deterministic checks and compare normalised text
+- Select the source records in a reproducible order
+- Check whether a canary is in force by hashing, and load it for the canary's own acts
+- Add the canary package with its closed sets, its types and the normalised digest
+- Add the named_paths seam with its unit tests, and register the module and the new test file
+- Add the read-only location query to the store protocol and LocalFSStore, and let the one store spy follow it
+- Add the dot-location predicate, the canary folder's name and the pure canary-location test to vault_layout
+- The card `Lost marks by cause` and the two moments it reads
+- The table of lost marks by cause, as a component that renders what it is given
+- Four fill-only cause colours, tested at 3:1 on both themes
+- The dashboard's client and types for `diagnostics_read`, with its census edits
+- `knotica improve diagnose`: the command, its exit statuses, its class and its rows
+- The command's two tables, as pure functions over the answer
+- `improve action=diagnostics_read`: the verb, its lane entry, its class and its rows, in one commit
+- A `limit` that can be left out, with the one grounding every `improve` action already shows
+- The reader: a topic's generations read at their own commits
+- Read many objects at a commit in one git process, on the read-only history mixin
+- Measures, the outcome of each question, a generation's summary, and the answer with its one renderer
+- The diagnostic's closed sets and its two boundary parsers
+- Document the design: `DESIGN.md`, `architecture.md`, the ledger and the roadmap
+- Document the scalar with its band, the one decision and the loop-state guards
+- The analysis script that produces every number of the report
+- `improve eval` prints the scalar with its band, or says there is none
+- `metrics_read` reports the band in use at its top level
+- The summary of `wiki_status` reports the band, the verdict, the run count and the recorded measurements
+- The fitness test: a scalar is compared with a baseline only through the decision
+- Document the adoption, the five hand-set operations, and that td-086 is closed
+- `loop action=adopt_band` over MCP, and its class
+- `improve loop --adopt-band` on the command line, and its class
+- The act: put measurements into use, or take the band out of use
+- The `band-adopt` operation, the fifth hand-set instrument operation, and the writer's widening
+- Refuse a merge that carries a topic's loop state or a measurement record
+- The loop state gains the band, the baseline's run count and its measurements, and the writer guards them
+- The band, its multiples and its three states, and the one assembly of a member's inputs
+- The one decision and the closed set of twelve members, as pure data
+- Document the measurement mode, and fix the two rules before the first billed repeat
+- Wire `--repeats` and `--confirm-usd` into `improve eval`, and classify the mode
+- The command-line flow of a repeat run: validation, preview, table, JSON, exit statuses
+- Run the K cold repeats, stop on the ceilings, and commit one record
+- The plan of a repeat run: estimate, refusals and the rule for starting the next repeat
+- A run's result carries its answers in memory, and the clone it made can be discarded
+- The `noise-record` operation and the one commit that writes a record
+- The noise record family and its section of the vault schema
+- Pure statistics of a measurement, in the standard library
+- A record of the loop's own state never changes the baseline's policy
+- The loop-state writer changes a baseline only with its measurement
+- The MCP edge refuses a published unit that has no class
+- A pass whose reading the caller supplies is an instrument act
+- No refusal tells a caller to declare a different principal
+- The scheduled pass is decided at each tick
+- The command-line edge
+- The MCP edge
+- Derive the unit of an MCP call
+- The nine tools gain the declaration
+- The command-line half of the completeness check
+- The MCP half of the completeness check
+- The census document and its drift test
+- The backstop at the one writer of vault history
+- The access decision
+- Grow the three closed sets on purpose
+- The classification, as immutable data
+- Carry the metric to and from a status payload
+- Report the metric in the status table, `--json`, `wiki_status` and the attention inbox
+- Compute the human-touch metric from one history read
+- Declare the dashboard surface on every mutating call and rebuild the artifact
+- Record the gate's verdict as the gate, and name the observe and promote merges
+- Bind the principal to a caller's evaluate
+- Resolve the principal where a loop is started: CLI, MCP, the service and the scheduled constant
+- Hold the principal on the loop runner and name the loop's exact operations
+- Record the principal on the arena's state, history and winner promotion
+- Record the principal on compile runs, compile state and the compile promote merge
+- Record the principal on golden freeze and review, the trainset seed, metrics and eval records
+- Record the principal on guillotine, repair, migration, source reflow and vault initialization
+- Record the principal on curated examples, promoted notes and the note operations
+- Record the principal on gap and suggestion records and reviews
+- Record the principal on page writes, source storage and topic creation over MCP
+- Add the command-line declaration flags and the resolver
+- Add the MCP declaration aliases and the per-call principal resolver
+- Append the block to merge commits and to the initial commit, and fence the commit argv (expand)
+- Write the trailer block from `commit_paths` and `VaultTransaction` (expand)
+- Add the closed operation types, the trailer block renderer and the total reader
+- Add the `Principal` value, its boundary parser and the shared test constant
+
+### Fix
+
+- **catalog**: List an index entry by its link
+- **plugin**: Leave a checkout problem to the owner
+- **catalog**: List no repository after a doubtful port
+- **scaffold**: Keep a committer for the catalog
+- **catalog**: Read a hand change from what differs
+- **catalog**: List no repository for an unread host
+- **catalog**: Refuse a folder another vault names
+- **catalog**: Keep the lock, refuse a lost stamp
+- **catalog**: Guard spans and judge the repo top
+- **catalog**: Send no question to an unread vault
+- **catalog**: Read an address past a helper's name
+- **transaction**: Abort no merge when asked to refuse
+- **catalog**: Take two paths from their owners
+- **transaction**: Refuse a merge in progress under the lock
+- **config**: Decline the catalog's folder by any name
+- **charter**: Refuse a merge found under the lock
+- **config**: Know the catalog by its folder too
+- **loop**: Say why --once and a submit decline
+- **loop**: Say why an unattended tick declines
+- **loop**: Act on default checkout, own topic only
+- **gates**: Scan a repository that sits under a tmp folder
+- **session**: Look a handle up before judging its topic
+- **session**: Say how to end a claim whose copy is gone
+- **vcs**: Read unmerged paths without touching the index
+- **session**: Refuse an unnamed outcome without a read
+- **session**: Refuse another topic's write on a claim
+- **session**: End past a copy deleted by hand
+- **session**: Keep a failed claim from holding its item
+- **gate**: Judge only one's own topic's work
+- **gate**: Keep conflicted work, guard the checkout
+- **session**: Read only the rework count for health
+- **canary**: Count no folder as a source record
+- **cli**: Print a CRLF layer with plain line breaks
+- **session**: Apply the removal the print names
+- **session**: Keep stored line endings on a rewrite
+- **goals**: Count no folder as a stored source
+- **session**: Name the removal an unreadable layer needs
+- **cli**: Build the check's model client on demand
+- **mcp**: Classify hot and progress as advancing
+- **core**: Decide a verdict inside the writer
+- **core**: Word each blocked and kept cause exactly
+- **mcp**: Flag a stopped repair apply as an error
+- **dashboard**: Say what the default now chooses
+- **core**: Make the repair safe where it acts
+- **core**: Undo only what no other machine pushed
+- **core**: Keep a person's work in the repair
+- **core**: Read the upstream through the history mixin
+- **core**: Refuse a gate merge for a topic off
+- **core**: Admit the branch deletes and ingest refs
+- **core**: Admit the compile's branch return
+- The overview sits in the page's column, as every lane does
+- A returned refusal's unknown cause reads as none
+- The not-configured state shows the refusal's own words
+- The vault card tells its last activity newest first
+- No configuration file gets the shared message from overview
+- Show the configured path of a vault that cannot be read
+- Carry --vault into every command a canary output prints
+- Ask for an amount with room when the estimate is a past run's cost
+- Give the criteria review room for the model's thinking
+- Make the generation's estimate one figure for every seed
+- Keep the alarm's module free of readers by ordering looks in the record's module
+- Say that an amount stops a look from inside, not that it was found at the end
+- Finish what the interface rework could not reach, order looks by their number, and close the private reaches
+- Keep the legend's row for the generation under the pointer
+- Give the charts their plot back and finish the card's wording (after the second look in a browser)
+- Tell a person where the alarm stands and what to do, and say what each amount bounds (the interface rework, the looks and the alarm)
+- Tell a person the truth about what they can do next when they generate and freeze (the interface rework, write side)
+- Release the clone the arena only reads a number from (rework after verification)
+- Read the main side's whole history, and carry the report in the status command's JSON (rework after verification)
+- Count no fire in a resampled world that has no band, and name the interpreter (rework after verification)
+- Commit a look only to the default branch, count it from what is committed, and price it from the repeats that were kept (rework after verification)
+- End an interrupted look cleanly: no text after the seal, no request after the signal, no spend past the amount (rework after verification)
+- Make the trend card read right in a browser: generations on the axis, one count of looks, a card that follows its window (rework after the visual check)
+- Give the two acts one accounting, one mapping and one check of the set, and close the private reaches
+- Record all of what a generation spent and every reply it paid for (rework after verification)
+- Compare a question with the canary as the vault will store it (rework after verification)
+- Make the freeze's preview count what generation counted, and close the package's private reaches
+- Refuse a canary operation as a write of loop state
+- Keep what a generation paid for when a request fails or the person stops it, and count every reply
+- Take every id and digest of the set from the text as it is stored
+- Import the refusal reasons from the module they moved to
+- Refuse a merge that changes a canary folder or the golden review's reviewed file, and resolve the debt
+- Keep a mark only where it combines with a letter, and close four gaps of the selection and the reply parsers
+- Enforce a question's invariants where it is built, seal what is parsed, and survive a hostile manifest
+- Export only attachments whose location is not a dot location, and warn of the ones it leaves
+- Resolve a golden review's page names and list the canary folder in the metadata tree through the seam
+- Answer a link that leaves the vault as absent, pin the reconciliation's head read, and split the seam's tests from the readers' probes
+- Read a claimed page and a reanchor's target through the seam
+- Read an anchor's page through the seam in the notes store, the drift reconciliation and the drift review's live quote
+- Read a file at a commit as a blob, never through a revision expression, and refuse a path that is written in a dot location before resolving it
+- Decide a page's existence from one tree listing
+- Answer a link that loops the same on 3.12 and 3.13
+- Read and write git's text as UTF-8 in any locale
+- Make every tool answer safe for the transport
+- The golden set is read under the topic's exact name, and no odd name fails a call
+- The store reads a regular file only
+- Existence at the commit is exact, and nothing is read through a link
+- The batched git read takes any page name, line breaks included
+- A manifest or golden set nested too deep is a skipped generation, not a crash
+- store_source refuses a topic that is not a topic name
+- The guard's message says truly who writes git's control files
+- The merge guard refuses a change to one of git's control files
+- The store refuses a write or a delete of a path spelled with a parent segment
+- The merge guard refuses a link under the vault's own machine folder
+- The store never writes or deletes through a symbolic link
+- The merge guard judges what the merge would commit
+- The merge guard protects a topic's frozen golden set
+- A policy change keeps the baseline whole, and the pass's decision is split
+- The merge guard refuses a link that stands in for a protected folder
+- A stopped repeat run notes dropped spend only when a repeat was dropped
+- Record a source gate's refusal as the gate
+- Keep the subject of a gate's stamp on a suggestion
+- **core**: compile resolves its post-eval scorer before spending, and a typed failure lands a terminal marker
+
+### Refactor
+
+- **transaction**: Rewrap two comments
+- **vcs**: Publish the batched regular-file read
+- **goals**: Share the words of an off-branch checkout
+- **config**: Name the configured list for what it is
+- **gate**: Make the checkout guard public to its user
+- **session**: Read open claims and kept work in one place
+- **session**: Reuse the journal's and the append's own rules
+- **gate**: Answer a guard refusal as a result
+- **session**: Export the two names both modules read
+- **session**: Split the bearings' parts from assembly
+- **core**: Move the per-run ceilings to core
+- **session**: Move the two read answers to core
+- **vcs**: Move branch operations to a mixin
+- **session**: Declare each time format once
+- **evals**: Share the dollar spellings of billed acts
+- **query**: Name the runner without a client
+- **service**: Drop the unused topic resolver
+- **core**: Move the baseline-policy write out of the runner
+- **core**: Put the promotes under the mutation span
+- Move the vault level out of `App.tsx` into `VaultLevel.tsx`
+- Move the attention view's reading out of `core/status.py` into `core/status_attention.py`
+- Hold the compile-ready floor beside the counts
+- Let one module own the evaluation's scratch directories, so no portability set grows
+- Take the scoring core out of run_eval so a look can score without persisting
+- Make adopt_band's multiples rule, refusal grammar and off-form checks importable, changing nothing it says
+- Choose the unit of a moded command from one ordered table
+- Give the seal and the summary's types modules of their own
+- Let the golden manifest reader learn a second split without changing what golden says
+- Move the command-line width helpers into `cli/common.py`, changing nothing
+- Tidy what the step's reviews noted, with no change in behaviour
+- Members M11 and M12, the scoreboard's compile row, decide through the one decision, never under a band
+- Member M10, the scoreboard's `beats_baseline` and `promotable`, decide through the one decision
+- Member M9, the arena's clearance, decides through the one decision: the one changed outcome with no band
+- Member M8, the compile's acceptance, decides through the one decision, never under a band
+- Member M7, the prompt candidate's gate, decides through the one decision
+- Member M6, the source candidate's gate, decides through the one decision
+- Member M4, the finding `baseline_unreachable`, decides through the one decision
+- Member M1, the loop's observation verdict, decides through the one decision
+- Member M2, the high-water raise under the policy `best`, decides through the one decision
+- Member M3, the status gate, decides through the one decision
+- Move member M4's today's form out of `status.py` into `status_noise.py`, changing nothing
+- Member M5, the refusal to freeze an unreachable baseline, decides through the one decision
+- td-086, the source candidate's gate, the same pattern
+- td-086, the prompt candidate's gate re-reads and decides inside a span
+- td-086, a pass re-reads the baseline inside its span and decides there
+- td-086, first window: the loop-state writer reads the stored state inside the lock
+- The price table holds today's list prices, and a test fails when a pinned model has none
+- Name what the loop-state writer limits
+- Extract the lane router's `route` and name the cadence change arguments once
+- Make the principal and the operation member required at every commit seam (contract, seams last)
+- Make `principal` required on every writer, the runner and the factory (contract, writers first)
+- Move the read-only history queries out of `vcs.py` into a mixin in `vcs_history.py`
+
 ## v0.4.0 (2026-09-01)
 
 ### Feat
