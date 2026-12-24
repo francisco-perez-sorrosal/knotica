@@ -205,11 +205,18 @@ def _charter_text(vault: str, word: str, fields: Mapping[str, Any]) -> list[str]
     ]
 
 
-def _wrap(first: str, rest: str, text: str) -> list[str]:
-    """``text`` wrapped at 80 columns, its first line led by ``first`` and the others by ``rest``."""
-    return textwrap.wrap(text, _WIDTH, initial_indent=first, subsequent_indent=rest) or [
-        first.rstrip()
-    ]
+def _wrap(first: str, rest: str, text: str, *, whole_names: bool = False) -> list[str]:
+    """``text`` wrapped at 80 columns, its first line led by ``first`` and the others by ``rest``.
+
+    With ``whole_names`` a line breaks between words alone, so a name a reader copies is never
+    split at its hyphen."""
+    return textwrap.wrap(
+        text,
+        _WIDTH,
+        initial_indent=first,
+        subsequent_indent=rest,
+        break_on_hyphens=not whole_names,
+    ) or [first.rstrip()]
 
 
 def _entries(label: str, entries: list[str]) -> list[str]:
@@ -557,11 +564,12 @@ def coverage_lines(answer: Mapping[str, Any]) -> list[str]:
     lines += _catalog_lines(answer["catalog"])
     if answer["verdict"] == "covered":
         found = answer["covered_by"]
-        lines.append(f"next: open {found['vault']}: vault={found['vault']} topic={found['topic']}")
+        opened = f"next: open {found['vault']}: vault={found['vault']} topic={found['topic']}"
+        lines += _wrap("", "  ", opened, whole_names=True)
     else:
         if answer["next"]["act"] == _SEARCH_FIRST:
             vault = answer["home"] or answer["nearest"]
-            lines += _wrap("", "  ", f"next: search first: vault={vault}")
+            lines += _wrap("", "  ", f"next: search first: vault={vault}", whole_names=True)
         lines += _report_lines(answer["gap_report"])
     return lines
 
@@ -594,7 +602,8 @@ def _catalog_lines(catalog: Mapping[str, Any]) -> list[str]:
         said.append("Changed by hand since its newest build.")
     if said:
         said.append(f"A build {'refreshes them' if clauses else 'restores it'}: {_BUILD_COMMAND}")
-    return [title, *_wrap("  ", "  ", " ".join(said))] if said else [title]
+    titled = _wrap("", "  ", title, whole_names=True)
+    return [*titled, *_wrap("  ", "  ", " ".join(said))] if said else titled
 
 
 def _report_lines(report: Mapping[str, Any]) -> list[str]:

@@ -382,6 +382,30 @@ def test_a_long_name_of_the_vault_to_search_stays_inside_eighty_columns() -> Non
     assert wide("\n".join(lines))
 
 
+def test_long_names_of_the_vault_and_topic_to_open_stay_inside_eighty_columns() -> None:
+    found = {"vault": "personal-knowledge", "topic": "reinforcement-learning"}
+    answer = a_hand_made_answer(verdict="covered", covered_by=found, nearest=None)
+
+    lines = vault_cli.coverage_lines(answer)
+
+    at = lines.index("next: open personal-knowledge: vault=personal-knowledge")
+    assert lines[at + 1 :] == ["  topic=reinforcement-learning"]
+    assert wide("\n".join(lines))
+
+
+def test_a_long_name_of_the_catalog_wraps_its_line_inside_eighty_columns() -> None:
+    answer = a_hand_made_answer()
+    answer["catalog"] = {**answer["catalog"], "name": "a-catalog-with-a-very-long-name-of-its-own"}
+
+    lines = vault_cli.coverage_lines(answer)
+
+    at = lines.index(
+        "catalog a-catalog-with-a-very-long-name-of-its-own: current, built 2026-12-19"
+    )
+    assert lines[at + 1] == "  a1b2c3d4"
+    assert wide("\n".join(lines))
+
+
 def test_a_stale_catalog_names_what_a_build_refreshes_and_the_command(
     world: World, vault_seed: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
