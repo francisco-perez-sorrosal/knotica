@@ -1307,7 +1307,8 @@ file in neither a group's selectors nor this table fails `make verify`.
 |---|---:|---|---|
 | `test_spine.py` | 21 | `tests/conftest.py` + `tests/support/` | Test infrastructure; no group's `file_dependencies` covers it (Note 3). Also the most expensive single un-grouped file at ~16.6 s. |
 | `test_topology_runner.py` | 10 | `scripts/test_group.py` | Dev tooling outside `src/knotica/` — the very runner documented above. |
-| `test_adr_health.py` | 9 | `scripts/check_adr_health.py` | Dev tooling outside `src/knotica/`, same constraint. |
+| `test_adr_health.py` | 21 | `scripts/check_adr_health.py` | Dev tooling outside `src/knotica/`, same constraint. |
+| `test_regenerate_adr_index.py` | 7 | `scripts/regenerate_adr_index.py` | Dev tooling outside `src/knotica/`, same constraint. Each test builds a plugin registry and a stand-in generator under a scratch home, so none reads the machine's registry or writes the committed index. |
 | `test_architecture_coverage.py` | 11 | `scripts/check_architecture_coverage.py` | Dev tooling outside `src/knotica/`, same constraint. Its subject is the architecture record itself (td-038), which §3 does not model as a component. |
 | `test_noise_floor_analysis.py` | 22 | `scripts/noise_floor_analysis.py` | Dev tooling outside `src/knotica/`, same constraint. It also pins the one declaration of the records' folder in `core/vault_layout.py`, which three readers share. |
 | `test_principal_trailers.py` | 38 | `tests/acceptance/` — principal trailers on vault commits | Outer-loop acceptance tests: black-box across the MCP server, the CLI, the dashboard and the loop, so no single subsystem group owns them. |
