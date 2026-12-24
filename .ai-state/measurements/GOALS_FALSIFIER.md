@@ -92,12 +92,23 @@ is known only from each goal's first billed check.
 
 ## Goal set
 
-No goal is approved yet. Each goal of the topic joins the table below when the owner approves the goal
-list, before any of its checks. The set at E is the set at E: a goal drafted after E is not counted.
+The owner approved the goal list on 2026-12-24 at 19:27:35 UTC (`c5e2e55` of `knotica-memory`): eight
+goals, none checked when this table was written. A goal approved later joins the table at its approval,
+before any of its checks. The set at E is the set at E: a goal drafted after E is not counted. Every key
+below was first stored on 2026-12-05, and all eight goals are pre-canary against the cut `9dc7c25`
+(`scripts/goals_pre_canary.py`). First check says whether the goal was open: only a goal whose first
+check failed can be counted.
 
-| Goal id | Question | Must cite | Keys (first commit, date) | Pre-canary (reported, not used) | Closed at (commit) | Sibling check verdict |
-|---|---|---|---|---|---|---|
-| | | | | | | |
+| Goal id | Question | Must cite | Keys (first commit, date) | Pre-canary (reported, not used) | First check (verdict, commit) | Closed at (commit) | Sibling check verdict |
+|---|---|---|---|---|---|---|---|
+| g-001 | Which deterministic floors must a content candidate pass before any model judges it, and what does each floor check? | its key | `roadmap-2026-12-05-s10-04-stage-3-generate-and-evaluate` (`01c5d27`, 2026-12-05) | yes | | | |
+| g-002 | What may the first worker that takes the human out of ingest use, and when does its candidate merge without a human? | its key | `roadmap-2026-12-05-s10-04-stage-3-generate-and-evaluate` (`01c5d27`, 2026-12-05) | yes | | | |
+| g-003 | Where does NVIDIA Auto Ontology call a model while it builds a schema ontology, and what does each step do when the model returns nothing usable? | its key | `study-ao-generation-s03-09-q9-model-use-per-step` (`e721974`, 2026-12-05) | yes | | | |
+| g-004 | How does NVIDIA Auto Ontology measure whether its ontology helps on SQL questions, and when does its harness withhold the headline number? | any of its keys | `study-ao-surface-s02-04-4-evaluation-approach-eval-apache` (`f94cd97`, 2026-12-05)<br>`study-ao-surface` (`990cb94`, 2026-12-05) | yes | | | |
+| g-005 | What did Auto Ontology's verification of conversation memory cost when it dropped unsupported edges, and what does it never remove? | any of its keys | `study-ao-conversations-s03-03-q4-trust-and-maintenance` (`ee64ba4`, 2026-12-05)<br>`study-ao-conversations` (`ecab828`, 2026-12-05) | yes | | | |
+| g-006 | Can an app on Wasmer Edge read and write a vault's git repository itself, and what would a hands-on probe still have to settle? | any of its keys | `study-wasmer-platform-s02-04-4-git` (`401c2fc`, 2026-12-05)<br>`study-wasmer-platform-s04-unknown-needs-a-hands-on` (`3ca745e`, 2026-12-05)<br>`study-wasmer-platform` (`b2e7485`, 2026-12-05) | yes | | | |
+| g-007 | Can the remote target's scheduled work run as Wasmer Edge cron jobs, and how would an operator learn whether a run happened and what it printed? | any of its keys | `ledger-wasmer-sandbox-mcp-s10-f-010-cron-job-status` (`c8e7d13`, 2026-12-05)<br>`ledger-wasmer-sandbox-mcp-s27-f-027-edge-silently-discards` (`43fa30c`, 2026-12-05)<br>`ledger-wasmer-sandbox-mcp-s35-f-035-a-cron-execute` (`5798481`, 2026-12-05)<br>`ledger-wasmer-sandbox-mcp-s36-f-036-a-cron-invocation` (`b544a5b`, 2026-12-05)<br>`study-wasmer-platform-s02-07-7-background-work-and-pricing` (`5e20f70`, 2026-12-05) | yes | | | |
+| g-008 | Could the Wasmer SDK deploy or redeploy the remote knotica from a script, a CI job or an agent, and what does the study say it offers instead? | any of its keys | `study-wasmer-sdk-s02-05-5-what-it-would-enable` (`6c10fad`, 2026-12-05)<br>`study-wasmer-sdk` (`11c6f8e`, 2026-12-05) | yes | | | |
 
 ## Looks
 
@@ -114,6 +125,10 @@ Each verdict is quoted in a dated row of `ROADMAP.md` section 4 when it is recor
 The session that drafts the charter and its siblings does no goal work afterwards. Goal-work sessions
 read goals only through knotica's units, which never answer an unclosed sibling. The record notes
 which sessions read the goal file directly, if known.
+
+The goal list and its siblings were drafted on 2026-12-24 by the coordinator's session `40690643`. It read
+the topic's stored sources and its golden questions, and did not open the canary's folder. That session
+does no goal work.
 
 ## Budget
 
