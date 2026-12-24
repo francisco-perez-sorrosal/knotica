@@ -72,6 +72,7 @@ _COVERAGE = "coverage"
 _BUILD_COMMAND = "knotica vault catalog --apply"
 _ENTRY_PREFIX = "  {level:<6} {score:7.4f}  share {share:.4f}  "
 _NOT_CONFIGURED_MARK = " (not configured)"
+_NOT_READ_MARK = " (not read: {reason})"
 _REPORT_TITLE = "ready gap report (filed only on a person's go-ahead, with gap_report):"
 _REPORT_LABEL_COLUMN = 10
 _NOT_BUILT = "none is built on this machine."
@@ -575,12 +576,15 @@ def coverage_lines(answer: Mapping[str, Any]) -> list[str]:
 
 
 def _entry_line(entry: Mapping[str, Any]) -> str:
-    """``  <level> <score>  share <share>  <vault> / <topic>``, the name cut to keep the line
-    within 80 columns."""
+    """``  <level> <score>  share <share>  <vault> / <topic>``, then what holds of the entry's
+    vault: that this machine does not configure it, and why the build could not read it. The name
+    is cut to keep the line within 80 columns."""
     prefix = _ENTRY_PREFIX.format(level=entry["level"], score=entry["score"], share=entry["share"])
     name = entry["vault"] if entry["topic"] is None else f"{entry['vault']} / {entry['topic']}"
-    mark = "" if entry["configured"] else _NOT_CONFIGURED_MARK
-    return prefix + common.truncate(name, _WIDTH - len(prefix) - len(mark)) + mark
+    marks = "" if entry["configured"] else _NOT_CONFIGURED_MARK
+    if entry["unread_reason"] is not None:
+        marks += _NOT_READ_MARK.format(reason=entry["unread_reason"])
+    return prefix + common.truncate(name, _WIDTH - len(prefix) - len(marks)) + marks
 
 
 def _catalog_lines(catalog: Mapping[str, Any]) -> list[str]:

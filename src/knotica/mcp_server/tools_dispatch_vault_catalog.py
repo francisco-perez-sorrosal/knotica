@@ -358,6 +358,7 @@ def _answered(answered: Answered) -> dict[str, Any]:
                 "score": entry.score,
                 "share": entry.share,
                 "configured": entry.configured,
+                "unread_reason": None if entry.unreadable is None else str(entry.unreadable),
             }
             for entry in answered.entries
         ],

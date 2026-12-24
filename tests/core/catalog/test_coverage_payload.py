@@ -32,7 +32,7 @@ from knotica.core.catalog.render import render
 from knotica.core.catalog.stamp import ReadEntry, Stamp
 from knotica.core.catalog.state import CatalogRead, Freshness
 from knotica.core.catalog.thresholds import THRESHOLDS, Thresholds
-from knotica.core.config import ConfiguredVaults, configured_vaults
+from knotica.core.config import ConfiguredVaults, VaultProblem, configured_vaults
 from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.mcp_server import tools_dispatch_vault_catalog
 from knotica.mcp_server.tools_dispatch_vault_catalog import coverage_payload
@@ -236,13 +236,13 @@ def test_the_reason_of_a_report_that_names_no_vault_says_none_is_close(world: Wo
 # --- the entries and the thresholds -------------------------------------------------------------
 
 
-def test_each_entry_holds_its_vault_topic_level_score_share_and_whether_it_is_configured(
+def test_each_entry_holds_its_vault_topic_level_score_share_and_its_vaults_two_states(
     world: World,
 ) -> None:
     entries = coverage_payload(T1_QUESTION)["entries"]
 
     assert [list(entry) for entry in entries] == [
-        ["vault", "topic", "level", "score", "share", "configured"]
+        ["vault", "topic", "level", "score", "share", "configured", "unread_reason"]
     ]
     (entry,) = entries
     assert (entry["vault"], entry["topic"], entry["level"], entry["configured"]) == (
@@ -251,6 +251,7 @@ def test_each_entry_holds_its_vault_topic_level_score_share_and_whether_it_is_co
         "covers",
         True,
     )
+    assert entry["unread_reason"] is None
     assert isinstance(entry["score"], float)
     assert entry["share"] == 1.0 >= THRESHOLDS.cover_share
 
@@ -299,6 +300,23 @@ def test_a_vault_the_configuration_no_longer_names_is_marked_not_configured(
     entries = coverage_payload("rigging and sails")["entries"]
 
     assert [(e["vault"], e["configured"]) for e in entries] == [("beta", False)]
+
+
+def test_an_entry_of_a_vault_the_build_could_not_read_states_the_builds_reason_as_plain_text(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unread = Found(Entry("gamma", None, 2.0), 1.0, 0, True, VaultProblem.MISSING)
+    thresholds = Thresholds(0.6, 0.5)
+    leveled = levels((unread,), thresholds)
+    read, _ = a_catalog_read(1, 0, 0)
+    answered = Answered(
+        verdict(leveled, "gamma"), leveled.listed, leveled.further, thresholds, CATALOG, read
+    )
+
+    (entry,) = answered_from(monkeypatch, answered)["entries"]
+
+    assert (entry["vault"], entry["level"], entry["unread_reason"]) == ("gamma", "close", "missing")
+    assert type(entry["unread_reason"]) is str
 
 
 # --- the catalog's own state --------------------------------------------------------------------

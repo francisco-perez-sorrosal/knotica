@@ -159,6 +159,7 @@ def a_hand_made_answer(**changes: Any) -> dict[str, Any]:
                 "score": 1.0412,
                 "share": 0.2181,
                 "configured": True,
+                "unread_reason": None,
             }
         ],
         "further_entries": 0,
@@ -194,6 +195,20 @@ def an_unconfigured_entry(vault: str, topic: str) -> dict[str, Any]:
         "score": 1.0,
         "share": 0.5,
         "configured": False,
+        "unread_reason": None,
+    }
+
+
+def an_unread_entry(vault: str, reason: str) -> dict[str, Any]:
+    """The vault's own entry when the build could not read the vault, for ``reason``."""
+    return {
+        "vault": vault,
+        "topic": None,
+        "level": "close",
+        "score": 1.0,
+        "share": 0.5,
+        "configured": True,
+        "unread_reason": reason,
     }
 
 
@@ -299,6 +314,7 @@ def test_an_entry_line_is_the_level_the_score_the_share_and_the_vault_with_its_t
                 "score": 2.5,
                 "share": 1.0,
                 "configured": True,
+                "unread_reason": None,
             },
             {
                 "vault": "beta",
@@ -307,6 +323,7 @@ def test_an_entry_line_is_the_level_the_score_the_share_and_the_vault_with_its_t
                 "score": 0.96,
                 "share": 0.25,
                 "configured": True,
+                "unread_reason": None,
             },
         ]
     )
@@ -325,6 +342,24 @@ def test_an_entry_of_a_vault_no_longer_configured_says_so() -> None:
     assert vault_cli.coverage_lines(answer)[1] == (
         "  close   1.0000  share 0.5000  beta / b1 (not configured)"
     )
+
+
+def test_an_entry_of_a_vault_the_build_could_not_read_says_why() -> None:
+    answer = a_hand_made_answer(entries=[an_unread_entry("gamma", "missing")])
+
+    assert vault_cli.coverage_lines(answer)[1] == (
+        "  close   1.0000  share 0.5000  gamma (not read: missing)"
+    )
+
+
+def test_an_entry_neither_configured_nor_read_says_both_and_keeps_its_columns() -> None:
+    long_name = "a-vault-with-a-name-far-longer-than-the-line-can-hold-beside-its-two-marks"
+    entry = {**an_unread_entry(long_name, "unreadable"), "configured": False}
+
+    line = vault_cli.coverage_lines(a_hand_made_answer(entries=[entry]))[1]
+
+    assert len(line) <= 80
+    assert line.endswith("(not configured) (not read: unreadable)")
 
 
 def test_a_name_too_long_for_the_line_is_cut_and_the_line_keeps_its_columns() -> None:

@@ -417,6 +417,27 @@ def test_a_vault_the_build_could_not_read_is_close_at_most_and_never_the_nearest
     assert GAMMA in answered.answer["message"], "the verdict's sentence names no unread vault"
 
 
+def test_a_vault_the_build_could_not_read_is_listed_with_the_builds_reason_on_both_surfaces(
+    machine: Machine,
+) -> None:
+    _catalogued(machine)
+
+    on_the_tool = checked(check(GAMMA)).answer["entries"]
+    on_the_line = checked(check(GAMMA, surface=CLI)).answer["entries"]
+
+    assert [(e["vault"], e["unread_reason"]) for e in on_the_tool] == [(GAMMA, "missing")]
+    assert on_the_line == on_the_tool
+
+
+def test_an_entry_of_a_vault_the_build_read_states_no_reason(machine: Machine) -> None:
+    _catalogued(machine)
+
+    entries = checked(check(T1_QUESTION)).answer["entries"]
+
+    assert entries != []
+    assert {e["unread_reason"] for e in entries} == {None}
+
+
 # --- the verdict and the ready gap report -------------------------------------------------------
 
 
