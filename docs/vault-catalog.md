@@ -68,8 +68,8 @@ The check reads the catalog and each knowledge vault's tip, and none of their co
 | Verdict | Meaning | What follows |
 |---------|---------|--------------|
 | `covered` | A topic of a vault covers the question. | The answer names the vault and the topic to open. |
-| `no_topic` | A vault is the question's home, and none of its topics covers it. | The answer offers a gap report for that vault. |
-| `uncovered` | Nothing covers the question. | The answer names the nearest vault, if any, and offers a gap report. |
+| `no_topic` | A vault is the question's home, and none of its topics covers it. | The answer names the vault as home and says to search it first. A gap report for it is offered only if its pages do not answer. |
+| `uncovered` | Nothing covers the question. | With a nearest vault, the answer names it and says to search it first. With none near, the answer says the question is not answered here and that a new topic or vault is wanted. |
 
 With no usable catalog the state is `no_catalog`, with the reason `not_built` (the answer offers to create one) or `unreadable` (nothing relies on the catalog). Every answer that has a catalog also says how current it is: `current`, `stale` (a build would refresh some vaults) or `changed_by_hand`.
 
@@ -94,6 +94,6 @@ The catalog's own row has `managed: catalog` and a `catalog_state`: `current`, `
 Every limit, every default and every refusal with its code and fix is in the [reference](reference.md#the-vault-charter-and-the-catalog). Limits that bear on what a person can rely on:
 
 - The check answers from the catalog's last build.
-- The check uses search's own score; it asks no model.
+- The check grades each entry by search's score and by its share of the question's words; it asks no model.
 - Only a person approves a charter or creates the catalog.
 - No unit writes a topic's charter, goals or any other record of a topic. The configuration changes only when the catalog is created.
