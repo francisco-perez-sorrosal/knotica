@@ -49,7 +49,7 @@ _REASON_WORDS = {
     "unresolved_citation": "cited a source that is not stored",
 }
 _STOP_WORDS = {
-    "amount_reached": "the amount confirmed was reached",
+    "amount_reached": "the amount left does not cover the next check",
     "request_failed": "a request failed",
     "not_recorded": "a verdict could not be recorded",
 }

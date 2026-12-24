@@ -4,8 +4,9 @@
 ``--json``, as that answer). ``goals check`` is the billed act, the owner's own capped run of the
 checks: without ``--confirm-usd`` it previews, which asks no model and writes nothing, and prints
 the command that would run it; with an amount at or above the estimate it checks each goal named
-(or every failing one) in priority order, one commit apiece, and starts no request once the amount
-is spent. The confirmation is the flag: the amount is what bounds the bill.
+(or every failing one) in priority order, one commit apiece, and starts no check that what is left
+of the amount does not cover at its estimate. The confirmation is the flag: the amount is what
+bounds the bill.
 
 Exit statuses: ``0`` read, previewed, or every requested check ran and was recorded whatever its
 verdict; ``1`` a topic the vault does not hold, a goals record that cannot be read, a goal that is
@@ -116,8 +117,9 @@ def configure(
         type=float,
         metavar="USD",
         help=(
-            "the most the run may spend, at least the preview's estimate; no request starts once "
-            "it is reached, so the bill can pass it by up to one request (default: none, "
+            "the most the run may spend, at least the preview's estimate; a check starts only "
+            "while what is left covers its estimate and is then finished, so the bill can pass "
+            "the amount by what the last check cost above its estimate (default: none, "
             "preview only)"
         ),
     )
@@ -413,8 +415,10 @@ def _detail(recorded: Recorded, must_cite: Sequence[str]) -> str:
         parts = ["; ".join(tables.reason_words(r, must_cite) for r in evidence.reasons)]
     if recorded.effect in ("closed", "reopened"):
         parts.append(recorded.effect)
-    if recorded.sibling_proposed:
+    if recorded.sibling == "answered":
         parts.append("sibling offered")
+    elif recorded.sibling == "not_answered":
+        parts.append("sibling not answered")
     return "; ".join(parts)
 
 

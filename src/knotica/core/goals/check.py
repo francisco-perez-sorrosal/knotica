@@ -66,8 +66,12 @@ __all__ = [
     "quote_check",
 ]
 
-#: The fixed size of one query for the price estimate: about $0.04 at the shipped query model.
-ESTIMATE_INPUT_TOKENS = 15_000
+#: The fixed size of one query for the price estimate: $0.06 at the shipped query model. It is
+#: an assumption a topic with larger pages outgrows, set a little above the first measured run
+#: (15 queries of one topic on 2026-12-24 averaged $0.057; the size it replaced, 15,000 input
+#: tokens, priced them two fifths too low). How the measured cost splits between input and
+#: output was not recorded: the output size is kept and the input size carries the rest.
+ESTIMATE_INPUT_TOKENS = 25_000
 ESTIMATE_OUTPUT_TOKENS = 1_000
 _TOKENS_PER_PRICE_UNIT = 1_000_000
 _ESTIMATE_DECIMALS = 6

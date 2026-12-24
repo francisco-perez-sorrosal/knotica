@@ -31,6 +31,7 @@ from knotica.cli.common import (
 from knotica.core.access import SHIPPED_POLICY, Policy
 from knotica.core.capabilities import CLASSES
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.goals.check import ESTIMATE_INPUT_TOKENS, ESTIMATE_OUTPUT_TOKENS
 from knotica.core.goals.read import read_goals
 from knotica.core.goals.record import GoalsRecord, goals_path, parse_goals
 from knotica.core.operations.goals_record import approve_goals
@@ -49,10 +50,10 @@ MUST_CITE = ["wang2024awm", "wang2024awm-s02-method"]
 RIGHT = ("wang2024awm",)
 WRONG = ("smith2025case",)
 
-#: One request at the shipped query model's price: 15,000 input and 1,000 output tokens.
-REQUEST_USD = 0.04
-REQUEST_USAGE = TokenUsage(input_tokens=15_000, output_tokens=1_000)
-COSTLY_USAGE = TokenUsage(input_tokens=15_000, output_tokens=50_000_000)
+#: One request of the size the estimate assumes, at the shipped query model's price.
+REQUEST_USD = 0.06
+REQUEST_USAGE = TokenUsage(input_tokens=ESTIMATE_INPUT_TOKENS, output_tokens=ESTIMATE_OUTPUT_TOKENS)
+COSTLY_USAGE = TokenUsage(input_tokens=ESTIMATE_INPUT_TOKENS, output_tokens=50_000_000)
 
 AN_AGENT = ["--principal-kind", "agent", "--principal-id", "night-run"]
 
@@ -366,7 +367,7 @@ def test_a_check_without_an_amount_previews_and_asks_nothing(
     assert re.search(
         r"^Queries\s+6: one per goal, plus one sibling for each of the 3 goals", text, re.M
     )
-    assert re.search(r"^Estimate\s+\$0\.24 \(about \$0\.04 a query, price table\)", text, re.M)
+    assert re.search(r"^Estimate\s+\$0\.36 \(about \$0\.06 a query, price table\)", text, re.M)
 
 
 def test_the_preview_prints_the_command_that_runs_it_with_the_vault_and_a_confirmable_amount(
@@ -377,7 +378,7 @@ def test_the_preview_prints_the_command_that_runs_it_with_the_vault_and_a_confir
     line = next(row for row in previewed.out.splitlines() if row.startswith("To run"))
     command = line.removeprefix("To run").strip()
     assert command.startswith("knotica improve goals check --topic agentic-systems --failing")
-    assert "--vault main" in command and "--confirm-usd 0.3" in command
+    assert "--vault main" in command and "--confirm-usd 0.45" in command
     typed = command.removeprefix("knotica improve ").split()
     assert run(*typed).code == EXIT_SUCCESS
 
@@ -460,17 +461,17 @@ def test_an_amount_below_the_estimate_is_refused_naming_both_and_asks_nothing(
 ) -> None:
     commits = git_commit_count(vault)
 
-    ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.2399")
+    ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.3599")
 
     assert (ran.code, ran.out) == (EXIT_ERROR, "")
-    assert "$0.2399" in ran.err and "$0.24" in ran.err and "--confirm-usd" in ran.err
+    assert "$0.3599" in ran.err and "$0.36" in ran.err and "--confirm-usd" in ran.err
     assert (model.built, model.requests, git_commit_count(vault)) == (0, 0, commits)
 
 
 def test_an_amount_equal_to_the_estimate_is_accepted(
     vault: Path, model: Model, run: RunCommand
 ) -> None:
-    ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.24")
+    ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.36")
 
     assert ran.code == EXIT_SUCCESS and model.built == 1
 
@@ -580,6 +581,41 @@ def test_a_passing_verdict_says_what_it_cited_and_that_the_goal_closed(
     )
 
 
+def test_a_first_close_whose_sibling_request_failed_says_so_on_its_line(
+    vault: Path, model: Model, run: RunCommand
+) -> None:
+    answers_once = FakeLLMClient(says(RIGHT))
+
+    class SiblingDown:
+        def complete(self, **request: Any) -> Completion:
+            if answers_once.call_count:
+                raise KnoticaError(ErrorCode.LLM_API_ERROR, "The model service is down.")
+            return answers_once.complete(**request)
+
+    model.client = SiblingDown()  # type: ignore[assignment]
+
+    ran = run("goals", "check", "--topic", TOPIC, "--goal", FIRST, "--confirm-usd", "1")
+
+    line = ran.out.splitlines()[0]
+    assert ran.code == EXIT_SUCCESS, ran.err
+    assert re.fullmatch(
+        r"g-001  pass  cited wang2024awm; closed; sibling not answered  recorded \w{7}", line
+    )
+
+
+def test_a_run_that_checked_every_goal_exits_zero_though_its_last_check_passed_the_amount(
+    vault: Path, model: Model, run: RunCommand
+) -> None:
+    model.replies(says(RIGHT, COSTLY_USAGE), says(RIGHT))
+
+    ran = run("goals", "check", "--topic", TOPIC, "--goal", FIRST, "--confirm-usd", "0.12")
+
+    assert ran.code == EXIT_SUCCESS and model.requests == 2
+    assert "Stopped" not in ran.err and "Not checked" not in ran.err
+    assert "closed; sibling offered" in ran.out.splitlines()[0]
+    assert ran.out.splitlines()[-1].startswith("Checked 1 of 1;")
+
+
 def test_the_summary_names_what_was_checked_what_was_spent_and_the_new_pass_rate(
     vault: Path, model: Model, run: RunCommand
 ) -> None:
@@ -588,7 +624,7 @@ def test_the_summary_names_what_was_checked_what_was_spent_and_the_new_pass_rate
     ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.5")
 
     summary = ran.out.splitlines()[-1]
-    assert summary == f"Checked 3 of 3; spent $0.20 of $0.50; {TOPIC} now 2 of 3 passing."
+    assert summary == f"Checked 3 of 3; spent $0.30 of $0.50; {TOPIC} now 2 of 3 passing."
 
 
 def test_the_run_signs_each_verdict_with_the_requester_the_command_declared(
@@ -612,11 +648,12 @@ def test_a_run_that_reaches_the_amount_stops_exits_one_and_names_what_it_left(
     model.replies(says(WRONG, COSTLY_USAGE))
     commits = git_commit_count(vault)
 
-    ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.3")
+    ran = run("goals", "check", "--topic", TOPIC, "--failing", "--confirm-usd", "0.45")
 
     assert ran.code == EXIT_ERROR and model.requests == 1
     assert git_commit_count(vault) == commits + 1
-    assert "amount" in ran.err and "g-002, g-003" in ran.err and "--confirm-usd" in ran.err
+    assert "does not cover the next check" in ran.err
+    assert "Not checked: g-002, g-003." in ran.err and "--confirm-usd" in ran.err
     assert ran.out.splitlines()[-1].startswith("Checked 1 of 3;")
 
 

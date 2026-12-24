@@ -2,10 +2,14 @@
 
 ``run_checks`` asks each goal it is given, in the order it is given, as one confirmed check
 apiece (``ask_and_record``: one commit each). Every request goes through a client that totals
-what the requests cost at the price table and starts none once the total reaches the amount
-the owner confirmed, so a run overshoots the amount by at most the one request it was inside
-when it got there. A model the price table does not price totals as free: whoever starts a run
-refuses an unpriced model first, since an amount cannot cap what is not priced.
+what the requests cost at the price table. The amount the owner confirmed gates the start of a
+check and never a request inside one: a goal is quoted when its turn comes, and its check
+starts only while what is left of the amount covers the quote (two queries for a goal that has
+never closed, one otherwise). A check that started is finished, so a first close never loses
+its sibling to the amount: that close is the one moment the sibling is asked. A run therefore
+passes the amount only by what its last check cost above its quote. A model the price table
+does not price quotes and totals as free: whoever starts a run refuses an unpriced model
+first, since an amount cannot cap what is not priced.
 
 The run stops at the first thing that makes going on unsound and says which it was (``Stopped``);
 what it had checked by then stays recorded. Whoever runs it owns the confirmation, the client,
@@ -19,14 +23,14 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Literal
 
-from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.goals.check import Failed, CheckResult, ask_and_record, quote_check
+from knotica.core.errors import KnoticaError
+from knotica.core.goals.check import CheckResult, Failed, ask_and_record, quote_check
 from knotica.core.models_config import ModelsConfig, resolve_models_config
 from knotica.core.operations.goals_record import Clock, NotRecorded
 from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.evals.harness.accounting import PACKAGED_PRICES, UsageAccountingClient
-from knotica.evals.llm import Completion, LLMClient, Message
+from knotica.evals.llm import LLMClient
 from knotica.store import VaultStore
 
 __all__ = ["RunOutcome", "Stopped", "run_checks"]
@@ -49,47 +53,25 @@ class RunOutcome:
     stopped: Stopped | None
 
 
-class _MeteredClient:
-    """A model client that totals priced usage and refuses to start a request past the amount."""
+class _Budget:
+    """The amount confirmed for a run and what its requests have cost so far.
+
+    ``client`` is the client every request of the run goes through: it totals their priced
+    usage and refuses none. The amount speaks only between checks, through ``covers``.
+    """
 
     def __init__(self, inner: LLMClient, confirm_usd: float) -> None:
-        self._accounted = UsageAccountingClient(inner)
+        self.client = UsageAccountingClient(inner)
         self._confirm_usd = confirm_usd
-        self.refused = False
 
     @property
     def spent_usd(self) -> float:
-        return round(self._accounted.cost_usd(PACKAGED_PRICES), _SPENT_DECIMALS)
+        return round(self.client.cost_usd(PACKAGED_PRICES), _SPENT_DECIMALS)
 
-    @property
-    def reached_amount(self) -> bool:
-        return self.spent_usd >= self._confirm_usd
-
-    def complete(
-        self,
-        *,
-        snapshot: str,
-        system: str,
-        messages: list[Message],
-        temperature: float = 0.0,
-        max_tokens: int,
-        json_schema: dict[str, object] | None = None,
-    ) -> Completion:
-        if self.reached_amount:
-            self.refused = True
-            raise KnoticaError(
-                ErrorCode.INVALID_ARGUMENT,
-                f"The amount confirmed for this run (${self._confirm_usd:.2f}) was reached.",
-                fix="Run the remaining checks again with a higher --confirm-usd.",
-            )
-        return self._accounted.complete(
-            snapshot=snapshot,
-            system=system,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            json_schema=json_schema,
-        )
+    def covers(self, estimated_usd: float | None) -> bool:
+        """Whether what is left of the amount covers a check quoted at ``estimated_usd``."""
+        needed = round(self.spent_usd + (estimated_usd or 0.0), _SPENT_DECIMALS)
+        return needed <= round(self._confirm_usd, _SPENT_DECIMALS)
 
 
 @dataclass(frozen=True)
@@ -100,23 +82,29 @@ class _Run:
     vault_root: str | PurePath
     topic: str
     models: ModelsConfig
-    client: _MeteredClient
+    budget: _Budget
     clock: Clock
     principal: Principal
 
-    def check(self, goal_id: str) -> CheckResult:
-        """Quote the goal as it stands now, then ask and record it; a refusal is a ``Failed``."""
+    def check(self, goal_id: str) -> CheckResult | None:
+        """Quote the goal as it stands now and, while the amount left covers it, ask and record it.
+
+        ``None`` when the amount left does not cover the quote: nothing was asked. A refusal,
+        of the quote or of the check, is a ``Failed``.
+        """
         try:
             quoted = quote_check(
                 self.store, VaultVcs(self.vault_root), self.topic, goal_id, models=self.models
             )
+            if not self.budget.covers(quoted.estimated_usd):
+                return None
             return ask_and_record(
                 self.store,
                 self.vault_root,
                 self.topic,
                 goal_id,
                 expected=quoted.state,
-                llm_client=self.client,
+                llm_client=self.budget.client,
                 clock=self.clock,
                 principal=self.principal,
             )
@@ -138,31 +126,29 @@ def run_checks(  # noqa: PLR0913 -- the run's whole input: where, which, how muc
     """Check ``goal_ids`` in order, one commit each, until done or something stops the run.
 
     Each goal is quoted as it stands when its turn comes and asked at the ``[models].query``
-    model the vault's configuration names. The run stops before a goal when the amount is
-    already spent, after a goal whose request was refused for it, whose own request or whose
-    recording failed, or whose answer found it retired or checked by another call.
+    model the vault's configuration names. The run stops before a goal whose quote the amount
+    left does not cover, and after a goal whose own request or whose recording failed, or whose
+    answer found it retired or checked by another call.
 
     Raises:
         TopicNotFoundError: The vault holds no such topic, before any request.
     """
-    client = _MeteredClient(llm_client, confirm_usd)
-    run = _Run(store, vault_root, topic, resolve_models_config(), client, clock, principal)
+    budget = _Budget(llm_client, confirm_usd)
+    run = _Run(store, vault_root, topic, resolve_models_config(), budget, clock, principal)
     checks: list[CheckResult] = []
     for goal_id in goal_ids:
-        if client.reached_amount:
-            return RunOutcome(tuple(checks), client.spent_usd, "amount_reached")
         result = run.check(goal_id)
+        if result is None:
+            return RunOutcome(tuple(checks), budget.spent_usd, "amount_reached")
         checks.append(result)
-        stopped = _stopped_by(result, client)
+        stopped = _stopped_by(result)
         if stopped is not None:
-            return RunOutcome(tuple(checks), client.spent_usd, stopped)
-    return RunOutcome(tuple(checks), client.spent_usd, None)
+            return RunOutcome(tuple(checks), budget.spent_usd, stopped)
+    return RunOutcome(tuple(checks), budget.spent_usd, None)
 
 
-def _stopped_by(result: CheckResult, client: _MeteredClient) -> Stopped | None:
-    """Why this goal's check ends the run, if it does; the amount outranks a failure it caused."""
-    if client.refused:
-        return "amount_reached"
+def _stopped_by(result: CheckResult) -> Stopped | None:
+    """Why this goal's check ends the run, if it does."""
     if isinstance(result, Failed):
         return "request_failed"
     if isinstance(result.result, NotRecorded):

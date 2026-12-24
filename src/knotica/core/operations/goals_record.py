@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import PurePath
-from typing import Any
+from typing import Any, Literal
 
 from knotica.core.errors import ErrorCode, KnoticaError, ok
 from knotica.core.goals.approval import RULES, ApprovalRequest, Draft, Mode, parse_request
@@ -75,6 +75,7 @@ __all__ = [
     "Clock",
     "NotRecorded",
     "Recorded",
+    "SiblingAtCheck",
     "approve_goals",
     "checkout_standing",
     "record_goal_verdict",
@@ -114,15 +115,25 @@ class CheckOutcome:
     sibling: AnswerGiven | NotAnswered | None
 
 
+#: What became of the sibling at one check: it is asked at a goal's first pass and at no other
+#: check (``not_due``), and there its request can fail (``not_answered``).
+SiblingAtCheck = Literal["answered", "not_answered", "not_due"]
+
+
 @dataclass(frozen=True)
 class Recorded:
-    """The check is in the record; ``sibling_proposed`` is true when its sibling was answered."""
+    """The check is in the record; ``sibling`` says what became of the goal's sibling at it."""
 
     evidence: Evidence
     effect: Effect
-    sibling_proposed: bool
+    sibling: SiblingAtCheck
     goals: GoalsSummary
     commit: str
+
+    @property
+    def sibling_proposed(self) -> bool:
+        """Whether the sibling was answered at this check, and so is offered to the golden review."""
+        return self.sibling == "answered"
 
 
 @dataclass(frozen=True)
@@ -418,7 +429,7 @@ def record_goal_verdict(  # noqa: PLR0913 -- the writer's whole input: where, wh
         _require_reads_back(rendered, after)
         txn.write(goals_path(name), rendered)
     summary = goals_summary(GoalsFiles(goals=after, charter=Absent()))
-    return Recorded(evidence, effect, isinstance(sibling, Answered), summary, txn.result.commit_sha)
+    return Recorded(evidence, effect, _sibling_at(sibling), summary, txn.result.commit_sha)
 
 
 def _held_goal(store: VaultStore, topic: str, goal_id: GoalId) -> tuple[GoalsRecord, Goal]:
@@ -496,6 +507,16 @@ def _sibling(  # noqa: PLR0913 -- the sibling's answer, the goal it asks after, 
     if given is None or isinstance(given, NotAnswered):
         return given
     return Answered(_evidence(given, _ruling(given, goal, vcs, topic), at, requested_by))
+
+
+def _sibling_at(sibling: Answered | NotAnswered | None) -> SiblingAtCheck:
+    match sibling:
+        case None:
+            return "not_due"
+        case NotAnswered():
+            return "not_answered"
+        case Answered():
+            return "answered"
 
 
 def _goal_id(raw: str) -> GoalId:

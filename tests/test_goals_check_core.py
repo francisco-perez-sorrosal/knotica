@@ -240,7 +240,7 @@ def test_a_goal_never_closed_is_quoted_at_two_queries_and_never_names_its_siblin
     assert (quoted.passes, quoted.last_check, quoted.checks_run) == (False, None, 0)
     assert (quoted.model, quoted.runner, quoted.queries) == (MODELS.query, "baseline", 2)
     assert quoted.estimate_basis == "price_table"
-    assert quoted.estimated_usd == pytest.approx(0.08)
+    assert quoted.estimated_usd == pytest.approx(0.12)
     assert sibling(1) not in repr(quoted)
     assert quoted.state == QuotedState(MODELS.query, "baseline", 0)
 
@@ -251,7 +251,7 @@ def test_a_closed_goal_is_quoted_at_one_query_with_its_last_check(approved: Path
     quoted = quote(approved)
 
     assert (quoted.queries, quoted.passes, quoted.checks_run) == (1, True, 1)
-    assert quoted.estimated_usd == pytest.approx(0.04)
+    assert quoted.estimated_usd == pytest.approx(0.06)
     assert isinstance(quoted.last_check, Evidence) and quoted.last_check.verdict == "pass"
 
 

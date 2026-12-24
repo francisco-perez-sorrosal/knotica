@@ -62,8 +62,14 @@ knotica improve goals check --topic NAME (--goal ID ... | --failing) [--confirm-
 - With `--confirm-usd` at or above the estimate, it checks the goals named by `--goal` (repeatable) or
   every failing goal with `--failing`. Give exactly one of the two.
 - Each goal makes one commit.
-- The run starts no new request once its spend reaches the amount. The last request can carry the bill
-  past the amount by up to one request.
+- A goal's check starts only while what is left of the amount covers its estimate: two queries for a
+  goal that has never closed, one for a closed goal. When it does not, the run stops with exit status 1
+  and names the goals it did not check.
+- A check that started is finished. A first close therefore always asks its sibling, which is asked at
+  that close and at no later check. The bill passes the amount only when the last check costs more than
+  its estimate, and by no more than that difference.
+- A pass line says `sibling offered` when the sibling was answered. It says `sibling not answered` when
+  the sibling's own request failed; the close stands and the sibling stays unanswered.
 
 Over MCP, `improve action=goals goals_action=check goal_id=<id>` returns a preview and a single-use
 `confirm_nonce`. A second call that passes the nonce as `confirm` makes the check. Each preview has its
@@ -71,9 +77,15 @@ own nonce, which expires after 300 seconds.
 
 ### What a check costs
 
-The estimate prices each query at 15,000 input tokens and 1,000 output tokens, at the query model's price
-in the price table. A goal that has never closed costs two queries: the goal and its sibling at the first
-pass. A closed goal costs one query. The preview's suggested `--confirm-usd` is 1.25 times the estimate.
+The estimate prices each query at 25,000 input tokens and 1,000 output tokens, at the query model's price
+in the price table: $0.06 a query at the default model. A goal that has never closed costs two queries: the
+goal and its sibling at the first pass. A closed goal costs one query. The preview's suggested
+`--confirm-usd` is 1.25 times the estimate.
+
+The size is an assumption, not a measurement of your topic. A query sends the five best-matching pages
+and stored sources whole, so a topic with longer pages costs more. The figure was set a little above the
+first measured run: 15 queries of one topic on 2026-12-24 cost $0.057 each. The run's summary line prints
+what was spent, which is the figure to plan the next run by.
 
 The query model is set in the `[models]` table of `~/.config/knotica/config.toml`. Its default is
 `claude-sonnet-5`. If the price table does not price the model, no amount can cap the spend, so the check

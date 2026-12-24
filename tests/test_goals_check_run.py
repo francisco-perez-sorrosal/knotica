@@ -1,9 +1,10 @@
 """The command line's capped bulk run of goal checks.
 
 ``run_checks`` asks each goal in the order it is given, one confirmed check and one commit
-apiece, through a client that totals what the requests cost and starts none once the confirmed
-amount is reached. These tests drive it against a real vault and scripted model clients: how
-far a run goes on an amount, what stops it, and what each stop leaves in the record.
+apiece, through a client that totals what the requests cost. A check starts only while what is
+left of the confirmed amount covers its quote, and a check that started is finished, its sibling
+included. These tests drive it against a real vault and scripted model clients: how far a run
+goes on an amount, what stops it, and what each stop leaves in the record.
 """
 
 from __future__ import annotations
@@ -19,9 +20,16 @@ from support.vault import git_commit_count, run_git
 
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.goals import check_run
-from knotica.core.goals.check import Asked, CheckResult, Failed, ask_and_record
+from knotica.core.goals.check import (
+    ESTIMATE_INPUT_TOKENS,
+    ESTIMATE_OUTPUT_TOKENS,
+    Asked,
+    CheckResult,
+    Failed,
+    ask_and_record,
+)
 from knotica.core.goals.check_run import RunOutcome, run_checks
-from knotica.core.goals.record import GoalsRecord, goals_path, parse_goals
+from knotica.core.goals.record import Answered, Closed, GoalsRecord, goals_path, parse_goals
 from knotica.core.models_config import QUERY_SNAPSHOT
 from knotica.core.operations.goals_record import NotRecorded, Recorded, approve_goals
 from knotica.core.principal import Principal
@@ -42,9 +50,13 @@ MUST_CITE = ["wang2024awm"]
 RIGHT = ("wang2024awm",)
 WRONG = ("smith2025case",)
 
-#: One request at the shipped query model's price: 15,000 input and 1,000 output tokens.
-REQUEST_USD = 0.04
-REQUEST_USAGE = TokenUsage(input_tokens=15_000, output_tokens=1_000)
+#: One request of the size the estimate assumes, at the shipped query model's price.
+REQUEST_USD = 0.06
+REQUEST_USAGE = TokenUsage(input_tokens=ESTIMATE_INPUT_TOKENS, output_tokens=ESTIMATE_OUTPUT_TOKENS)
+#: What a goal that has never closed is quoted at: its question and its sibling.
+PAIR_USD = 2 * REQUEST_USD
+#: A request that alone costs far more than any amount these tests confirm.
+COSTLY_USAGE = TokenUsage(input_tokens=ESTIMATE_INPUT_TOKENS, output_tokens=50_000_000)
 
 
 # --- the world ----------------------------------------------------------------------------
@@ -125,9 +137,11 @@ class Scripted:
         ]
 
 
-def says(cited: Sequence[str] = RIGHT) -> Callable[[], Completion]:
+def says(
+    cited: Sequence[str] = RIGHT, usage: TokenUsage = REQUEST_USAGE
+) -> Callable[[], Completion]:
     text = json.dumps({"answer": "An answer.", "citations": list(cited)})
-    return lambda: Completion(text=text, usage=REQUEST_USAGE)
+    return lambda: Completion(text=text, usage=usage)
 
 
 def breaks(error: Exception) -> Callable[[], Completion]:
@@ -245,67 +259,109 @@ def test_the_spend_is_priced_at_the_model_the_run_asks_with(
 
     assert {call["snapshot"] for call in client.calls} == {WORKER_SNAPSHOT}
     assert WORKER_SNAPSHOT != QUERY_SNAPSHOT
-    assert outcome.spent_usd == pytest.approx(0.02)
+    assert outcome.spent_usd == pytest.approx(REQUEST_USD / 2)
 
 
 # --- the amount ---------------------------------------------------------------------------------
 
 
-def test_a_run_stops_before_the_goal_that_would_start_past_the_amount(vault: Path) -> None:
+def test_a_run_stops_before_a_goal_whose_check_the_amount_left_does_not_cover(
+    vault: Path,
+) -> None:
     commits = git_commit_count(vault)
     client = Scripted(says())
 
-    outcome = run(vault, [FIRST, SECOND, THIRD], client, confirm_usd=0.05)
+    outcome = run(vault, [FIRST, SECOND, THIRD], client, confirm_usd=PAIR_USD + REQUEST_USD)
 
     assert outcome.stopped == "amount_reached"
     assert len(outcome.checks) == 1 and recorded(outcome.checks[0]).sibling_proposed
     assert client.asked == ["q1", "s1"]
     assert git_commit_count(vault) == commits + 1
-    assert outcome.spent_usd == pytest.approx(2 * REQUEST_USD)
+    assert outcome.spent_usd == pytest.approx(PAIR_USD)
+    assert stored(vault, SECOND).check.checks_run == 0
 
 
-def test_a_request_is_never_started_once_the_amount_is_spent(vault: Path) -> None:
+@pytest.mark.parametrize("confirm_usd", [0.0, REQUEST_USD], ids=["nothing", "one-query"])
+def test_a_goal_never_closed_is_not_started_on_an_amount_that_covers_less_than_its_pair(
+    vault: Path, confirm_usd: float
+) -> None:
     commits = git_commit_count(vault)
     client = Scripted(says())
 
-    outcome = run(vault, [FIRST, SECOND], client, confirm_usd=0.0)
+    outcome = run(vault, [FIRST, SECOND], client, confirm_usd=confirm_usd)
 
     assert (outcome.stopped, outcome.checks, outcome.spent_usd) == ("amount_reached", (), 0.0)
     assert client.calls == [] and git_commit_count(vault) == commits
 
 
-def test_the_sibling_is_not_asked_once_the_goals_own_request_spends_the_amount(
+def test_a_first_close_asks_its_sibling_even_when_the_goals_own_request_passed_the_amount(
     vault: Path,
 ) -> None:
+    client = Scripted(says(RIGHT, COSTLY_USAGE), says())
+
+    outcome = run(vault, [FIRST], client, confirm_usd=PAIR_USD)
+
+    assert client.asked == ["q1", "s1"]
+    closed = recorded(outcome.checks[0])
+    assert (closed.effect, closed.sibling, closed.sibling_proposed) == ("closed", "answered", True)
+    closure = stored(vault, FIRST).check.closure
+    assert isinstance(closure, Closed) and isinstance(closure.sibling_check, Answered)
+    assert outcome.stopped is None, "the one goal given was checked and recorded"
+
+
+def test_a_check_that_cost_more_than_its_quote_stops_the_run_before_the_next_goal(
+    vault: Path,
+) -> None:
+    client = Scripted(says(WRONG, COSTLY_USAGE))
+
+    outcome = run(vault, [FIRST, SECOND], client, confirm_usd=2 * PAIR_USD)
+
+    assert outcome.stopped == "amount_reached"
+    assert client.asked == ["q1"] and len(outcome.checks) == 1
+    assert stored(vault, SECOND).check.checks_run == 0
+    assert outcome.spent_usd > 2 * PAIR_USD
+
+
+def test_a_run_whose_last_check_spends_exactly_the_amount_is_not_stopped(vault: Path) -> None:
+    commits = git_commit_count(vault)
+    client = Scripted(says())
+
+    outcome = run(vault, [FIRST], client, confirm_usd=PAIR_USD)
+
+    assert outcome.stopped is None
+    assert recorded(outcome.checks[0]).effect == "closed"
+    assert outcome.spent_usd == pytest.approx(PAIR_USD)
+    assert git_commit_count(vault) == commits + 1
+
+
+def test_a_goal_that_has_closed_is_set_aside_at_one_query(vault: Path) -> None:
+    run(vault, [FIRST], Scripted(says()))
     client = Scripted(says())
 
     outcome = run(vault, [FIRST], client, confirm_usd=REQUEST_USD)
 
-    assert outcome.stopped == "amount_reached"
-    assert client.asked == ["q1"]
+    assert outcome.stopped is None and client.asked == ["q1"]
+    assert recorded(outcome.checks[0]).effect == "stayed_closed"
+
+
+def test_a_check_that_is_not_a_first_close_says_its_sibling_was_not_due(vault: Path) -> None:
+    outcome = run(vault, [FIRST], Scripted(says(WRONG)))
+
+    assert recorded(outcome.checks[0]).sibling == "not_due"
+
+
+def test_a_first_close_whose_sibling_request_fails_says_it_was_not_answered(vault: Path) -> None:
+    client = Scripted(says(), breaks(RuntimeError("the connection dropped")))
+
+    outcome = run(vault, [FIRST], client)
+
     closed = recorded(outcome.checks[0])
-    assert (closed.effect, closed.sibling_proposed) == ("closed", False)
-    assert outcome.spent_usd == pytest.approx(REQUEST_USD)
-
-
-def test_a_run_may_overshoot_the_amount_by_one_request_and_no_more(vault: Path) -> None:
-    client = Scripted(says())
-
-    outcome = run(vault, [FIRST, SECOND, THIRD], client, confirm_usd=0.05)
-
-    assert 0.05 < outcome.spent_usd <= 0.05 + REQUEST_USD
-
-
-def test_a_run_whose_last_goal_spends_exactly_the_amount_is_not_stopped(vault: Path) -> None:
-    approve(vault, retire=[FIRST])
-    commits = git_commit_count(vault)
-    client = Scripted(says(WRONG))
-
-    outcome = run(vault, [SECOND], client, confirm_usd=REQUEST_USD)
-
-    assert outcome.stopped is None
-    assert recorded(outcome.checks[0]).effect == "stayed_open"
-    assert git_commit_count(vault) == commits + 1
+    assert (closed.effect, closed.sibling, closed.sibling_proposed) == (
+        "closed",
+        "not_answered",
+        False,
+    )
+    assert outcome.stopped is None, "the goal's close stands, so the run goes on"
 
 
 # --- the other stops ----------------------------------------------------------------------------
