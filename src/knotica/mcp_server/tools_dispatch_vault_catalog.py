@@ -356,12 +356,16 @@ def _answered(answered: Answered) -> dict[str, Any]:
                 "topic": entry.topic,
                 "level": entry.level.value,
                 "score": entry.score,
+                "share": entry.share,
                 "configured": entry.configured,
             }
             for entry in answered.entries
         ],
         "further_entries": answered.further,
-        "thresholds": {"cover": answered.thresholds.cover, "close": answered.thresholds.close},
+        "thresholds": {
+            "cover_share": answered.thresholds.cover_share,
+            "close": answered.thresholds.close,
+        },
         "catalog": _catalog_field(answered),
     }
     if not isinstance(verdict, Covered):

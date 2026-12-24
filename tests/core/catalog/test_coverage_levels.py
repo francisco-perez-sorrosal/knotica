@@ -1,7 +1,8 @@
 """How well each entry covers a question: its level, the order, the twenty listed, the floor.
 
-An entry covers at or above the cover threshold, is close at or above the close threshold, and is
-not listed below it. Whatever the threshold, an entry also covers when ten distinct words of the
+An entry covers when it holds at least the cover share of the question's content words by weight. One
+that does not cover is close when its score is at or above the close threshold, and is not listed
+below it. Whatever the cover share, an entry also covers when ten distinct content words of the
 question occur in its coverage text and in no other entry's. An entry of a vault the catalog could
 not read names its reason and never covers; an entry of a vault the configuration no longer names
 says so.
@@ -9,6 +10,7 @@ says so.
 
 from __future__ import annotations
 
+import math
 import random
 import shutil
 from pathlib import Path
@@ -21,6 +23,7 @@ from knotica.core.catalog.coverage import (
     Leveled,
     Levels,
     assess,
+    content_words,
     levels,
     unique_word_counts,
 )
@@ -40,10 +43,14 @@ from knotica.core.catalog.stamp import stamp_of
 from knotica.core.catalog.thresholds import Level, Thresholds
 from knotica.core.config import VaultProblem
 
-TWO = Thresholds(2.0)
-HIGH = Thresholds(1000.0)
-LOW = Thresholds(0.001)
+CUT = Thresholds(cover_share=0.6, close=1.0)
+#: No score of these worlds is close, so an entry is listed only when it covers.
+HIGH = Thresholds(cover_share=0.6, close=1000.0)
+#: Every score is close and any share covers.
+LOW = Thresholds(cover_share=0.001, close=0.001)
 TEN_WORDS = tuple(f"floorword{n}" for n in range(10))
+#: Words no page holds: ten of them beside ten held ones take the holder's share below the cut.
+NOWHERE_WORDS = tuple(f"nowhereword{n}" for n in range(10))
 
 
 # --- builders -----------------------------------------------------------------------------------
@@ -54,11 +61,12 @@ def found(
     topic: str | None = None,
     score: float = 1.0,
     *,
+    share: float = 0.0,
     unique_words: int = 0,
     configured: bool = True,
     unreadable: str | None = None,
 ) -> Found:
-    return Found(Entry(vault, topic, score), unique_words, configured, unreadable)
+    return Found(Entry(vault, topic, score), share, unique_words, configured, unreadable)
 
 
 def keys(result: Levels) -> list[tuple[str, str | None]]:
@@ -85,6 +93,13 @@ def a_vault(
     return ReadVault(name, folder_of(name), charter, None, "c0ffee", tuple(topics))
 
 
+def write_catalog(catalog: Path, listing: Listing) -> Path:
+    for path, text in render(listing).items():
+        (catalog / path).parent.mkdir(parents=True, exist_ok=True)
+        (catalog / path).write_text(text, encoding="utf-8")
+    return catalog
+
+
 def assessed(
     tmp_path: Path,
     *vaults: ListedVault,
@@ -94,10 +109,7 @@ def assessed(
 ) -> Levels:
     listing = Listing.of(vaults)
     assert isinstance(listing, Listing)
-    catalog = tmp_path / "catalog"
-    for path, text in render(listing).items():
-        (catalog / path).parent.mkdir(parents=True, exist_ok=True)
-        (catalog / path).write_text(text, encoding="utf-8")
+    catalog = write_catalog(tmp_path / "catalog", listing)
     names = frozenset(vault.name for vault in vaults) if configured is None else configured
     return assess(catalog, stamp_of(listing), question, thresholds, names)
 
@@ -113,34 +125,48 @@ def alpha_and_beta(t1_covers: tuple[str, ...]) -> tuple[ReadVault, ReadVault]:
     return alpha, beta
 
 
-# --- the level of a score -----------------------------------------------------------------------
+# --- the level of a share and a score -----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("score", "level"),
+    ("share", "score", "level"),
     [
-        (2.0001, Level.COVERS),
-        (2.0, Level.COVERS),
-        (1.9999, Level.CLOSE),
-        (1.0001, Level.CLOSE),
-        (1.0, Level.CLOSE),
+        (0.6001, 1.5, Level.COVERS),
+        (0.6, 1.5, Level.COVERS),
+        (0.5999, 1.5, Level.CLOSE),
+        (0.5999, 1000.0, Level.CLOSE),
+        (0.0, 1.0001, Level.CLOSE),
+        (0.0, 1.0, Level.CLOSE),
     ],
 )
-def test_an_entry_is_listed_at_the_level_its_score_reaches(score: float, level: Level) -> None:
-    result = levels((found("alpha", "t1", score),), TWO)
+def test_an_entry_covers_by_its_share_and_is_otherwise_close_by_its_score(
+    share: float, score: float, level: Level
+) -> None:
+    result = levels((found("alpha", "t1", score, share=share),), CUT)
 
-    assert result.listed == (Leveled("alpha", "t1", level, score, True, None),)
+    assert result.listed == (Leveled("alpha", "t1", level, score, share, True, None),)
+
+
+def test_a_covering_entry_whose_score_is_below_the_close_threshold_is_listed_and_covers() -> None:
+    result = levels((found("alpha", "t1", 0.01, share=0.6),), CUT)
+
+    assert result.listed == (Leveled("alpha", "t1", Level.COVERS, 0.01, 0.6, True, None),)
 
 
 def test_an_entry_just_below_the_close_threshold_is_not_listed() -> None:
-    result = levels((found("alpha", "t1", 0.9999), found("alpha", "t2", 0.0)), TWO)
+    result = levels((found("alpha", "t1", 0.9999), found("alpha", "t2", 0.0)), CUT)
 
     assert (result.listed, result.further) == ((), 0)
 
 
 def test_nothing_below_close_is_listed_among_entries_above_it() -> None:
     result = levels(
-        (found("alpha", None, 3.0), found("alpha", "t1", 0.5), found("beta", "b1", 1.5)), TWO
+        (
+            found("alpha", None, 3.0, share=1.0),
+            found("alpha", "t1", 0.5),
+            found("beta", "b1", 1.5),
+        ),
+        CUT,
     )
 
     assert [(entry.vault, entry.topic, entry.level) for entry in result.listed] == [
@@ -153,7 +179,7 @@ def test_nothing_below_close_is_listed_among_entries_above_it() -> None:
 
 
 def test_entries_are_ordered_by_score_highest_first() -> None:
-    result = levels((found("a", "x", 1.2), found("b", "y", 5.0), found("c", "z", 2.5)), TWO)
+    result = levels((found("a", "x", 1.2), found("b", "y", 5.0), found("c", "z", 2.5)), CUT)
 
     assert [entry.score for entry in result.listed] == [5.0, 2.5, 1.2]
 
@@ -169,7 +195,7 @@ def test_equal_scores_order_by_vault_then_the_vault_before_its_topics_then_by_to
     ]
     random.Random(seed).shuffle(every)
 
-    result = levels(tuple(every), TWO)
+    result = levels(tuple(every), CUT)
 
     assert keys(result) == [
         ("north", None), ("north", "lakes"), ("north", "rivers"),
@@ -178,7 +204,7 @@ def test_equal_scores_order_by_vault_then_the_vault_before_its_topics_then_by_to
 
 
 def test_a_higher_score_comes_before_a_vaults_own_entry_of_lower_score() -> None:
-    result = levels((found("alpha", None, 1.5), found("alpha", "t1", 1.6)), TWO)
+    result = levels((found("alpha", None, 1.5), found("alpha", "t1", 1.6)), CUT)
 
     assert keys(result) == [("alpha", "t1"), ("alpha", None)]
 
@@ -189,14 +215,14 @@ def test_a_higher_score_comes_before_a_vaults_own_entry_of_lower_score() -> None
 def test_twenty_five_entries_at_or_above_close_list_twenty_and_count_five() -> None:
     every = tuple(found("big", f"topic-{n:02d}", 1.0 + n / 100) for n in range(25))
 
-    result = levels(every, TWO)
+    result = levels(every, CUT)
 
     assert (len(result.listed), result.further) == (20, 5)
     assert result.listed[0].topic == "topic-24"
 
 
 def test_twenty_entries_list_all_twenty_and_count_none_further() -> None:
-    result = levels(tuple(found("big", f"topic-{n:02d}", 1.5) for n in range(20)), TWO)
+    result = levels(tuple(found("big", f"topic-{n:02d}", 1.5) for n in range(20)), CUT)
 
     assert (len(result.listed), result.further) == (20, 0)
 
@@ -205,7 +231,7 @@ def test_entries_below_close_are_not_counted_as_further() -> None:
     above = tuple(found("big", f"above-{n:02d}", 1.5) for n in range(21))
     below = tuple(found("big", f"below-{n:02d}", 0.5) for n in range(9))
 
-    result = levels(above + below, TWO)
+    result = levels(above + below, CUT)
 
     assert (len(result.listed), result.further) == (20, 1)
 
@@ -213,8 +239,16 @@ def test_entries_below_close_are_not_counted_as_further() -> None:
 # --- configured and unreadable ------------------------------------------------------------------
 
 
+def test_covering_entries_past_twenty_are_counted_as_further_though_their_scores_are_low() -> None:
+    covering = tuple(found("big", f"topic-{n:02d}", 0.5, share=0.7) for n in range(23))
+
+    result = levels(covering, CUT)
+
+    assert (len(result.listed), result.further) == (20, 3)
+
+
 def test_an_entry_of_a_vault_the_configuration_no_longer_names_is_marked() -> None:
-    result = levels((found("alpha", None, 3.0), found("beta", "b1", 3.0, configured=False)), TWO)
+    result = levels((found("alpha", None, 3.0), found("beta", "b1", 3.0, configured=False)), CUT)
 
     assert [(entry.vault, entry.configured) for entry in result.listed] == [
         ("alpha", True),
@@ -223,13 +257,15 @@ def test_an_entry_of_a_vault_the_configuration_no_longer_names_is_marked() -> No
 
 
 def test_an_unreadable_vaults_entry_names_its_reason_and_is_close_however_high_it_scores() -> None:
-    result = levels((found("gamma", None, 50.0, unreadable="missing"),), TWO)
+    result = levels((found("gamma", None, 50.0, share=1.0, unreadable="missing"),), CUT)
 
-    assert result.listed == (Leveled("gamma", None, Level.CLOSE, 50.0, True, "missing"),)
+    assert result.listed == (Leveled("gamma", None, Level.CLOSE, 50.0, 1.0, True, "missing"),)
 
 
-def test_an_unreadable_vaults_entry_is_never_covered_by_the_floor() -> None:
-    result = levels((found("gamma", None, 0.5, unique_words=12, unreadable="not_git"),), TWO)
+def test_an_unreadable_vaults_entry_is_never_covered_by_its_share_or_the_floor() -> None:
+    result = levels(
+        (found("gamma", None, 0.5, share=1.0, unique_words=12, unreadable="not_git"),), CUT
+    )
 
     assert result.listed == ()
 
@@ -237,13 +273,13 @@ def test_an_unreadable_vaults_entry_is_never_covered_by_the_floor() -> None:
 # --- the floor of ten unique words: the count ---------------------------------------------------
 
 
-def test_ten_unique_words_cover_an_entry_whose_score_is_below_every_threshold() -> None:
-    result = levels((found("alpha", "t1", 0.01, unique_words=10),), HIGH)
+def test_ten_unique_words_cover_an_entry_whose_share_and_score_are_below_every_threshold() -> None:
+    result = levels((found("alpha", "t1", 0.01, share=0.1, unique_words=10),), HIGH)
 
-    assert result.listed == (Leveled("alpha", "t1", Level.COVERS, 0.01, True, None),)
+    assert result.listed == (Leveled("alpha", "t1", Level.COVERS, 0.01, 0.1, True, None),)
 
 
-def test_nine_unique_words_leave_the_level_to_the_score() -> None:
+def test_nine_unique_words_leave_the_level_to_the_share_and_the_score() -> None:
     result = levels((found("alpha", "t1", 0.01, unique_words=9),), HIGH)
 
     assert result.listed == ()
@@ -266,7 +302,7 @@ def test_a_word_held_inside_another_texts_longer_word_is_shared_as_the_search_ma
 # --- the floor of ten unique words: over the search ---------------------------------------------
 
 
-@pytest.mark.parametrize("thresholds", [HIGH, LOW], ids=["cover-1000", "cover-0.001"])
+@pytest.mark.parametrize("thresholds", [HIGH, LOW], ids=["none-close", "all-close"])
 def test_a_question_of_ten_words_each_unique_to_one_entry_is_covered_by_it(
     tmp_path: Path, thresholds: Thresholds
 ) -> None:
@@ -277,13 +313,114 @@ def test_a_question_of_ten_words_each_unique_to_one_entry_is_covered_by_it(
     assert [(e.vault, e.topic, e.level) for e in result.listed] == [("alpha", "t1", Level.COVERS)]
 
 
+def test_ten_unique_words_cover_their_entry_in_a_longer_question_its_share_does_not_reach(
+    tmp_path: Path,
+) -> None:
+    alpha, beta = alpha_and_beta(TEN_WORDS)
+    question = " ".join((*TEN_WORDS, *NOWHERE_WORDS))
+
+    result = assessed(tmp_path, alpha, beta, question=question, thresholds=HIGH)
+
+    assert [(e.vault, e.topic, e.level) for e in result.listed] == [("alpha", "t1", Level.COVERS)]
+    assert result.listed[0].share < HIGH.cover_share
+
+
 def test_nine_unique_words_and_one_shared_are_not_covered_by_the_floor(tmp_path: Path) -> None:
     words = (*TEN_WORDS[:9], "sharedword")
     alpha = a_vault("alpha", a_topic("t1", covers=words), a_topic("t2", covers=("sharedword",)))
+    question = " ".join((*words, *NOWHERE_WORDS))
 
-    result = assessed(tmp_path, alpha, question=" ".join(words), thresholds=HIGH)
+    result = assessed(tmp_path, alpha, question=question, thresholds=HIGH)
 
     assert result.listed == ()
+
+
+def test_a_dropped_word_only_one_entry_holds_does_not_count_towards_the_floor(
+    tmp_path: Path,
+) -> None:
+    alpha = a_vault("alpha", a_topic("t1", covers=(*TEN_WORDS[:9], "where")))
+    question = " ".join((*TEN_WORDS[:9], "where", *NOWHERE_WORDS))
+
+    result = assessed(tmp_path, alpha, question=question, thresholds=HIGH)
+
+    assert result.listed == ()
+
+
+# --- the content words and the share ------------------------------------------------------------
+
+
+def weight(pages: int, holding: int) -> float:
+    return math.log(1 + (pages - holding + 0.5) / (holding + 0.5))
+
+
+def test_the_content_words_are_lower_cased_each_once_in_order_without_the_dropped_words() -> None:
+    question = "How does the Rigging of a SHIP (the rigging?) differ from Sails"
+
+    assert content_words(question) == ("rigging", "ship", "sails")
+
+
+def test_an_entrys_share_is_the_weight_of_the_words_it_holds_over_that_of_every_word(
+    tmp_path: Path,
+) -> None:
+    # Five pages: alpha, t1, t2, beta and b1. "tropical" is on alpha's and t1's, "orchids" on t1's
+    # alone and "nowhere0" on none.
+    alpha, beta = alpha_and_beta(("orchids", "tropical"))
+    once, twice, never = weight(5, 1), weight(5, 2), weight(5, 0)
+
+    result = assessed(tmp_path, alpha, beta, question="orchids tropical nowhere0", thresholds=LOW)
+
+    total = once + twice + never
+    assert {(e.vault, e.topic): e.share for e in result.listed} == {
+        ("alpha", "t1"): round((once + twice) / total, 4),
+        ("alpha", None): round(twice / total, 4),
+    }
+
+
+def test_a_page_that_names_no_entry_still_counts_in_a_words_weight(tmp_path: Path) -> None:
+    listing = Listing.of(alpha_and_beta(("orchids",)))
+    assert isinstance(listing, Listing)
+    catalog = write_catalog(tmp_path / "catalog", listing)
+    stray = catalog / "vaults" / "alpha" / "topics" / "stray.md"
+    stray.write_text("orchids with no heading\n", encoding="utf-8")
+
+    result = assess(catalog, stamp_of(listing), "orchids nowhere0", LOW, frozenset({"alpha"}))
+
+    held, never = weight(6, 2), weight(6, 0)
+    assert [(e.topic, e.share) for e in result.listed] == [("t1", round(held / (held + never), 4))]
+
+
+def test_one_word_an_entry_holds_covers_it_whatever_its_score(tmp_path: Path) -> None:
+    alpha, beta = alpha_and_beta(("orchids", "tropical"))
+
+    result = assessed(tmp_path, alpha, beta, question="What is tropical?", thresholds=HIGH)
+
+    assert {(e.vault, e.topic, e.level, e.share) for e in result.listed} == {
+        ("alpha", None, Level.COVERS, 1.0),
+        ("alpha", "t1", Level.COVERS, 1.0),
+    }
+
+
+def test_a_question_of_dropped_words_alone_finds_no_entry(tmp_path: Path) -> None:
+    alpha, beta = alpha_and_beta(("this and that",))
+
+    result = assessed(tmp_path, alpha, beta, question="how is it that this is so", thresholds=LOW)
+
+    assert (result.listed, result.further) == ((), 0)
+
+
+def test_dropped_words_case_and_edge_punctuation_change_no_entry_score_share_or_level(
+    tmp_path: Path,
+) -> None:
+    alpha, beta = alpha_and_beta(("orchids", "tropical"))
+    dressed = 'What is the RIGGING of "Orchids", and how is it Tropical (tropical)?'
+
+    plain = assessed(
+        tmp_path / "a", alpha, beta, question="rigging orchids tropical", thresholds=LOW
+    )
+    other = assessed(tmp_path / "b", alpha, beta, question=dressed, thresholds=LOW)
+
+    assert other == plain
+    assert len(plain.listed) == 3
 
 
 def test_ten_words_unique_to_a_topic_cover_the_topic_and_not_its_vault(tmp_path: Path) -> None:
@@ -359,10 +496,7 @@ def test_the_two_engines_give_the_same_levels(tmp_path: Path) -> None:
     alpha, beta = alpha_and_beta(TEN_WORDS)
     listing = Listing.of((alpha, beta))
     assert isinstance(listing, Listing)
-    catalog = tmp_path / "catalog"
-    for path, text in render(listing).items():
-        (catalog / path).parent.mkdir(parents=True, exist_ok=True)
-        (catalog / path).write_text(text, encoding="utf-8")
+    catalog = write_catalog(tmp_path / "catalog", listing)
     question = " ".join((*TEN_WORDS, "rigging", "tropical"))
     names = frozenset({"alpha", "beta"})
 

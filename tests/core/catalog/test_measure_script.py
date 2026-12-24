@@ -19,10 +19,12 @@ from typing import Any
 
 import pytest
 
-from knotica.core.catalog.coverage import Entry, Found
+from knotica.core.catalog.coverage import Entry
 from knotica.search import RipgrepBackend
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "measure_catalog_routing.py"
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "measure_catalog_routing.py"
+RECORD = ROOT / ".ai-state" / "measurements" / "CATALOG_FALSIFIER.md"
 HEAVY_PACKAGES = ("anthropic", "dspy", "litellm")
 
 
@@ -162,8 +164,8 @@ def test_the_same_seed_makes_the_same_world_and_another_seed_a_different_one(wor
 # --- the routers and the sweep, over crafted scores ---------------------------------------------
 
 
-def _found(*scores: tuple[str, str | None, float]) -> tuple[Found, ...]:
-    return tuple(Found(Entry(v, t, s), 0, True, None) for v, t, s in scores)
+def _found(*scores: tuple[str, str | None, float]) -> tuple[Entry, ...]:
+    return tuple(Entry(v, t, s) for v, t, s in scores)
 
 
 def _scored(found: Any, vault: str | None, topic: str | None, best: tuple[Any, float]) -> Any:
@@ -275,6 +277,17 @@ def runs(runs_root: Path) -> dict[str, subprocess.CompletedProcess[str]]:
         "second": _run(runs_root, "second"),
         "timed": _run(runs_root, "timed", "--time"),
     }
+
+
+def _the_records_reading() -> str:
+    """The script's whole output as the falsifier's record quotes it under "Reading"."""
+    section = RECORD.read_text(encoding="utf-8").split("\n## Reading\n", 1)[1]
+    return section.split("\n```\n", 2)[1] + "\n"
+
+
+def test_a_run_at_the_records_seed_prints_the_reading_the_record_holds(runs: Any) -> None:
+    assert runs["first"].returncode == 0, runs["first"].stderr
+    assert runs["first"].stdout == _the_records_reading()
 
 
 def test_two_runs_at_the_same_seed_print_the_same_bytes(runs: Any) -> None:

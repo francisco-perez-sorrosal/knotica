@@ -47,6 +47,8 @@ REBUILT_AT = "2026-12-03T10:00:00Z"
 T1_QUESTION = " ".join(f"floorword{n}" for n in range(10))
 ALPHA_QUESTION = " ".join(f"alphaword{n}" for n in range(10))
 NOWHERE_QUESTION = " ".join(f"nowhereword{n}" for n in range(10))
+# One word t2 holds beside two no page holds: close by its score, never covering by share.
+T2_CLOSE_QUESTION = "cacti nowhereword0 nowhereword1"
 BUILD_COMMAND = "knotica vault catalog --apply"
 GROUP_COMMANDS = [
     "charter --vault NAME",
@@ -150,10 +152,17 @@ def a_hand_made_answer(**changes: Any) -> dict[str, Any]:
         "home": None,
         "nearest": "alpha",
         "entries": [
-            {"vault": "alpha", "topic": "t2", "level": "close", "score": 1.0412, "configured": True}
+            {
+                "vault": "alpha",
+                "topic": "t2",
+                "level": "close",
+                "score": 1.0412,
+                "share": 0.2181,
+                "configured": True,
+            }
         ],
         "further_entries": 0,
-        "thresholds": {"cover": 1.9, "close": 0.95},
+        "thresholds": {"cover_share": 0.6, "close": 0.95},
         "catalog": {
             "name": CATALOG,
             "state": "current",
@@ -172,9 +181,20 @@ def a_hand_made_answer(**changes: Any) -> dict[str, Any]:
             "reason": "vault coverage: nothing covers it; the nearest vault is alpha.",
         },
         "wanted": "none",
-        "next": {"act": "offer_gap", "message": "Offer it."},
+        "next": {"act": "search_first", "message": "Search alpha first."},
     }
     return {**answer, **changes}
+
+
+def an_unconfigured_entry(vault: str, topic: str) -> dict[str, Any]:
+    return {
+        "vault": vault,
+        "topic": topic,
+        "level": "close",
+        "score": 1.0,
+        "share": 0.5,
+        "configured": False,
+    }
 
 
 # --- each verdict's text ------------------------------------------------------------------------
@@ -191,9 +211,9 @@ def test_a_covered_question_prints_its_verdict_the_entry_the_thresholds_the_cata
     assert (code, err) == (0, "")
     assert out.splitlines() == [
         "covered: t1 of alpha covers this question.",
-        f"  covers {entry['score']:7.4f}  alpha / t1",
-        f"thresholds: covers from {answer['thresholds']['cover']:.4f},"
-        f" close from {answer['thresholds']['close']:.4f}",
+        f"  covers {entry['score']:7.4f}  share {entry['share']:.4f}  alpha / t1",
+        f"thresholds: covers from a share of {answer['thresholds']['cover_share']:.4f},"
+        f" close from a score of {answer['thresholds']['close']:.4f}",
         f"catalog {CATALOG}: current, built 2026-12-03 {tip_of(world.catalog)[:8]}",
         "next: open alpha: vault=alpha topic=t1",
     ]
@@ -216,6 +236,7 @@ def test_a_vault_that_covers_with_no_topic_prints_its_home_and_the_ready_report(
     assert code == 0
     assert lines[0].startswith("no topic: alpha is this question's home, and none of its topics")
     at = lines.index("ready gap report (filed only on a person's go-ahead, with gap_report):")
+    assert lines[at - 1] == "next: search first: vault=alpha"
     assert lines[at + 1 : at + 3] == ["  vault     alpha", "  topic     (none)"]
     assert (
         lines[-1] == "  reason    vault coverage: alpha is its home and no topic of it covers it."
@@ -226,14 +247,15 @@ def test_a_vault_that_covers_with_no_topic_prints_its_home_and_the_ready_report(
 def test_an_uncovered_question_prints_the_nearest_vault_and_a_report_naming_a_topic(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, out, _ = run(capsys, "cacti")
+    code, out, _ = run(capsys, T2_CLOSE_QUESTION)
 
     assert code == 0
     assert out.startswith("uncovered: nothing covers this question. The nearest vault is alpha.")
+    assert "next: search first: vault=alpha" in out.splitlines()
     assert out.splitlines()[-4:] == [
         "  vault     alpha",
         "  topic     t2",
-        "  question  cacti",
+        f"  question  {T2_CLOSE_QUESTION}",
         "  reason    vault coverage: nothing covers it; the nearest vault is alpha.",
     ]
 
@@ -250,12 +272,13 @@ def test_a_question_nothing_is_close_to_lists_no_entry_and_names_no_vault_in_its
     assert "  vault     (none)" in lines
     assert "  topic     (none)" in lines
     assert lines[-1] == "  reason    vault coverage: nothing covers it, and no vault is close."
+    assert not [line for line in lines if line.startswith("next:")]
 
 
-def test_an_uncovered_verdict_says_it_is_not_answered_here_within_eighty_columns(
+def test_a_verdict_with_no_vault_near_says_it_is_not_answered_here_within_eighty_columns(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _, out, _ = run(capsys, "cacti")
+    _, out, _ = run(capsys, NOWHERE_QUESTION)
 
     assert "It is not answered here: do not answer it from a vault as if it were covered." in (
         " ".join(line.strip() for line in out.splitlines())
@@ -266,15 +289,23 @@ def test_an_uncovered_verdict_says_it_is_not_answered_here_within_eighty_columns
 # --- the entries, the thresholds and the catalog's lines ----------------------------------------
 
 
-def test_an_entry_line_is_the_level_the_score_and_the_vault_with_its_topic_after_a_slash() -> None:
+def test_an_entry_line_is_the_level_the_score_the_share_and_the_vault_with_its_topic() -> None:
     answer = a_hand_made_answer(
         entries=[
-            {"vault": "alpha", "topic": None, "level": "covers", "score": 2.5, "configured": True},
+            {
+                "vault": "alpha",
+                "topic": None,
+                "level": "covers",
+                "score": 2.5,
+                "share": 1.0,
+                "configured": True,
+            },
             {
                 "vault": "beta",
                 "topic": "gates",
                 "level": "close",
                 "score": 0.96,
+                "share": 0.25,
                 "configured": True,
             },
         ]
@@ -282,31 +313,28 @@ def test_an_entry_line_is_the_level_the_score_and_the_vault_with_its_topic_after
 
     lines = vault_cli.coverage_lines(answer)
 
-    assert lines[1:3] == ["  covers  2.5000  alpha", "  close   0.9600  beta / gates"]
+    assert lines[1:3] == [
+        "  covers  2.5000  share 1.0000  alpha",
+        "  close   0.9600  share 0.2500  beta / gates",
+    ]
 
 
 def test_an_entry_of_a_vault_no_longer_configured_says_so() -> None:
-    answer = a_hand_made_answer(
-        entries=[
-            {"vault": "beta", "topic": "b1", "level": "close", "score": 1.0, "configured": False}
-        ]
-    )
+    answer = a_hand_made_answer(entries=[an_unconfigured_entry("beta", "b1")])
 
-    assert vault_cli.coverage_lines(answer)[1] == "  close   1.0000  beta / b1 (not configured)"
+    assert vault_cli.coverage_lines(answer)[1] == (
+        "  close   1.0000  share 0.5000  beta / b1 (not configured)"
+    )
 
 
 def test_a_name_too_long_for_the_line_is_cut_and_the_line_keeps_its_columns() -> None:
     long_name = "v" * 120
-    answer = a_hand_made_answer(
-        entries=[
-            {"vault": long_name, "topic": "t", "level": "close", "score": 1.0, "configured": False}
-        ]
-    )
+    answer = a_hand_made_answer(entries=[an_unconfigured_entry(long_name, "t")])
 
     line = vault_cli.coverage_lines(answer)[1]
 
     assert len(line) == 80
-    assert line.startswith("  close   1.0000  vvvv")
+    assert line.startswith("  close   1.0000  share 0.5000  vvvv")
     assert "…" in line
     assert line.endswith("(not configured)")
 
@@ -314,13 +342,44 @@ def test_a_name_too_long_for_the_line_is_cut_and_the_line_keeps_its_columns() ->
 def test_entries_past_the_twenty_listed_are_counted() -> None:
     lines = vault_cli.coverage_lines(a_hand_made_answer(further_entries=3))
 
-    assert lines[2] == "  and 3 more at or above the close threshold"
+    assert lines[2] == "  and 3 more, covering or close"
 
 
-def test_the_thresholds_are_stated_with_four_decimals() -> None:
+def test_the_thresholds_are_stated_as_a_share_and_a_score_with_four_decimals() -> None:
     lines = vault_cli.coverage_lines(a_hand_made_answer())
 
-    assert "thresholds: covers from 1.9000, close from 0.9500" in lines
+    assert "thresholds: covers from a share of 0.6000, close from a score of 0.9500" in lines
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"verdict": "no_topic", "home": "gamma", "nearest": None},
+        {"verdict": "uncovered", "home": None, "nearest": "gamma"},
+    ],
+    ids=["home", "nearest"],
+)
+def test_the_vault_to_search_first_is_named_on_one_line_before_the_report(
+    named: dict[str, Any],
+) -> None:
+    lines = vault_cli.coverage_lines(a_hand_made_answer(**named))
+
+    at = lines.index("next: search first: vault=gamma")
+    assert lines[at + 1].startswith("ready gap report")
+
+
+def test_an_act_other_than_searching_first_names_no_vault_to_search() -> None:
+    answer = a_hand_made_answer(
+        nearest=None, next={"act": "offer_new_vault", "message": "Offer it."}
+    )
+
+    assert not [line for line in vault_cli.coverage_lines(answer) if line.startswith("next:")]
+
+
+def test_a_long_name_of_the_vault_to_search_stays_inside_eighty_columns() -> None:
+    lines = vault_cli.coverage_lines(a_hand_made_answer(nearest="v" * 120))
+
+    assert wide("\n".join(lines))
 
 
 def test_a_stale_catalog_names_what_a_build_refreshes_and_the_command(

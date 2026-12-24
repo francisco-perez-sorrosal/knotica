@@ -10,6 +10,7 @@ by ``KNOTICA_CONFIG``.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,9 @@ HAND_AT = "2026-12-04T10:00:00Z"
 T1_QUESTION = " ".join(f"floorword{n}" for n in range(10))
 ALPHA_QUESTION = " ".join(f"alphaword{n}" for n in range(10))
 NOWHERE_QUESTION = " ".join(f"nowhereword{n}" for n in range(10))
+# One word an entry holds beside two no page holds: close by its score, never covering by share.
+T2_CLOSE_QUESTION = "cacti nowhereword0 nowhereword1"
+ALPHA_CLOSE_QUESTION = "alpha nowhereword0 nowhereword1"
 ANSWERED_FIELDS = [
     "state",
     "verdict",
@@ -169,23 +173,20 @@ def test_a_vault_that_covers_with_no_topic_is_the_questions_home_with_a_report_r
     assert list(answer) == [*ANSWERED_FIELDS, "gap_report", "wanted", "next"]
     assert answer["verdict"] == "no_topic"
     assert (answer["covered_by"], answer["home"], answer["nearest"]) == (None, "alpha", None)
-    assert answer["message"] == (
-        f"alpha is this question's home, and none of its topics covers it. {NOT_ANSWERED}"
-    )
     assert answer["gap_report"] == {
         "vault": "alpha",
         "topic": None,
         "question": ALPHA_QUESTION,
         "reason": "vault coverage: alpha is its home and no topic of it covers it.",
     }
-    assert (answer["wanted"], answer["next"]["act"]) == ("new_topic", "offer_new_topic")
+    assert (answer["wanted"], answer["next"]["act"]) == ("new_topic", "search_first")
 
 
 @pytest.mark.parametrize(
     ("question", "nearest", "report", "wanted", "act"),
     [
-        ("cacti", "alpha", ("alpha", "t2"), "none", "offer_gap"),
-        ("alpha", "alpha", ("alpha", None), "new_topic", "offer_new_topic"),
+        (T2_CLOSE_QUESTION, "alpha", ("alpha", "t2"), "none", "search_first"),
+        (ALPHA_CLOSE_QUESTION, "alpha", ("alpha", None), "new_topic", "search_first"),
         (NOWHERE_QUESTION, None, (None, None), "new_topic_or_vault", "offer_new_vault"),
     ],
     ids=["topic-close", "vault-close", "nothing-close"],
@@ -209,11 +210,15 @@ def test_an_uncovered_question_names_the_nearest_vault_and_what_the_report_wants
     assert (answer["wanted"], answer["next"]["act"]) == (wanted, act)
 
 
-@pytest.mark.parametrize("question", [ALPHA_QUESTION, "cacti", NOWHERE_QUESTION])
-def test_every_verdict_but_covered_adds_that_it_is_not_answered_here(
+@pytest.mark.parametrize("question", [ALPHA_QUESTION, T2_CLOSE_QUESTION], ids=["home", "nearest"])
+def test_a_verdict_that_names_a_vault_sends_the_reader_to_search_it_first(
     world: World, question: str
 ) -> None:
-    assert coverage_payload(question)["message"].endswith(NOT_ANSWERED)
+    answer = coverage_payload(question)
+
+    assert "not answered here" not in answer["message"]
+    assert "alpha" in answer["next"]["message"]
+    assert "search" in answer["next"]["message"].lower()
 
 
 def test_the_reason_of_a_report_that_names_no_vault_says_none_is_close(world: World) -> None:
@@ -231,13 +236,13 @@ def test_the_reason_of_a_report_that_names_no_vault_says_none_is_close(world: Wo
 # --- the entries and the thresholds -------------------------------------------------------------
 
 
-def test_each_entry_holds_its_vault_topic_level_score_and_whether_it_is_configured(
+def test_each_entry_holds_its_vault_topic_level_score_share_and_whether_it_is_configured(
     world: World,
 ) -> None:
     entries = coverage_payload(T1_QUESTION)["entries"]
 
     assert [list(entry) for entry in entries] == [
-        ["vault", "topic", "level", "score", "configured"]
+        ["vault", "topic", "level", "score", "share", "configured"]
     ]
     (entry,) = entries
     assert (entry["vault"], entry["topic"], entry["level"], entry["configured"]) == (
@@ -246,13 +251,25 @@ def test_each_entry_holds_its_vault_topic_level_score_and_whether_it_is_configur
         "covers",
         True,
     )
-    assert isinstance(entry["score"], float) and entry["score"] >= THRESHOLDS.cover
+    assert isinstance(entry["score"], float)
+    assert entry["share"] == 1.0 >= THRESHOLDS.cover_share
+
+
+def test_an_entry_states_the_weighted_share_of_the_questions_words_it_holds(
+    world: World,
+) -> None:
+    (entry,) = coverage_payload(T2_CLOSE_QUESTION)["entries"]
+
+    # Five listed pages: one holds "cacti", none holds the other two words.
+    held, unheld = math.log(1 + 4.5 / 1.5), math.log(1 + 5.5 / 0.5)
+    assert (entry["topic"], entry["level"]) == ("t2", "close")
+    assert entry["share"] == round(held / (held + 2 * unheld), 4)
 
 
 def test_a_vaults_own_entry_has_no_topic(world: World) -> None:
     (entry,) = coverage_payload("alpha")["entries"]
 
-    assert (entry["vault"], entry["topic"], entry["level"]) == ("alpha", None, "close")
+    assert (entry["vault"], entry["topic"], entry["level"]) == ("alpha", None, "covers")
 
 
 def test_a_question_sharing_no_word_lists_no_entry_and_counts_none_further(world: World) -> None:
@@ -261,11 +278,15 @@ def test_a_question_sharing_no_word_lists_no_entry_and_counts_none_further(world
     assert (answer["entries"], answer["further_entries"]) == ([], 0)
 
 
-def test_both_thresholds_are_stated_and_the_close_one_is_the_covers_fraction(world: World) -> None:
+def test_the_cover_share_and_the_close_threshold_the_check_applied_are_stated(
+    world: World,
+) -> None:
     answer = coverage_payload(T1_QUESTION)
 
-    assert answer["thresholds"] == {"cover": THRESHOLDS.cover, "close": THRESHOLDS.close}
-    assert answer["thresholds"]["close"] == answer["thresholds"]["cover"] * 0.5
+    assert answer["thresholds"] == {
+        "cover_share": THRESHOLDS.cover_share,
+        "close": THRESHOLDS.close,
+    }
 
 
 def test_a_vault_the_configuration_no_longer_names_is_marked_not_configured(
@@ -374,12 +395,13 @@ def a_catalog_read(older: int, absent: int, gone: int) -> tuple[CatalogRead, lis
 
 def an_answer(read: CatalogRead, question: str = "question") -> Answered:
     found = tuple(
-        Found(Entry(f"team-vault-{n % 3:014d}", f"a-topic-{n:02d}", 0.9), 0, True, None)
+        Found(Entry(f"team-vault-{n % 3:014d}", f"a-topic-{n:02d}", 0.9), 0.0, 0, True, None)
         for n in range(25)
     )
-    leveled = levels(found, Thresholds(1.0))
+    thresholds = Thresholds(0.6, 0.5)
+    leveled = levels(found, thresholds)
     return Answered(
-        verdict(leveled, question), leveled.listed, leveled.further, Thresholds(1.0), CATALOG, read
+        verdict(leveled, question), leveled.listed, leveled.further, thresholds, CATALOG, read
     )
 
 
@@ -569,7 +591,7 @@ def test_with_no_knowledge_vault_configured_the_check_is_not_configured(
 
 @pytest.mark.parametrize(
     "question",
-    [T1_QUESTION, ALPHA_QUESTION, "cacti", NOWHERE_QUESTION],
+    [T1_QUESTION, ALPHA_QUESTION, T2_CLOSE_QUESTION, NOWHERE_QUESTION],
     ids=["covered", "no-topic", "uncovered-close", "uncovered-far"],
 )
 def test_every_answer_is_plain_json_and_the_same_on_a_second_call(
@@ -599,6 +621,6 @@ def test_the_payload_answers_what_the_core_check_decides(world: World) -> None:
 
     assert answer["message"] == core.verdict.message
     assert answer["next"] == {"act": core.verdict.next.act, "message": core.verdict.next.message}
-    assert [(e["vault"], e["topic"], e["score"]) for e in answer["entries"]] == [
-        (e.vault, e.topic, e.score) for e in core.entries
+    assert [(e["vault"], e["topic"], e["score"], e["share"]) for e in answer["entries"]] == [
+        (e.vault, e.topic, e.score, e.share) for e in core.entries
     ]

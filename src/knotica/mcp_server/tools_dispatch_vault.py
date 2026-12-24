@@ -110,8 +110,10 @@ _MakeDefault = Annotated[
 _VAULT_DISPATCH_DESCRIPTION = (
     "Which knowledge bases (vaults) this machine has, what each covers, and which one a "
     "question belongs to. action=coverage answers, for a question, the vaults and topics whose "
-    "descriptions in the catalog cover it, how well, and when nothing does a gap report ready "
-    "to offer; call it before opening any vault for a question. It is a read: no model, nothing "
+    "catalog descriptions cover it or are close, how well and the next act: open the covering "
+    "topic, or search the home or nearest vault it names first and answer only from its pages; "
+    "when no topic covers it, it holds a gap report ready to offer if no vault is near or that "
+    "search does not answer. Call it before opening any vault. It is a read: no model, nothing "
     "billed, nothing written, and with no catalog built it says so. action=status reports the "
     "LIVE active vault, every configured vault, headless-LLM readiness and a misconfig list: "
     "never assume the active vault, it is resolved per call. action=list returns the configured "

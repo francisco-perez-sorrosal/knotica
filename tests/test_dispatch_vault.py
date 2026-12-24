@@ -526,6 +526,14 @@ def test_coverage_with_no_catalog_answers_so_and_routes_with_one_vault(vault_con
     assert (payload["state"], payload["reason"]) == ("no_catalog", "not_built")
 
 
+def test_the_description_says_coverage_sends_a_named_vault_to_be_searched_first() -> None:
+    said = vd._VAULT_DISPATCH_DESCRIPTION
+
+    assert "search the home or nearest vault it names first" in said
+    assert "answer only from its pages" in said
+    assert "gap report ready to offer" in said
+
+
 def test_charter_read_answers_the_named_vaults_charter(vault_config: Path) -> None:
     payload = _routed("charter_read", name="main")
 

@@ -1,9 +1,9 @@
-"""The one declaration of the cover threshold and the close fraction, with the record they come from.
+"""The one declaration of the numbers the check applies, with the two records they come from.
 
-The record is the catalog's falsifier, ``.ai-state/measurements/CATALOG_FALSIFIER.md``: it fixes
-the close fraction before any reading, and its reading on the calibration half sets the cover
-threshold the check applies. No other module states either number; every answer of the check
-states both thresholds it applied.
+``.ai-state/measurements/CATALOG_COVER_SHARE.md`` fixes the cover share. The catalog's falsifier,
+``.ai-state/measurements/CATALOG_FALSIFIER.md``, gives the close threshold: its reading set a cover
+threshold, which the check no longer applies as such, and it fixes the fraction of it that is close.
+No other module states any of these numbers; every answer of the check states the two it applied.
 """
 
 from __future__ import annotations
@@ -11,7 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-# The close threshold is the cover threshold times this, as the falsifier's record fixes it.
+# The share of a question's content words, by weight, at which an entry covers the question, as
+# CATALOG_COVER_SHARE.md fixes it.
+COVER_SHARE = 0.6
+
+# The close threshold is the falsifier's cover threshold times this, as that record fixes it.
 CLOSE_FRACTION = 0.5
 
 # The cover threshold the falsifier record's first reading set on the calibration half, at 100 pages.
@@ -19,7 +23,7 @@ COVER = 2.8935
 
 
 class Level(StrEnum):
-    """How well an entry covers a question; an entry below the close threshold has no level."""
+    """How well an entry covers a question; one that neither covers nor is close has no level."""
 
     COVERS = "covers"
     CLOSE = "close"
@@ -27,26 +31,27 @@ class Level(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Thresholds:
-    """The cover threshold and the close threshold it implies."""
+    """The share at which an entry covers a question, and the score at which another is close."""
 
-    cover: float
+    cover_share: float
+    close: float
 
     def __post_init__(self) -> None:
         # Written so that NaN, which compares false with everything, is refused as well.
-        if not self.cover > 0:
-            raise ValueError(f"the cover threshold must be above zero, not {self.cover!r}")
+        if not 0 < self.cover_share <= 1:
+            raise ValueError(
+                f"the cover share must be above zero and at most one, not {self.cover_share!r}"
+            )
+        if not self.close > 0:
+            raise ValueError(f"the close threshold must be above zero, not {self.close!r}")
 
-    @property
-    def close(self) -> float:
-        return self.cover * CLOSE_FRACTION
-
-    def level_of(self, score: float) -> Level | None:
-        """The level ``score`` reaches, or ``None`` below the close threshold."""
-        if score >= self.cover:
+    def level_of(self, share: float, score: float) -> Level | None:
+        """The level ``share`` or else ``score`` reaches, or ``None`` when neither reaches one."""
+        if share >= self.cover_share:
             return Level.COVERS
         if score >= self.close:
             return Level.CLOSE
         return None
 
 
-THRESHOLDS = Thresholds(COVER)
+THRESHOLDS = Thresholds(COVER_SHARE, COVER * CLOSE_FRACTION)

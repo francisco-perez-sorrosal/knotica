@@ -70,11 +70,13 @@ _CANNOT_ASK = (
 _NOTHING_CREATED = "The catalog was not created; nothing was written."
 _COVERAGE = "coverage"
 _BUILD_COMMAND = "knotica vault catalog --apply"
-_ENTRY_PREFIX = "  {level:<6} {score:7.4f}  "
+_ENTRY_PREFIX = "  {level:<6} {score:7.4f}  share {share:.4f}  "
 _NOT_CONFIGURED_MARK = " (not configured)"
 _REPORT_TITLE = "ready gap report (filed only on a person's go-ahead, with gap_report):"
 _REPORT_LABEL_COLUMN = 10
 _NOT_BUILT = "none is built on this machine."
+# The check's next act for a vault it names without saying it covers the question.
+_SEARCH_FIRST = "search_first"
 _COMMAND_COLUMN = 38
 _GROUP_COMMANDS = (
     ("charter --vault NAME", "print a vault's charter"),
@@ -537,7 +539,8 @@ def run_coverage(args: argparse.Namespace) -> int:
 
 
 def coverage_lines(answer: Mapping[str, Any]) -> list[str]:
-    """The check's text: verdict, entries, thresholds, the catalog, then the report or where to open."""
+    """The check's text: verdict, entries, thresholds, the catalog, then where to open, or where to
+    search first and the report."""
     if answer["state"] == "no_catalog":
         return _no_catalog_lines(answer)
     sentence = answer["message"]
@@ -546,21 +549,27 @@ def coverage_lines(answer: Mapping[str, Any]) -> list[str]:
     lines = _wrap("", "  ", f"{answer['verdict'].replace('_', ' ')}: {sentence}")
     lines += [_entry_line(entry) for entry in answer["entries"]]
     if answer["further_entries"]:
-        lines.append(f"  and {answer['further_entries']} more at or above the close threshold")
-    cover, close = answer["thresholds"]["cover"], answer["thresholds"]["close"]
-    lines.append(f"thresholds: covers from {cover:.4f}, close from {close:.4f}")
+        lines.append(f"  and {answer['further_entries']} more, covering or close")
+    share, close = answer["thresholds"]["cover_share"], answer["thresholds"]["close"]
+    lines.append(
+        f"thresholds: covers from a share of {share:.4f}, close from a score of {close:.4f}"
+    )
     lines += _catalog_lines(answer["catalog"])
     if answer["verdict"] == "covered":
         found = answer["covered_by"]
         lines.append(f"next: open {found['vault']}: vault={found['vault']} topic={found['topic']}")
     else:
+        if answer["next"]["act"] == _SEARCH_FIRST:
+            vault = answer["home"] or answer["nearest"]
+            lines += _wrap("", "  ", f"next: search first: vault={vault}")
         lines += _report_lines(answer["gap_report"])
     return lines
 
 
 def _entry_line(entry: Mapping[str, Any]) -> str:
-    """``  <level> <score>  <vault> / <topic>``, the name cut to keep the line within 80 columns."""
-    prefix = _ENTRY_PREFIX.format(level=entry["level"], score=entry["score"])
+    """``  <level> <score>  share <share>  <vault> / <topic>``, the name cut to keep the line
+    within 80 columns."""
+    prefix = _ENTRY_PREFIX.format(level=entry["level"], score=entry["score"], share=entry["share"])
     name = entry["vault"] if entry["topic"] is None else f"{entry['vault']} / {entry['topic']}"
     mark = "" if entry["configured"] else _NOT_CONFIGURED_MARK
     return prefix + common.truncate(name, _WIDTH - len(prefix) - len(mark)) + mark

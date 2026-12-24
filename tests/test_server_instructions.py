@@ -210,10 +210,17 @@ def test_instructions_never_answer_from_the_wiki_a_question_nothing_covers() -> 
     assert "go-ahead" in text
 
 
-def test_instructions_name_both_uncovered_cases_of_the_check() -> None:
-    text = _instructions_text()
-    assert "nothing covers the question" in text
-    assert re.search(r"a vault does and no topic of it does", text)
+def test_instructions_search_a_named_vault_first_and_answer_only_from_its_pages() -> None:
+    passage = _routing_passage()
+    assert re.search(r"Search first any home or nearest vault it names", passage)
+    assert re.search(r"answering only from what its pages hold", passage)
+
+
+def test_instructions_offer_a_gap_when_no_vault_is_near_or_that_search_does_not_answer() -> None:
+    passage = _routing_passage()
+    assert re.search(
+        r"no vault is near, or that search does not answer, offer [^.]*gap report", passage
+    )
 
 
 def test_instructions_fall_back_to_the_one_vault_scope_view_when_no_catalog_is_built() -> None:

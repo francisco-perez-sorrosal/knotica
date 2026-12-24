@@ -154,6 +154,14 @@ def test_paging_stops_at_the_floor_and_keeps_every_entry_at_or_above_it(tmp_path
     assert all(entry.score >= floor for entry in found.entries)
 
 
+def test_ranking_scores_the_text_as_given_with_its_dropped_words(tmp_path: Path) -> None:
+    alpha, beta = alpha_and_beta()
+
+    found = ranked(tmp_path, alpha, beta, question="what")
+
+    assert [(entry.vault, entry.topic) for entry in found.entries] == [("alpha", None)]
+
+
 def test_a_floor_above_every_score_lists_nothing(tmp_path: Path) -> None:
     alpha, beta = alpha_and_beta()
 
@@ -311,6 +319,6 @@ def test_the_module_reaches_the_search_the_catalog_the_configuration_and_the_err
         name == "__future__"
         or name.startswith(("knotica.search", "knotica.core.catalog"))
         or name in {"knotica.core.config", "knotica.core.errors"}
-        or name in {"dataclasses", "pathlib"}
+        or name in {"dataclasses", "math", "pathlib"}
         for name in imported
     ), imported

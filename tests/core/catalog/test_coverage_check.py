@@ -324,6 +324,25 @@ def test_the_answer_states_the_thresholds_it_applied(world: World) -> None:
     assert answered(world, T1_QUESTION).thresholds == THRESHOLDS
 
 
+def test_a_question_of_dropped_words_alone_is_covered_by_nothing_with_no_nearest_vault(
+    world: World,
+) -> None:
+    answer = answered(world, "how is it that this is so")
+
+    assert (answer.entries, answer.further) == ((), 0)
+    assert isinstance(answer.verdict, Uncovered) and answer.verdict.nearest is None
+
+
+def test_dropped_words_case_and_edge_punctuation_leave_the_answers_entries_and_verdict(
+    world: World,
+) -> None:
+    plain = answered(world, "rigging sails cacti")
+    dressed = answered(world, "What is the RIGGING of 'Sails', and how is it with cacti?")
+
+    assert plain.entries
+    assert (dressed.entries, dressed.verdict.message) == (plain.entries, plain.verdict.message)
+
+
 def test_the_answer_names_the_catalog_and_its_newest_build(world: World) -> None:
     answer = answered(world, T1_QUESTION)
 
@@ -358,8 +377,8 @@ def test_after_a_commit_an_added_vault_and_a_removed_one_the_answer_is_as_built_
 
     after = answered(world, question)
 
-    def scored(answer: Answered) -> list[tuple[str, str | None, str, float]]:
-        return [(e.vault, e.topic, e.level, e.score) for e in answer.entries]
+    def scored(answer: Answered) -> list[tuple[str, str | None, str, float, float]]:
+        return [(e.vault, e.topic, e.level, e.score, e.share) for e in answer.entries]
 
     assert scored(after) == scored(before)
     assert {e.vault for e in after.entries if not e.configured} == {"beta"}
@@ -432,10 +451,12 @@ def built_with_holes(seed: Path, root: Path) -> World:
 def test_an_unread_vault_nearest_the_question_is_listed_and_passed_over_for_a_read_one(
     vault_seed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Under the provisional cover, b1 covers "rigging"; a higher one leaves both entries close.
-    monkeypatch.setattr("knotica.core.catalog.coverage.THRESHOLDS", Thresholds(2.0))
+    # Alone, "rigging" is the whole of the question and b1 covers it; two words no page holds
+    # take its share below the cut, and a lower close threshold leaves both entries close.
+    monkeypatch.setattr("knotica.core.catalog.coverage.THRESHOLDS", Thresholds(0.6, 1.0))
+    question = f"rigging {NOWHERE_WORDS[0]} {NOWHERE_WORDS[1]}"
 
-    answer = answered(built_with_holes(vault_seed, tmp_path / "machine"), "rigging")
+    answer = answered(built_with_holes(vault_seed, tmp_path / "machine"), question)
 
     assert [(e.vault, e.topic, e.unreadable) for e in answer.entries] == [
         ("rigging", None, VaultProblem.MISSING),
@@ -509,11 +530,14 @@ def _wire(answer: Answered) -> bytes:
         "message": answer.verdict.message,
         "entries": [
             {"vault": e.vault, "topic": e.topic, "level": e.level, "score": round(e.score, 4)}
-            | {"configured": e.configured}
+            | {"share": e.share, "configured": e.configured}
             for e in answer.entries
         ],
         "further_entries": answer.further,
-        "thresholds": {"cover": answer.thresholds.cover, "close": answer.thresholds.close},
+        "thresholds": {
+            "cover_share": answer.thresholds.cover_share,
+            "close": answer.thresholds.close,
+        },
         "catalog": {
             "name": answer.catalog,
             "state": answer.freshness.state,
@@ -538,9 +562,11 @@ def test_an_answer_at_the_bounds_weighs_under_eight_kilobytes() -> None:
     question = ("question " * 112)[:1000]
     names = [f"team-vault-{n:02d}" for n in range(60)]
     found = tuple(
-        Found(Entry(names[n % 3], f"a-topic-{n:02d}", 0.9), 0, True, None) for n in range(25)
+        Found(Entry(names[n % 3], f"a-topic-{n:02d}", 0.9), 0.5432, 0, True, None)
+        for n in range(25)
     )
-    leveled = levels(found, Thresholds(1.0))
+    thresholds = Thresholds(cover_share=0.6, close=0.5)
+    leveled = levels(found, thresholds)
     stamp = Stamp(tuple(ReadEntry(n, folder_of(n), "f" * 40) for n in sorted(names[:40])))
     read = CatalogRead(
         stamp,
@@ -550,7 +576,7 @@ def test_an_answer_at_the_bounds_weighs_under_eight_kilobytes() -> None:
         "e" * 40,
     )
     answer = Answered(
-        verdict(leveled, question), leveled.listed, leveled.further, Thresholds(1.0), CATALOG, read
+        verdict(leveled, question), leveled.listed, leveled.further, thresholds, CATALOG, read
     )
     assert len(answer.entries) == 20 and len(question) == 1000
 

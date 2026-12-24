@@ -3,8 +3,9 @@
 A question is covered when a topic's entry covers it; a vault is its home when no topic covers it
 and a vault's own entry does; otherwise nothing covers it, and the nearest vault is the vault of
 the first listed entry when one is close. Every verdict but covered carries a ready report in the
-form ``gap_report`` takes, and says that the question is not answered here, that filing is a
-separate write on a person's go-ahead, and that creating a topic or a vault is a person's act.
+form ``gap_report`` takes, and says that filing is a separate write on a person's go-ahead and that
+creating a topic or a vault is a person's act. A verdict that names a vault says to search it first;
+one that names none says that the question is not answered here.
 """
 
 from __future__ import annotations
@@ -47,8 +48,11 @@ from knotica.store import LocalFSStore
 from support import bound
 from support.vault import git_commit_count, git_status_porcelain
 
-TWO = Thresholds(2.0)
-HIGH = Thresholds(1000.0)
+#: A built entry scoring this or more holds every word of the question, so it covers it.
+COVERING_SCORE = 2.0
+TWO = Thresholds(cover_share=0.6, close=1.0)
+#: No score of a searched world is close, and only a whole share covers.
+HIGH = Thresholds(cover_share=1.0, close=1000.0)
 QUESTION = "how do orchids bloom"
 TEN_WORDS = tuple(f"floorword{n}" for n in range(10))
 ELSEWHERE = tuple(f"nowhereword{n}" for n in range(10))
@@ -60,12 +64,38 @@ SEPARATE_WRITE = "separate write"
 GO_AHEAD = "go-ahead"
 PERSONS_ACT = "person's act"
 
+SEARCH_ALPHA_FIRST = (
+    "Search alpha before telling the user this question is not answered: pass vault=alpha to"
+    " search or query, and answer only from what its pages hold."
+)
+FILE_THE_READY_REPORT = (
+    f"{SEARCH_ALPHA_FIRST} If they do not answer it, tell the user so and offer the ready gap"
+    " report. File it with gap_report, passing its four fields, only on the user's go-ahead:"
+    " filing is a separate write. Creating a topic or a vault is a person's act."
+)
+ASK_FOR_A_TOPIC = (
+    f"{SEARCH_ALPHA_FIRST} If they do not answer it, tell the user so, offer the ready gap report"
+    " and say that a new topic in alpha is wanted. Creating a topic or a vault is a person's act;"
+    " once the person names an existing topic or creates one, file the report with gap_report, a"
+    " separate write, on their go-ahead."
+)
+ASK_FOR_A_TOPIC_OR_VAULT = (
+    "Tell the user this question is not answered here: nothing knotica holds covers it, and a new"
+    " topic or a new vault is wanted. Creating either is a person's act. Nothing can be filed"
+    " until a person names a topic; filing then is a separate write with gap_report, on their"
+    " go-ahead."
+)
+
 
 # --- builders -----------------------------------------------------------------------------------
 
 
+def share_at(score: float) -> float:
+    return 1.0 if score >= COVERING_SCORE else 0.0
+
+
 def at(vault: str, topic: str | None, score: float, *, unique_words: int = 0) -> Found:
-    return Found(Entry(vault, topic, score), unique_words, True, None)
+    return Found(Entry(vault, topic, score), share_at(score), unique_words, True, None)
 
 
 def verdict_of(*found: Found, thresholds: Thresholds = TWO, question: str = QUESTION) -> Verdict:
@@ -191,7 +221,7 @@ def test_the_home_report_names_the_homes_first_listed_close_topic() -> None:
 
     report = report_of(answer)
     assert (report.vault, report.topic, report.wanted) == ("alpha", "t2", NOTHING_WANTED)
-    assert answer.next.act == "offer_gap"
+    assert answer.next.act == "search_first"
 
 
 def test_the_home_report_names_no_topic_when_only_another_vaults_topic_is_close() -> None:
@@ -199,16 +229,15 @@ def test_the_home_report_names_no_topic_when_only_another_vaults_topic_is_close(
 
     report = report_of(answer)
     assert (report.vault, report.topic, report.wanted) == ("alpha", None, NEW_TOPIC)
-    assert answer.next.act == "offer_new_topic"
+    assert answer.next.act == "search_first"
     assert "a new topic in alpha is wanted" in answer.next.message
 
 
-def test_the_home_verdict_says_what_holds_and_that_it_is_not_answered_here() -> None:
+def test_the_home_verdict_says_what_holds_and_to_search_the_home_first() -> None:
     answer = verdict_of(at("alpha", None, 3.0))
 
     assert answer.message == (
-        "alpha is this question's home, and none of its topics covers it."
-        " It is not answered here: do not answer it from a vault as if it were covered."
+        "alpha is this question's home, and none of its topics covers it. Search alpha first."
     )
 
 
@@ -248,9 +277,13 @@ def test_with_nothing_close_there_is_no_nearest_vault_and_a_new_topic_or_vault_i
     [
         (
             (at("alpha", "t1", 1.5),),
-            "Nothing covers this question. The nearest vault is alpha.",
+            "Nothing covers this question. The nearest vault is alpha. Search alpha first.",
         ),
-        ((), "Nothing covers this question, and no vault is close."),
+        (
+            (),
+            "Nothing covers this question, and no vault is close. It is not answered here: do not"
+            " answer it from a vault as if it were covered.",
+        ),
     ],
     ids=["near", "none-close"],
 )
@@ -259,9 +292,7 @@ def test_the_uncovered_message_names_the_nearest_vault_or_that_none_is_close(
 ) -> None:
     answer = verdict_of(*found)
 
-    assert answer.message == (
-        f"{message} It is not answered here: do not answer it from a vault as if it were covered."
-    )
+    assert answer.message == message
 
 
 def _generated(seed: int) -> tuple[Found, ...]:
@@ -327,25 +358,52 @@ def test_the_question_is_carried_verbatim() -> None:
     assert report_of(verdict_of(question=question)).question == question
 
 
-@pytest.mark.parametrize(
-    "found",
-    [
-        (at("alpha", None, 3.0), at("alpha", "t1", 1.5)),
-        (at("alpha", None, 3.0),),
-        (at("alpha", "t1", 1.5),),
-        (at("alpha", None, 1.5),),
-        (),
-    ],
-    ids=["home-with-topic", "home-no-topic", "near-topic", "near-vault", "none-close"],
-)
-def test_every_verdict_but_covered_says_the_three_things_a_person_must_know(
-    found: tuple[Found, ...],
-) -> None:
-    message = verdict_of(*found).next.message
+NOT_COVERED = {
+    "home-with-topic": (at("alpha", None, 3.0), at("alpha", "t1", 1.5)),
+    "home-no-topic": (at("alpha", None, 3.0),),
+    "near-topic": (at("alpha", "t1", 1.5),),
+    "near-vault": (at("alpha", None, 1.5),),
+    "none-close": (),
+}
 
-    assert NOT_ANSWERED_HERE in message
+
+@pytest.mark.parametrize(
+    ("case", "named", "act", "message"),
+    [
+        ("home-with-topic", ("alpha", "t1"), "search_first", FILE_THE_READY_REPORT),
+        ("home-no-topic", ("alpha", None), "search_first", ASK_FOR_A_TOPIC),
+        ("near-topic", ("alpha", "t1"), "search_first", FILE_THE_READY_REPORT),
+        ("near-vault", ("alpha", None), "search_first", ASK_FOR_A_TOPIC),
+        ("none-close", (None, None), "offer_new_vault", ASK_FOR_A_TOPIC_OR_VAULT),
+    ],
+)
+def test_a_named_vault_is_searched_first_and_with_none_the_reports_own_act_stands(
+    case: str, named: tuple[str | None, str | None], act: str, message: str
+) -> None:
+    answer = verdict_of(*NOT_COVERED[case])
+
+    report = report_of(answer)
+    assert (report.vault, report.topic, report.question) == (*named, QUESTION)
+    assert (answer.next.act, answer.next.message) == (act, message)
+
+
+@pytest.mark.parametrize("case", NOT_COVERED)
+def test_every_verdict_but_covered_says_the_two_things_a_person_must_know(case: str) -> None:
+    message = verdict_of(*NOT_COVERED[case]).next.message
+
     assert SEPARATE_WRITE in message and GO_AHEAD in message
     assert PERSONS_ACT in message
+
+
+@pytest.mark.parametrize("case", NOT_COVERED)
+def test_a_verdict_says_the_question_is_not_answered_here_only_when_it_names_no_vault(
+    case: str,
+) -> None:
+    answer = verdict_of(*NOT_COVERED[case])
+
+    names_none = report_of(answer).vault is None
+    assert (NOT_ANSWERED_HERE in answer.message) is names_none
+    assert (NOT_ANSWERED_HERE in answer.next.message) is names_none
 
 
 # --- filing through the landed operation --------------------------------------------------------
@@ -406,7 +464,7 @@ UNREAD_REASON = "missing"
 
 def unread(vault: str, score: float, *, unique_words: int = 0) -> Found:
     """The entry of a vault the build could not read: its own, never a topic's."""
-    return Found(Entry(vault, None, score), unique_words, True, UNREAD_REASON)
+    return Found(Entry(vault, None, score), share_at(score), unique_words, True, UNREAD_REASON)
 
 
 def test_an_unread_vault_listed_first_is_passed_over_for_the_nearest_vault_and_its_report() -> None:
@@ -449,12 +507,12 @@ def test_an_unread_vault_scoring_past_cover_with_ten_unique_words_is_never_a_hom
         (
             (unread("gone", 1.9), at("beta", "b1", 1.5)),
             "Nothing covers this question. The nearest vault is beta; gone, which is nearer,"
-            " could not be read.",
+            " could not be read. Search beta first.",
         ),
         (
             (unread("gone", 1.9),),
             "Nothing covers this question, and no vault is close but gone, which could not be"
-            " read.",
+            " read. It is not answered here: do not answer it from a vault as if it were covered.",
         ),
     ],
     ids=["a-read-vault-further", "only-unread-close"],
@@ -464,9 +522,7 @@ def test_the_uncovered_message_names_the_nearer_vault_that_could_not_be_read(
 ) -> None:
     answer = verdict_of(*found)
 
-    assert answer.message == (
-        f"{message} It is not answered here: do not answer it from a vault as if it were covered."
-    )
+    assert answer.message == message
 
 
 def _generated_with_unread(seed: int) -> tuple[Found, ...]:

@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from knotica.core.catalog.coverage import Found, Leveled, levels, rank  # noqa: E402
+from knotica.core.catalog.coverage import Entry, rank  # noqa: E402
 from knotica.core.catalog.listing import (  # noqa: E402
     Chartered,
     CharterCoverage,
@@ -39,7 +39,7 @@ from knotica.core.catalog.listing import (  # noqa: E402
 )
 from knotica.core.catalog.render import render  # noqa: E402
 from knotica.core.catalog.stamp import Stamp, stamp_of  # noqa: E402
-from knotica.core.catalog.thresholds import Level, Thresholds  # noqa: E402
+from knotica.core.catalog.thresholds import CLOSE_FRACTION  # noqa: E402
 from knotica.search import RipgrepBackend  # noqa: E402
 
 SEED = 20261219
@@ -208,18 +208,20 @@ class Scored:
     """What each router gave one question, before any threshold is applied."""
 
     question: Question
-    found: tuple[Found, ...]
+    found: tuple[Entry, ...]
     best_vault: str | None
     best_score: float
 
     @property
     def top_score(self) -> float:
-        return self.found[0].entry.score if self.found else 0.0
+        return self.found[0].score if self.found else 0.0
 
-    def covering(self, cover: float) -> tuple[Leveled, ...]:
-        """The entries that cover the question at ``cover``, in the check's order."""
-        decided = levels(self.found, Thresholds(cover)).entries
-        return tuple(entry for entry in decided if entry.level is Level.COVERS)
+    def covering(self, cover: float) -> tuple[Entry, ...]:
+        """The entries scoring at or above ``cover``, the rule measured here, in the check's order."""
+        covering = (entry for entry in self.found if entry.score >= cover)
+        return tuple(
+            sorted(covering, key=lambda e: (-e.score, e.vault, e.topic is not None, e.topic or ""))
+        )
 
     def catalog_right(self, cover: float) -> bool:
         """Whether the vault of the first covering entry, if any, is the question's vault."""
@@ -237,9 +239,8 @@ class Scored:
         return (self.best_vault if self.best_score >= threshold else None) == self.question.vault
 
 
-def found_in_catalog(catalog: Path, stamp: Stamp, question: str) -> tuple[Found, ...]:
-    ranked = rank(catalog, stamp, question, 0.0, in_process=True)
-    return tuple(Found(entry, 0, True, None) for entry in ranked.entries)
+def found_in_catalog(catalog: Path, stamp: Stamp, question: str) -> tuple[Entry, ...]:
+    return rank(catalog, stamp, question, 0.0, in_process=True).entries
 
 
 def search_each_vault(backends: dict[str, RipgrepBackend], q: str) -> tuple[str | None, float]:
@@ -324,7 +325,7 @@ def report(reading: Reading, seed: int) -> list[str]:
         f"{PAGES} pages: reading half {len(reading.scored)}; catalog correct {sum(catalog)};"
         f" direct correct {sum(direct)}; b {reading.b}; c {reading.c}; verdict {word};"
         f" cover threshold {reading.cover:.4f}; direct threshold {reading.direct:.4f};"
-        f" close threshold {Thresholds(reading.cover).close:.4f}",
+        f" close threshold {reading.cover * CLOSE_FRACTION:.4f}",
         *(f"{pages} pages: {CANNOT_TELL} (read at step 3.6)" for pages in (1000, 10000)),
         f"catalog: in scope {reading.accuracy(catalog, in_scope=True)},"
         f" out of scope {reading.accuracy(catalog, in_scope=False)};"

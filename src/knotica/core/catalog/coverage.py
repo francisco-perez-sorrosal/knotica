@@ -1,14 +1,16 @@
 """The answerability check: search the listing, map hits to entries, and answer a verdict.
 
-The existing search scores the question against the catalog's scored folder alone, so the corpus
-statistics are the coverage texts' and nothing the catalog says elsewhere moves a score. A hit is
-mapped to the entry it names through the stamp (a vault) and the page's own first line (a topic),
-never by decoding a path; every other hit names no entry and is dropped.
+The existing search scores the question's content words, those the headless query's own query
+builder keeps, against the catalog's scored folder alone, so the corpus statistics are the coverage
+texts' and nothing the catalog says elsewhere moves a score. A hit is mapped to the entry it names
+through the stamp (a vault) and the page's own first line (a topic), never by decoding a path;
+every other hit names no entry and is dropped.
 
-An entry's level comes from its score and the thresholds, with one guarantee the score cannot
-give: an entry whose coverage text alone holds ten distinct words of the question covers it,
-whatever the cover threshold. That is a count over the pages of the hits, because the search
-reads back no per-word data.
+An entry covers the question when the content words its coverage text holds weigh at least the
+cover share of them all, each word weighing what the search gives it over the listing; one that does
+not is close by its score. One guarantee stands beside the share: an entry whose coverage text alone
+holds ten distinct content words covers the question, whatever the cover share. Both are read from
+the pages of the hits, because the search reads back no per-word data.
 
 ``check`` is the one entry: it refuses a question that breaks its rule and a machine with no
 knowledge vault, answers that there is no catalog rather than "nothing covers", and otherwise
@@ -17,6 +19,7 @@ answers from the catalog as it stands with how current it is. It writes nothing 
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -29,6 +32,7 @@ from knotica.core.catalog.thresholds import THRESHOLDS, Level, Thresholds
 from knotica.core.config import ConfigProblem, ConfiguredVaults, VaultProblem
 from knotica.core.errors import ErrorCode, KnoticaError, NotConfiguredCause
 from knotica.search import MAX_PAGE_SIZE, RipgrepBackend, SearchResult
+from knotica.search.retrieval import question_to_search_query
 
 # The two page shapes ``render`` writes under the scored folder; a test renders a listing and
 # ranks it so that a change to either spelling there fails here.
@@ -36,12 +40,14 @@ _VAULT_PAGE = "vault.md"
 _TOPICS_FOLDER = "topics"
 _HEADING = "# "
 
-# An entry covers a question when this many distinct words of it occur in its coverage text and
-# in no other entry's, whatever its score.
+# An entry covers a question when this many distinct content words of it occur in its coverage text
+# and in no other entry's, whatever its share.
 _FLOOR_WORDS = 10
 _LISTED_AT_MOST = 20
-# The floor's count needs every entry holding a word of the question, whatever it scores.
+# The share and the floor's count need every page holding a word of the question, whatever it scores.
 _EVERY_SCORE = 0.0
+# A share is stated, and compared with the cover share, at the precision the search gives a score.
+_SHARE_DECIMALS = 4
 
 _QUESTION_AT_MOST = 1000
 _QUESTION_REFUSED = "vault action=coverage failed because the question {}."
@@ -73,12 +79,14 @@ class Ranked:
 
 @dataclass(frozen=True, slots=True)
 class Found:
-    """What decides an entry's level: its score, its words no other entry holds, its vault's state.
+    """What decides an entry's level: its score, the share of the question's content words it holds
+    by weight, how many of them no other entry holds, and its vault's state.
 
     ``unreadable`` is the reason the build could not read the entry's vault, or ``None``.
     """
 
     entry: Entry
+    share: float
     unique_words: int
     configured: bool
     unreadable: str | None
@@ -92,6 +100,7 @@ class Leveled:
     topic: str | None
     level: Level
     score: float
+    share: float
     configured: bool
     unreadable: str | None
 
@@ -124,19 +133,26 @@ class Want:
     offer: str
 
 
+# A named vault's pages may answer what its coverage text does not say, so they are asked before
+# the user hears of a gap.
+_SEARCH_FIRST = (
+    "Search {vault} before telling the user this question is not answered: pass vault={vault} to"
+    " search or query, and answer only from what its pages hold."
+)
 NOTHING_WANTED = Want(
     "none",
-    "offer_gap",
-    "Tell the user this question is not answered here and offer the ready gap report. File it"
-    " with gap_report, passing its four fields, only on the user's go-ahead: filing is a separate"
-    " write. Creating a topic or a vault is a person's act.",
+    "search_first",
+    _SEARCH_FIRST + " If they do not answer it, tell the user so and offer the ready gap report."
+    " File it with gap_report, passing its four fields, only on the user's go-ahead: filing is a"
+    " separate write. Creating a topic or a vault is a person's act.",
 )
 NEW_TOPIC = Want(
     "new_topic",
-    "offer_new_topic",
-    "Tell the user this question is not answered here and that a new topic in {vault} is wanted."
-    " Creating a topic or a vault is a person's act; once the person names an existing topic or"
-    " creates one, file the report with gap_report, a separate write, on their go-ahead.",
+    "search_first",
+    _SEARCH_FIRST + " If they do not answer it, tell the user so, offer the ready gap report and"
+    " say that a new topic in {vault} is wanted. Creating a topic or a vault is a person's act;"
+    " once the person names an existing topic or creates one, file the report with gap_report, a"
+    " separate write, on their go-ahead.",
 )
 NEW_TOPIC_OR_VAULT = Want(
     "new_topic_or_vault",
@@ -146,6 +162,8 @@ NEW_TOPIC_OR_VAULT = Want(
     " until a person names a topic; filing then is a separate write with gap_report, on their"
     " go-ahead.",
 )
+# A verdict's sentence ends with one of these, as it names a vault or none.
+_SEARCH_IT_FIRST = " Search {} first."
 _NOT_ANSWERED = " It is not answered here: do not answer it from a vault as if it were covered."
 
 
@@ -210,9 +228,8 @@ class NoTopic:
 
     @property
     def message(self) -> str:
-        return (
-            f"{self.home} is this question's home, and none of its topics covers it.{_NOT_ANSWERED}"
-        )
+        found = f"{self.home} is this question's home, and none of its topics covers it."
+        return found + _SEARCH_IT_FIRST.format(self.home)
 
     @property
     def next(self) -> Next:
@@ -236,10 +253,12 @@ class Uncovered:
         if self.nearest is None:
             found = "Nothing covers this question, and no vault is close"
             passed_over = f" but {self.nearer_unread}, which could not be read"
+            then = _NOT_ANSWERED
         else:
             found = f"Nothing covers this question. The nearest vault is {self.nearest}"
             passed_over = f"; {self.nearer_unread}, which is nearer, could not be read"
-        return f"{found}{passed_over if self.nearer_unread else ''}.{_NOT_ANSWERED}"
+            then = _SEARCH_IT_FIRST.format(self.nearest)
+        return f"{found}{passed_over if self.nearer_unread else ''}.{then}"
 
     @property
     def next(self) -> Next:
@@ -334,13 +353,29 @@ def assess(
     in_process: bool = False,
 ) -> Levels:
     """The level of every entry for ``question``; ``configured`` names the vaults still configured."""
-    pages, _ = _pages_at_or_above(catalog_root, stamp, question, _EVERY_SCORE, in_process)
-    counts = unique_word_counts(question, tuple(text for _, text in pages))
+    words = content_words(question)
+    query = " ".join(words)
+    pages = _pages_at_or_above(catalog_root, stamp, query, _EVERY_SCORE, in_process)
+    # A word's weight counts every page holding it, the ones that name no entry included.
+    weights = _word_weights(words, tuple(text for _, text in pages), _listed_pages(catalog_root))
+    entries = tuple((entry, text) for entry, text in pages if entry is not None)
+    counts = unique_word_counts(query, tuple(text for _, text in entries))
     found = tuple(
-        Found(entry, count, entry.vault in configured, _hole_reason(stamp, entry.vault))
-        for (entry, _), count in zip(pages, counts, strict=True)
+        Found(
+            entry,
+            _share_of(text, weights),
+            count,
+            entry.vault in configured,
+            _hole_reason(stamp, entry.vault),
+        )
+        for (entry, text), count in zip(entries, counts, strict=True)
     )
     return levels(found, thresholds)
+
+
+def content_words(question: str) -> tuple[str, ...]:
+    """The words of ``question`` the headless query's builder keeps, lower-cased, each once."""
+    return tuple(dict.fromkeys(question_to_search_query(question).lower().split()))
 
 
 def levels(found: tuple[Found, ...], thresholds: Thresholds) -> Levels:
@@ -349,8 +384,8 @@ def levels(found: tuple[Found, ...], thresholds: Thresholds) -> Levels:
     return Levels(tuple(sorted((each for each in leveled if each is not None), key=_order)))
 
 
-def unique_word_counts(question: str, texts: tuple[str, ...]) -> tuple[int, ...]:
-    """For each text, the distinct words of ``question`` it holds and no other text holds.
+def unique_word_counts(query: str, texts: tuple[str, ...]) -> tuple[int, ...]:
+    """For each text, the distinct words of ``query`` it holds and no other text holds.
 
     Words are split and matched as the search matches them: on white space, case-insensitively,
     anywhere in the text, so a word inside another text's longer word is shared with it.
@@ -358,7 +393,7 @@ def unique_word_counts(question: str, texts: tuple[str, ...]) -> tuple[int, ...]
     lowered = tuple(text.lower() for text in texts)
     holders = [
         tuple(index for index, text in enumerate(lowered) if word in text)
-        for word in {word.lower() for word in question.split()}
+        for word in {word.lower() for word in query.split()}
     ]
     return tuple(holders.count((index,)) for index in range(len(texts)))
 
@@ -396,8 +431,42 @@ def rank(
     ``in_process`` asks the search for its own walk instead of ripgrep, so that no word of the
     question is on a child process's command line; both engines rank a catalog alike.
     """
-    pages, hits = _pages_at_or_above(catalog_root, stamp, question, floor, in_process)
-    return Ranked(tuple(entry for entry, _ in pages), hits)
+    pages = _pages_at_or_above(catalog_root, stamp, question, floor, in_process)
+    return Ranked(tuple(entry for entry, _ in pages if entry is not None), len(pages))
+
+
+def _word_weights(
+    words: tuple[str, ...], hit_texts: tuple[str, ...], listed_pages: int
+) -> dict[str, float]:
+    """What each word weighs: the search's own inverse document frequency over the listing.
+
+    ``hit_texts`` are the pages holding any of the words, so every other listed page holds none.
+    """
+    lowered = tuple(text.lower() for text in hit_texts)
+    holding = {word: sum(word in text for text in lowered) for word in words}
+    return {
+        word: math.log(1 + (listed_pages - count + 0.5) / (count + 0.5))
+        for word, count in holding.items()
+    }
+
+
+def _share_of(text: str, weights: dict[str, float]) -> float:
+    """The weight of the words ``text`` holds over the weight of them all; 0 when that is 0."""
+    total = sum(weights.values())
+    if total <= 0:
+        return 0.0
+    lowered = text.lower()
+    held = sum(weight for word, weight in weights.items() if word in lowered)
+    return round(held / total, _SHARE_DECIMALS)
+
+
+def _listed_pages(catalog_root: Path) -> int:
+    """How many pages the search counts in the scored folder: its Markdown files, none hidden."""
+    folder = catalog_root / SCORED_FOLDER
+    return sum(
+        page.is_file() and not any(part.startswith(".") for part in page.relative_to(folder).parts)
+        for page in folder.rglob("*.md")
+    )
 
 
 def _leveled(found: Found, thresholds: Thresholds) -> Leveled | None:
@@ -405,17 +474,24 @@ def _leveled(found: Found, thresholds: Thresholds) -> Leveled | None:
     if level is None:
         return None
     entry = found.entry
-    return Leveled(entry.vault, entry.topic, level, entry.score, found.configured, found.unreadable)
+    return Leveled(
+        entry.vault,
+        entry.topic,
+        level,
+        entry.score,
+        found.share,
+        found.configured,
+        found.unreadable,
+    )
 
 
 def _level_of(found: Found, thresholds: Thresholds) -> Level | None:
-    level = thresholds.level_of(found.entry.score)
     if found.unreadable is not None:
         # Such a vault's only coverage text is its name, which never speaks for what it holds.
-        return None if level is None else Level.CLOSE
+        return Level.CLOSE if found.entry.score >= thresholds.close else None
     if found.unique_words >= _FLOOR_WORDS:
         return Level.COVERS
-    return level
+    return thresholds.level_of(found.share, found.entry.score)
 
 
 def _order(entry: Leveled) -> tuple[float, str, bool, str]:
@@ -434,21 +510,20 @@ def _hole_reason(stamp: Stamp, vault: str) -> str | None:
 
 
 def _pages_at_or_above(
-    catalog_root: Path, stamp: Stamp, question: str, floor: float, in_process: bool
-) -> tuple[tuple[tuple[Entry, str], ...], int]:
-    """Each entry scoring at or above ``floor`` with its page's text, and the number of hits."""
+    catalog_root: Path, stamp: Stamp, query: str, floor: float, in_process: bool
+) -> tuple[tuple[Entry | None, str], ...]:
+    """Each hit at or above ``floor``: the entry it names, ``None`` for none, and its page's text."""
     backend = RipgrepBackend(catalog_root, in_process=in_process)
-    hits = _hits_at_or_above(backend, question, floor)
-    pages = (_page_of(catalog_root, stamp, hit) for hit in hits)
-    return tuple(page for page in pages if page is not None), len(hits)
+    hits = _hits_at_or_above(backend, query, floor)
+    return tuple(_page_of(catalog_root, stamp, hit) for hit in hits)
 
 
-def _hits_at_or_above(backend: RipgrepBackend, question: str, floor: float) -> list[SearchResult]:
+def _hits_at_or_above(backend: RipgrepBackend, query: str, floor: float) -> list[SearchResult]:
     """Every hit scoring at or above ``floor``, paging only while the scores stay there."""
     hits: list[SearchResult] = []
     cursor = ""
     while True:
-        page = backend.search(question, topic=SCORED_FOLDER, cursor=cursor, limit=MAX_PAGE_SIZE)
+        page = backend.search(query, topic=SCORED_FOLDER, cursor=cursor, limit=MAX_PAGE_SIZE)
         hits.extend(result for result in page.results if result.score >= floor)
         # Results come in score order, so a page that ends below the floor ends the walk.
         if not page.has_more or page.results[-1].score < floor:
@@ -456,19 +531,21 @@ def _hits_at_or_above(backend: RipgrepBackend, question: str, floor: float) -> l
         cursor = page.next_cursor
 
 
-def _page_of(catalog_root: Path, stamp: Stamp, hit: SearchResult) -> tuple[Entry, str] | None:
-    """The entry a hit names and its page's text, or ``None`` when it names none."""
-    text = _text_of(catalog_root / hit.path)
+def _page_of(catalog_root: Path, stamp: Stamp, hit: SearchResult) -> tuple[Entry | None, str]:
+    text = _text_of(catalog_root / hit.path) or ""
+    return _entry_named_by(stamp, hit, text), text
+
+
+def _entry_named_by(stamp: Stamp, hit: SearchResult, text: str) -> Entry | None:
+    """The entry a hit names, or ``None`` when it names none."""
     match PurePosixPath(hit.path).parts:
         case (_, folder, name) if name == _VAULT_PAGE:
             vault = stamp.name_of(folder)
-            return None if vault is None else (Entry(vault, None, hit.score), text or "")
+            return None if vault is None else Entry(vault, None, hit.score)
         case (_, folder, folder_name, _) if folder_name == _TOPICS_FOLDER:
             vault = stamp.name_of(folder)
             topic = _topic_named_by(text)
-            if vault is None or topic is None:
-                return None
-            return Entry(vault, topic, hit.score), text or ""
+            return None if vault is None or topic is None else Entry(vault, topic, hit.score)
         case _:
             return None
 
@@ -480,9 +557,9 @@ def _text_of(page: Path) -> str | None:
         return None
 
 
-def _topic_named_by(text: str | None) -> str | None:
+def _topic_named_by(text: str) -> str | None:
     """The topic a page names in its first line, ``# <name>``, or ``None`` when it names none."""
-    first_line = (text or "").split("\n", 1)[0]
+    first_line = text.split("\n", 1)[0]
     name = first_line.removeprefix(_HEADING) if first_line.startswith(_HEADING) else ""
     return name or None
 
