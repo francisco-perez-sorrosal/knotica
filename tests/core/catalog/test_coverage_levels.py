@@ -376,6 +376,43 @@ def test_an_entrys_share_is_the_weight_of_the_words_it_holds_over_that_of_every_
     }
 
 
+def test_a_word_a_page_writes_with_a_capital_weighs_as_a_word_that_page_holds(
+    tmp_path: Path,
+) -> None:
+    # "Orchids" and "Bromeliads" stand capitalised on t1's page alone, of five; "nowhere0" on none.
+    alpha, beta = alpha_and_beta(("Orchids and Bromeliads",))
+    once, never = weight(5, 1), weight(5, 0)
+
+    result = assessed(tmp_path, alpha, beta, question="orchids bromeliads nowhere0", thresholds=LOW)
+
+    share = round(2 * once / (2 * once + never), 4)
+    assert [(e.topic, e.share) for e in result.listed] == [("t1", share)]
+
+
+def test_a_share_is_rounded_before_it_is_held_to_the_cover_share(tmp_path: Path) -> None:
+    # Seven pages, each of five words on three of them: t1 holds three words, t2 and t3 all five,
+    # b1 the other two. Three of five equal weights are the cover share, and the quotient of their
+    # floating-point sums falls just under it.
+    words = ("orchids", "bromeliads", "ferns", "mosses", "lichens")
+    alpha = a_vault(
+        "alpha",
+        a_topic("t1", covers=words[:3]),
+        a_topic("t2", covers=words),
+        a_topic("t3", covers=words),
+    )
+    beta = a_vault("beta", a_topic("b1", covers=words[3:]), a_topic("b2", covers=("rigging",)))
+    each = weight(7, 3)
+    assert (each + each + each) / sum([each] * 5) < 0.6
+
+    result = assessed(tmp_path, alpha, beta, question=" ".join(words), thresholds=HIGH)
+
+    assert {(e.topic, e.level, e.share) for e in result.listed} == {
+        ("t1", Level.COVERS, 0.6),
+        ("t2", Level.COVERS, 1.0),
+        ("t3", Level.COVERS, 1.0),
+    }
+
+
 def test_a_page_that_names_no_entry_still_counts_in_a_words_weight(tmp_path: Path) -> None:
     listing = Listing.of(alpha_and_beta(("orchids",)))
     assert isinstance(listing, Listing)
