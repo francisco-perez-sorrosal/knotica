@@ -285,6 +285,38 @@ def test_rejects_an_index_whose_status_disagrees_with_the_record(
     assert "DECISIONS_INDEX.md says status `superseded`" in capsys.readouterr().err
 
 
+def test_accepts_an_index_that_marks_a_record_as_narrowed_by_a_later_one(
+    corpus: Callable[..., int],
+) -> None:
+    narrowed = "# Decisions Index\n\n| ID | Title | Status |\n|--|--|--|\n" + (
+        "| dec-001 | t | accepted (narrowed by dec-002) | architectural | 2026-01-01 | tags | s |\n"
+        "| dec-002 | t | accepted | architectural | 2026-01-01 | tags | s |\n"
+    )
+
+    exit_code = corpus(
+        {
+            "001-a.md": adr("dec-001", superseded_in_part_by="[dec-002]"),
+            "002-b.md": adr("dec-002", supersedes_in_part="[dec-001]"),
+        },
+        index=narrowed,
+    )
+
+    assert exit_code == 0
+
+
+def test_a_record_marked_as_narrowed_is_still_held_to_its_status(
+    corpus: Callable[..., int], capsys
+) -> None:
+    stale = "# Decisions Index\n\n| ID | Title | Status |\n|--|--|--|\n" + (
+        "| dec-001 | t | superseded (narrowed by dec-002) | architectural | 2026-01-01 | tags | s |\n"
+    )
+
+    exit_code = corpus({"001-a.md": adr("dec-001")}, index=stale)
+
+    assert exit_code == 1
+    assert "DECISIONS_INDEX.md says status `superseded`" in capsys.readouterr().err
+
+
 def test_rejects_an_index_missing_a_decision(corpus: Callable[..., int], capsys) -> None:
     empty = "# Decisions Index\n\n| ID | Title | Status |\n|--|--|--|\n"
 

@@ -226,6 +226,13 @@ def _check_affected_files(identifier: str, frontmatter: dict[str, Any]) -> list[
     return failures
 
 
+#: A row's id and its status. The generator follows the status of a record a later one narrows
+#: with a note, ``accepted (narrowed by dec-NNN)``; the note is not part of the status.
+_INDEX_ROW = re.compile(
+    r"^\|\s*(dec-\d+)\s*\|[^|]*\|\s*([a-z-]+)(?:\s+\([^|)]*\))?\s*\|", re.MULTILINE
+)
+
+
 def _check_index_freshness(finalized: dict[str, dict[str, Any]]) -> list[str]:
     """`DECISIONS_INDEX.md` has one row per finalized ADR, with a matching status.
 
@@ -239,7 +246,7 @@ def _check_index_freshness(finalized: dict[str, dict[str, Any]]) -> list[str]:
     if not INDEX_PATH.exists():
         return [f"{INDEX_PATH.name} is missing; regenerate with scripts/regenerate_adr_index.py"]
     text = INDEX_PATH.read_text(encoding="utf-8")
-    rows = dict(re.findall(r"^\|\s*(dec-\d+)\s*\|[^|]*\|\s*([a-z-]+)\s*\|", text, re.MULTILINE))
+    rows = dict(_INDEX_ROW.findall(text))
     failures = []
     for identifier, frontmatter in sorted(finalized.items()):
         if identifier not in rows:
