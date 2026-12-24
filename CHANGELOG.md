@@ -1,3 +1,19 @@
+## v0.6.0 (2026-12-24)
+
+### BREAKING CHANGE
+
+- since 32f0a991 the coverage check's answer holds
+thresholds.cover_share in place of thresholds.cover, each entry holds
+share, and next.act gives search_first where it gave offer_gap and
+offer_new_topic.
+
+### Fix
+
+- **scripts**: Read a narrowed record's row in the index
+- **catalog**: Give an unread vault's entry its reason
+- **catalog**: Wrap the check's long printed lines
+- **catalog**: Cover by the share of content words
+
 ## v0.5.0 (2026-12-23)
 
 ### Feat
