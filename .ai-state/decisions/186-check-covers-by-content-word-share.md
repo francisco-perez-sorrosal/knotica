@@ -1,7 +1,8 @@
 ---
-id: dec-draft-94d61b95
+id: dec-186
+draft_id: dec-draft-94d61b95
 title: "The check covers by the share of content words and names a vault to search first"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-24
 summary: "vault action=coverage asks the search with the question's content words; an entry covers exactly when its coverage text holds at least 60% of them by weight, and is close when it does not cover and its score reaches the close threshold. A verdict that names a home or a nearest vault tells its reader to search that vault first and to offer the gap report only when its pages do not answer. The falsifier's cover threshold is no longer applied by the check."

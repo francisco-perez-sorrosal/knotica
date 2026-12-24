@@ -15,6 +15,7 @@ affected_files:
   - src/knotica/search/ripgrep.py
   - src/knotica/mcp_server/tools_gaps.py
 affected_reqs: []
+superseded_in_part_by: [dec-186]
 dissent: "A model judging coverage would read meaning where BM25 reads words, and a client-side judgement would let the client's LLM decide how well; both lose determinism and testability, and the first bills. Refuted if the owner's questions after landing are routed wrongly mostly because of wording rather than coverage text."
 ---
 
