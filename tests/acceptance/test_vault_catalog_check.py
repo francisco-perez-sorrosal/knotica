@@ -5,12 +5,18 @@ topics cover a question and how well, a verdict, and a gap report ready to file 
 covers it. It never files, never asks a model and writes nothing. With no catalog it says so
 rather than "nothing covers"; from a catalog that is not current it says what is out of date.
 
-Every answer read through ``asked`` is held to the scoring rules (both thresholds, the levels,
-the order, at most twenty entries) and to the sentences every verdict but covered carries.
+An entry covers a question by the share of the question's content words its coverage text
+holds; its score orders the entries and says which of the others are close. A vault the check
+names without a topic that covers the question is searched first.
+
+Every answer read through ``asked`` is held to the scoring rules (the cover share, the close
+threshold, the levels, the order, at most twenty entries), to the verdict and the ready report
+its entries give, and to the next act and the sentences of its verdict.
 """
 
 from __future__ import annotations
 
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -29,18 +35,20 @@ from drivers.vault_catalog_acts import (
     asked,
     catalog_created,
     check,
-    expected_report_topic,
     policy_granting_only_read,
 )
 from drivers.vault_catalog_answers import (
     CANNOT_BE_READ,
+    CLOSE,
     COVERED,
+    COVERS,
     HOME_VAULT,
     NEW_TOPIC,
     NEW_TOPIC_OR_VAULT,
     NONE_BUILT,
     NOTHING_COVERS,
     checked,
+    listing_texts,
 )
 from drivers.vault_catalog_world import (
     ALPHA,
@@ -52,11 +60,13 @@ from drivers.vault_catalog_world import (
     BETA,
     BETA_TOPICS,
     DELTA,
+    GAMMA,
     T1,
     T1_COVERS_WORDS,
     T1_LEAVES_OUT_WORDS,
     T2,
     T2_PAGE_ENTRY_WORDS,
+    T3,
     UNCOVERED_WORDS,
     Machine,
     alpha_charter,
@@ -307,6 +317,106 @@ def test_the_name_of_one_of_betas_topics_lists_that_topic(machine: Machine) -> N
     assert (BETA, BETA_TOPICS[1]) in [(e.vault, e.topic) for e in entries]
 
 
+def _holding(word: str) -> set[tuple[str, str | None]]:
+    """The entries whose page of the catalog's listing holds ``word``."""
+    return {entry for entry, text in listing_texts().items() if word in text.lower()}
+
+
+def test_an_entry_states_the_weighted_share_of_the_questions_words_its_text_holds(
+    machine: Machine,
+) -> None:
+    _catalogued(machine)
+    held, unheld = T1_COVERS_WORDS[:3], UNCOVERED_WORDS[:2]
+    listing = {
+        (ALPHA, None), (ALPHA, T1), (ALPHA, T2), (ALPHA, T3),
+        (BETA, None), (BETA, BETA_TOPICS[0]), (BETA, BETA_TOPICS[1]), (GAMMA, None),
+    }  # fmt: skip
+    assert set(listing_texts()) == listing
+    assert [_holding(w) for w in (*held, *unheld)] == [{(ALPHA, T1)}] * 3 + [set()] * 2
+    on_one_page_of_eight = math.log(1 + (8 - 1 + 0.5) / (1 + 0.5))
+    on_no_page_of_eight = math.log(1 + (8 - 0 + 0.5) / (0 + 0.5))
+
+    answered = asked(" ".join([*held, *unheld]))
+
+    (t1,) = answered.entries
+    share = 3 * on_one_page_of_eight / (3 * on_one_page_of_eight + 2 * on_no_page_of_eight)
+    assert (t1.vault, t1.topic, t1.share) == (ALPHA, T1, pytest.approx(share, abs=5.1e-5))
+    assert t1.level == (COVERS if share >= answered.cover_share else CLOSE)
+
+
+def test_one_word_that_alphas_and_t1s_texts_alone_hold_is_covered_by_t1_whatever_its_score(
+    machine: Machine,
+) -> None:
+    word = T1_COVERS_WORDS[0]
+    charter = alpha_charter()
+    approved(ALPHA, {**charter, "covers": [*charter["covers"], word]})
+    catalog_created(machine.root / CATALOG)
+    assert _holding(word) == {(ALPHA, None), (ALPHA, T1)}
+
+    answered = asked(word)
+
+    t1 = next(e for e in answered.entries if (e.vault, e.topic) == (ALPHA, T1))
+    assert (answered.verdict, t1.level, t1.share) == (COVERED, COVERS, 1.0)
+    assert t1.score < answered.close_threshold, "the world no longer scores t1 below close"
+
+
+def test_one_word_of_six_found_in_t1s_covers_does_not_make_t1_cover_the_question(
+    machine: Machine,
+) -> None:
+    _catalogued(machine)
+    unheld = (*UNCOVERED_WORDS, "harpsichord")
+    assert [_holding(w) for w in (T1_COVERS_WORDS[0], *unheld)] == [{(ALPHA, T1)}] + [set()] * 5
+
+    answered = asked(" ".join([T1_COVERS_WORDS[0], *unheld]))
+
+    assert answered.verdict == NOTHING_COVERS
+    assert [e for e in answered.entries if e.level == COVERS] == []
+
+
+def test_a_question_of_only_dropped_words_lists_nothing_and_has_no_nearest_vault(
+    machine: Machine,
+) -> None:
+    _catalogued(machine)
+
+    answered = asked("how is it that this is so")
+
+    assert (answered.entries, answered.verdict, answered.nearest_vault) == (
+        [],
+        NOTHING_COVERS,
+        None,
+    )
+
+
+def test_dropped_words_letter_case_and_punctuation_at_words_edges_change_nothing(
+    machine: Machine,
+) -> None:
+    _catalogued(machine)
+    first, second, third = T1_COVERS_WORDS[:3]
+    unheld = UNCOVERED_WORDS[0]
+
+    plain = asked(f"{first} {second} {third} {unheld}")
+    dressed = asked(
+        f'So, how is it that {first.upper()}, ({second.title()}) "{third}"; is {unheld}?'
+    )
+
+    assert plain.entries != []
+    assert (dressed.entries, dressed.verdict) == (plain.entries, plain.verdict)
+
+
+def test_a_vault_the_build_could_not_read_is_close_at_most_and_never_the_nearest(
+    machine: Machine,
+) -> None:
+    _catalogued(machine)
+
+    answered = asked(GAMMA)
+
+    assert [(e.vault, e.topic, e.level, e.share) for e in answered.entries] == [
+        (GAMMA, None, CLOSE, 1.0)
+    ]
+    assert (answered.verdict, answered.nearest_vault) == (NOTHING_COVERS, None)
+    assert GAMMA in answered.answer["message"], "the verdict's sentence names no unread vault"
+
+
 # --- the verdict and the ready gap report -------------------------------------------------------
 
 
@@ -345,9 +455,8 @@ def test_ten_words_found_only_in_alphas_covers_make_alpha_their_home_with_a_repo
     answered = asked(ALPHA_QUESTION)
 
     report = answered.report
-    assert answered.verdict == HOME_VAULT and report is not None and report.vault == ALPHA
-    expected = expected_report_topic(answered, ALPHA)
-    assert (report.topic, report.wants) == (expected, None if expected else NEW_TOPIC)
+    assert (answered.verdict, answered.home) == (HOME_VAULT, ALPHA) and report is not None
+    assert (report.vault, report.topic, report.wants) == (ALPHA, None, NEW_TOPIC)
 
 
 def test_a_ready_report_holds_the_question_verbatim_and_a_reason_naming_the_verdict(
@@ -480,7 +589,7 @@ def test_a_catalog_not_current_answers_as_built_and_names_what_a_build_would_ref
     machine: Machine, vault_seed: Path
 ) -> None:
     _catalogued(machine)
-    question = " ".join([*T1_COVERS_WORDS[:3], "hive", "jesses"])
+    question = " ".join([*T1_COVERS_WORDS[:4], "hive", "jesses"])
     before = [(e.vault, e.topic, e.level, e.score) for e in asked(question).entries]
     commit_page(machine.path(ALPHA), T2, "later")
     delta = knowledge_vault(vault_seed, machine.root, DELTA)

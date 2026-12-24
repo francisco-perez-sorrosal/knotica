@@ -484,44 +484,116 @@ def read_hit(hit: Mapping[str, Any], vault: str = CATALOG) -> str:
     return str(_data(result.payload).get("content", ""))
 
 
-#: The fraction the close threshold is of the cover threshold, unless the measurement record
-#: fixes another before its first reading (then the binding step sets it here).
-CLOSE_FRACTION = 0.5
 MOST_LISTED = 20
+#: The number of a question's content words, held by one entry alone, that covers it whatever
+#: its share.
+FLOOR_OF_WORDS = 10
 
 
 def asked(question: str, declaration: Declaration | None = None) -> Any:
     """The check's answer to ``question``, held to the rules every answer of the suite keeps
-    when it answers from a catalog: the two thresholds and their ratio, each level from its
-    score, nothing below the close threshold, the order of the entries, at most twenty, and,
-    for every verdict but covered, the nearest vault, the ready report and the three
-    sentences the specification gives."""
+    when it answers from a catalog: the cover share and the close threshold it states, each
+    entry's share and level, the order of the entries, at most twenty, the verdict its entries
+    give, the nearest vault, the ready report, the next act and the sentences the specification
+    gives."""
     from drivers import vault_catalog_answers as a
 
     answered = a.checked(check(question, declaration=declaration))
-    if answered.catalog is not None:
-        return answered
-    cover, close = answered.cover_threshold, answered.close_threshold
-    assert cover is not None and close is not None, answered
-    assert close == cover * CLOSE_FRACTION, (cover, close)
+    if answered.catalog is None:
+        _holds_the_levels_and_the_order(question, answered)
+        _holds_the_verdict_and_the_report(answered)
+        _holds_the_next_act(answered)
+    return answered
+
+
+def _holds_the_levels_and_the_order(question: str, answered: Any) -> None:
+    from drivers.vault_catalog_answers import CLOSE, COVERS, listing_texts
+
+    assert answered.cover_share is not None, f"no cover share is stated: {answered.answer}"
+    texts = listing_texts(CATALOG)
+    words = content_words(question)
     for entry in answered.entries:
-        assert entry.score >= close, entry
-        assert entry.level == (a.COVERS if entry.score >= cover else a.CLOSE), entry
+        assert entry.share is not None, f"an entry states no share: {entry}"
+        covers = entry.vault not in _not_read(texts) and (
+            entry.share >= answered.cover_share
+            or _held_alone(words, (entry.vault, entry.topic), texts) >= FLOOR_OF_WORDS
+        )
+        assert entry.level == (COVERS if covers else CLOSE), entry
+        assert covers or entry.score >= answered.close_threshold, entry
     order = sorted(
         answered.entries, key=lambda e: (-e.score, e.vault, e.topic is not None, e.topic or "")
     )
     assert answered.entries == order, answered.entries
     assert len(answered.entries) <= MOST_LISTED, len(answered.entries)
-    if answered.verdict != a.COVERED:
-        assert answered.says_not_answered_here, answered
-        assert answered.says_filing_is_a_separate_write_on_a_persons_go_ahead, answered
-        assert answered.says_creating_is_a_persons_act, answered
-    if answered.verdict == a.NOTHING_COVERS and answered.entries:
-        first = answered.entries[0]
-        assert answered.nearest_vault == first.vault, answered
-        assert answered.report is not None and answered.report.vault == first.vault, answered
-        assert answered.report.topic == expected_report_topic(answered, first.vault), answered
-    return answered
+
+
+def _holds_the_verdict_and_the_report(answered: Any) -> None:
+    from drivers import vault_catalog_answers as a
+
+    covering = [e for e in answered.entries if e.level == a.COVERS]
+    home = next((e.vault for e in covering if e.topic is None), None)
+    if any(e.topic is not None for e in covering):
+        assert (answered.verdict, answered.report) == (a.COVERED, None), answered
+        return
+    assert answered.verdict == (a.HOME_VAULT if home else a.NOTHING_COVERS), answered
+    unread = _not_read(a.listing_texts(CATALOG))
+    near = next((e.vault for e in answered.entries if e.vault not in unread), None)
+    assert (answered.home, answered.nearest_vault) == (home, None if home else near), answered
+    named = home or near
+    topic = expected_report_topic(answered, named) if named else None
+    wants = None if topic else a.NEW_TOPIC if named else a.NEW_TOPIC_OR_VAULT
+    report = answered.report
+    assert report is not None, answered
+    assert (report.vault, report.topic, report.wants) == (named, topic, wants), answered
+
+
+def _holds_the_next_act(answered: Any) -> None:
+    from drivers import vault_catalog_answers as a
+
+    said = answered.next_message
+    if answered.verdict == a.COVERED:
+        first = next(e for e in answered.entries if e.level == a.COVERS and e.topic is not None)
+        assert answered.next_act == a.OPEN, answered
+        assert first.vault in said and first.topic in said, said
+        return
+    assert answered.says_filing_is_a_separate_write_on_a_persons_go_ahead, answered
+    assert answered.says_creating_is_a_persons_act, answered
+    named = answered.home or answered.nearest_vault
+    assert answered.says_not_answered_here is (named is None), answered
+    if named is None:
+        assert answered.next_act == a.REPORTS_OWN_ACT, answered
+        return
+    assert answered.next_act == a.SEARCH_FIRST, answered
+    assert named in said and "search" in said.lower(), said
+    assert answered.says_to_answer_only_from_the_vaults_pages, said
+    assert answered.says_what_to_do_when_the_pages_do_not_answer, said
+
+
+def content_words(question: str) -> list[str]:
+    """The words of ``question`` the headless query's builder keeps, in lower case, each once."""
+    from knotica.search.retrieval import question_to_search_query
+
+    return list(dict.fromkeys(question_to_search_query(question).lower().split()))
+
+
+def _held_alone(
+    words: Sequence[str],
+    entry: tuple[str, str | None],
+    texts: Mapping[tuple[str, str | None], str],
+) -> int:
+    """How many of ``words`` the listing page of ``entry`` holds and no other page does."""
+    return sum(
+        [holder for holder, text in texts.items() if word in text.lower()] == [entry]
+        for word in words
+    )
+
+
+def _not_read(texts: Mapping[tuple[str, str | None], str]) -> set[str]:
+    """The listed vaults the build could not read, of those a scenario asks about: the machine
+    of three vaults configures gamma at a folder that is not there."""
+    from drivers.vault_catalog_world import GAMMA
+
+    return {GAMMA} & {vault for vault, _ in texts}
 
 
 def expected_report_topic(answered: Any, vault: str) -> str | None:

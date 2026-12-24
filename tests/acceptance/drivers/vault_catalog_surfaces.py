@@ -169,6 +169,14 @@ def server_instructions() -> str:
     return build_server().instructions or ""
 
 
+def routing_passage() -> str:
+    """The instructions' passage on where a question goes: from its routing clause to its last
+    decision."""
+    text = server_instructions()
+    start = text.index("Route into knotica")
+    return text[start : text.index("answer normally.", start)]
+
+
 def dashboard_sources() -> dict[str, str]:
     """Every source file of the dashboard (not its tests) and its committed build, by path."""
     roots = [REPO / "dashboard" / "src"]
@@ -219,6 +227,7 @@ def dashboard_words() -> DashboardWords:
 
 FALSIFIER_SCRIPT = REPO / "scripts" / "measure_catalog_routing.py"
 FALSIFIER_RECORD = REPO / ".ai-state" / "measurements" / "CATALOG_FALSIFIER.md"
+COVER_SHARE_RECORD = REPO / ".ai-state" / "measurements" / "CATALOG_COVER_SHARE.md"
 
 
 def falsifier_argv() -> list[str]:
@@ -262,6 +271,22 @@ def record_cover_threshold() -> float:
     text = FALSIFIER_RECORD.read_text(encoding="utf-8")
     found = re.search(r"(?i)cover threshold[^.\n]{0,60}?(\d+\.\d+)", text)
     assert found, f"{FALSIFIER_RECORD.name} states no cover threshold as a number"
+    return float(found.group(1))
+
+
+def record_first_reading() -> str:
+    """The script's whole output as the measurement record's first reading quotes it."""
+    _, _, after = FALSIFIER_RECORD.read_text(encoding="utf-8").partition("\n## Reading\n")
+    found = re.search(r"(?s)```\n(.*?)```", after)
+    assert found, f"{FALSIFIER_RECORD.name} quotes no reading"
+    return found.group(1)
+
+
+def record_cover_share() -> float:
+    """The cover share its record fixes, in the row of its parameters."""
+    text = COVER_SHARE_RECORD.read_text(encoding="utf-8")
+    found = re.search(r"(?m)^\| Cover share \| (\d\.\d+) \|$", text)
+    assert found, f"{COVER_SHARE_RECORD.name} fixes no cover share"
     return float(found.group(1))
 
 

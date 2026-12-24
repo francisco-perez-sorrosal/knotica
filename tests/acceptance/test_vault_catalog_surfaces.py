@@ -67,7 +67,9 @@ from drivers.vault_catalog_surfaces import (
     plugin_commands,
     published_tools,
     reading,
+    record_cover_share,
     record_cover_threshold,
+    record_first_reading,
     vault_charter_guard_entry,
 )
 from drivers.vault_catalog_world import (
@@ -389,11 +391,21 @@ def test_the_reading_at_a_hundred_pages_gives_every_value_and_cannot_tell_at_the
     assert read.names_the_cover_threshold, run.stdout
 
 
-def test_the_cover_threshold_the_check_states_is_the_one_the_records_first_reading_set(
+def test_the_measurement_script_prints_the_first_reading_its_record_holds(tmp_path: Path) -> None:
+    run, _, _ = _read_once(tmp_path, "again")
+
+    assert run.stdout == record_first_reading(), run.stderr
+
+
+def test_the_check_states_the_cover_share_and_half_the_cover_threshold_their_records_fix(
     machine: Any,
 ) -> None:
-    threshold = record_cover_threshold()
+    fixed = (record_cover_share(), record_cover_threshold())
     approved(ALPHA, alpha_charter())
     catalog_created(machine.root / CATALOG)
 
-    assert asked(" ".join(T1_COVERS_WORDS)).cover_threshold == pytest.approx(threshold, abs=5e-5)
+    answered = asked(" ".join(T1_COVERS_WORDS))
+
+    assert fixed == (0.6, 2.8935)
+    assert answered.cover_share == 0.6
+    assert answered.close_threshold == pytest.approx(2.8935 / 2, abs=5e-5)

@@ -36,6 +36,9 @@ COVERS, CLOSE = "covers", "close"
 COVERED, HOME_VAULT, NOTHING_COVERS = "covered", "a vault is its home", "nothing covers it"
 #: What a ready report says is wanted when it names no topic.
 NEW_TOPIC, NEW_TOPIC_OR_VAULT = "a new topic in that vault", "a new topic or a new vault"
+#: The check's next acts.
+OPEN, SEARCH_FIRST = "open the vault and topic", "search that vault first"
+REPORTS_OWN_ACT = "the ready report's own act"
 #: Why the check answers that there is no catalog.
 NONE_BUILT, CANNOT_BE_READ = "none is built", "the catalog cannot be read"
 #: A knowledge vault's state, and the reasons of being on its own.
@@ -282,15 +285,36 @@ def catalog_words() -> CatalogWords:
     )
 
 
+def _listing_folder(catalog: str) -> Path:
+    """The catalog's folder of listing pages, the one the check scores."""
+    configured = tomllib.loads(Path(os.environ["KNOTICA_CONFIG"]).read_text("utf-8"))
+    registered = configured.get("vaults", {}).get(catalog, {}).get("path")
+    assert registered, f"the configuration registers no catalog named {catalog}"
+    return Path(registered).expanduser() / "vaults"
+
+
+def listing_texts(catalog: str = "atlas") -> dict[tuple[str, str | None], str]:
+    """The text of every page of the catalog's listing, by its entry: the vault its folder's
+    own page is titled with, and its topic (``None`` for the vault's own page)."""
+    texts: dict[tuple[str, str | None], str] = {}
+    for own in sorted(_listing_folder(catalog).glob("*/vault.md")):
+        vault = _titled(own)
+        texts[vault, None] = own.read_text("utf-8")
+        for page in sorted((own.parent / "topics").glob("*.md")):
+            texts[vault, _titled(page)] = page.read_text("utf-8")
+    return texts
+
+
+def _titled(page: Path) -> str:
+    return page.read_text("utf-8").splitlines()[0].removeprefix("# ")
+
+
 def listing_pages(vault: str, catalog: str = "atlas") -> list[tuple[str, str]]:
     """The catalog's pages holding ``vault``'s listing, as (topic, page) for ``read_page``,
     in the listing's order: the vault's own page under ``vaults/``, its page of what is not
     scored (``about/<folder>.md``, outside the scanned folder), then each topic's page. The
     vault's folder is the one whose own page's title names it."""
-    configured = tomllib.loads(Path(os.environ["KNOTICA_CONFIG"]).read_text("utf-8"))
-    registered = configured.get("vaults", {}).get(catalog, {}).get("path")
-    assert registered, f"the configuration registers no catalog named {catalog}"
-    listing = Path(registered).expanduser() / "vaults"
+    listing = _listing_folder(catalog)
     folders = [
         own.parent
         for own in sorted(listing.glob("*/vault.md"))
@@ -334,6 +358,7 @@ class Entry:
     level: str
     score: float
     no_longer_configured: bool = False
+    share: float | None = None  # None: the answer states none
 
 
 @dataclass(frozen=True)
@@ -356,15 +381,20 @@ class Checked:
     catalog: str | None
     names_the_creating_act: bool
     says_creating_is_a_persons_act: bool
-    cover_threshold: float | None
+    cover_share: float | None  # None: the answer states none
     close_threshold: float | None
     entries: list[Entry]
     further: int
     verdict: str | None
+    home: str | None
     nearest_vault: str | None
     report: ReadyReport | None
-    says_not_answered_here: bool
+    next_act: str | None  # OPEN, SEARCH_FIRST or REPORTS_OWN_ACT
+    next_message: str
+    says_not_answered_here: bool  # in the verdict's own sentence
     says_filing_is_a_separate_write_on_a_persons_go_ahead: bool
+    says_to_answer_only_from_the_vaults_pages: bool
+    says_what_to_do_when_the_pages_do_not_answer: bool
     older: list[str]
     not_listed: list[str]
     no_longer_configured: list[str]
@@ -375,7 +405,12 @@ class Checked:
 
 _VERDICTS = {"covered": COVERED, "no_topic": HOME_VAULT, "uncovered": NOTHING_COVERS}
 _WANTED = {"none": None, "new_topic": NEW_TOPIC, "new_topic_or_vault": NEW_TOPIC_OR_VAULT}
+_NEXT_ACTS = {"open": OPEN, "search_first": SEARCH_FIRST, "offer_new_vault": REPORTS_OWN_ACT}
 _NO_CATALOG = {"not_built": NONE_BUILT, "unreadable": CANNOT_BE_READ}
+
+
+def _number(stated: Any) -> float | None:
+    return None if stated is None else float(stated)
 
 
 def _sentences(texts: list[str]) -> list[str]:
@@ -394,28 +429,37 @@ def checked(reply: Reply) -> Checked:
     the answer says in words is read from its ``message``, its ``next`` message and, with no
     catalog, its offer."""
     answer = _answer(reply, "the check")
-    said = " ".join(
-        str(part)
-        for part in (answer.get("message"), (answer.get("next") or {}).get("message"))
-        if part
-    )
+    following = answer.get("next") or {}
+    next_message = str(following.get("message") or "")
+    said = " ".join(str(part) for part in (answer.get("message"), next_message) if part)
     offer = answer.get("offer") or {}
     lowered = (said + " " + json.dumps(offer, ensure_ascii=False)).lower()
     sentences = _sentences([said, *(str(v) for v in offer.values() if isinstance(v, str))])
+    next_sentences = _sentences([next_message])
     common: dict[str, Any] = {
         "names_the_creating_act": "catalog create" in lowered or "catalog_create" in lowered,
         "says_creating_is_a_persons_act": _in_one_sentence(sentences, "creat", "person's act"),
-        "says_not_answered_here": "not answered here" in lowered,
+        "says_not_answered_here": "not answered here" in str(answer.get("message")).lower(),
         "says_filing_is_a_separate_write_on_a_persons_go_ahead": _in_one_sentence(
             sentences, "fil", "separate write", "go-ahead"
         ),
+        "says_to_answer_only_from_the_vaults_pages": _in_one_sentence(
+            next_sentences, "answer", "only from", "pages"
+        ),
+        "says_what_to_do_when_the_pages_do_not_answer": (
+            _in_one_sentence(next_sentences, "not answer", "user")
+            and _in_one_sentence(next_sentences, "offer", "report")
+        ),
+        "next_act": _NEXT_ACTS.get(following.get("act"), following.get("act")),
+        "next_message": next_message,
         "answer": answer,
     }
     if _field(answer, "state") == "no_catalog":
         return Checked(
             catalog=_NO_CATALOG.get(answer.get("reason"), answer.get("reason")),
-            cover_threshold=None, close_threshold=None, entries=[], further=0, verdict=None,
-            nearest_vault=None, report=None, older=[], not_listed=[], no_longer_configured=[],
+            cover_share=None, close_threshold=None, entries=[], further=0, verdict=None,
+            home=None, nearest_vault=None, report=None, older=[], not_listed=[],
+            no_longer_configured=[],
             says_a_build_refreshes=False, changed_by_hand=False, **common,
         )  # fmt: skip
     thresholds = _field(answer, "thresholds")
@@ -424,7 +468,7 @@ def checked(reply: Reply) -> Checked:
     refreshes = str(catalog.get("message") or "").lower()
     return Checked(
         catalog=None,
-        cover_threshold=float(thresholds["cover"]),
+        cover_share=_number(thresholds.get("cover_share")),
         close_threshold=float(thresholds["close"]),
         entries=[
             Entry(
@@ -433,11 +477,13 @@ def checked(reply: Reply) -> Checked:
                 e["level"],
                 float(e["score"]),
                 not e.get("configured", True),
+                _number(e.get("share")),
             )
             for e in _field(answer, "entries")
         ],  # fmt: skip
         further=int(_field(answer, "further_entries")),
         verdict=_VERDICTS.get(answer.get("verdict"), answer.get("verdict")),
+        home=answer.get("home"),
         nearest_vault=answer.get("nearest"),
         report=ReadyReport(
             vault=report.get("vault"),

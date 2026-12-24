@@ -40,7 +40,11 @@ from drivers.vault_catalog_answers import (
     vault_state,
 )
 from drivers.vault_catalog_surfaces import LATER_SENTENCE, REPO, check_spelling, dashboard_sources
-from drivers.vault_catalog_surfaces import dashboard_words, server_instructions
+from drivers.vault_catalog_surfaces import (
+    dashboard_words,
+    routing_passage,
+    server_instructions,
+)
 from drivers.vault_catalog_world import (
     add_to_config,
     alpha_charter,
@@ -350,6 +354,30 @@ def test_the_server_instructions_name_the_check_and_the_one_vault_scope_view_wit
 
     assert name in text and "wiki_status" in text and "scope" in text
     assert "go-ahead" in text
+
+
+def test_the_server_instructions_send_a_question_first_to_the_vault_the_check_names() -> None:
+    passage = " ".join(routing_passage().lower().split())
+
+    assert re.search(r"\bsearch [^.]*\bfirst\b", passage), passage
+    assert re.search(r"\bonly from [^.]*\bpages\b", passage), passage
+
+
+def test_the_server_instructions_offer_as_a_gap_what_no_vault_is_near_or_the_search_leaves() -> (
+    None
+):
+    passage = " ".join(routing_passage().lower().split())
+
+    assert re.search(r"\bno vault [^.]*\bnear", passage), passage
+    assert re.search(r"\bnot answer", passage), passage
+    assert re.search(r"never answer[^.]*as if (?:it were )?covered", passage), passage
+    assert re.search(r"gap[^.]*only on the user's go-ahead", passage), passage
+
+
+def test_the_server_instructions_keep_the_routing_passage_within_a_hundred_and_forty_words() -> (
+    None
+):
+    assert len(routing_passage().split()) <= 140
 
 
 def test_the_server_instructions_hold_no_numbered_steps() -> None:
