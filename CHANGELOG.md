@@ -1,3 +1,10 @@
+## v0.6.1 (2026-12-25)
+
+### Fix
+
+- **goals**: Set aside each check before it starts
+- **scripts**: Run the hook's generator for the index
+
 ## v0.6.0 (2026-12-24)
 
 ### BREAKING CHANGE
