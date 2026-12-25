@@ -20,6 +20,7 @@ The `vault` dispatcher's charter and catalog actions (`charter_read`, `charter`,
 - **Publish the principal declaration through `tool_params`** (`PrincipalKind`, `PrincipalId`, `PrincipalSurface`) on every tool but `home`; the access decision runs once in `RecordingServer.call_tool`, so a handler never decides access itself.
 - **Take `topic` and `vault` explicitly.** The one sanctioned exception is `read_protocol`, which resolves the default vault per call.
 - **A read names the catalog only with `reads_catalog=True`.** `_read` in `tools_read.py` passes the name to `resolve`, which declines the catalog unless the call says so; only `search` and `read_page` do.
+- **Build every result through `envelope.py`.** Its two constructors are the only places a `CallToolResult` is made, and they put the running build (`running_build.py`) in the result's `_meta`; a result built elsewhere would name no build and the dashboard would lose its version.
 - The server must boot cleanly **unconfigured** — tools return "not configured", they do not crash.
 
 ## Adding a dispatcher action

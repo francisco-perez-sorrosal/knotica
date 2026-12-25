@@ -604,6 +604,7 @@ selectors:
       - tests/test_mcp_vault.py
       - tests/test_mcp_vault_overview.py
       - tests/test_mcp_write.py
+      - tests/test_running_build.py
       - tests/test_process_model.py
       - tests/test_referential_integrity_gate.py
       - tests/test_server_instructions.py

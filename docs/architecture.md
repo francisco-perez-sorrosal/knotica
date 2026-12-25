@@ -221,6 +221,13 @@ record is taken *after* the handler returns, which is what makes `outcome` the r
 an optimistic `ok`. `tests/test_dispatch_telemetry_census.py` enumerates the surface from
 `list_tools()` — never a hand-written list — and asserts exactly one `dispatch` record per tool.
 
+A server also names the build it holds. `running_build.py` takes the installed version and the
+time once, when the process first imports it, because a server keeps the code it started with
+whatever is installed afterwards. `server.py` puts the version in the handshake (the SDK would
+name its own), `vault action=status` answers both in its `server` block, and `envelope.py`, where
+every tool result is built, puts both in the result's protocol metadata (`_meta`, key
+`knotica/server`), beside the payload and never in it. The dashboard reads them there.
+
 `improve action=loop loop_action=run_eval` and `improve action=loop loop_action=run_once` are two-phase: a bare call returns a preview and a
 nonce, and only a confirmed second call bills. `run_eval` passes `force=True` and so bypasses the
 cadence hold; `run_once` honours it. `improve action=goals goals_action=check` is two-phase too: a bare call returns a preview and a single-use nonce for one goal, and the model client is built only when a second call passes that nonce.

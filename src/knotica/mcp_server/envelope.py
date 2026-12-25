@@ -34,7 +34,19 @@ from knotica.core.errors import (
     transport_safe,
 )
 from knotica.core.page import PageNotFoundError, TopicNotFoundError
+from knotica.mcp_server.running_build import RUNNING_BUILD
 from knotica.search import InvalidCursorError
+
+
+#: The key, in a tool result's protocol metadata, of the answering server's build.
+#: It rides beside the payload and never in it: no answer changes shape, a client that
+#: shows its model only the content shows it none of this, and the dashboard reads it
+#: from whatever it already asked.
+SERVER_BUILD_META_KEY = "knotica/server"
+
+
+def _result_meta() -> dict[str, Any]:
+    return {SERVER_BUILD_META_KEY: RUNNING_BUILD.as_payload()}
 
 
 def read_ok(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -58,6 +70,7 @@ def success_result(payload: Mapping[str, Any]) -> CallToolResult:
         content=[TextContent(type="text", text=json.dumps(envelope))],
         structuredContent=envelope,
         isError=False,
+        _meta=_result_meta(),
     )
 
 
@@ -227,4 +240,5 @@ def _error_result(envelope: dict[str, Any]) -> CallToolResult:
         content=[TextContent(type="text", text=json.dumps(envelope))],
         structuredContent=envelope,
         isError=True,
+        _meta=_result_meta(),
     )

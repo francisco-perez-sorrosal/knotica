@@ -33,6 +33,7 @@ from knotica.mcp_server.app_ui import register_dashboard_app
 from knotica.mcp_server.prompts import register_prompts
 from knotica.mcp_server.recording_server import RecordingServer
 from knotica.mcp_server.resources import register_resources
+from knotica.mcp_server.running_build import RUNNING_BUILD
 from knotica.mcp_server.tools_dispatch_answer import register_dispatch_answer_tools
 from knotica.mcp_server.tools_dispatch_fill import register_dispatch_fill_tools
 from knotica.mcp_server.tools_dispatch_home import register_dispatch_home_tools
@@ -129,6 +130,7 @@ def _build_server(*, stateless_http: bool = False, policy: Policy = SHIPPED_POLI
         stateless_http=stateless_http,
         policy=policy,
     )
+    _name_own_version(mcp, RUNNING_BUILD.version)
     # Tier 1 -- the thirteen conversational tools the client-as-brain calls
     # mid-turn. They keep their flat names and flat shape; a lane prefix on a
     # multi-lane verb would state something false.
@@ -155,6 +157,20 @@ def _build_server(*, stateless_http: bool = False, policy: Policy = SHIPPED_POLI
     register_resources(mcp)
     register_prompts(mcp)
     return mcp
+
+
+def _name_own_version(mcp: FastMCP, version: str) -> None:
+    """Make the handshake name knotica's version where the SDK would name its own.
+
+    ``FastMCP`` takes no version, and the low-level server it wraps reports the SDK's
+    version when it holds none. That inner server is a private attribute and the lean
+    launch resolves the SDK afresh, so an SDK that renames it leaves the handshake as the
+    SDK has it and the server still starts; ``vault action=status`` names the version
+    either way.
+    """
+    inner = getattr(mcp, "_mcp_server", None)
+    if inner is not None and hasattr(inner, "version"):
+        inner.version = version
 
 
 def build_server(policy: Policy = SHIPPED_POLICY) -> FastMCP:

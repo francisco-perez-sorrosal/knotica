@@ -43,6 +43,7 @@ from knotica.evals.llm import API_KEY_ENV_VAR, OAUTH_TOKEN_ENV_VAR
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server import tools_dispatch_vault_catalog as catalog_acts
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
+from knotica.mcp_server.running_build import RUNNING_BUILD
 from knotica.mcp_server.vault_ctx import resolve_principal
 
 __all__ = ["register_dispatch_vault_tools"]
@@ -254,6 +255,7 @@ def _status_payload() -> dict[str, Any]:
             "vaults": listing["vaults"],
             "headless": headless,
             "misconfig": _collect_misconfig(diagnosis, listing, headless, aliases=aliases),
+            "server": RUNNING_BUILD.as_payload(),
         }
     )
 

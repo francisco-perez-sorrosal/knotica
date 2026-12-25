@@ -1081,6 +1081,16 @@ A whole-file rewrite of a machine record keeps each field its writer does not kn
 
 The loop daemon and the watcher take a fingerprint of the installed package when they start: the path, size and modification time of each source file, never its contents. Between cycles, never inside a pass, they read it again. When the same changed fingerprint is read at two cycles in a row, the process ends with status `75` (`CODE_CHANGED_EXIT_STATUS`), so that no pass runs on code the vault may no longer accept. The service manager starts a daemon again; a person starts a watcher again.
 
+### Which build a server holds
+
+A running server keeps the code it loaded when its process started. A release, an upgrade in place or a checkout that moves on changes what is installed and leaves a running server as it was, until it is restarted (in Claude Code, reconnect it through `/mcp`). Every server says which build it holds, in three places. All three give the version the installation named when the process started and never read it again, so a server that was not restarted since an upgrade still names the old version.
+
+- **The handshake.** `serverInfo.version` in the answer to `initialize` is knotica's version.
+- **`vault action=status`.** Its answer holds `server`: `version` (text; `unknown` when the package runs from a bare source tree with no installed metadata) and `started_at` (when the process started: ISO 8601, UTC, to the second).
+- **Every tool result.** The result's protocol metadata (`_meta`) holds the same two fields under the key `knotica/server`, on a success and on a refusal alike. It is beside the payload, never in it: no answer's shape changes, and a client that shows its model only a result's content shows it none of this. The dashboard reads the version it shows from here.
+
+The version alone does not tell two builds of one checkout apart: a development checkout keeps its version between releases. There, compare `started_at` with the time of the merge you expect.
+
 ### The repair
 
 `knotica tend doctor unattended` prints the repair's plan for a vault. Its flags are `--vault NAME` (default: the configured default vault), `--json` (default off, a table) and `--apply PLAN_ID` (default none: the plan is printed). Over MCP, `vault_health` with `action=unattended` answers the plan when `plan_id` is absent (its default, `""`). The preview reads the vault, writes nothing, takes no lock, and any caller may read it.
