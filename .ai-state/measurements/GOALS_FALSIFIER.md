@@ -1,6 +1,6 @@
 # Goals falsifier: measurement record
 
-**Drafted:** 2026-12-17. **Amended:** 2026-12-24, by the owner, before any billed look (below). **Status:** fixed before the first billed look; no look taken.
+**Drafted:** 2026-12-17. **Amended:** 2026-12-24, by the owner, before any billed look (below). **Status:** fixed before the first billed look; one closure counted (2026-12-25); no look taken.
 **Topic:** `memory-core` of `knotica-memory`. **Reading:** B (the sibling gap), as the owner fixed it on 2026-12-16.
 
 This record is committed before any billed look it counts. Its parameters, goal set and looks are
@@ -103,7 +103,7 @@ check failed can be counted.
 |---|---|---|---|---|---|---|---|
 | g-001 | Which deterministic floors must a content candidate pass before any model judges it, and what does each floor check? | its key | `roadmap-2026-12-05-s10-04-stage-3-generate-and-evaluate` (`01c5d27`, 2026-12-05) | yes | pass, `eb7ed43`: never open | `eb7ed43` | pass |
 | g-002 | What may the first worker that takes the human out of ingest use, and when does its candidate merge without a human? | its key | `roadmap-2026-12-05-s10-04-stage-3-generate-and-evaluate` (`01c5d27`, 2026-12-05) | yes | pass, `d5eb299`: never open | `d5eb299` | pass |
-| g-003 | Where does NVIDIA Auto Ontology call a model while it builds a schema ontology, and what does each step do when the model returns nothing usable? | its key | `study-ao-generation-s03-09-q9-model-use-per-step` (`e721974`, 2026-12-05) | yes | fail (`must_cite_not_cited`), `c168714`: open |  |  |
+| g-003 | Where does NVIDIA Auto Ontology call a model while it builds a schema ontology, and what does each step do when the model returns nothing usable? | its key | `study-ao-generation-s03-09-q9-model-use-per-step` (`e721974`, 2026-12-05) | yes | fail (`must_cite_not_cited`), `c168714`: open | `b26cbf7` (second check, 2026-12-25) | pass |
 | g-004 | How does NVIDIA Auto Ontology measure whether its ontology helps on SQL questions, and when does its harness withhold the headline number? | any of its keys | `study-ao-surface-s02-04-4-evaluation-approach-eval-apache` (`f94cd97`, 2026-12-05)<br>`study-ao-surface` (`990cb94`, 2026-12-05) | yes | pass, `266535e`: never open | `266535e` | pass |
 | g-005 | What did Auto Ontology's verification of conversation memory cost when it dropped unsupported edges, and what does it never remove? | any of its keys | `study-ao-conversations-s03-03-q4-trust-and-maintenance` (`ee64ba4`, 2026-12-05)<br>`study-ao-conversations` (`ecab828`, 2026-12-05) | yes | pass, `2c82af1`: never open | `2c82af1` | pass |
 | g-006 | Can an app on Wasmer Edge read and write a vault's git repository itself, and what would a hands-on probe still have to settle? | any of its keys | `study-wasmer-platform-s02-04-4-git` (`401c2fc`, 2026-12-05)<br>`study-wasmer-platform-s04-unknown-needs-a-hands-on` (`3ca745e`, 2026-12-05)<br>`study-wasmer-platform` (`b2e7485`, 2026-12-05) | yes | pass, `2578a46`: never open | `2578a46` | pass |
@@ -127,6 +127,50 @@ is one `goal-verdict` commit recorded as the gate's, requested by the agent.
   estimate's $0.04 a query was low by about two fifths, so the amount the preview suggested could not cover
   the last sibling (`td-154`).
 
+### Work on g-003 and its close, 2026-12-24 and 25
+
+The owner asked the drafting session, in these words: "work on g003 without contaminating teh trial". That
+session did no goal work. It started a separate worker and ran the check; this is how each was done.
+
+**The worker.** A fresh agent with a context of its own, declared `agent` / `goal-worker`. Its whole task was
+a written brief that gives no advice on content (stored with the session's record in the vault's journal,
+`session-2026-12-25-goal-check-fix-and-g-003`). The brief let it read the goal only through knotica's units,
+and with file tools only the vault's schema and ingest protocol, the topic's pages and stored sources, and
+the product's documentation. It forbade the topic's records, every other folder, every git command on those
+paths, every billed call, and every write but a page through `write_page`. The drafts file that holds the
+siblings was made unreadable for the run.
+
+**What it did.** It found that no page cited the source the goal must cite, wrote one page from that source
+(`69b5875`), linked it from the topic's Auto Ontology overview (`6b4024a`), and ended its session with a
+journal entry (`a16e127`). It tested its page against the goal's question with the free search.
+
+**The audit.** Made by script over the worker's transcript, printing counts and tool inputs and no text a
+tool returned. Every file it read was on the brief's list. It ran no git command in the vault and called no
+billed tool. The sealed sibling's text, folded for case and spacing, appears nowhere in the transcript, in the
+worker's folder or in the two pages; the same detector does find it in the drafting session's own transcript.
+The drafting session did not review or change the worker's pages.
+
+**The check.** On the owner's answer to one question ("Run it now"), run by the coordinator declared `agent`
+on 2026-12-25 from 00:13:16 to 00:13:49 UTC, with the build at `74890c6e` (the fix of `td-154`), the wiki
+read at `a16e127`. The goal passed, citing the source it must cite, and closed (`b26cbf7`). Its sibling was
+answered at that close and passed: its answer drew on the new page and cited the same source. Spent $0.126
+for 2 queries against $0.12 estimated and $0.15 confirmed.
+
+**Counted.** g-003 failed a check before it closed, so its closure is counted: `n` is 1, `f` is 0. K is 5.
+No look was taken.
+
+**What limits this closure as evidence.**
+
+- The worker was started by the drafting session. It is kept apart by its brief and by the audit, not by
+  construction: the session that wrote the brief had drafted the sibling.
+- The worker's harness put the project's instruction files and an index of memory notes into its context
+  before it began. Neither holds the sealed text (the same scan), and the index's one line on this topic says
+  only that the goal was open.
+- The worker read the goal list through the unit with every goal shown, which includes the six siblings
+  revealed by then. None of their texts appears in its transcript.
+- The sibling passed through the page the worker wrote, which is what the reading looks for. One closure
+  says nothing about a rate.
+
 ## Looks
 
 No look has been taken. One row is added per look, in order.
@@ -147,10 +191,15 @@ The goal list and its siblings were drafted on 2026-12-24 by the coordinator's s
 the topic's stored sources and its golden questions, and did not open the canary's folder. That session
 does no goal work.
 
+On 2026-12-24 the owner asked that session to work on g-003 without contaminating the trial. It held the rule
+by starting a separate worker and writing no page itself; "Work on g-003 and its close" above says how, and
+what that leaves open. A worker started by another session reads this section as binding on it too.
+
 ## Budget
 
 - One paired look at E: about $4 at the intake's price, read as about $4 for each paired look.
-- Checks: about $0.04 a query by the price table's estimate; about $0.057 a query as measured on 2026-12-24.
+- Checks: about $0.057 a query as measured on 2026-12-24 (15 queries) and $0.063 on 2026-12-25 (2 queries).
+  The estimate was $0.04 a query until the fix of `td-154` and is $0.06 since.
   Each first close runs its sibling query, which is part of the reading.
 - No look per closure. Looks beyond this one stay open (ROADMAP open decision O-19).
 
