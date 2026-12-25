@@ -1,7 +1,8 @@
 ---
-id: dec-draft-19080174
+id: dec-187
+draft_id: dec-draft-19080174
 title: "A bulk goal check sets aside each check's estimate before it starts, and finishes the check it started"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-24
 summary: "knotica improve goals check starts a goal's check only while what is left of the confirmed amount covers that check's estimate (two queries for a goal never closed, one otherwise) and never refuses a request inside a check, so a first close always asks its sibling. The bill passes the amount only by what the last check cost above its estimate. The estimate's assumed query grows from 15,000 to 25,000 input tokens, $0.06 at the default model, set a little above the first measured run."
