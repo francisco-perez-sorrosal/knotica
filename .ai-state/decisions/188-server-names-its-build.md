@@ -1,7 +1,8 @@
 ---
-id: dec-draft-32c20ddc
+id: dec-188
+draft_id: dec-draft-32c20ddc
 title: "A running server names the build it loaded at start, in the handshake, the vault status and each result's metadata"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-25
 summary: "Every knotica server takes its installed version and the time once, when its process loads the package, and never reads them again. The handshake names the version (the SDK's own was reported before), vault action=status answers both in a server block, and every tool result carries both in its protocol metadata under knotica/server, beside the payload. The dashboard shows the version from that metadata, with no call of its own."
