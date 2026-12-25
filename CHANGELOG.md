@@ -1,3 +1,10 @@
+## v0.7.0 (2026-12-25)
+
+### Feat
+
+- **dashboard**: Show the answering server's version
+- **mcp**: Say which build a running server holds
+
 ## v0.6.1 (2026-12-25)
 
 ### Fix
