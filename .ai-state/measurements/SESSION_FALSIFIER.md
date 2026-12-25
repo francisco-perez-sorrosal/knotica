@@ -1,6 +1,6 @@
 # Session protocol falsifier: measurement record
 
-**Drafted:** 2026-12-18. **Status:** fixed before the first real session; no entry counted.
+**Drafted:** 2026-12-18. **Status:** read on 2026-12-25: fired, 10 of 10 counted sessions needing more.
 **Topic:** `build-journal` of `knotica-memory`. **Rule:** approved by the owner on 2026-12-17, with every
 principal counted.
 
@@ -66,21 +66,73 @@ first counted entry; the history of this file shows which.
 
 ## Counted entries
 
-No entry is counted yet. One row is added per counted entry, in the journal's order.
+Ten entries are counted, in the journal's order. The rows were not added as each entry landed: all ten
+were filled in one pass on 2026-12-25, by a script that copies each line from the journal as written
+(vault commit `6790474`). Each line is the session's own report, written at its `end`.
 
 | # | Entry id | Date | Principal | Work item | The line, as written | Needed more |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 1 | `2026-12-19T07:01:33Z` | 2026-12-19 | agent/coordinator | none | Needed beyond the bearings: the list of the topic's pages and the current text of its three running pages, read from the vault before writing them, and the previous capture's manifest for the form of the sources. | yes |
+| 2 | `2026-12-22T02:42:13Z` | 2026-12-22 | agent/coordinator | none | Needed beyond the bearings: the handoff note of the step before, the journal tooling's README for how sources and pages are written, and each shared page's own text read from the vault. The bearings said nothing was in flight and the health checks were clean, which is all they can say for a topic with no goals, no gaps and no hot layer. | yes |
+| 3 | `2026-12-22T09:16:05Z` | 2026-12-22 | agent/coordinator | none | Needed beyond the bearings: the roadmap's rule for a stage boundary and its decision rows since stage 1's merge, one of which the handoff had dropped; how the finalize hook numbers drafts, read from its scripts; and which build each install on the laptop runs, which was written nowhere and had to be found by inspection. The bearings said nothing was in flight and the health checks were clean; they cannot say what a merge of the code repository needs. | yes |
+| 4 | `2026-12-22T23:00:04Z` | 2026-12-22 | agent/coordinator | none | Needed beyond the bearings: the roadmap's block for each step of stage 2 and what each leaves to the owner; who may make each call, learned by trying each on a copy; what the catalog reads from a vault's index, read from its code; and how the daemon reads its configuration, to know the scorer change needs no restart. The bearings said that no goal list exists and nothing is in flight; they cannot say that a vault's index is grouped wrongly. | yes |
+| 5 | `2026-12-23T00:08:17Z` | 2026-12-23 | agent/coordinator | none | Needed beyond the bearings: the approved specification and the code of the index's reading; the test topology's rule for a new file and the file-size ceiling, which the brief to the scenarios' designer missed; and what the check answers on the real catalog, learned only by asking it. The bearings said nothing was in flight and the checks were clean; they cannot say that a topic's entries stand under another topic's heading. | yes |
+| 6 | `2026-12-23T03:33:54Z` | 2026-12-23 | agent/coordinator | none | Needed beyond the bearings: the roadmap's blocks for steps 2.1, 2.3 and 2.4 and the goals falsifier's record, for each question's context; the plugin's charter command, for what the owner's words may hold; the loop's rule for content and the vault's loop state, for the check before the switch; the release workflow. The bearings cannot say which decisions wait for the owner, nor that a dialog returns no typed text with an option. | yes |
+| 7 | `2026-12-23T10:12:00Z` | 2026-12-23 | agent/coordinator | none | Needed beyond the bearings: the release workflow and the versioning settings; how the instrument's fingerprint is computed and what a fresh install resolves today, learned by installing into an isolated folder; which build each running server holds, found by listing processes by start time and client. The bearings said nothing was in flight and every check was clean; `below_writer_floor` and `instrument_changed` read the vault and this build, and cannot see an older server or a tool installed with other pins. | yes |
+| 8 | `2026-12-23T20:09:35Z` | 2026-12-23 | agent/coordinator | none | Needed beyond the bearings: the hand-off notes and the owner's answers of 2026-12-22 in the worktree's ignored folder, for the order of the acts and how to declare the catalog's build; the loop's rule for what counts as content, read in the code; the charter's validator; the journal tools' notes. The bearings do not say that the catalog is stale after a vault's commit, nor which of a stage's acts are still open. | yes |
+| 9 | `2026-12-23T20:42:49Z` | 2026-12-23 | agent/coordinator | none | Needed beyond the bearings: the three charters, read again to write the questions; how the check scores and where its threshold comes from, read in the code; the catalog's seven scored pages, counted word by word; td-150's row. The bearings carry no reading of the coverage check: nothing in them says that the catalog answers a question from common words. | yes |
+| 10 | `2026-12-24T13:02:35Z` | 2026-12-24 | agent/coordinator | none | Needed beyond the bearings: the check's code and the search's query builder, read to state the rule; the catalog's specification and the falsifier's record; the catalog's seven scored pages, counted word by word for the reading's notes. The journal's last entry said the fix came next; what the rule should be was in none of the vault's pages. | yes |
 
-Entries without the line, within the window: 0.
+Entries without the line, up to the tenth counted entry: 0. On the day of the reading the journal held 16
+entries, every one carrying the line; the six made after the tenth are not counted, and each names at
+least one item.
 
 ## Reading
 
-No reading has been taken.
+One reading, taken on 2026-12-25. It was due a day earlier: the tenth counted entry landed on 2026-12-24
+at 13:02 UTC (vault commit `d02786f`). The coordinator had carried the reading as a date, the window's
+end, and had not counted the entries; six sessions ended between the day it was due and the day it was
+taken.
 
 | Date | Counted | Needing more | By the coordinator (counted / needing more) | By the owner (counted / needing more) | Entries without the line | Verdict |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 2026-12-25 | 10 | 10 | 10 / 10 | 0 / 0 | 0 | Fired |
+
+### Beside the verdict, descriptive only
+
+The items of the ten lines, grouped by what they name. The grouping is the coordinator's, made at the
+reading. One session may name several groups. A group that three or more sessions name is a candidate
+bearing, as the rule says.
+
+| Group | Counted entries naming it | Sessions | Candidate bearing |
+|---|---|---|---|
+| The repository's code, scripts and workflows, read to learn how a thing works | 3, 4, 5, 6, 7, 8, 9, 10 | 8 | yes |
+| The vault's own content: a topic's pages, the charters, the catalog's pages, a vault's loop state | 1, 2, 6, 9, 10 | 5 | yes |
+| The repository's records: specifications, measurement records, debt rows, the test topology | 5, 6, 9, 10 | 4 | yes |
+| The plan of record: the roadmap's step blocks, its rules and its decision rows | 3, 4, 6 | 3 | yes |
+| Handoff notes, the owner's answers and the working tools' notes, kept in the worktree's ignored folder | 1, 2, 8 | 3 | yes |
+| What the system does, learned only by trying it on a copy or by asking it | 4, 5, 7 | 3 | yes |
+| The state of this machine: which build each install and each running server holds | 3, 7 | 2 | no |
+
+What the lines themselves show, beyond the counts:
+
+- **No counted session worked on a goal or a gap of the topic.** The first two filed a step's journal into
+  the topic. The other eight were the coordinator's work on knotica's own build and on the owner's acts: a
+  merge, a release, two fixes, the charters, the catalog, a read of the coverage check. The topic has no
+  goal and no gap to recommend, and each session's work came from the owner's request.
+- **The bearings had little to carry.** Nine of the ten lines (all but the first) add what the bearings
+  said or could not say. `build-journal` has no goal list, no gap and no hot layer, so its bearings held
+  the health checks, the work in flight, the journal's tail and the topic's recent commits.
+- **Some items may be the work's own reading.** The rule says what the work itself reads is not listed.
+  The vault's own content, and part of the code, may be that (the third limit below). The verdict does not
+  depend on it: each of the ten lines also names an item of another group.
+- **Three groups name things a bearing could point to and did not:** the plan of record, the
+  repository's records, and the handoff notes. The handoff notes are in no repository: they are files in
+  an ignored folder of one working copy on one machine.
+
+The reading says that these sessions routinely needed information the bearings do not carry. It cannot
+say whether a session that works on a topic's own goal or gap would: none of the ten was one, and the
+record's limits say it does not read the worker of step 3.4.
 
 ## What the rule cannot tell
 
