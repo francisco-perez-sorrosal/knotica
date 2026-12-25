@@ -2,6 +2,7 @@ import { signal } from "@preact/signals";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
 import { useAnchorNavigation } from "./anchorNavigation";
+import { BuildBadge } from "./BuildBadge";
 import { flywheelLabel, flywheelTone } from "./compileStages";
 import { CreateDrawer } from "./CreateDrawer";
 import { Icon } from "./icons";
@@ -334,6 +335,7 @@ export function VaultLevel({
                 ◈
               </span>
               <span class="eyebrow">knotica</span>
+              <BuildBadge />
               {/* A link, not a button: a plain click is followed in place by
                   the shell, and a modified one opens the overview elsewhere. */}
               <a

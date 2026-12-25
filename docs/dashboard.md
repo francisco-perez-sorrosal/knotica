@@ -42,6 +42,14 @@ to `localhost` from inside the App). Hosts without Apps support get a text reply
 HTTP mount instead, which talks to the same tools over `StreamableHTTPClientTransport`. The app
 auto-detects which transport to use; `?mount=bridge`/`?mount=http` forces one.
 
+The top row shows the version of the server that answers, beside the name `knotica`, on the
+overview and inside a vault. Hover it to see when that server's process started. A server keeps the
+code it started with, so after a release the row shows the old version until the server is
+restarted, and the new one at its first answer after that: the page needs no reload. It makes no
+call of its own for this. The version comes with every answer the page already asks for
+([which build a server holds](reference.md#which-build-a-server-holds)). A host that does not pass
+a result's metadata on to the page shows no version.
+
 > [!NOTE]
 > End-user Desktop install lives in [`CLAUDE_DESKTOP.md`](CLAUDE_DESKTOP.md). The process lanes
 > call headless MCP tools and need LLM credentials in Desktop's MCP `env` block —

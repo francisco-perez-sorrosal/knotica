@@ -78,6 +78,13 @@
   opacity: 0.55;
   user-select: none;
 }
+/* The server's version: the eyebrow's type, in its own case. */
+.build-version {
+  color: var(--muted);
+  font: 500 var(--fs-micro) / 1.4 var(--mono);
+  letter-spacing: var(--tracking-micro);
+  cursor: default;
+}
 .brand-block .eyebrow {
   margin: 0;
   animation: fade-up 0.6s 0.05s ease-out both;

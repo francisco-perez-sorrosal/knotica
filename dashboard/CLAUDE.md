@@ -43,6 +43,7 @@ Root-level shared presentation primitives (`src/`):
 - `icons.tsx` — the 26-glyph inline stroke-SVG icon set (`IconName` union + `<Icon>`), CSP-safe, no icon font
 - `InfoPopover.tsx` / `infoPopoverState.ts` — the non-modal `ⓘ` overlay primitive and its module-level "at most one open" signal
 - `CopyBlock.tsx` — a mono code block with a copy-to-clipboard button
+- `BuildBadge.tsx` / `serverBuild.ts` — the answering server's version beside the brand, and the module-level signal it reads: `toolClient.ts` notes the build from the `_meta` of every tool result, so the badge costs no call and follows a restarted server
 - `EmptyState.tsx` — the shared icon/title/sentence/one-action template for empty and zero states
 - `CreateDrawer.tsx` — the "New knowledge base" / "New topic" panel behind the chrome `⊕` trigger (extracted from `App.tsx`)
 

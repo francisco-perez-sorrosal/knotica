@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { resolveLaneFocus } from "./paneRouting";
+import { noteServerBuild } from "./serverBuild";
 import { installToolCallGroups, toolFailure } from "./toolClientCore";
 import type { HostCapabilities, Mount } from "./lanes/hostCapabilities";
 import { answerToolCalls, type AnswerToolCalls } from "./lanes/answer/client";
@@ -163,6 +164,7 @@ export class HttpToolClient extends BaseToolClient {
       this.resetConnection();
       throw cause;
     }
+    noteServerBuild(result);
     return extractToolPayload<T>(result, name);
   }
 
@@ -241,6 +243,7 @@ export class BridgeToolClient extends BaseToolClient {
       { name, arguments: declareSurface(args) },
       timeoutMs === undefined ? undefined : { timeout: timeoutMs },
     );
+    noteServerBuild(result);
     return extractToolPayload<T>(result, name);
   }
 }

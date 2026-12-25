@@ -2,6 +2,7 @@ import type { App as ExtApp } from "@modelcontextprotocol/ext-apps";
 import { applyDocumentTheme } from "@modelcontextprotocol/ext-apps";
 import { useCallback, useEffect, useState } from "preact/hooks";
 
+import { BuildBadge } from "./BuildBadge";
 import { OverviewView } from "./overview/OverviewView";
 import {
   DEFAULT_PANE,
@@ -247,6 +248,7 @@ function OverviewLevel({
                 ◈
               </span>
               <span class="eyebrow">knotica</span>
+              <BuildBadge />
               <span class="brand-sep" aria-hidden="true">
                 ·
               </span>
