@@ -1,6 +1,6 @@
 # Session protocol falsifier, second reading: measurement record
 
-**Drafted:** 2026-12-25. **Status:** fixed before its first counted entry; no entry counted.
+**Drafted:** 2026-12-25. **Status:** open; 1 entry counted of 10, 1 needing more.
 **Topic:** `build-journal` of `knotica-memory`. **Rule:** adopted by the owner on 2026-12-25, with every
 principal counted.
 
@@ -101,11 +101,11 @@ commit made before the first counted entry; the history of this file shows which
 
 ## Counted entries
 
-No entry is counted yet. One row is added per counted entry, in the journal's order.
+One row is added per counted entry, in the journal's order, by the session that made the entry. The entry of 2026-12-26 12:29 UTC is not counted: its session wrote the hot layer.
 
 | # | Entry id | Date | Principal | Work item | The line, as written | Bearings, bytes | Needed more |
 |---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 1 | `2026-12-26T22:44:26Z` | 2026-12-26 | agent/coordinator | none | Needed beyond the bearings: how build lanes are driven (the previous step's lane workflow, found by listing the worktree's ignored folder, and the step-loop procedure in Praxion's skills) | 16,699 | yes |
 
 Entries without the line, after the marker: 0.
 
