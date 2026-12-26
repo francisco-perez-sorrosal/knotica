@@ -5,7 +5,8 @@ prints what ``core.floors.replay`` judged of a vault's history and, given a seed
 ``core.floors.audit`` draws. It writes nothing and calls no model.
 
 Two replays of one history print the same bytes: nothing printed reads the terminal, a clock or
-the vault's place on disk, no colour is used and nothing is cut.
+the vault's place on disk, no colour is used and nothing is cut. The bytes are UTF-8 whatever the
+locale says, and a ``--seed`` is taken as the bytes typed.
 
 Exit statuses: ``0`` the replay completed, whatever its verdicts; ``1`` a topic the vault does
 not hold, or a history git cannot read; ``2`` misuse; ``3`` no vault configured.
@@ -14,12 +15,15 @@ not hold, or a history git cannot read; ``2`` misuse; ``3`` no vault configured.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import sys
 import unicodedata
 from datetime import UTC, datetime
 from fractions import Fraction
+from os import fsencode
+from typing import TextIO
 
 from knotica.cli import common
 from knotica.core.config import ConfigDiagnosis, ConfigState, diagnose
@@ -62,7 +66,11 @@ examples:
 
 _PROGRESS_EVERY = 100
 _SHOWN_ID_LENGTH = 12
-_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+#: The Gregorian calendar repeats after this many years, which last this many seconds.
+_CYCLE_YEARS, _CYCLE_SECONDS = 400, 146_097 * 86_400
+#: All of a date after its year, which is written apart: ``strftime`` knows four digits.
+_AFTER_THE_YEAR = "-%m-%dT%H:%M:%SZ"
+_LAST_FOUR_DIGIT_YEAR = 9999
 #: The categories of character that would move a terminal's cursor, break a line or not print.
 _ESCAPED_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})
 #: The widths of the table of floors: the floor's name, then one column for each outcome.
@@ -90,8 +98,13 @@ def configure(
         epilog=_EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    # Left unset when not passed here: the lane holds a hidden ``--topic`` of its own, typed
+    # before ``floors``, which a default of ``None`` would write over.
     leaf.add_argument(
-        "--topic", metavar="NAME", help="the one topic to replay (default: every topic)"
+        "--topic",
+        metavar="NAME",
+        default=argparse.SUPPRESS,
+        help="the one topic to replay (default: every topic)",
     )
     leaf.add_argument(
         "--vault",
@@ -123,7 +136,8 @@ def run(args: argparse.Namespace) -> int:
 def _seed(text: str) -> str:
     if not text:
         raise argparse.ArgumentTypeError("must not be empty")
-    return text
+    # The bytes typed, read as UTF-8: the locale that decoded the argument changes nothing.
+    return fsencode(text).decode("utf-8", errors="surrogateescape")
 
 
 def _run_replay(args: argparse.Namespace) -> int:
@@ -132,23 +146,31 @@ def _run_replay(args: argparse.Namespace) -> int:
     if diagnosis.vault is None:
         return _not_configured(console, diagnosis, named=args.vault is not None)
     name = diagnosis.vault.name
+    topic = getattr(args, "topic", None)
     try:
-        replayed = replay(VaultVcs(diagnosis.vault.path), args.topic, progress=_progress(console))
+        replayed = replay(VaultVcs(diagnosis.vault.path), topic, progress=_progress(console))
     except TopicNotFoundError:
-        said = f"vault '{name}' holds no topic '{args.topic}'."
+        said = f"vault '{name}' holds no topic '{topic}'."
         console.error(_printable(f"{_PROG}: {ErrorCode.TOPIC_NOT_FOUND.value}: {said}"))
         console.error("To fix: pass a topic the vault holds; knotica status lists them.")
         return common.EXIT_ERROR
     except UnreadableHistoryError as error:
         console.error(f"{_PROG}: {error}")
         return common.EXIT_ERROR
-    drawn = {topic.topic: _drawn(topic, args.seed) for topic in replayed.topics}
+    drawn = {one.topic: _drawn(one, args.seed) for one in replayed.topics}
+    _set_utf8(console.out)
     if args.json:
         answer = transport_safe(_replay_document(name, replayed, drawn))
         console.data(json.dumps(answer, ensure_ascii=False, indent=2))
     else:
         console.data(_render(name, replayed, drawn))
     return common.EXIT_SUCCESS
+
+
+def _set_utf8(stream: TextIO) -> None:
+    """Have ``stream`` write UTF-8 and a bare line feed, not what the locale opened it with."""
+    if isinstance(stream, io.TextIOWrapper):
+        stream.reconfigure(encoding="utf-8", newline="\n")
 
 
 def _not_configured(console: common.Console, diagnosis: ConfigDiagnosis, *, named: bool) -> int:
@@ -351,7 +373,15 @@ def _words(value: str) -> str:
 
 
 def _utc(seconds: int) -> str:
-    return datetime.fromtimestamp(seconds, UTC).strftime(_TIME_FORMAT)
+    """The time in ISO 8601, in UTC, for any year: git takes dates past what a clock can read.
+
+    A year of more than four digits is written with its sign, as ISO 8601 has it.
+    """
+    cycles, within_the_first = divmod(seconds, _CYCLE_SECONDS)
+    moment = datetime.fromtimestamp(within_the_first, UTC)
+    year = moment.year + cycles * _CYCLE_YEARS
+    sign = "+" if year > _LAST_FOUR_DIGIT_YEAR else ""
+    return f"{sign}{year:04d}{moment.strftime(_AFTER_THE_YEAR)}"
 
 
 def _cut_share(share: Fraction) -> str:
