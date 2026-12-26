@@ -105,6 +105,14 @@ def test_the_preview_states_the_condition_for_turning_the_switch_on(vault: Path)
     assert [word for word in ("replay", "audit", "fired") if word not in condition] == []
 
 
+def test_the_preview_says_every_install_must_know_the_floors_before_a_switch_is_on(
+    vault: Path,
+) -> None:
+    condition = read_switch(switch(ON)).condition.lower()
+
+    assert "install" in condition, condition
+
+
 # --- the apply ------------------------------------------------------------------------------------
 
 
