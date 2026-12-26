@@ -198,6 +198,8 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "desktop",
         "improve",
         "improve diagnose",
+        "improve floors",
+        "improve floors replay",
         "improve goals",
         "improve hot",
         "improve progress",

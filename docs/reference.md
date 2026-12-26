@@ -1669,6 +1669,8 @@ Two rules sit behind the entry points, in the code every route to the vault pass
 | `cli: home` | read |
 | `cli: improve` | read |
 | `cli: improve diagnose` | read |
+| `cli: improve floors` | read |
+| `cli: improve floors replay` | read |
 | `cli: improve goals` | read |
 | `cli: improve hot` | read |
 | `cli: improve progress` | read |
