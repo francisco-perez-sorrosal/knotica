@@ -1,0 +1,228 @@
+"""What the floors judge: a change, as two snapshots of the vault and the trials on its base.
+
+A snapshot is git's own list of paths with their object ids, and the text of the Markdown files
+among them. Building one is the reader's work; everything after it is computation, so a floor
+receives a ``Change`` and can neither read more nor write.
+
+Two rules are held here for every floor. Which files are a topic's pages and its stored sources
+is answered once, by ``Snapshot``. And a file below a dot folder is never read: it may be a
+machine record, a sealed canary among them, so asking a snapshot for one raises.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from functools import cached_property, lru_cache
+from pathlib import PurePosixPath
+from types import MappingProxyType
+from typing import Literal
+
+from knotica.core.page import parse_page
+from knotica.core.vault_layout import SOURCES_DIR, is_dot_location
+from knotica.guillotine.models import Verdict as TrialVerdict
+from knotica.guillotine.paths import reports_dir
+
+__all__ = [
+    "Another",
+    "Applier",
+    "Blob",
+    "Change",
+    "Entry",
+    "EntryKind",
+    "NotText",
+    "Person",
+    "Snapshot",
+    "Text",
+    "Trial",
+    "TrialVerdict",
+    "Unnamed",
+    "citation_key",
+]
+
+_MARKDOWN_SUFFIX = ".md"
+_SCHEMA_FILENAME = "SCHEMA.md"
+
+
+class EntryKind(StrEnum):
+    """What git holds at a path."""
+
+    FILE = "file"
+    LINK = "link"
+    SUBMODULE = "submodule"
+
+
+#: Why an entry that is no file of its own cannot be read. It is never followed.
+_NOT_A_FILE = {
+    EntryKind.LINK: "a link stands in for the file",
+    EntryKind.SUBMODULE: "another repository stands in for the file",
+}
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One path of a commit's tree: its kind and git's id of what it holds."""
+
+    kind: EntryKind
+    object_id: str
+
+
+@dataclass(frozen=True)
+class Text:
+    """A file's text, with its line ends as they are stored."""
+
+    raw: str
+
+    @cached_property
+    def body(self) -> str:
+        """What follows the line that closes the frontmatter, exactly as stored."""
+        return parse_page(self.raw)[2]
+
+
+@dataclass(frozen=True)
+class NotText:
+    """A file whose text cannot be had, and why in words."""
+
+    reason: str
+
+
+Blob = Text | NotText
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The vault at one commit: every entry by path, and its Markdown files' blobs by object id.
+
+    A reader may hand over its whole cache of blobs: the snapshot keeps those its own Markdown
+    files need, and refuses to exist without one of them.
+    """
+
+    commit: str
+    entries: Mapping[str, Entry]
+    blobs: Mapping[str, Blob]
+
+    def __post_init__(self) -> None:
+        needed = {
+            entry.object_id: path
+            for path, entry in self.entries.items()
+            if entry.kind is EntryKind.FILE and _is_read(path)
+        }
+        missing = sorted(path for object_id, path in needed.items() if object_id not in self.blobs)
+        if missing:
+            raise ValueError(f"the snapshot of {self.commit} lacks the text of {missing[0]}")
+        kept = {object_id: self.blobs[object_id] for object_id in needed}
+        object.__setattr__(self, "entries", MappingProxyType(dict(self.entries)))
+        object.__setattr__(self, "blobs", MappingProxyType(kept))
+
+    def read(self, path: str) -> Blob | None:
+        """The Markdown file at ``path``, or ``None`` when nothing stands there."""
+        if not _is_read(path):
+            raise ValueError(f"{path} is no Markdown file the floors may read")
+        entry = self.entries.get(path)
+        if entry is None:
+            return None
+        if entry.kind is not EntryKind.FILE:
+            return NotText(_NOT_A_FILE[entry.kind])
+        return self.blobs[entry.object_id]
+
+    def pages(self, topic: str) -> tuple[str, ...]:
+        """The paths of the topic's pages, sorted. Its schema file and its trials' reports are
+        no pages. A path whose text cannot be had is listed all the same."""
+        schema, reports = f"{topic}/{_SCHEMA_FILENAME}", f"{reports_dir(topic)}/"
+        return tuple(
+            path
+            for path in self._markdown_paths()
+            if path.startswith(f"{topic}/") and path != schema and not path.startswith(reports)
+        )
+
+    def sources(self, topic: str) -> tuple[str, ...]:
+        """The paths of the topic's stored sources, sorted."""
+        folder = PurePosixPath(SOURCES_DIR, topic)
+        return tuple(p for p in sorted(self.source_paths) if PurePosixPath(p).parent == folder)
+
+    @cached_property
+    def source_paths(self) -> frozenset[str]:
+        """The path of every stored source of the vault, whatever its topic."""
+        return frozenset(path for path in self._markdown_paths() if _is_stored_source(path))
+
+    def _markdown_paths(self) -> Iterator[str]:
+        return (path for path in sorted(self.entries) if _is_read(path))
+
+
+@dataclass(frozen=True)
+class Person:
+    """A person applied the trial: the commit names a ``human`` principal."""
+
+
+@dataclass(frozen=True)
+class Another:
+    """A principal that is no person applied the trial."""
+
+    kind: Literal["agent", "gate", "policy"]
+    id: str
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("agent", "gate", "policy"):
+            raise ValueError(f"{self.kind!r} is no principal kind other than a person's")
+
+
+@dataclass(frozen=True)
+class Unnamed:
+    """The commit that applied the trial names no principal."""
+
+
+Applier = Person | Another | Unnamed
+
+
+@dataclass(frozen=True)
+class Trial:
+    """One guillotine trial recorded as applied. A dry run clears nothing, so it is no trial here.
+
+    ``name`` is the common stem of the trial's files; ``passages`` are the texts of the page
+    passages it examined, none of a source's.
+    """
+
+    name: str
+    verdict: TrialVerdict
+    passages: tuple[str, ...]
+    applier: Applier
+
+
+@dataclass(frozen=True)
+class Change:
+    """A topic's base and the state that follows it, with the trials that stand on the base.
+
+    ``unreadable_trials`` names the records of trials that could not be parsed: what one of
+    them would have cleared cannot be told.
+    """
+
+    topic: str
+    base: Snapshot
+    after: Snapshot
+    trials: tuple[Trial, ...] = ()
+    unreadable_trials: tuple[str, ...] = ()
+
+    @cached_property
+    def touched_paths(self) -> tuple[str, ...]:
+        """Every path added, removed or holding something else, sorted, of any topic and kind."""
+        before, after = self.base.entries, self.after.entries
+        return tuple(
+            path for path in sorted({*before, *after}) if before.get(path) != after.get(path)
+        )
+
+
+def citation_key(source_path: str) -> str:
+    """The key a stored source is cited by: its file's name without ``.md``."""
+    return PurePosixPath(source_path).name.removesuffix(_MARKDOWN_SUFFIX)
+
+
+@lru_cache(maxsize=65536)  # asked again for every path of every commit of a history
+def _is_read(path: str) -> bool:
+    """Whether ``path`` names a Markdown file with no dot name anywhere in it."""
+    return path.endswith(_MARKDOWN_SUFFIX) and not is_dot_location(PurePosixPath(path))
+
+
+def _is_stored_source(path: str) -> bool:
+    parts = path.split("/")
+    return len(parts) == 3 and parts[0] == SOURCES_DIR
