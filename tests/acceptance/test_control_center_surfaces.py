@@ -396,8 +396,8 @@ def test_the_census_grows_by_exactly_two_read_units_from_the_base() -> None:
     classes = Counter(cls for _, cls in census_entries())
 
     assert (sum(classes.values()), dict(classes)) == (
-        159,
-        {"admin": 8, "instrument": 25, "operate": 18, "read": 67, "write": 41},
+        161,
+        {"admin": 8, "instrument": 25, "operate": 18, "read": 69, "write": 41},
     )
 
 

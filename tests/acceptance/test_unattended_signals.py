@@ -511,9 +511,9 @@ NEW_UNITS = {
 BASE_TOTALS = {"admin": 8, "instrument": 16, "operate": 16, "read": 52, "write": 32}
 #: What later steps added, kept apart so this step's own growth stays readable: step 2.1's twelve
 #: units (goals, the hot layer, progress) and its four operations; then the two operations of a
-#: vault's charter and the catalog's build.
+#: vault's charter and the catalog's build; then the floors' replay and its group, both read.
 LATER_UNITS = {
-    "read": 6 + 2 + 5,
+    "read": 6 + 2 + 5 + 2,
     "write": 3 + 4 + 2,
     "operate": 2,
     "instrument": 1 + 4,

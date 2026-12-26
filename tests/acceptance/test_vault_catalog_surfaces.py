@@ -99,8 +99,11 @@ def test_the_census_grows_from_the_base_by_exactly_five_read_two_write_and_four_
     None
 ):
     totals = Counter(cls for _, cls in census_entries())
+    later = {"read": 2}  # the floors' replay and the group it stands under
 
-    assert dict(totals) == {cls: n + STEP_UNITS.get(cls, 0) for cls, n in BASE_CENSUS.items()}
+    assert dict(totals) == {
+        cls: n + STEP_UNITS.get(cls, 0) + later.get(cls, 0) for cls, n in BASE_CENSUS.items()
+    }
 
 
 def test_the_values_of_the_operation_trailer_grow_by_exactly_two() -> None:
