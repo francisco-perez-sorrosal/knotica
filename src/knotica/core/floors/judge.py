@@ -2,12 +2,13 @@
 
 It is pure, so whoever asks it of one change gets one answer. Every floor is asked whatever the
 others answer. A floor or a measure that fails is held to itself: the floor asks for a person to
-look, the sizes are unknown, and the rest of the verdict stands.
+look, a failed measure leaves the sizes unknown and makes the verdict ask, and the rest stands.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from knotica.core.floors import preservation, quotations, sizes, structure, traceability
 from knotica.core.floors.change import Change
@@ -80,15 +81,20 @@ def _asked(floor: Floor, change: Change) -> FloorResult:
     try:
         return FLOOR_CHECKS[floor](change)
     except Exception as error:  # whatever one floor raises is a doubt about that floor alone
-        # The type alone: a message may hold a path, and one change must read the same anywhere.
-        return _doubtful(floor.value, f"the floor raised {type(error).__name__}")
+        return _doubtful(floor.value, _raised("the floor", error))
 
 
 def _measured(change: Change) -> Sizes:
     try:
         return sizes.measure(change)
-    except Exception:  # sizes fail no floor: they are shown as unknown, never as zero
-        return _UNMEASURED
+    except Exception as error:  # sizes fail no floor: they are unknown, never zero, and a doubt
+        return replace(_UNMEASURED, fault=_raised("the size measure", error))
+
+
+def _raised(what: str, error: Exception) -> str:
+    """The fault by its type alone: a message may hold a path, and one change must read the
+    same anywhere."""
+    return f"{what} raised {type(error).__name__}"
 
 
 def _doubtful(about: str, reason: str) -> FloorResult:

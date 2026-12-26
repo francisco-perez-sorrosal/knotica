@@ -116,6 +116,14 @@ def test_a_floors_outcome_follows_from_what_it_examined_and_found(
             lambda: floor(Outcome.PASSED, examined=0), id="a-passed-finding-with-none-examined"
         ),
         pytest.param(lambda: PageSize("a.md", None, None), id="a-page-on-neither-side"),
+        pytest.param(
+            lambda: Sizes(pages=(), before=TopicSize(9, 9), after=None, fault="It raised."),
+            id="sizes-of-a-measure-that-raised",
+        ),
+        pytest.param(
+            lambda: Sizes(pages=(), before=None, after=None, fault=" "),
+            id="a-measure-that-raised-with-no-reason",
+        ),
         pytest.param(lambda: verdict(commit="3f2a9c1"), id="an-abbreviated-commit"),
     ],
 )
@@ -129,6 +137,7 @@ def test_a_shape_that_contradicts_itself_is_refused_when_it_is_built(
 # --- a verdict's outcome and reason ---------------------------------------------------------------
 
 SHRUNK = Sizes(pages=(PageSize("memory-core/a.md", 1000, 800),), before=None, after=None)
+UNMEASURED = Sizes(pages=(), before=None, after=None, fault="the size measure raised KeyError")
 OTHERS = ("second/a.md",)
 
 
@@ -162,6 +171,25 @@ OTHERS = ("second/a.md",)
             verdict(SOUND, sizes=SHRUNK), Outcome.DOUBTFUL, "1 page marked for size", id="size"
         ),
         pytest.param(
+            verdict(SOUND, sizes=UNMEASURED),
+            Outcome.DOUBTFUL,
+            "the size measure raised KeyError",
+            id="sizes-that-could-not-be-measured",
+        ),
+        pytest.param(
+            verdict(SOUND, floor(Outcome.DOUBTFUL), sizes=UNMEASURED, not_judged=OTHERS),
+            Outcome.DOUBTFUL,
+            "quotations doubtful: The words say why; the size measure raised KeyError; "
+            "1 file of other topics not judged",
+            id="every-doubt-is-named",
+        ),
+        pytest.param(
+            verdict(floor(Outcome.FAILED), sizes=UNMEASURED),
+            Outcome.FAILED,
+            "traceability failed: 1 of 3 claims",
+            id="a-failed-floor-before-sizes-that-could-not-be-measured",
+        ),
+        pytest.param(
             verdict(SOUND, not_judged=OTHERS),
             Outcome.DOUBTFUL,
             "1 file of other topics not judged",
@@ -193,6 +221,13 @@ def test_one_doubt_that_every_floor_shares_is_said_once_and_on_one_line() -> Non
     assert verdict(doubt, doubt, doubt, doubt).reason == (
         "traceability, quotations, structure and source preservation doubtful: git lost the commit"
     )
+
+
+def test_the_document_shows_sizes_that_could_not_be_measured_as_unknown_under_no_new_key() -> None:
+    shown, known = document(verdict(SOUND, sizes=UNMEASURED)), document(verdict(SOUND))
+
+    assert shown.keys() == known.keys()
+    assert (shown["page_sizes"], shown["topic_size"]) == ([], {"before": None, "after": None})
 
 
 # --- sizes ----------------------------------------------------------------------------------------

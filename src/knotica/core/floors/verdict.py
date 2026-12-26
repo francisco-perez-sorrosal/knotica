@@ -162,11 +162,22 @@ class Sizes:
     """The size of each touched page, and of the topic on each side.
 
     A side of the topic is ``None`` when a file of it cannot be measured: unknown, never zero.
+    ``fault`` says in words why nothing was measured, when the measure itself failed: no page
+    can then be marked, so the verdict asks for a look.
     """
 
     pages: tuple[PageSize, ...]
     before: TopicSize | None
     after: TopicSize | None
+    fault: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.fault is None:
+            return
+        if not self.fault.strip():
+            raise ValueError("a measure that failed says why in words")
+        if self.pages or self.before or self.after:
+            raise ValueError("a measure that failed gives no size")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -215,7 +226,7 @@ class Verdict:
         outcomes = {result.outcome for result in self.floors.values()}
         if Outcome.FAILED in outcomes:
             return Outcome.FAILED
-        if Outcome.DOUBTFUL in outcomes or self.marked_pages or self.not_judged:
+        if Outcome.DOUBTFUL in outcomes or self.sizes.fault or self.marked_pages or self.not_judged:
             return Outcome.DOUBTFUL
         return Outcome.PASSED if Outcome.PASSED in outcomes else Outcome.NOT_APPLICABLE
 
@@ -331,6 +342,8 @@ def _why_doubtful(verdict: Verdict) -> str:
         if result.outcome is Outcome.DOUBTFUL:
             floors_by_doubt.setdefault(_doubt(result), []).append(floor)
     causes = [f"{_listed(floors)} doubtful: {doubt}" for doubt, floors in floors_by_doubt.items()]
+    if verdict.sizes.fault:
+        causes.append(verdict.sizes.fault)
     if verdict.marked_pages:
         causes.append(f"{_counted(len(verdict.marked_pages), 'page')} marked for size")
     if verdict.not_judged:

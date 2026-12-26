@@ -134,7 +134,7 @@ def test_the_verdict_holds_the_sizes_of_the_change() -> None:
     assert judging.judge(judged).sizes == sizes.measure(judged)
 
 
-def test_sizes_that_cannot_be_measured_are_unknown_and_the_floors_still_answer(
+def test_a_size_measure_that_raises_leaves_a_doubt_and_the_floors_still_answer(
     floors: Callable[..., None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sizes, "measure", breaks)
@@ -142,8 +142,10 @@ def test_sizes_that_cannot_be_measured_are_unknown_and_the_floors_still_answer(
 
     verdict = judging.judge(change())
 
-    assert verdict.sizes == Sizes(pages=(), before=None, after=None)
+    assert (verdict.sizes.pages, verdict.sizes.before, verdict.sizes.after) == ((), None, None)
     assert verdict.structure == PASSES
+    assert verdict.outcome is Outcome.DOUBTFUL
+    assert verdict.reason == "the size measure raised Unforeseen"
 
 
 def test_the_pages_and_stored_sources_of_another_topic_are_named_as_not_judged(
