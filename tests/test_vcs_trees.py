@@ -11,7 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from knotica.core.operation_classes import TransactionOperation, render_trailer_block
+from knotica.core.operation_classes import (
+    MergeOperation,
+    TransactionOperation,
+    render_trailer_block,
+)
 from knotica.core.principal import Principal
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.vcs_trees import LineCommit, PathWriter, TreeEntry
@@ -479,6 +483,155 @@ def test_the_commit_where_a_shallow_history_is_cut_names_no_one(repo: Path, tmp_
 
     # Git shows the cut as if that commit had written every file it holds.
     assert VaultVcs(clone).last_writer("main", RECORD) == PathWriter(cut, None)
+
+
+# --- who a message names, when a squash may have joined several -------------------------------
+
+
+def _named(repo: Path) -> Principal | None:
+    """Who the newest commit names, by both reads: they may never differ."""
+    vcs = VaultVcs(repo)
+    writer = vcs.last_writer("main", RECORD)
+    assert writer is not None
+    assert writer.commit == git_head_sha(repo), "the case is about who wrote the record"
+    assert vcs.line_commits("main")[0].principal == writer.principal
+    return writer.principal
+
+
+def _commit_message(repo: Path, message: str) -> None:
+    _write(repo, RECORD, "applied\n")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", message)
+
+
+def _an_agent_applies_then_a_person_writes(repo: Path) -> None:
+    _write(repo, "a.md", "one\n")
+    _commit(repo)
+    _write(repo, RECORD, "applied\n")
+    _commit(repo, "apply a trial", AGENT)
+    _write(repo, "a.md", "two\n")
+    _commit(repo, "write a page", PERSON)
+
+
+def test_an_agents_commit_squashed_with_a_persons_names_no_one(repo: Path, tmp_path: Path) -> None:
+    _an_agent_applies_then_a_person_writes(repo)
+    editor = tmp_path / "squash-the-second"
+    editor.write_text(
+        '#!/bin/sh\nsed "2s/^pick/squash/" "$1" > "$1.new" && mv "$1.new" "$1"\n',
+        encoding="utf-8",
+    )
+    editor.chmod(0o755)
+    run_git(
+        repo,
+        *("-c", f"sequence.editor='{editor}'", "-c", "core.editor=true"),
+        *("rebase", "-q", "-i", "HEAD~2"),
+    )
+    assert run_git(repo, "rev-list", "--count", "HEAD").strip() == "2"
+
+    assert _named(repo) is None
+
+
+def test_a_merge_that_joins_the_messages_of_a_branch_names_no_one(repo: Path) -> None:
+    _write(repo, "a.md", "one\n")
+    base = _commit(repo)
+    run_git(repo, "checkout", "-q", "-b", "side")
+    _an_agent_applies_then_a_person_writes(repo)
+    joined = run_git(repo, "log", "--reverse", "--format=* %B", f"{base}..side")
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "merge", "-q", "--squash", "side")
+    run_git(repo, "commit", "-q", "-m", "Bring the side in (#7)", "-m", joined)
+
+    assert _named(repo) is None
+
+
+def test_gits_own_listing_of_a_squashed_branch_above_a_persons_block_names_no_one(
+    repo: Path,
+) -> None:
+    _write(repo, "a.md", "one\n")
+    _commit(repo)
+    run_git(repo, "checkout", "-q", "-b", "side")
+    _write(repo, RECORD, "applied\n")
+    _commit(repo, "apply a trial", AGENT)
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "merge", "-q", "--squash", "side")
+    listing = (repo / ".git" / "SQUASH_MSG").read_text(encoding="utf-8")
+    assert "    Knotica-Principal-Kind: agent\n" in listing, "git indents what it lists"
+    run_git(repo, "commit", "-q", "-m", listing, "-m", "write a page", "-m", _block(PERSON))
+
+    assert _named(repo) is None
+
+
+SIGNED_OFF = "Signed-off-by: Tester <tester@example.invalid>"
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        pytest.param(_block(PERSON), id="the-same-block-twice"),
+        pytest.param(f"{_block(AGENT)}\n{SIGNED_OFF}", id="signed-off"),
+        pytest.param(f"By hand.\n{_block(AGENT)}\n{SIGNED_OFF}", id="prose-git-lets-pass"),
+        pytest.param(_block(AGENT).replace(":", " :"), id="a-space-before-the-colon"),
+        pytest.param(_block(AGENT).replace("\n", "\r\n"), id="carriage-returns"),
+        pytest.param("Knotica-Principal-Kind: agent", id="a-block-cut-short"),
+    ],
+)
+def test_a_persons_block_below_another_block_names_no_one(repo: Path, earlier: str) -> None:
+    _commit_message(repo, f"one\n\n{earlier}\n\ntwo\n\n{_block(PERSON)}")
+
+    assert _named(repo) is None
+
+
+@pytest.mark.parametrize("principal", [AGENT, PERSON], ids=["agent", "person"])
+def test_a_commit_with_one_block_names_its_principal(repo: Path, principal: Principal) -> None:
+    _write(repo, RECORD, "applied\n")
+    _commit(repo, "a change\n\nWhy: a body may look\nlike a trailer.", principal)
+
+    assert _named(repo) == principal
+
+
+def test_a_merge_names_the_principal_who_merged(repo: Path) -> None:
+    _write(repo, "a.md", "one\n")
+    _commit(repo)
+    run_git(repo, "checkout", "-q", "-b", "side")
+    _write(repo, RECORD, "applied\n")
+    _commit(repo, principal=AGENT)
+    run_git(repo, "checkout", "-q", "main")
+
+    vcs = VaultVcs(repo)
+    vcs.merge_branch("side", principal=PERSON, operation=MergeOperation.LOOP_PROMOTE, no_ff=True)
+
+    assert vcs.line_commits("main")[0].principal == PERSON
+
+
+def test_a_commit_picked_from_elsewhere_and_signed_off_names_its_principal(repo: Path) -> None:
+    _write(repo, "a.md", "one\n")
+    _commit(repo)
+    run_git(repo, "checkout", "-q", "-b", "side")
+    _write(repo, RECORD, "applied\n")
+    picked = _commit(repo, principal=AGENT)
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "cherry-pick", "-x", "-s", picked)
+    message = run_git(repo, "log", "-1", "--format=%B")
+    assert f"(cherry picked from commit {picked})\n{SIGNED_OFF}" in message
+
+    assert _named(repo) == AGENT
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        pytest.param(f"A commit ends in\n{_block(PERSON)}\nand so on.", id="in-a-paragraph"),
+        pytest.param(f"```\n{_block(PERSON)}\n```", id="fenced"),
+        pytest.param("> " + _block(PERSON).replace("\n", "\n> "), id="marked-as-a-quotation"),
+    ],
+)
+def test_a_block_quoted_in_a_body_is_no_block(repo: Path, quoted: str) -> None:
+    _commit_message(repo, f"a change\n\n{quoted}\n\nThe end.")
+    assert _named(repo) is None
+
+    _write(repo, RECORD, "applied again\n")
+    _commit(repo, f"a change\n\n{quoted}\n\nThe end.", AGENT)
+    assert _named(repo) == AGENT
 
 
 # --- what every read leaves -------------------------------------------------------------------

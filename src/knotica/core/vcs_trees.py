@@ -11,11 +11,19 @@ Nothing here writes, waits for a lock or depends on what is checked out.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from textwrap import dedent
 from typing import TYPE_CHECKING, Literal
 
-from knotica.core.operation_classes import read_trailer_block
+from knotica.core.operation_classes import (
+    ID_KEY,
+    KIND_KEY,
+    OPERATION_KEY,
+    SURFACE_KEY,
+    read_trailer_block,
+)
 from knotica.core.principal import Principal
 
 if TYPE_CHECKING:
@@ -53,12 +61,22 @@ _PLAIN_LOG = (
     "--encoding=UTF-8",
 )
 _TRAILERS = "%(trailers:only,unfold)"
+#: What ``_principal`` reads: the whole message, then the trailers git finds at its end.
+_WHO = f"%B%x00{_TRAILERS}"
 #: A NUL opens each record: a name is never empty, so an empty field ends a commit's names.
-_LINE_FORMAT = f"--format=%x00%H%x00%P%x00%ct%x00%s%x00{_TRAILERS}%x00"
-_LINE_FIELDS = 5
-_WRITER_FORMAT = f"--format=%H%x00%P%x00{_TRAILERS}%x00"
+_LINE_FORMAT = f"--format=%x00%H%x00%P%x00%ct%x00%s%x00{_WHO}%x00"
+_LINE_FIELDS = 6
+_WRITER_FORMAT = f"--format=%H%x00%P%x00{_WHO}%x00"
 #: On macOS git folds the Unicode form of a path given as an argument; this one is taken as is.
 _EXACT_UNICODE = ("-c", "core.precomposeunicode=false")
+
+#: How git tells a paragraph of trailers from prose: every line is one, or one of git's own
+#: stands among them and the other lines are at most three times as many.
+_PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t\r]*\n)+")
+_TRAILER_LINE = re.compile(r"[A-Za-z0-9-]+[ \t]*:|\(cherry picked from commit |[ \t#]")
+_GITS_OWN_TRAILERS = ("Signed-off-by: ", "(cherry picked from commit ")
+_OTHER_LINES_PER_TRAILER = 3
+_BLOCK_KEYS = frozenset({KIND_KEY, ID_KEY, SURFACE_KEY, OPERATION_KEY})
 
 
 @dataclass(frozen=True)
@@ -76,7 +94,7 @@ class LineCommit:
     ``paths`` names every path the commit added, changed or removed against its first parent,
     whatever came in through a merge included; for a commit with no parent, all it holds.
     ``committed_at`` is in seconds since the epoch. ``principal`` is ``None`` for a commit
-    whose trailer block is not complete and valid.
+    whose trailer block is not complete and valid, or is not the only one of its message.
     """
 
     sha: str
@@ -176,18 +194,20 @@ class VaultTreeReads:
         A merge that took the path from one of its sides did not write it: the commit on that
         side did. ``None`` when no commit wrote the path. Where a shallow clone's history is
         cut, git shows every file as written by the oldest commit it kept, so that commit
-        names no principal here. ``commit`` is taken as given, never checked first: a walk of a
-        history asks this once a commit. Read-only. Raises ``GitError`` when git cannot answer.
+        names no principal here; nor does one whose message holds more than one trailer block,
+        as a squash of several commits does. ``commit`` is taken as given, never checked first:
+        a walk of a history asks this once a commit. Read-only. Raises ``GitError`` when git
+        cannot answer.
         """
         output = self._run_bytes(
             [*_EXACT_UNICODE, *_PLAIN_LOG, "-1", _WRITER_FORMAT, commit, "--", path]
         )
         if not output:
             return None
-        sha, parents, trailers, _ = output.split(_NUL)
+        sha, parents, message, trailers, _ = output.split(_NUL)
         if not parents and self._is_shallow():
             return PathWriter(sha.decode(), None)
-        return PathWriter(sha.decode(), _principal(trailers))
+        return PathWriter(sha.decode(), _principal(message, trailers))
 
     def _is_shallow(self) -> bool:
         return self._run_bytes(["rev-parse", "--is-shallow-repository"]).strip() == b"true"
@@ -251,17 +271,38 @@ def _parse_line(output: bytes) -> Iterator[LineCommit]:
 
 
 def _line_commit(record: list[bytes], names: list[bytes]) -> LineCommit:
-    sha, parents, committed_at, subject, trailers = record
+    sha, parents, committed_at, subject, message, trailers = record
     return LineCommit(
         sha=sha.decode(),
         first_parent=parents.split(b" ")[0].decode() or None,
         committed_at=int(committed_at),
         subject=subject.decode("utf-8", errors="replace"),
-        principal=_principal(trailers),
+        principal=_principal(message, trailers),
         paths=frozenset(_name(name) for name in names),
     )
 
 
-def _principal(trailers: bytes) -> Principal | None:
+def _principal(message: bytes, trailers: bytes) -> Principal | None:
+    """Who the commit says acted, or ``None`` when its message does not say it once.
+
+    A squash joins the messages of its commits, and git reads the trailers of the last alone:
+    the others' work would pass for that one principal's.
+    """
     recorded = read_trailer_block(trailers.decode("utf-8", errors="replace"))
-    return None if recorded is None else recorded.principal
+    if recorded is None:
+        return None
+    text = message.decode("utf-8", errors="replace").rstrip()
+    *earlier, _ = _PARAGRAPH_BREAK.split(text)
+    return None if any(map(_is_of_a_block, earlier)) else recorded.principal
+
+
+def _is_of_a_block(paragraph: str) -> bool:
+    """Whether git would read the paragraph as trailers, were it the last, and one of them is
+    of a trailer block. Its indent is left aside, for git indents the messages a squash lists."""
+    lines = dedent(paragraph).split("\n")
+    if not any(line.partition(":")[0].rstrip() in _BLOCK_KEYS for line in lines):
+        return False
+    others = sum(_TRAILER_LINE.match(line) is None for line in lines)
+    if any(line.startswith(_GITS_OWN_TRAILERS) for line in lines):
+        return others <= _OTHER_LINES_PER_TRAILER * (len(lines) - others)
+    return others == 0
