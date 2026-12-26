@@ -1,0 +1,252 @@
+"""Whole trees, objects and a branch's own line, read from git by id.
+
+A mixin ``VaultVcs`` inherits, for a reader that judges commits without checking one out. Its
+reads take git's output as bytes: ``VaultVcs._run`` turns every carriage return into a line
+feed and fails a whole batch on one file that is not text, and a verdict on a stored source
+needs its exact bytes. Records are split at NUL, the one byte neither a name nor a commit
+message can hold.
+
+Nothing here writes, waits for a lock or depends on what is checked out.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+from knotica.core.operation_classes import read_trailer_block
+from knotica.core.principal import Principal
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+_NUL = b"\0"
+_LINE_BREAK = b"\n"
+
+#: What an entry of a listed tree is. A listing that recurses shows no folder.
+_KIND_BY_MODE: dict[bytes, Literal["link", "submodule"]] = {
+    b"120000": "link",
+    b"160000": "submodule",
+}
+#: ``git ls-tree`` gives ``<mode> <type> <object>``, a tab, then the name.
+_LISTING_FIELDS = 3
+
+#: ``git cat-file --batch`` answers ``<id> <type> <size>``, a line feed, the content and a line
+#: feed; or ``<id> missing``.
+_BATCH_FOUND_FIELDS = 3
+_MISSING = b"missing"
+
+#: The settings and options that keep a user's configuration out of what ``git log`` answers.
+#: ``log.follow`` above all: with it, a path's last writer can be a commit a merge overruled.
+_PLAIN_LOG = (
+    "-c",
+    "trailer.separators=:",
+    "-c",
+    "log.follow=false",
+    "-c",
+    "log.diffMerges=separate",
+    "-c",
+    "log.showRoot=true",
+    "log",
+    "--no-show-signature",
+    "--encoding=UTF-8",
+)
+_TRAILERS = "%(trailers:only,unfold)"
+#: A NUL opens each record: a name is never empty, so an empty field ends a commit's names.
+_LINE_FORMAT = f"--format=%x00%H%x00%P%x00%ct%x00%s%x00{_TRAILERS}%x00"
+_LINE_FIELDS = 5
+_WRITER_FORMAT = f"--format=%H%x00%P%x00{_TRAILERS}%x00"
+#: On macOS git folds the Unicode form of a path given as an argument; this one is taken as is.
+_EXACT_UNICODE = ("-c", "core.precomposeunicode=false")
+
+
+@dataclass(frozen=True)
+class TreeEntry:
+    """What a commit's tree holds at one path: its kind, and git's id of it."""
+
+    kind: Literal["file", "link", "submodule"]
+    object_id: str
+
+
+@dataclass(frozen=True)
+class LineCommit:
+    """One commit of a branch's first-parent line, and what it changed there.
+
+    ``paths`` names every path the commit added, changed or removed against its first parent,
+    whatever came in through a merge included; for a commit with no parent, all it holds.
+    ``committed_at`` is in seconds since the epoch. ``principal`` is ``None`` for a commit
+    whose trailer block is not complete and valid.
+    """
+
+    sha: str
+    first_parent: str | None
+    committed_at: int
+    subject: str
+    principal: Principal | None
+    paths: frozenset[str]
+
+
+@dataclass(frozen=True)
+class PathWriter:
+    """The commit that wrote a path as it stands, and the principal it names, if it names one."""
+
+    commit: str
+    principal: Principal | None
+
+
+class VaultTreeReads:
+    """Reads by commit and by object id; the host class supplies the rest."""
+
+    if TYPE_CHECKING:
+        # The members the mixin depends on, declared for the type checker only.
+        def _resolve_commit(self, ref: str) -> str: ...
+
+        def _run_bytes(self, arguments: Sequence[str], input_bytes: bytes = b"") -> bytes: ...
+
+    def tree_entries(self, commit: str) -> dict[str, TreeEntry]:
+        """Return every file, link and submodule of ``commit``'s tree by its path (read-only).
+
+        Paths are the ones git stored, from the repository's root; a link is an entry of its
+        own and is never followed. Raises ``GitError`` when git cannot list the tree and
+        ``ValueError`` when its listing cannot be told apart into one entry a path.
+        """
+        listing = self._run_bytes(["ls-tree", "-r", "-z", "--full-tree", commit])
+        records = listing.split(_NUL)[:-1]
+        entries = dict(_parse_listed(record) for record in records)
+        if len(entries) != len(records):
+            raise ValueError(f"the tree of {commit} lists one path twice")
+        return entries
+
+    def read_objects(self, object_ids: Iterable[str]) -> dict[str, bytes | None]:
+        """Return the exact bytes of each object by its full id, from one git process (read-only).
+
+        An object git does not have, or can no longer read, is ``None`` and fails none of the
+        others. No id starts no process. Raises ``GitError`` when git fails.
+        """
+        wanted = list(dict.fromkeys(object_ids))
+        if not wanted:
+            return {}
+        requests = "".join(f"{object_id}\n" for object_id in wanted).encode()
+        return _batch_contents(self._run_bytes(["cat-file", "--batch"], requests), wanted)
+
+    def line_commits(self, ref: str) -> list[LineCommit]:
+        """Return the commits on the first-parent line that ends at ``ref``, newest first.
+
+        The line is the one :meth:`first_parent_line` names, read in one ``git log`` with what
+        each commit changed. A merge is one commit, compared with its first parent; both names
+        of a renamed file are changed. Read-only. Raises ``GitError`` when ``ref`` is not one
+        commit git can read and ``ValueError`` when git's output does not split into records.
+        """
+        commit = self._resolve_commit(ref)
+        output = self._run_bytes(
+            [
+                *_PLAIN_LOG,
+                "--first-parent",
+                "-m",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "--name-only",
+                "-z",
+                _LINE_FORMAT,
+                commit,
+                "--",
+            ]
+        )
+        return list(_parse_line(output))
+
+    def last_writer(self, commit: str, path: str) -> PathWriter | None:
+        """Return the newest commit up to ``commit`` that wrote ``path`` as it stands there.
+
+        A merge that took the path from one of its sides did not write it: the commit on that
+        side did. ``None`` when no commit wrote the path. Where a shallow clone's history is
+        cut, git shows every file as written by the oldest commit it kept, so that commit
+        names no principal here. ``commit`` is taken as given, never checked first: a walk of a
+        history asks this once a commit. Read-only. Raises ``GitError`` when git cannot answer.
+        """
+        output = self._run_bytes(
+            [*_EXACT_UNICODE, *_PLAIN_LOG, "-1", _WRITER_FORMAT, commit, "--", path]
+        )
+        if not output:
+            return None
+        sha, parents, trailers, _ = output.split(_NUL)
+        if not parents and self._is_shallow():
+            return PathWriter(sha.decode(), None)
+        return PathWriter(sha.decode(), _principal(trailers))
+
+    def _is_shallow(self) -> bool:
+        return self._run_bytes(["rev-parse", "--is-shallow-repository"]).strip() == b"true"
+
+
+def _parse_listed(record: bytes) -> tuple[str, TreeEntry]:
+    meta, tab, name = record.partition(b"\t")
+    fields = meta.split(b" ")
+    if not tab or not name or len(fields) != _LISTING_FIELDS:
+        raise ValueError(f"malformed tree listing entry: {record[:80]!r}")
+    mode, _, object_id = fields
+    return _name(name), TreeEntry(_KIND_BY_MODE.get(mode, "file"), object_id.decode())
+
+
+def _name(stored: bytes) -> str:
+    """A path as text. Bytes that are not UTF-8 are written as escapes, so any path can be
+    shown and compared, and one file has one name in every read here."""
+    return stored.decode("utf-8", errors="backslashreplace")
+
+
+def _batch_contents(output: bytes, object_ids: list[str]) -> dict[str, bytes | None]:
+    """Pair each requested id with its answer, held to the order they were asked in."""
+    contents: dict[str, bytes | None] = {}
+    position = 0
+    for object_id in object_ids:
+        line_end = output.find(_LINE_BREAK, position)
+        answered, *rest = output[position:line_end].split(b" ")
+        if line_end < 0 or answered != object_id.encode():
+            raise ValueError(f"malformed batch answer for {object_id}")
+        position = line_end + 1
+        if rest == [_MISSING]:
+            contents[object_id] = None
+            continue
+        if len(rest) != _BATCH_FOUND_FIELDS - 1:
+            raise ValueError(f"malformed batch answer for {object_id}")
+        end = position + int(rest[1])
+        contents[object_id] = output[position:end]
+        position = end + len(_LINE_BREAK)
+    return contents
+
+
+def _parse_line(output: bytes) -> Iterator[LineCommit]:
+    """Read the records of ``_LINE_FORMAT``, each followed by the names it changed.
+
+    A record is an empty field, five fields and an empty field; names follow, if any, the
+    first after a line feed of git's own. The next record's empty field ends them.
+    """
+    fields = output.split(_NUL)
+    position = 0
+    while position < len(fields) - 1:
+        record = fields[position : position + _LINE_FIELDS + 2]
+        if len(record) != _LINE_FIELDS + 2 or record[0] or record[-1]:
+            raise ValueError(f"malformed history record: {_NUL.join(record)[:80]!r}")
+        position += len(record)
+        end = position
+        while end < len(fields) and fields[end]:
+            end += 1
+        names = _NUL.join(fields[position:end]).removeprefix(_LINE_BREAK)
+        position = end
+        yield _line_commit(record[1:-1], names.split(_NUL) if names else [])
+
+
+def _line_commit(record: list[bytes], names: list[bytes]) -> LineCommit:
+    sha, parents, committed_at, subject, trailers = record
+    return LineCommit(
+        sha=sha.decode(),
+        first_parent=parents.split(b" ")[0].decode() or None,
+        committed_at=int(committed_at),
+        subject=subject.decode("utf-8", errors="replace"),
+        principal=_principal(trailers),
+        paths=frozenset(_name(name) for name in names),
+    )
+
+
+def _principal(trailers: bytes) -> Principal | None:
+    recorded = read_trailer_block(trailers.decode("utf-8", errors="replace"))
+    return None if recorded is None else recorded.principal

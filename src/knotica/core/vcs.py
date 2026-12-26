@@ -42,6 +42,7 @@ from knotica.core.vcs_branches import VaultBranchOps
 from knotica.core.vcs_content import VaultContentReads
 from knotica.core.vcs_history import IncomingEntry, VaultHistoryQueries
 from knotica.core.vcs_refs import VaultRefMoves
+from knotica.core.vcs_trees import VaultTreeReads
 
 #: Seconds to wait before retrying a git command that lost a transient race
 #: against another concurrent git process on the same working tree.
@@ -113,7 +114,9 @@ class MachineRecordMergeError(GitError):
         )
 
 
-class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps, VaultContentReads):
+class VaultVcs(
+    VaultHistoryQueries, VaultRefMoves, VaultBranchOps, VaultContentReads, VaultTreeReads
+):
     """Path-scoped git wrapper bound to one vault repository.
 
     Args:
@@ -589,6 +592,37 @@ class VaultVcs(VaultHistoryQueries, VaultRefMoves, VaultBranchOps, VaultContentR
                 output=result.stderr + result.stdout,
             )
         raise AssertionError("unreachable: retry loop always returns or raises")
+
+    def _run_bytes(self, arguments: Sequence[str], input_bytes: bytes = b"") -> bytes:
+        """Run one git read in the vault root and return its output exactly as git wrote it.
+
+        For reads alone: git takes no optional lock, and in a partial clone it fetches no
+        object the clone left out, which would write to the repository and ask the network.
+        Every failure is a :class:`GitError`, a read that outlasts the timeout included.
+        """
+        command = ["git", "--literal-pathspecs", *arguments]
+        try:
+            result = subprocess.run(
+                command,
+                cwd=self._root,
+                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"},
+                input=input_bytes,
+                capture_output=True,
+                timeout=_GIT_COMMAND_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise GitError(
+                f"git {arguments[0]} did not finish in {self._root}", command=command
+            ) from error
+        if result.returncode != 0:
+            complaint = result.stderr.decode("utf-8", errors="replace").strip()
+            raise GitError(
+                f"git {arguments[0]} failed in {self._root} (exit {result.returncode}): "
+                f"{complaint}",
+                command=command,
+                output=complaint,
+            )
+        return result.stdout
 
 
 @contextmanager
