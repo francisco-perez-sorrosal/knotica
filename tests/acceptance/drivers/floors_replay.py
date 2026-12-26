@@ -3,7 +3,7 @@
 The replay is a command of the command line that writes nothing and any principal may run. It
 runs here in this process, through the command line's own entry function, with the model client
 replaced by the stand-in of ``drivers.scripted_models``: no request can leave, and each one that
-is tried is counted. ``replay_argv`` is unbound until the command's name and flags are designed.
+is tried is counted. ``replay_argv`` is the one place that spells the command and its flags.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from drivers import UnboundDriverError
 from drivers.entry_points import Declaration
 from drivers.evaluations import CliRun, run_knotica
 from drivers.floors_answers import Replay, Verdict, read_replays
@@ -31,10 +30,13 @@ def replay_argv(
 ) -> list[str]:
     """The words after ``knotica`` that ask for a replay of ``vault`` (``None``: the configured
     default) for ``topic`` (``None``: every topic), drawing an audit list with ``seed``."""
-    raise UnboundDriverError(
-        "the replay: a read-only command of the command line that takes a vault, one topic or "
-        "none, an optional seed and the --json flag"
-    )
+    argv = ["improve", "floors", "replay"]
+    for flag, value in (("--topic", topic), ("--vault", vault), ("--seed", seed)):
+        if value is not None:
+            argv += [flag, value]
+    if as_json:
+        argv.append("--json")
+    return argv
 
 
 @dataclass(frozen=True)
