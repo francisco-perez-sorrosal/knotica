@@ -119,16 +119,31 @@ class VaultTreeReads:
         return entries
 
     def read_objects(self, object_ids: Iterable[str]) -> dict[str, bytes | None]:
-        """Return the exact bytes of each object by its full id, from one git process (read-only).
+        """Return the exact bytes of each object by its full id, in one git process (read-only).
 
         An object git does not have, or can no longer read, is ``None`` and fails none of the
-        others. No id starts no process. Raises ``GitError`` when git fails.
+        others. Git gives up at an object whose content breaks off, so each one of those costs
+        one process more. No id starts no process. Raises ``GitError`` when git fails for a
+        reason that is not one of these objects.
         """
-        wanted = list(dict.fromkeys(object_ids))
-        if not wanted:
-            return {}
-        requests = "".join(f"{object_id}\n" for object_id in wanted).encode()
-        return _batch_contents(self._run_bytes(["cat-file", "--batch"], requests), wanted)
+        from knotica.core.vcs import GitError  # here: ``core.vcs`` imports this module
+
+        contents: dict[str, bytes | None] = dict.fromkeys(object_ids)
+        wanted = list(contents)
+        while wanted:
+            requests = "".join(f"{object_id}\n" for object_id in wanted).encode()
+            try:
+                output = self._run_bytes(["cat-file", "--batch"], requests)
+            except GitError as error:
+                # Git names the object it gave up at. A timeout or a lost repository names none.
+                still_wanted = [object_id for object_id in wanted if object_id not in error.output]
+                if still_wanted == wanted:
+                    raise
+                wanted = still_wanted
+                continue
+            contents.update(_batch_contents(output, wanted))
+            break
+        return contents
 
     def line_commits(self, ref: str) -> list[LineCommit]:
         """Return the commits on the first-parent line that ends at ``ref``, newest first.

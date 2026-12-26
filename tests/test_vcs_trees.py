@@ -68,6 +68,14 @@ def _forget(repo: Path, object_id: str) -> None:
     (repo / ".git" / "objects" / object_id[:2] / object_id[2:]).unlink()
 
 
+def _damage(repo: Path, object_id: str, *, keep: int) -> None:
+    """Keep the first ``keep`` bytes of the object's file; a negative count drops the last ones."""
+    stored = repo / ".git" / "objects" / object_id[:2] / object_id[2:]
+    content = stored.read_bytes()
+    stored.chmod(0o644)
+    stored.write_bytes(content[:keep])
+
+
 # --- the entries of a tree --------------------------------------------------------------------
 
 
@@ -185,6 +193,61 @@ def test_an_object_git_no_longer_has_is_missing_and_the_others_still_answer(repo
     read = VaultVcs(repo).read_objects([kept, lost, after])
 
     assert read == {kept: b"kept\n", lost: None, after: b"after\n"}
+
+
+def test_an_object_that_breaks_off_part_way_is_missing_and_the_others_still_answer(
+    repo: Path,
+) -> None:
+    names = ("before", "half", "between", "no-checksum", "after")
+    for name in names:
+        _write(repo, f"{name}.md", f"{name}\n" + os.urandom(2000).hex())
+    _commit(repo)
+    ids = {name: _object_id(repo, f"{name}.md") for name in names}
+    _damage(repo, ids["half"], keep=1000)
+    _damage(repo, ids["no-checksum"], keep=-4)
+
+    read = VaultVcs(repo).read_objects(ids.values())
+
+    damaged = {"half", "no-checksum"}
+    assert read == {
+        ids[name]: None if name in damaged else (repo / f"{name}.md").read_bytes() for name in names
+    }
+
+
+def test_a_damaged_object_of_a_pack_is_missing_and_the_others_still_answer(repo: Path) -> None:
+    names = ("before", "damaged", "after")
+    for name in names:
+        _write(repo, f"{name}.md", os.urandom(2000))
+    _commit(repo)
+    ids = {name: _object_id(repo, f"{name}.md") for name in names}
+    run_git(repo, "gc", "-q")
+    (pack,) = (repo / ".git" / "objects" / "pack").glob("*.pack")
+    listed = run_git(repo, "verify-pack", "-v", str(pack)).splitlines()
+    # ``<id> <type> <size> <size in the pack> <offset>``
+    (offset,) = (int(line.split()[4]) for line in listed if line.startswith(ids["damaged"]))
+    content = bytearray(pack.read_bytes())
+    content[offset + 1000] ^= 0xFF
+    pack.chmod(0o644)
+    pack.write_bytes(content)
+
+    read = VaultVcs(repo).read_objects(ids.values())
+
+    assert read == {
+        ids[name]: None if name == "damaged" else (repo / f"{name}.md").read_bytes()
+        for name in names
+    }
+
+
+def test_a_failure_that_names_no_object_raises_and_marks_none_missing(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(repo, "a.md", "text\n")
+    _commit(repo)
+    outside = tmp_path / "no-repository"
+    outside.mkdir()
+
+    with pytest.raises(GitError):
+        VaultVcs(outside).read_objects([_object_id(repo, "a.md")])
 
 
 def test_asking_for_no_object_starts_no_process(

@@ -158,6 +158,27 @@ def test_a_file_whose_text_cannot_be_had_says_why_and_the_others_are_read(vault:
     assert base.read(PAGE) == Text("the page\n")
 
 
+def test_a_damaged_file_of_another_topic_leaves_the_change_readable(vault: Path) -> None:
+    damaged = "other-topic/page.md"
+    _write(vault, damaged, os.urandom(2000).hex())
+    parent = _commit(vault)
+    _write(vault, PAGE, "changed\n")
+    commit = _commit(vault)
+    object_id = _object_id(vault, damaged)
+    stored = vault / ".git" / "objects" / object_id[:2] / object_id[2:]
+    content = stored.read_bytes()
+    stored.chmod(0o644)
+    stored.write_bytes(content[: len(content) // 2])
+
+    change = ChangeReader(VaultVcs(vault)).commit(TOPIC, commit, parent)
+
+    assert change.after.read(damaged) == NotText("git can no longer read the file's content")
+    assert (change.base.read(PAGE), change.after.read(PAGE)) == (
+        Text("the page\n"),
+        Text("changed\n"),
+    )
+
+
 def test_nothing_below_a_dot_folder_and_nothing_but_pages_and_trials_is_asked_of_git(
     vault: Path,
 ) -> None:
