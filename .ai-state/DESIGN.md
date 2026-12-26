@@ -139,6 +139,19 @@ This section records what step 2.3 built. The gate-checked counts below changed 
 
 Package counts step 2.3 added, counted as the `*.py` files directly in each package before and after the step: `core/` +2 (`vault_charter`, `vcs_content`; the `catalog` package is its own row), `core/catalog/` 14 (the thirteen modules and `__init__.py`), `core/operations/` +1, `mcp_server/` +1, `cli/` +1.
 
+### Planned in step 3.1 (deterministic floors)
+
+Nothing in this section is built. The step lands in two parts, and the gate does not change in the first. A row moves to `Built`, and the counts below move, in the commit that adds its modules.
+
+| Component | Responsibility | Status |
+|---|---|---|
+| `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and the gate. Only `read` and `replay` touch git (`dec-draft-4066cbd2`, `dec-draft-b1098839`) | Planned, part one |
+| `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-draft-4066cbd2`) | Planned, part one |
+| `core/vcs_trees.py` | A `VaultVcs` mixin: a commit's whole tree with object ids, the bytes of many objects by id, and the default branch's own line with what each commit changed | Planned, part one |
+| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: floors, record, evaluation, ending, record. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Planned, part two |
+| `core/records/floor_verdict.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it, written by the gate and never pruned (`dec-draft-465ac657`) | Planned, part two |
+| `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-draft-b80f3a23`) | Planned, part two |
+
 ### Package inventory (gate-checked)
 
 Every package under `src/knotica/` with its module count, `__init__.py` included. This is the **single
@@ -445,6 +458,13 @@ policy=best and scalar>baseline? ratchet : compare → regressed? classify fault
 the arena unless every regressed question is knowledge-cause → gate: poll_once → one pending loop/c/*
 tip → evaluate on a clone → keep or discard`.
 
+**Judging a content candidate** (planned, step 3.1, part two). `the point it forked from, and the trials at the
+default branch's tip → two snapshots by object id (no clone, no lock) → the four floors and the sizes → the
+verdict record on the default branch → failed and the topic's floors' switch on? refuse and keep, with no
+evaluation : no frozen baseline? wait : evaluate on a clone, compare, land or keep as today → what became of it,
+in the same record`. A commit of a vault's history is judged by the same function against its first parent, and
+nothing is written (part one).
+
 ### Baseline transitions
 
 `LoopState.baseline_policy` (`"latest"` default, or `"best"`) governs what an observation does to the
@@ -591,6 +611,13 @@ here rather than restating this paragraph.
 - **A generated vault has one writer.** The catalog is a vault knotica generates: only its build writes it, and `VaultTransaction` refuses every other operation on a vault holding the catalog's stamp, where the commit is made (`dec-172`). It is data, like every vault; its content is derived from the knowledge vaults' committed state and rebuilt, never edited.
 - **The configuration names the catalog.** `config.toml` gains a top-level `catalog_vault` beside `default_vault`, written only by the person-only act that creates the catalog; it never names the default vault, which every route that sets `default_vault` refuses. It is configuration, not new local state (rule D1): the catalog's content and history live in its git vault.
 
+### Proposed for step 3.1 (design of 2026-12-26), planned
+
+*(`Status: Planned`, until each part lands. No invariant above is moved; one is added.)*
+
+- **A candidate that carries content is judged by the floors before any billed evaluation.** A floor calls no model, reads no clock and writes nothing: it is a function of two states of the vault. Its verdict is recorded on the default branch whatever it says. A failed floor refuses only on a topic whose floors' switch a person turned on, and what a floor cannot decide asks for a look and never refuses. To be held by a fitness test over the package's imports, by the acceptance scenarios of the gate and by the write path's refusal of the switch's operation to anyone but a person (`dec-draft-4066cbd2`, `dec-draft-6448be23`, `dec-draft-b80f3a23`).
+- **The merge guard's list grows by two in part two:** a topic's floors' switch and any verdict record. The repair never restores either (`dec-draft-465ac657`, `dec-draft-b80f3a23`).
+
 ### Every commit names its principal; human touches are read from history
 
 *(`Status: Built`. Decisions `dec-126`, `dec-125`, `dec-124`. User-facing reference: [`docs/reference.md`](../docs/reference.md#who-acted-trailers-the-declaration-and-the-human-touch-metric).)*
@@ -661,5 +688,13 @@ The goals harness's eight decisions (roadmap step 2.1, built) are proposed draft
 - `dec-151`: approving goals is an instrument act.
 - `dec-159`: the progress journal is kept per topic.
 - `dec-150`: the goals and session-layer surface.
+
+The deterministic floors' five decisions (roadmap step 3.1, planned) are proposed drafts:
+
+- `dec-draft-4066cbd2`: the floors are pure functions over two git trees, and lint reads a commit through a read-only store.
+- `dec-draft-6448be23`: one content gate judges work and source candidates, the floors first.
+- `dec-draft-465ac657`: a verdict is one record for each thing judged, named by what decided it, and kept for good.
+- `dec-draft-b80f3a23`: whether a failed floor refuses is a switch of its own for each topic, turned by a person.
+- `dec-draft-b1098839`: what each floor decides, the version of its rules, and that only a trial a person applied clears a lost source.
 
 <!-- aac:end -->
