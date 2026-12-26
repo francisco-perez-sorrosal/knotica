@@ -26,6 +26,7 @@ from knotica.core.floors.change import (
     Trial,
     TrialVerdict,
     citation_key,
+    may_be_read,
 )
 from knotica.core.floors.verdict import (
     RULES_VERSION,
@@ -421,6 +422,23 @@ def test_a_snapshot_reads_a_file_and_says_why_it_cannot_read_what_stands_in_for_
     assert isinstance(held.read("link.md"), NotText)
     assert isinstance(held.read("other.md"), NotText)
     assert held.read("missing.md") is None
+
+
+@pytest.mark.parametrize(
+    ("path", "allowed"),
+    [
+        ("memory-core/a.md", True),
+        ("memory-core/a.b/c.md", True),
+        ("memory-core/a.json", False),
+        ("memory-core/.knotica/canary/questions.md", False),
+        (".obsidian/a.md", False),
+        ("memory-core/.hidden.md", False),
+    ],
+)
+def test_only_a_markdown_file_with_no_dot_name_in_its_path_may_be_read(
+    path: str, allowed: bool
+) -> None:
+    assert may_be_read(path) is allowed
 
 
 def test_no_machine_record_is_ever_read_through_a_snapshot() -> None:

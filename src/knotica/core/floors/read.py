@@ -30,8 +30,7 @@ from knotica.core.floors.change import (
     Trial,
     TrialVerdict,
     Unnamed,
-    # One definition of what may be read: a second could open what a snapshot refuses to hold.
-    _is_read,
+    may_be_read,
 )
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import is_dot_location
@@ -90,7 +89,7 @@ class ChangeReader:
             texts = [
                 entry.object_id
                 for path, entry in entries.items()
-                if entry.kind is EntryKind.FILE and _is_read(path)
+                if entry.kind is EntryKind.FILE and may_be_read(path)
             ]
         except (GitError, ValueError) as error:
             raise UnreadableChangeError(f"git cannot list the files of commit {shown}") from error

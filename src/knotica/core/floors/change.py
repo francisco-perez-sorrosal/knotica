@@ -39,6 +39,7 @@ __all__ = [
     "TrialVerdict",
     "Unnamed",
     "citation_key",
+    "may_be_read",
 ]
 
 _MARKDOWN_SUFFIX = ".md"
@@ -106,7 +107,7 @@ class Snapshot:
         needed = {
             entry.object_id: path
             for path, entry in self.entries.items()
-            if entry.kind is EntryKind.FILE and _is_read(path)
+            if entry.kind is EntryKind.FILE and may_be_read(path)
         }
         missing = sorted(path for object_id, path in needed.items() if object_id not in self.blobs)
         if missing:
@@ -117,7 +118,7 @@ class Snapshot:
 
     def read(self, path: str) -> Blob | None:
         """The Markdown file at ``path``, or ``None`` when nothing stands there."""
-        if not _is_read(path):
+        if not may_be_read(path):
             raise ValueError(f"{path} is no Markdown file the floors may read")
         entry = self.entries.get(path)
         if entry is None:
@@ -147,7 +148,7 @@ class Snapshot:
         return frozenset(path for path in self._markdown_paths() if _is_stored_source(path))
 
     def _markdown_paths(self) -> Iterator[str]:
-        return (path for path in sorted(self.entries) if _is_read(path))
+        return (path for path in sorted(self.entries) if may_be_read(path))
 
 
 @dataclass(frozen=True)
@@ -218,8 +219,12 @@ def citation_key(source_path: str) -> str:
 
 
 @lru_cache(maxsize=65536)  # asked again for every path of every commit of a history
-def _is_read(path: str) -> bool:
-    """Whether ``path`` names a Markdown file with no dot name anywhere in it."""
+def may_be_read(path: str) -> bool:
+    """Whether ``path`` names a Markdown file with no dot name anywhere in it.
+
+    The one definition of the files a snapshot holds the text of, and so of those its reader
+    opens: a second could open what a snapshot refuses to hold.
+    """
     return path.endswith(_MARKDOWN_SUFFIX) and not is_dot_location(PurePosixPath(path))
 
 
