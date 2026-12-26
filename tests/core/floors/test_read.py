@@ -25,10 +25,14 @@ from knotica.core.floors.change import (
 )
 from knotica.core.floors.read import ChangeReader, UnreadableChangeError
 from knotica.core.operation_classes import TransactionOperation, render_trailer_block
+from knotica.core.operations import unattended_repair
+from knotica.core.operations.guillotine import apply_guillotine
 from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
 from knotica.guillotine.models import GuillotineResult, Passage, PassageRole, Verdict
 from knotica.guillotine.report import render_report_json
+from knotica.guillotine.runner import run_guillotine
+from knotica.store import LocalFSStore
 from support.vault import git_head_sha, git_status_porcelain, run_git
 
 TOPIC = "memory-core"
@@ -63,11 +67,13 @@ def _write(vault: Path, name: str, content: str | bytes) -> None:
     path.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
 
 
-def _commit(vault: Path, principal: Principal | None = None) -> str:
+def _commit(
+    vault: Path,
+    principal: Principal | None = None,
+    operation: TransactionOperation = TransactionOperation.GUILLOTINE_VERDICT,
+) -> str:
     run_git(vault, "add", "-A")
-    body: list[str] = []
-    if principal is not None:
-        body = ["-m", render_trailer_block(principal, TransactionOperation.GUILLOTINE_VERDICT)]
+    body = [] if principal is None else ["-m", render_trailer_block(principal, operation)]
     run_git(vault, "commit", "-q", "--allow-empty", "-m", "a change", *body)
     return git_head_sha(vault)
 
@@ -324,6 +330,149 @@ def test_a_trial_recorded_twice_is_the_last_writers_at_each_point_of_the_history
     assert found[0] == ()
     assert [trial.applier for trial in found[1]] == [Person()]
     assert [trial.applier for trial in found[2]] == [Another("agent", "worker-7")]
+
+
+def _applier(vault: Path) -> Applier:
+    """Who applied the one trial that stands at the newest commit."""
+    tip = git_head_sha(vault)
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, tip, tip).trials
+    return trial.applier
+
+
+# --- a commit that wrote a trial's record and did not apply the trial -------------------------
+
+
+@pytest.mark.parametrize("principal", [PERSON, AGENT], ids=["person", "agent"])
+def test_a_commit_of_another_operation_applied_no_trial(vault: Path, principal: Principal) -> None:
+    _write(vault, RECORD, _record())
+    _commit(vault, principal, TransactionOperation.WRITE_PAGE)
+
+    assert _applier(vault) == Unnamed()
+
+
+def _a_person_writes_a_page(vault: Path) -> None:
+    _write(vault, PAGE, "the page, longer\n")
+    _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
+
+
+def _an_agent_applies(vault: Path) -> None:
+    _write(vault, RECORD, _record())
+    _commit(vault, AGENT)
+
+
+def test_an_agents_apply_fixed_up_into_a_persons_write_was_applied_by_no_one_known(
+    vault: Path, tmp_path: Path
+) -> None:
+    _a_person_writes_a_page(vault)
+    _an_agent_applies(vault)
+    editor = tmp_path / "fix-up-the-second"
+    editor.write_text(
+        '#!/bin/sh\nsed "2s/^pick/fixup/" "$1" > "$1.new" && mv "$1.new" "$1"\n',
+        encoding="utf-8",
+    )
+    editor.chmod(0o755)
+    run_git(vault, "-c", f"sequence.editor='{editor}'", "rebase", "-q", "-i", "HEAD~2")
+    message = run_git(vault, "log", "-1", "--format=%B")
+    assert "agent" not in message, "only the person's block is left"
+
+    assert _applier(vault) == Unnamed()
+
+
+def test_a_trial_amended_into_a_persons_write_was_applied_by_no_one_known(vault: Path) -> None:
+    _a_person_writes_a_page(vault)
+    _write(vault, RECORD, _record())
+    run_git(vault, "add", "-A")
+    run_git(vault, "commit", "-q", "--amend", "--no-edit")
+
+    assert _applier(vault) == Unnamed()
+
+
+def test_a_person_who_changes_only_a_records_mode_did_not_apply_the_trial(vault: Path) -> None:
+    _an_agent_applies(vault)
+    assert _applier(vault) == Another("agent", "worker-7")
+    (vault / RECORD).chmod(0o755)
+    _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
+    assert "100755" in run_git(vault, "ls-tree", "HEAD", RECORD)
+
+    assert _applier(vault) == Unnamed()
+
+
+def test_a_person_who_renames_a_record_did_not_apply_the_trial(vault: Path) -> None:
+    _an_agent_applies(vault)
+    run_git(vault, "mv", RECORD, f"{REPORTS}/renamed.json")
+    _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
+
+    assert _applier(vault) == Unnamed()
+
+
+# --- trials applied by knotica's own operations -----------------------------------------------
+
+CLAIM = "The tide always turns twice a day in every sea."
+
+
+@pytest.fixture
+def wiki(template_vault: Path) -> Path:
+    """A vault as knotica makes one, with a page that makes the claim to be tried."""
+    _write(template_vault, PAGE, f"---\ntype: concept\n---\n\n# Tides\n\n{CLAIM}\n")
+    _commit(template_vault, PERSON, TransactionOperation.WRITE_PAGE)
+    return template_vault
+
+
+def _apply(wiki: Path, principal: Principal, verdict: str = "retract") -> str:
+    """Try the claim and apply the trial as the guillotine does; the path of its record."""
+    store = LocalFSStore(wiki)
+    result, diff = run_guillotine(store, wiki, CLAIM, topic=TOPIC, verdict=verdict)
+    answer = apply_guillotine(store, wiki, result, diff, summary=CLAIM, principal=principal)
+    assert "error" not in answer, answer
+    return str(answer["json_path"])
+
+
+@pytest.mark.parametrize(
+    ("principal", "applier"),
+    [(PERSON, Person()), (AGENT, Another("agent", "worker-7"))],
+    ids=["person", "agent"],
+)
+def test_a_trial_the_guillotine_applied_names_who_applied_it(
+    wiki: Path, principal: Principal, applier: Applier
+) -> None:
+    _apply(wiki, principal)
+
+    assert _applier(wiki) == applier
+
+
+def test_a_trial_an_agent_applied_and_a_person_applied_again_is_the_persons(wiki: Path) -> None:
+    by_the_agent = _apply(wiki, AGENT)
+
+    # Another verdict: the same one within the same second would leave the record as it is.
+    assert _apply(wiki, PERSON, "dispute") == by_the_agent, "both write one record"
+
+    assert _applier(wiki) == Person()
+
+
+def test_a_person_whose_repair_restores_an_agents_trial_did_not_apply_it(
+    wiki: Path, tmp_path: Path
+) -> None:
+    record = _apply(wiki, AGENT)
+    applied = (wiki / record).read_bytes()
+    upstream = tmp_path / "upstream.git"
+    run_git(tmp_path, "init", "-q", "--bare", str(upstream))
+    run_git(wiki, "remote", "add", "origin", str(upstream))
+    run_git(wiki, "push", "-q", "-u", "origin", "HEAD")
+    (wiki / record).unlink()
+    _commit(wiki)
+    # With a person's commit on top, the repair restores the file; without one, it moves the
+    # branch back to the agent's own commit.
+    _a_person_writes_a_page(wiki)
+    store = LocalFSStore(wiki)
+
+    plan = unattended_repair.preview(store, wiki)
+    unattended_repair.apply(store, wiki, plan_id=plan["plan_id"], principal=PERSON)
+
+    assert (wiki / record).read_bytes() == applied, "the repair put the record back"
+    assert _applier(wiki) == Unnamed()
+
+
+# --- which trials stand on the base, and which cannot be read ---------------------------------
 
 
 def test_a_trial_the_change_itself_brings_is_not_on_its_base(vault: Path) -> None:

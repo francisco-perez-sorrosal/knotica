@@ -32,7 +32,7 @@ from knotica.core.floors.change import (
     Unnamed,
     may_be_read,
 )
-from knotica.core.principal import Principal
+from knotica.core.operation_classes import RecordedCommit, TransactionOperation
 from knotica.core.vault_layout import is_dot_location
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.guillotine.paths import reports_dir
@@ -106,7 +106,7 @@ class ChangeReader:
             return None
         passages = tuple(passage.text for passage in record.passages if not passage.is_source)
         writer = self._vcs.last_writer(base.commit, path)
-        applier = _applier(None if writer is None else writer.principal)
+        applier = _applier(None if writer is None else writer.recorded)
         return Trial(name, record.recommendation, passages, applier)
 
     def _record(self, entry: Entry) -> Blob:
@@ -181,10 +181,15 @@ def _parse_record(blob: Blob) -> _Record:
         raise _UnreadableRecordError("the record does not parse") from error
 
 
-def _applier(principal: Principal | None) -> Applier:
-    """Who a commit says acted. Only a complete trailer block says it is a person."""
-    if principal is None:
+def _applier(recorded: RecordedCommit | None) -> Applier:
+    """Who applied the trial whose record a commit wrote, by what the commit's block says.
+
+    Only the guillotine applies a trial. A commit of another operation (a repair that restores
+    the record, a page's write the record was squashed into) does not say who did.
+    """
+    if recorded is None or recorded.operation is not TransactionOperation.GUILLOTINE_VERDICT:
         return Unnamed()
+    principal = recorded.principal
     if principal.kind == "human":
         return Person()
     return Another(principal.kind, principal.id)

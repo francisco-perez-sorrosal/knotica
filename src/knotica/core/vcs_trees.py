@@ -22,6 +22,7 @@ from knotica.core.operation_classes import (
     KIND_KEY,
     OPERATION_KEY,
     SURFACE_KEY,
+    RecordedCommit,
     read_trailer_block,
 )
 from knotica.core.principal import Principal
@@ -61,7 +62,7 @@ _PLAIN_LOG = (
     "--encoding=UTF-8",
 )
 _TRAILERS = "%(trailers:only,unfold)"
-#: What ``_principal`` reads: the whole message, then the trailers git finds at its end.
+#: What ``_recorded`` reads: the whole message, then the trailers git finds at its end.
 _WHO = f"%B%x00{_TRAILERS}"
 #: A NUL opens each record: a name is never empty, so an empty field ends a commit's names.
 _LINE_FORMAT = f"--format=%x00%H%x00%P%x00%ct%x00%s%x00{_WHO}%x00"
@@ -107,10 +108,13 @@ class LineCommit:
 
 @dataclass(frozen=True)
 class PathWriter:
-    """The commit that wrote a path as it stands, and the principal it names, if it names one."""
+    """The commit that wrote a path as it stands, and who it says acted and by which operation.
+
+    ``recorded`` is ``None`` when the commit's message does not say it, once and completely.
+    """
 
     commit: str
-    principal: Principal | None
+    recorded: RecordedCommit | None
 
 
 class VaultTreeReads:
@@ -193,11 +197,11 @@ class VaultTreeReads:
 
         A merge that took the path from one of its sides did not write it: the commit on that
         side did. ``None`` when no commit wrote the path. Where a shallow clone's history is
-        cut, git shows every file as written by the oldest commit it kept, so that commit
-        names no principal here; nor does one whose message holds more than one trailer block,
-        as a squash of several commits does. ``commit`` is taken as given, never checked first:
-        a walk of a history asks this once a commit. Read-only. Raises ``GitError`` when git
-        cannot answer.
+        cut, git shows every file as written by the oldest commit it kept, so nothing is
+        recorded of that commit here; nor of one whose message holds more than one trailer
+        block, as a squash of several commits does. ``commit`` is taken as given, never checked
+        first: a walk of a history asks this once a commit. Read-only. Raises ``GitError`` when
+        git cannot answer.
         """
         output = self._run_bytes(
             [*_EXACT_UNICODE, *_PLAIN_LOG, "-1", _WRITER_FORMAT, commit, "--", path]
@@ -207,7 +211,7 @@ class VaultTreeReads:
         sha, parents, message, trailers, _ = output.split(_NUL)
         if not parents and self._is_shallow():
             return PathWriter(sha.decode(), None)
-        return PathWriter(sha.decode(), _principal(message, trailers))
+        return PathWriter(sha.decode(), _recorded(message, trailers))
 
     def _is_shallow(self) -> bool:
         return self._run_bytes(["rev-parse", "--is-shallow-repository"]).strip() == b"true"
@@ -272,18 +276,19 @@ def _parse_line(output: bytes) -> Iterator[LineCommit]:
 
 def _line_commit(record: list[bytes], names: list[bytes]) -> LineCommit:
     sha, parents, committed_at, subject, message, trailers = record
+    recorded = _recorded(message, trailers)
     return LineCommit(
         sha=sha.decode(),
         first_parent=parents.split(b" ")[0].decode() or None,
         committed_at=int(committed_at),
         subject=subject.decode("utf-8", errors="replace"),
-        principal=_principal(message, trailers),
+        principal=None if recorded is None else recorded.principal,
         paths=frozenset(_name(name) for name in names),
     )
 
 
-def _principal(message: bytes, trailers: bytes) -> Principal | None:
-    """Who the commit says acted, or ``None`` when its message does not say it once.
+def _recorded(message: bytes, trailers: bytes) -> RecordedCommit | None:
+    """What the commit's trailer block says, or ``None`` when its message does not say it once.
 
     A squash joins the messages of its commits, and git reads the trailers of the last alone:
     the others' work would pass for that one principal's.
@@ -293,7 +298,7 @@ def _principal(message: bytes, trailers: bytes) -> Principal | None:
         return None
     text = message.decode("utf-8", errors="replace").rstrip()
     *earlier, _ = _PARAGRAPH_BREAK.split(text)
-    return None if any(map(_is_of_a_block, earlier)) else recorded.principal
+    return None if any(map(_is_of_a_block, earlier)) else recorded
 
 
 def _is_of_a_block(paragraph: str) -> bool:

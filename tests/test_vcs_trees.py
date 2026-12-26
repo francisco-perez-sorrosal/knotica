@@ -13,6 +13,7 @@ import pytest
 
 from knotica.core.operation_classes import (
     MergeOperation,
+    RecordedCommit,
     TransactionOperation,
     render_trailer_block,
 )
@@ -58,6 +59,11 @@ def _commit(repo: Path, subject: str = "a change", principal: Principal | None =
 
 def _block(principal: Principal) -> str:
     return render_trailer_block(principal, TransactionOperation.GUILLOTINE_VERDICT)
+
+
+def _applied_by(principal: Principal) -> RecordedCommit:
+    """What ``_block`` says, once read back."""
+    return RecordedCommit(principal, TransactionOperation.GUILLOTINE_VERDICT)
 
 
 def _object_id(repo: Path, name: str) -> str:
@@ -415,8 +421,8 @@ def test_the_last_writer_is_the_newest_commit_that_changed_the_path(repo: Path) 
 
     vcs = VaultVcs(repo)
 
-    assert vcs.last_writer("main", RECORD) == PathWriter(second, PERSON)
-    assert vcs.last_writer(first, RECORD) == PathWriter(first, AGENT)
+    assert vcs.last_writer("main", RECORD) == PathWriter(second, _applied_by(PERSON))
+    assert vcs.last_writer(first, RECORD) == PathWriter(first, _applied_by(AGENT))
     assert vcs.last_writer("main", "missing.json") is None
 
 
@@ -433,7 +439,7 @@ def test_the_last_writer_of_a_path_a_merge_brought_in_is_the_branchs_own_commit(
     _commit(repo)
     run_git(repo, "merge", "-q", "--no-ff", "-m", "merge", "-m", _block(PERSON), "side")
 
-    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(applied, AGENT)
+    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(applied, _applied_by(AGENT))
 
 
 @pytest.mark.parametrize("follow", ["false", "true"])
@@ -451,7 +457,7 @@ def test_the_side_a_merge_settled_on_wrote_the_path_though_the_other_wrote_later
     _commit(repo, principal=AGENT)
     run_git(repo, "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge", "side")
 
-    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(kept, PERSON)
+    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(kept, _applied_by(PERSON))
 
 
 def test_a_commit_that_renames_a_file_onto_the_path_wrote_it(repo: Path) -> None:
@@ -460,7 +466,18 @@ def test_a_commit_that_renames_a_file_onto_the_path_wrote_it(repo: Path) -> None
     run_git(repo, "mv", "draft.json", RECORD)
     renamed = _commit(repo, principal=AGENT)
 
-    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(renamed, AGENT)
+    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(renamed, _applied_by(AGENT))
+
+
+def test_the_last_writer_says_which_operation_its_commit_names(repo: Path) -> None:
+    _write(repo, RECORD, "applied\n")
+    run_git(repo, "add", "-A")
+    restored = render_trailer_block(PERSON, TransactionOperation.UNATTENDED_REVERT)
+    run_git(repo, "commit", "-q", "-m", "restore a record", "-m", restored)
+
+    assert VaultVcs(repo).last_writer("main", RECORD) == PathWriter(
+        git_head_sha(repo), RecordedCommit(PERSON, TransactionOperation.UNATTENDED_REVERT)
+    )
 
 
 def test_a_block_that_is_not_complete_names_no_principal(repo: Path) -> None:
@@ -494,8 +511,9 @@ def _named(repo: Path) -> Principal | None:
     writer = vcs.last_writer("main", RECORD)
     assert writer is not None
     assert writer.commit == git_head_sha(repo), "the case is about who wrote the record"
-    assert vcs.line_commits("main")[0].principal == writer.principal
-    return writer.principal
+    named = None if writer.recorded is None else writer.recorded.principal
+    assert vcs.line_commits("main")[0].principal == named
+    return named
 
 
 def _commit_message(repo: Path, message: str) -> None:
