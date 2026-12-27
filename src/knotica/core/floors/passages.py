@@ -34,6 +34,7 @@ __all__ = [
     "Passage",
     "PassageKind",
     "Quotation",
+    "comment_spans",
     "parse_page",
 ]
 
@@ -406,9 +407,7 @@ class _Shown(NamedTuple):
 def _blocks(body: str) -> _Shown:
     """What a body holds. It is read once whatever sources are stored."""
     reader = _Blocks()
-    lines = deque(_LINE_END.split(body.removeprefix(_BYTE_ORDER_MARK)))
-    while lines:
-        reader.feed(lines.popleft(), lines)
+    reader.read(body)
     texts = ((block.kind, "\n".join(block.lines).strip()) for block in reader.found)
     shown = ((kind, _BLOCK_ID.sub("", text)) for kind, text in texts)
     return _Shown(tuple((kind, text) for kind, text in shown if text), reader.addresses)
@@ -431,6 +430,11 @@ class _Blocks:
     def _depth(self) -> int:
         """How many block quotes the open blocks stand in."""
         return len(self._outlines) - 1
+
+    def read(self, body: str) -> None:
+        lines = deque(_LINE_END.split(body.removeprefix(_BYTE_ORDER_MARK)))
+        while lines:
+            self.feed(lines.popleft(), lines)
 
     def feed(self, line: str, following: deque[str]) -> None:
         """Read a line, and with it the ``following`` ones that a comment it opens runs over."""
@@ -609,6 +613,38 @@ class _Blocks:
         self._items.clear()
         self._text = None
         self._outlines[depth + 1 :] = [_Outline() for _ in range(depth - self._depth)]
+
+
+def comment_spans(body: str) -> tuple[_Span, ...]:
+    """The start and end in ``body`` of each comment a page does not show, its marks included,
+    in order."""
+    below = [len(body) - end.start() for end in _LINE_END.finditer(body)] + [0]
+    finder = _CommentFinder(below=below)
+    finder.read(body)
+    return tuple((len(body) - opens, len(body) - ends) for opens, ends in finder.comments)
+
+
+@dataclass
+class _CommentFinder(_Blocks):
+    """The parser, noting each comment it takes out of a body: what is a comment is decided in
+    one place.
+
+    A place is told by how many characters stand from it to the end of the body: the parser may
+    strip the start of a line it holds, never its end.
+    """
+
+    below: list[int] = field(default_factory=list)  # characters below each line's text
+    comments: list[tuple[int, int]] = field(default_factory=list)
+
+    def _after_comment(self, mark: re.Match[str], depth: int, following: deque[str]) -> str | None:
+        opens = self._below_the_line_before(following) + len(mark.string) - mark.start()
+        rest = super()._after_comment(mark, depth, following)
+        if rest is not None:  # the parser has now taken the lines the comment ran over
+            self.comments.append((opens, self._below_the_line_before(following) + len(rest)))
+        return rest
+
+    def _below_the_line_before(self, following: deque[str]) -> int:
+        return self.below[-1 - len(following)]
 
 
 def _starts_a_block(line: str) -> bool:

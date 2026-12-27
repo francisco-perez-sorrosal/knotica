@@ -182,8 +182,9 @@ class Trial:
 
     ``name`` is the common stem of the trial's files. The guillotine examines windows of lines
     cut out of a page's file: ``passages`` are the texts of those cut from the topic's pages,
-    each without the lines of its page's frontmatter. ``unplaced`` are the windows its page did
-    not hold where the record says, so whether frontmatter stands in one cannot be told.
+    each as its page shows it within the recorded window, without the lines of the page's
+    frontmatter and without what a comment hides. ``unplaced`` are the windows its page did not
+    hold where the record says, so neither can be told of one.
     """
 
     name: str

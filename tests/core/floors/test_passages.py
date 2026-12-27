@@ -14,6 +14,7 @@ from knotica.core.floors.passages import (
     Citation,
     PassageKind,
     Quotation,
+    comment_spans,
     parse_page,
 )
 
@@ -500,3 +501,23 @@ def test_every_form_of_an_ellipsis_parts_a_quotation_into_its_pieces(mark: str) 
 
 def test_a_page_read_again_is_not_parsed_again() -> None:
     assert parsed("# Once\n") is parsed("# Once\n")
+
+
+# --- what a comment hides -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "hidden"),
+    [
+        pytest.param("a %%b%% c <!-- d -->\n", ["%%b%%", "<!-- d -->"], id="two-on-a-line"),
+        pytest.param("a\n%%\nb\n\nc\n%% d\n", ["%%\nb\n\nc\n%%"], id="over-a-blank-line"),
+        pytest.param("> <!--\r\n> b\r\n> --> c\r\n", ["<!--\r\n> b\r\n> -->"], id="quoted"),
+        pytest.param("\ufeff%%a%%\n", ["%%a%%"], id="after-a-byte-order-mark"),
+        pytest.param("`%%` a `%%`\n\n```\n%%b%%\n```\n", [], id="marks-in-code"),
+        pytest.param("a 100%% b\n\n<!-- c\n", [], id="marks-that-never-pair"),
+    ],
+)
+def test_the_spans_of_a_body_that_comments_hold_run_from_mark_to_mark(
+    body: str, hidden: list[str]
+) -> None:
+    assert [body[start:end] for start, end in comment_spans(body)] == hidden

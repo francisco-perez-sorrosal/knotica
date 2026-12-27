@@ -9,10 +9,7 @@ name is opened, so no machine record is, a sealed canary included.
 
 from __future__ import annotations
 
-import re
-from collections import deque
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
@@ -36,7 +33,7 @@ from knotica.core.floors.change import (
     is_page,
     may_be_read,
 )
-from knotica.core.floors.passages import _BYTE_ORDER_MARK, _LINE_END, _Blocks
+from knotica.core.floors.passages import comment_spans
 from knotica.core.floors.preservation import could_clear, lost_sources
 from knotica.core.operation_classes import RecordedCommit, TransactionOperation
 from knotica.core.vault_layout import is_dot_location
@@ -247,7 +244,8 @@ def _shown_text(window: _Passage, page: Blob | None) -> str | None:
         return None
     first = max(above, len(page.raw.removesuffix(page.body).splitlines()))
     stored = page.raw.splitlines(keepends=True)
-    hidden = _places_in_comments(page)
+    body_starts = len(page.raw) - len(page.body)
+    hidden = {body_starts + at for span in comment_spans(page.body) for at in range(*span)}
     starts_at = sum(map(len, stored[:first]))
     shown: list[str] = []
     for line, as_stored in zip(lines[first - above :], stored[first:], strict=False):
@@ -261,43 +259,6 @@ def _shown_text(window: _Passage, page: Blob | None) -> str | None:
 
 def _says_something(line: str) -> bool:
     return bool(line.strip(" \t>"))  # more than the marks of a block quote
-
-
-def _places_in_comments(page: Text) -> frozenset[int]:
-    """The place in ``page.raw`` of each character that a comment of its body holds."""
-    body = page.body.removeprefix(_BYTE_ORDER_MARK)
-    following = deque(_LINE_END.split(body))
-    below = [len(body) - end.start() for end in _LINE_END.finditer(body)] + [0]
-    parser = _CommentFinder(below=below)
-    while following:
-        parser.feed(following.popleft(), following)
-    size = len(page.raw)
-    return frozenset(
-        at for opens, ends in parser.comments for at in range(size - opens, size - ends)
-    )
-
-
-@dataclass
-class _CommentFinder(_Blocks):
-    """The floors' own parser, noting each comment it takes out of a body: what is a comment is
-    decided there and nowhere else.
-
-    A place is told by how many characters stand from it to the end of the body: the parser may
-    strip the start of a line it holds, never its end.
-    """
-
-    below: list[int] = field(default_factory=list)  # characters below each line's text
-    comments: list[tuple[int, int]] = field(default_factory=list)
-
-    def _after_comment(self, mark: re.Match[str], depth: int, following: deque[str]) -> str | None:
-        opens = self._below_the_line_before(following) + len(mark.string) - mark.start()
-        rest = super()._after_comment(mark, depth, following)
-        if rest is not None:  # the parser has now taken the lines the comment ran over
-            self.comments.append((opens, self._below_the_line_before(following) + len(rest)))
-        return rest
-
-    def _below_the_line_before(self, following: deque[str]) -> int:
-        return self.below[-1 - len(following)]
 
 
 def _applier(recorded: RecordedCommit | None) -> Applier:
