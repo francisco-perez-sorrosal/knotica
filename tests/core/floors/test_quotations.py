@@ -307,6 +307,13 @@ def test_a_hyphen_at_a_line_break_joins_what_it_parts(
     assert quoting(words, source.format(line_break)).outcome is FAILED
 
 
+def test_accepted_limit_a_true_quotation_that_starts_after_a_suspended_hyphen_fails() -> None:
+    source = "The pre- and post-test scores were kept."
+
+    assert quoting("pre- and post-test scores were kept", source).outcome is PASSED
+    assert quoting("and post-test scores were kept", source).outcome is FAILED
+
+
 @pytest.mark.parametrize(
     "before",
     [
