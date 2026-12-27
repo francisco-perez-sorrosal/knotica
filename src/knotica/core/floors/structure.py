@@ -117,8 +117,11 @@ def _brought(
     base_unread_and_touched = [path for path in base_unread if path in touched]
     for fault, found in after.items():
         now, then = len(found), len(before.get(fault, ()))
+        side = "on the base"
         if now > then:
-            blind = fault.page if fault.page in base_unread else _may_come_from(fault, unread)
+            blind = _on_the_way_to(fault.page, base_unread)
+            if blind is None:
+                side, blind = "after the change", _may_come_from(fault, unread)
         else:
             blind = _may_come_from(fault, base_unread_and_touched)
             if blind is None:
@@ -132,10 +135,15 @@ def _brought(
         else:
             outcome = Outcome.DOUBTFUL
             reason = (
-                f"{blind} cannot be read on both sides, so whether this lint finding "
+                f"{blind} cannot be read {side}, so whether this lint finding "
                 f"({fault.check.value}) is new cannot be told"
             )
         yield Finding(outcome, fault.page, found[0].message, reason)
+
+
+def _on_the_way_to(page: str, unread: Collection[str]) -> str | None:
+    """The one of the files that cannot be read which is ``page``, or a folder it stands in."""
+    return next((path for path in unread if f"{page}/".startswith(f"{path}/")), None)
 
 
 def _may_come_from(fault: _Fault, unread: Collection[str]) -> str | None:

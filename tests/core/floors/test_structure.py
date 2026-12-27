@@ -211,6 +211,36 @@ def test_a_finding_on_a_page_the_base_could_not_read_is_a_doubt() -> None:
     assert checked(base, SOUND).outcome is Outcome.PASSED
 
 
+@pytest.mark.parametrize("held", [EntryKind.LINK, EntryKind.SUBMODULE])
+def test_a_finding_in_a_folder_the_base_could_not_read_is_a_doubt(held: Held) -> None:
+    behind, beside = f"{TOPIC}/deep/er/d.md", f"{TOPIC}/deep-sea/d.md"
+    base = SOUND | {f"{TOPIC}/deep": held}
+    real = SOUND | {behind: page("[[gone]]"), beside: page("[[gone]]")}
+
+    result = checked(base, real)
+
+    unsure = result.of(Outcome.DOUBTFUL)
+    assert [one.page for one in unsure] == [behind] * 3, "no such page, not indexed, no link to it"
+    assert all(f"{TOPIC}/deep cannot be read on the base" in one.reason for one in unsure)
+    assert [one.page for one in result.of(Outcome.FAILED)] == [beside] * 3
+
+
+@pytest.mark.parametrize(
+    ("side", "base", "after"),
+    [
+        ("on the base", {"index.md": None}, {"index.md": catalog(A)}),
+        ("after the change", {}, {"index.md": None}),
+    ],
+)
+def test_a_doubt_names_the_side_that_cannot_be_read(
+    side: str, base: dict[str, Held], after: dict[str, Held]
+) -> None:
+    result = checked(SOUND | base, SOUND | after)
+
+    assert B in {finding.page for finding in result.findings}
+    assert all(f"index.md cannot be read {side}" in one.reason for one in result.findings)
+
+
 def test_a_page_that_may_have_lost_its_only_link_with_an_unread_file_is_a_doubt() -> None:
     lonely = SOUND | {"index.md": catalog(A)}
     base = lonely | {"second/x.md": None}
