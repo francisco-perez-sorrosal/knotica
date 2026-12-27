@@ -408,11 +408,11 @@ _CUT = re.compile(
     rf"|[a9]{_HERE}['/][a9]|[a9)\]}}]['/]{_HERE}[a9]"  # can't, and/or, mg/kg, 1/2
     # 1/2 over the end of a line; after a word, a slash and a space may end a folder's name
     rf"|9{_HERE}/ 9|9/(?:{_HERE} | {_HERE})9"
-    rf"|[)\]}}]{_HERE}[a9]|{_HERE}[)\]}}][a9]"  # (un)supervised
-    # non-significant, (non)-linear, 3-5, $3-$5, also over the end of a line; then 5%-10% over one
+    rf"|[)\]}}]{_HERE}-?[a9]|{_HERE}[)\]}}][a9]"  # (un)supervised
+    # non-significant, (non)-linear, 3-5, $3-$5, 5%-10%, also over the end of a line
     rf"|[a9]{_HERE}[-{_MINUS}] ?[<=+$]*[a9]"
     rf"|[a9)\]}}][-{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*[a9]"
-    rf"|%[-{_MINUS}] {_HERE}[<=+$]*9"
+    rf"|%{_HERE}[-{_MINUS}] ?[<=+$]*\.?9|%[-{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*\.?9"
     rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
     rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
     rf"|(?<!9)9{{1,3}}(?:{_HERE} | {_HERE})999(?!9)"  # 3 500
@@ -421,7 +421,7 @@ _CUT = re.compile(
     # < 5, >= 5; at the very start of a text the sign is the mark of a block quote
     rf"|(?<=.)<=? {_HERE}[-{_MINUS}]?\$?\.?9"
     rf"|9 ?{_HERE} ?{_MINUS} [<=+$]*\.?9"  # 3 - 5; its other end is a minus sign, above
-    rf"|9--(?:{_HERE} ?| {_HERE})\$?\.?9|9{_HERE}-- ?\$?\.?9"  # 3--5
+    rf"|[9%]--(?:{_HERE} ?| {_HERE})\$?\.?9|[9%]{_HERE}-- ?\$?\.?9"  # 3--5
 )
 
 

@@ -115,6 +115,13 @@ def test_a_broken_word_keeps_its_hyphen_and_forgives_no_other_figure_sign_or_wor
         pytest.param("the error fell to 3", "The error fell to 3--|5 units."),
         pytest.param("5 units in the trial", "It was 3--|5 units in the trial."),
         pytest.param("10% of the patients left", "Some 5%-|10% of the patients left."),
+        pytest.param("10% of the patients left", "Some 5%--|10% of the patients left."),
+        pytest.param("the share fell to 5%", "The share fell to 5%-|10% then."),
+        pytest.param("the share fell to 5%-", "The share fell to 5%-|10% then."),
+        pytest.param("the share fell to 5%", "The share fell to 5%\u2013|10% then."),
+        pytest.param("the share fell to 5%", "The share fell to 5%\u2212|10% then."),
+        pytest.param("the share fell to 5%", "The share fell to 5%--|10% then."),
+        pytest.param("the angle fell to 5\u00b0", "The angle fell to 5\u00b0\u2013|10\u00b0 then."),
         pytest.param("the share fell to 1", "The share fell to 1/|2 then."),
         pytest.param("2 of the store was kept", "Then 1/|2 of the store was kept."),
     ],
@@ -149,6 +156,17 @@ def test_half_of_a_fraction_fails_also_beside_a_word_that_a_line_breaks(words: s
     assert quoting(f"Then 1/{words}", source).outcome is PASSED
 
 
+def test_accepted_limit_half_of_a_range_of_per_cents_set_apart_passes() -> None:
+    source = "The share fell to 5% \u2013 10% then."
+
+    assert quoting("the share fell to 5%", source).outcome is PASSED
+    assert quoting("the share fell to 5% \u2013 10%", source).outcome is PASSED
+
+
+def test_a_per_cent_may_end_beside_a_word_that_a_hyphen_joins_to_it() -> None:
+    assert quoting("the whole store is 100%", "The whole store is 100%-free now.").outcome is PASSED
+
+
 # --- begun in brackets ----------------------------------------------------------------------------
 
 
@@ -167,10 +185,16 @@ def test_a_word_cut_after_the_brackets_that_begin_it_fails(words: str, before: s
     assert quoting(f"We show ... {words}", source).outcome is FAILED
 
 
-def test_a_word_cut_at_the_bracket_that_closes_inside_it_fails() -> None:
-    source = "We show that (non-)linear models fit the data equally well."
+@pytest.mark.parametrize(
+    ("words", "before"),
+    [(")linear models fit the data", "(non-)"), ("-linear models fit the data", "(non)-")],
+)
+def test_a_word_cut_at_the_sign_that_joins_it_to_its_beginning_fails(
+    words: str, before: str
+) -> None:
+    source = f"We show that {before}linear models fit the data equally well."
 
-    assert quoting(")linear models fit the data", source).outcome is FAILED
+    assert quoting(words, source).outcome is FAILED
 
 
 def test_a_figure_cut_after_a_bracket_fails() -> None:
