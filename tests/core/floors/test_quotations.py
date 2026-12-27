@@ -190,6 +190,30 @@ def test_words_that_only_a_blank_line_parts_in_the_source_read_as_one_stretch() 
     assert (finding.outcome, finding.matched_by) == (PASSED, NORMALIZED)
 
 
+ADJACENT = [
+    pytest.param("It ran to the end.{}Then it stopped.", id="two-paragraphs"),
+    pytest.param("# It ran to the end.{}Then it stopped.", id="a-heading-and-a-paragraph"),
+    pytest.param("> It ran to the end.{}Then it stopped.", id="a-block-quote-and-a-paragraph"),
+]
+
+
+@pytest.mark.parametrize("source", ADJACENT)
+def test_a_quotation_may_run_across_two_passages_that_stand_next_to_each_other(source: str) -> None:
+    finding = quoting("ran to the end. Then it stopped", source.format("\n\n"))
+
+    assert finding.outcome is PASSED
+
+
+@pytest.mark.parametrize("between", ["Nobody saw it.", "## Later", "- a note", "42"])
+@pytest.mark.parametrize("source", ADJACENT)
+def test_two_passages_joined_with_no_mark_over_what_stands_between_them_fail(
+    source: str, between: str
+) -> None:
+    finding = quoting("ran to the end. Then it stopped", source.format(f"\n\n{between}\n\n"))
+
+    assert finding.outcome is FAILED
+
+
 def test_a_better_rule_in_a_later_source_names_the_match() -> None:
     finding = quoting(
         SAID, SAID.capitalize(), cites=f"{RIVERA}, {LIND}", **{LIND: f"We say {SAID}."}
