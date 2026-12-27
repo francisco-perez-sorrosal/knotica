@@ -110,3 +110,55 @@ def test_half_of_a_word_that_a_line_breaks_after_its_hyphen_or_slash_fails(
     words: str, source: str, line_end: str
 ) -> None:
     assert quoting(words, source.replace("|", line_end)).outcome is FAILED
+
+
+# --- begun in brackets ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        *("(non-)", "(un)", "(in)", "[un]", "{un}", "**(un)**", "(*un*)", "(<i>un</i>)"),
+        *("(non)-", "(non)-\n", "(non)\u2013", "(and)/"),
+    ],
+)
+@pytest.mark.parametrize("words", ["linear models fit the data", "linear mod-\nels fit the data"])
+def test_a_word_cut_after_the_brackets_that_begin_it_fails(words: str, before: str) -> None:
+    source = f"We show that {before}linear models fit the data equally well."
+
+    assert quoting(words, source).outcome is FAILED
+    assert quoting(f"We show ... {words}", source).outcome is FAILED
+
+
+def test_a_word_cut_at_the_bracket_that_closes_inside_it_fails() -> None:
+    source = "We show that (non-)linear models fit the data equally well."
+
+    assert quoting(")linear models fit the data", source).outcome is FAILED
+
+
+def test_a_figure_cut_after_a_bracket_fails() -> None:
+    assert quoting("5 samples in the trial", "Of (1)5 samples in the trial.").outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param("(non-)linear models fit the data", "So (non-)linear models fit the data."),
+        pytest.param(
+            "that (non-)linear models fit the data", "See that (non-)linear models fit the data."
+        ),
+        pytest.param("five words of the study", "It ended (at last) five words of the study."),
+        pytest.param("five words of the study", "It ended (at last)\nfive words of the study."),
+        pytest.param("five words of the study", "It ended (at last): five words of the study."),
+        pytest.param("five words of the study", "It ended [3] \u2013 five words of the study."),
+        pytest.param("five words of the study", "It ended (at last)\u2014five words of the study."),
+        pytest.param("five words (of the study)", "The five words (of the study) ended."),
+        pytest.param("five words of the study", "The end (five words of the study)."),
+        pytest.param(
+            "five words of the study", "[It](https://x.org) (five words of the study)-free."
+        ),
+        pytest.param("fit the data equally well", "(Non-)linear models fit the data equally well."),
+    ],
+)
+def test_a_quotation_may_begin_and_end_beside_a_bracket(words: str, source: str) -> None:
+    assert quoting(words, source).outcome is PASSED

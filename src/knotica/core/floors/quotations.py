@@ -353,8 +353,11 @@ def _surroundings(rule: MatchRule, text: str, start: int, end: int) -> tuple[str
 _CUT = re.compile(
     rf"[a9]{_HERE}[a9]"
     rf"|[a9]{_HERE}'[a9]|[a9]'{_HERE}[a9]"  # can't
-    # non-significant, mg/kg, 3-5, $3-$5, also over the end of a line; then 5%-10% over one
-    rf"|[a9]{_HERE}[-/{_MINUS}] ?[<=+$]*[a9]|[a9][-/{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*[a9]"
+    rf"|[)\]}}]{_HERE}[a9]|{_HERE}[)\]}}][a9]"  # (un)supervised
+    # non-significant, (non)-linear, mg/kg, 3-5, $3-$5, also over the end of a line; then
+    # 5%-10% over one
+    rf"|[a9]{_HERE}[-/{_MINUS}] ?[<=+$]*[a9]"
+    rf"|[a9)\]}}][-/{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*[a9]"
     rf"|%[-{_MINUS}] {_HERE}[<=+$]*9"
     rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
     rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
