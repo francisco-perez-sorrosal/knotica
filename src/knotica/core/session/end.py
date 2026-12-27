@@ -298,7 +298,7 @@ def _plan(store: VaultStore, vcs: VaultVcs, request: _Request) -> _Plan:
     named = _open_claim_named(vcs, name, request.work_item)
     _refuse_the_outcome(name, request.work_item, named, request.outcome)
     default = vcs.default_branch()
-    claim = None if named is None else _read_claim(vcs, named, default)
+    claim = None if named is None else _read_claim(vcs, named)
     return _Plan(
         name,
         stored,
@@ -323,7 +323,7 @@ def _open_claim_named(vcs: VaultVcs, topic: str, work_item: str) -> ClaimName | 
     )
 
 
-def _read_claim(vcs: VaultVcs, named: ClaimName, default: str) -> OpenClaim:
+def _read_claim(vcs: VaultVcs, named: ClaimName) -> OpenClaim:
     copy = _copy_of(vcs, named.branch)
     return OpenClaim(
         name=named,
@@ -331,7 +331,7 @@ def _read_claim(vcs: VaultVcs, named: ClaimName, default: str) -> OpenClaim:
         commits=vcs.branch_work(named.branch).commits,
         copy=copy,
         copy_changes=_changes_in(copy),
-        guarded=tuple(vcs.predicted_merge_refusals(named.branch, into=default)),
+        guarded=tuple(vcs.predicted_merge_refusals(named.branch, into=vcs.default_ref())),
     )
 
 

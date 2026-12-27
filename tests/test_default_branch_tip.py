@@ -8,6 +8,7 @@ and after such a tag is put on the first commit, and must answer the same.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,9 @@ from knotica.core.principal import Principal
 from knotica.core.prompt_diff import prompt_diff
 from knotica.core.catalog.state import NoCatalog
 from knotica.core.session.claim import claim
+from knotica.core.session.end import end
 from knotica.core.session.flight import counts_by_topic, in_flight_items
+from knotica.core.session.work_item import Outcome
 from knotica.core.status import _topic_autonomy
 from knotica.core.touch_metric import read_touch_metric
 from knotica.core.unattended_read import read_vault_history
@@ -152,6 +155,37 @@ def test_a_tag_named_like_the_default_branch_changes_no_answer(
     _shadow(vault)
 
     assert read(vcs) == of_the_branch
+
+
+def test_a_tag_named_like_the_default_branch_guards_no_file_at_a_sessions_end(
+    tmp_path: Path,
+) -> None:
+    vault = _new_vault(tmp_path / "vault")
+    _commit(vault, {f"{TOPIC}/.knotica/loop-state.json": "{}\n"}, "the loop's state")
+    held = claim(LocalFSStore(vault), vault, TOPIC, "g-009", mode="apply")
+    _commit(Path(held["copy"]), {f"{TOPIC}/added.md": "added\n"}, "one page")
+
+    def conditions_at_the_end() -> list[str]:
+        answer = end(
+            LocalFSStore(vault),
+            vault,
+            TOPIC,
+            "Closed the item",
+            "Done.\n",
+            "g-009",
+            Outcome.PUBLISH,
+            mode="dry-run",
+            clock=lambda: datetime(2026, 12, 16, 12, tzinfo=UTC),
+            principal=PERSON,
+        )
+        return [found["condition"] for found in answer["unclean"]]
+
+    of_the_branch = conditions_at_the_end()
+    _shadow(vault)
+
+    # Not compared whole: under such a tag git also names the checked-out branch otherwise.
+    assert of_the_branch == []
+    assert "merge_guarded_files" not in conditions_at_the_end()
 
 
 def test_a_checked_out_default_that_a_tag_shadows_is_read_from_the_branch(tmp_path: Path) -> None:

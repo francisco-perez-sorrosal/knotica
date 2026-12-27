@@ -126,7 +126,7 @@ def prompt_diff(
             code=ErrorCode.PAGE_NOT_FOUND,
             message=(
                 f"No query.md prompt found for topic {cleaned_topic!r} at "
-                f"{head_ref_resolved} or {_shown(base_ref_resolved)}."
+                f"{head_ref_resolved} or {_shown(base_ref_resolved, source)}."
             ),
             fix=("Ensure `.knotica/prompts/query.md` exists at the vault root or under the topic."),
         )
@@ -142,7 +142,7 @@ def prompt_diff(
         "schema_version": _SCHEMA_VERSION,
         "topic": cleaned_topic,
         "path": path,
-        "base_ref": _shown(base_ref_resolved),
+        "base_ref": _shown(base_ref_resolved, source),
         "head_ref": head_ref_resolved,
         "source": source,
         "patch": patch,
@@ -249,7 +249,7 @@ def compiled_prompt_diff(
         if path_at_base is None:
             raise KnoticaError(
                 code=ErrorCode.PAGE_NOT_FOUND,
-                message=f"No query.md prompt found for topic {cleaned_topic!r} at {_shown(query_ref)}.",
+                message=f"No query.md prompt found for topic {cleaned_topic!r} at {_shown(query_ref, source)}.",
                 fix="Ensure `.knotica/prompts/query.md` exists at the vault root or under the topic.",
             )
         vault_path = path_at_base
@@ -298,7 +298,7 @@ def compiled_prompt_diff(
         "schema_version": _SCHEMA_VERSION,
         "topic": cleaned_topic,
         "path": f"{vault_path} ↔ {compiled_display}",
-        "base_ref": metadata.get("base_sha") or _shown(query_ref or vault_path),
+        "base_ref": metadata.get("base_sha") or _shown(query_ref or vault_path, source),
         "head_ref": metadata.get("head_sha") or compiled_ref,
         "source": source,
         "comparison": "vault_query_md_vs_compiled_program",
@@ -495,9 +495,9 @@ def resolve_query_path_at(
     return None
 
 
-def _shown(ref: str) -> str:
-    """A ref as a person reads it: a branch by its name alone."""
-    return ref.removeprefix(LOCAL_BRANCHES)
+def _shown(ref: str, source: str) -> str:
+    """A ref as a person reads it: the caller's own as given, a derived branch by its name."""
+    return ref if source == "refs" else ref.removeprefix(LOCAL_BRANCHES)
 
 
 def _previous_ref_for_query(vcs: VaultVcs, topic: str) -> str:

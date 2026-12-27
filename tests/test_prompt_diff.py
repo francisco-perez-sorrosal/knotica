@@ -135,6 +135,38 @@ def test_prompt_diff_with_explicit_shas(template_vault: Path) -> None:
     assert payload["empty"] is False
 
 
+def test_a_base_ref_the_caller_gave_is_echoed_as_given(template_vault: Path) -> None:
+    full_ref = f"refs/heads/{VaultVcs(template_vault).default_branch()}"
+
+    payload = prompt_diff(
+        LocalFSStore(template_vault), template_vault, TOPIC, base_ref=full_ref, head_ref="HEAD"
+    )
+
+    assert payload["base_ref"] == full_ref
+
+
+@pytest.mark.parametrize("mode", ["git", "compiled"])
+def test_a_missing_prompt_is_reported_at_the_base_ref_the_caller_gave(
+    template_vault: Path, mode: str
+) -> None:
+    full_ref = f"refs/heads/{VaultVcs(template_vault).default_branch()}"
+    run_git(template_vault, "rm", "-q", ROOT_QUERY)
+    run_git(template_vault, "commit", "-m", "test: no query prompt")
+
+    with pytest.raises(KnoticaError) as missing:
+        prompt_diff(
+            LocalFSStore(template_vault),
+            template_vault,
+            TOPIC,
+            base_ref=full_ref,
+            head_ref="HEAD",
+            mode=mode,
+        )
+
+    assert missing.value.code is ErrorCode.PAGE_NOT_FOUND
+    assert f" {full_ref}." in missing.value.message
+
+
 def test_prompt_diff_history_id_after_branch_delete(template_vault: Path) -> None:
     store = LocalFSStore(template_vault)
     vcs = VaultVcs(template_vault)
