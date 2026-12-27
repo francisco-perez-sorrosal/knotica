@@ -248,7 +248,10 @@ _LONG_DASHES = str.maketrans(dict.fromkeys("\u2014\u2015\u2e3a\u2e3b", _PARTED))
 _MINUS_OF_A_FIGURE = re.compile(
     r"\u2212(?=\s*[^\w\s]*\d)|(?<=\d[ \t\u00a0])[-\u2010-\u2013](?=\s+[^\w\s]*\d)"
 )
-_LONG_DASH_BETWEEN_LETTERS = re.compile(rf"(?<=[^\W\d_]){_PARTED} ?(?=[^\W\d_])")
+#: Where a line's end broke a word, which a line may do after a hyphen, a dash or a slash that
+#: stands against what is before it. The sign is the word's own, so the space alone is dropped.
+_BROKEN_AFTER_ITS_SIGN = re.compile(rf"(?<=[^\s-])(-+|[/{_PARTED}{_MINUS}]) (?=\S)")
+_LONG_DASH_BETWEEN_LETTERS = re.compile(rf"(?<=[^\W\d_]){_PARTED}(?=[^\W\d_])")
 _AS_HYPHENS = str.maketrans(dict.fromkeys((_PARTED, _MINUS), "-"))
 
 
@@ -270,8 +273,9 @@ def _read(rule: MatchRule, text: str) -> _Reading:
     if rule is MatchRule.NORMALIZED:
         told = fold(signed)
         return _Reading(told.translate(_AS_HYPHENS), told)
+    joined = _BROKEN_AFTER_ITS_SIGN.sub(r"\1", fold_dehyphenated(signed))
     # A long dash is left out as a hyphen is, but the words beside it stay two.
-    stretches = _LONG_DASH_BETWEEN_LETTERS.split(fold_dehyphenated(signed))
+    stretches = _LONG_DASH_BETWEEN_LETTERS.split(joined)
     told = "".join(stretches)
     ends = accumulate(map(len, stretches[:-1]))
     return _Reading(told.translate(_AS_HYPHENS), told, frozenset(ends))
@@ -348,9 +352,10 @@ def _surroundings(rule: MatchRule, text: str, start: int, end: int) -> tuple[str
 #: What stands around a place inside a word or a figure, each character written as its ``_kind``.
 _CUT = re.compile(
     rf"[a9]{_HERE}[a9]"
-    rf"|[a9]{_HERE}['/][a9]|[a9]['/]{_HERE}[a9]"  # can't, and/or, mg/kg, 1/2
-    # non-significant, also over the end of a line; 3-5, $3-$5
-    rf"|[a9]{_HERE}[-{_MINUS}] ?[<=+$]*[a9]|[a9][-{_MINUS}]{_HERE} ?[a9]|[a9]- {_HERE}[<=+$]*[a9]"
+    rf"|[a9]{_HERE}'[a9]|[a9]'{_HERE}[a9]"  # can't
+    # non-significant, mg/kg, 3-5, $3-$5, also over the end of a line; then 5%-10% over one
+    rf"|[a9]{_HERE}[-/{_MINUS}] ?[<=+$]*[a9]|[a9][-/{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*[a9]"
+    rf"|%[-{_MINUS}] {_HERE}[<=+$]*9"
     rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
     rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
     rf"|(?<!9)9{{1,3}}(?:{_HERE} | {_HERE})999(?!9)"  # 3 500
@@ -359,7 +364,7 @@ _CUT = re.compile(
     # < 5, >= 5; at the very start of a text the sign is the mark of a block quote
     rf"|(?<=.)<=? {_HERE}[-{_MINUS}]?\$?\.?9"
     rf"|9 ?{_HERE} ?{_MINUS} [<=+$]*\.?9"  # 3 - 5; its other end is a minus sign, above
-    rf"|9--{_HERE}\$?\.?9|9{_HERE}--\$?\.?9"  # 3--5
+    rf"|9--(?:{_HERE} ?| {_HERE})\$?\.?9|9{_HERE}-- ?\$?\.?9"  # 3--5
 )
 
 
