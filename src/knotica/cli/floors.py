@@ -134,6 +134,12 @@ def run(args: argparse.Namespace) -> int:
     return _run_replay(args)
 
 
+def _messages() -> TextIO:
+    """Standard error, or a stream no one reads when the caller closed it: Python then holds
+    ``None`` there, and ``print`` would write the message to standard output."""
+    return io.StringIO() if sys.stderr is None else sys.stderr
+
+
 def _seed(text: str) -> str:
     if not text:
         raise argparse.ArgumentTypeError("must not be empty")
@@ -142,7 +148,7 @@ def _seed(text: str) -> str:
 
 
 def _run_replay(args: argparse.Namespace) -> int:
-    console = common.console_from_args(args)
+    console = common.console_from_args(args, err=_messages())
     diagnosis = diagnose(vault=args.vault)
     if diagnosis.vault is None:
         return _not_configured(console, diagnosis, named=args.vault is not None)
@@ -267,7 +273,9 @@ def _render(vault: str, replayed: Replay, drawn: dict[str, AuditList | None]) ->
         lines += _section("PAGES THAT SHRANK", _shrunk_lines(topic))
         audit = drawn[topic.topic]
         if audit is not None:
-            lines += _section(f"AUDIT LIST, seed {audit.seed}", _audit_lines(topic, audit))
+            # Its own backslashes doubled, a seed never reads as another one's escapes.
+            seed = audit.seed.replace("\\", r"\\")
+            lines += _section(f"AUDIT LIST, seed {seed}", _audit_lines(topic, audit))
     # Escaped here, one line at a time, so nothing a vault holds can break or rewrite a line.
     return "\n".join(_printable(line) for line in lines)
 

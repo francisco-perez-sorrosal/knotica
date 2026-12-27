@@ -8,6 +8,7 @@ text and the document are told apart from what a floor finds.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -239,6 +240,20 @@ def test_a_control_character_is_printed_as_its_escape(
     assert r"a \x1b[2J subject" in text and r"BAD red\x1b[31m and \x07 rung" in text
 
 
+def test_two_seeds_never_print_the_same_heading(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(vault, {PAGE: PAGE_AT_FIRST + "A sound line.\n"})
+    line_feed, backslash_n = "a\nb", r"a\nb"
+
+    shown = [
+        [line for line in printed(capsys, "--seed", seed).splitlines() if "AUDIT LIST" in line]
+        for seed in (line_feed, backslash_n)
+    ]
+
+    assert shown == [[r"  AUDIT LIST, seed a\nb"], [r"  AUDIT LIST, seed a\\nb"]]
+
+
 def test_every_topic_is_shown_when_none_is_named_and_one_when_it_is(
     vault: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -324,6 +339,26 @@ def test_progress_goes_to_standard_error_and_quiet_silences_it(
 
     assert told == f"replaying {TOPIC}\n{TOPIC}: 100 of 101 commits done\n"
     assert quiet == ""
+
+
+def test_with_standard_error_closed_the_document_stands_alone_on_standard_output(
+    vault: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = ("--json", "--seed", "7")
+    document = printed(capsys, *asked)
+    # What Python makes of a standard error the shell closed: ``print`` then takes the other.
+    monkeypatch.setattr(sys, "stderr", None)
+
+    assert printed(capsys, *asked) == document
+
+
+def test_with_standard_error_closed_a_refusal_prints_nothing_on_standard_output(
+    vault: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+
+    assert replay_cli("--topic", "x", "--json") == 1
+    assert capsys.readouterr().out == ""
 
 
 # --- refusals -------------------------------------------------------------------------------------
