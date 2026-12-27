@@ -468,6 +468,47 @@ def test_a_hyphen_joins_two_words_beside_a_long_dash() -> None:
     assert quoting("significant experiment showed an effect", source).outcome is FAILED
 
 
+@pytest.mark.parametrize(
+    "opening",
+    [
+        *(">= ", "<= ", "> ", "< ", "~ ", "\u2265 ", "\u2264\n", "\u2248 ", "\u00b1 ", "\u2265 $"),
+        *("3 \u2013 ", "3 - ", "3 -\n", "$3 \u2013 $", "3\u00a0\u2013\u00a0", "3--", "$3--$"),
+    ],
+)
+def test_a_bound_or_a_range_set_apart_belongs_to_the_figure_after_it(opening: str) -> None:
+    source = f"There were {opening}5 samples in the trial."
+
+    assert quoting("5 samples in the trial", source).outcome is FAILED
+
+
+@pytest.mark.parametrize("ending", [" \u2013 20", " - 20", " \u2013 $20", "--20", " %", " \u2103"])
+def test_the_end_of_a_range_or_a_sign_set_apart_belongs_to_the_figure_before_it(
+    ending: str,
+) -> None:
+    source = f"The error fell to 10{ending} then."
+
+    assert quoting("the error fell to 10", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        pytest.param("- The total was 42\n- ", id="an-item-after-a-figure"),
+        pytest.param("It was 42:\n\n+ ", id="an-item-with-a-plus"),
+        pytest.param("> ", id="a-block-quote-at-the-start"),
+        pytest.param("It was so:\n> ", id="a-block-quote"),
+        pytest.param("There were n = ", id="an-equals-sign"),
+        pytest.param("Then 3 \u2192 ", id="an-arrow"),
+        pytest.param("The end \u2013 ", id="a-dash-after-a-word"),
+        pytest.param("The end--", id="two-hyphens-after-a-word"),
+        pytest.param("In 2019 \u2014 ", id="a-long-dash"),
+        pytest.param("In 2019---", id="three-hyphens"),
+    ],
+)
+def test_a_figure_stands_whole_behind_a_mark_that_is_not_its_own(opening: str) -> None:
+    assert quoting("5 samples in the trial", f"{opening}5 samples in the trial.").outcome is PASSED
+
+
 # --- text left out --------------------------------------------------------------------------------
 
 LEFT, RIGHT = "the agent kept notes", "until the week ended"

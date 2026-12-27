@@ -18,7 +18,7 @@ from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from itertools import accumulate
 from typing import NamedTuple
-from unicodedata import category, decomposition
+from unicodedata import category, decomposition, name
 
 from knotica.core.floors.change import Change, NotText, Snapshot, Text, citation_key
 from knotica.core.floors.folding import fold, fold_dehyphenated
@@ -230,7 +230,11 @@ def _follows(ends: list[int], start: int, most_left_out: float) -> bool:
 #: hyphen afterwards.
 _PARTED, _MINUS = "\ufdd0", "\ufdd1"
 _LONG_DASHES = str.maketrans(dict.fromkeys("\u2014\u2015\u2e3a\u2e3b", _PARTED))
-_MINUS_OF_A_FIGURE = re.compile(r"\u2212(?=\s*[^\w\s]*\d)")
+#: The minus sign before a figure, and the dash of a range written with spaces ("3 - 5"): a hyphen
+#: with a figure before it on its line opens no item.
+_MINUS_OF_A_FIGURE = re.compile(
+    r"\u2212(?=\s*[^\w\s]*\d)|(?<=\d[ \t\u00a0])[-\u2010-\u2013](?=\s+[^\w\s]*\d)"
+)
 _LONG_DASH_BETWEEN_LETTERS = re.compile(rf"(?<=[^\W\d_]){_PARTED} ?(?=[^\W\d_])")
 _AS_HYPHENS = str.maketrans(dict.fromkeys((_PARTED, _MINUS), "-"))
 
@@ -324,11 +328,15 @@ _CUT = re.compile(
     rf"[a9]{_HERE}[a9]"
     rf"|[a9]{_HERE}['/][a9]|[a9]['/]{_HERE}[a9]"  # can't, and/or, mg/kg, 1/2
     # non-significant, also over the end of a line; 3-5, $3-$5
-    rf"|[a9]{_HERE}[-{_MINUS}] ?[=+$]*[a9]|[a9][-{_MINUS}]{_HERE} ?[a9]|[a9]- {_HERE}[=+$]*[a9]"
+    rf"|[a9]{_HERE}[-{_MINUS}] ?[<=+$]*[a9]|[a9][-{_MINUS}]{_HERE} ?[a9]|[a9]- {_HERE}[<=+$]*[a9]"
     rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
     rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
-    rf"|9{_HERE}[%=$]"  # 5%, 10<sup>2</sup>
-    rf"|(?:(?<!-)-|{_MINUS} ?|[.+^=$]){_HERE}[-{_MINUS}]?[=+$]*\.?9"  # -5, <5, -$5
+    rf"|9{_HERE}(?: ?%|[<=$])"  # 5%, 5 %, 10<sup>2</sup>
+    rf"|(?:(?<!-)-|{_MINUS} ?|[.+^<=$]){_HERE}[-{_MINUS}]?[<=+$]*\.?9"  # -5, <5, -$5
+    # < 5, >= 5; at the very start of a text the sign is the mark of a block quote
+    rf"|(?<=.)<=? {_HERE}[-{_MINUS}]?\$?\.?9"
+    rf"|9 ?{_HERE} ?{_MINUS} [<=+$]*\.?9"  # 3 - 5; its other end is a minus sign, above
+    rf"|9--{_HERE}\$?\.?9|9{_HERE}--\$?\.?9"  # 3--5
 )
 
 
@@ -347,8 +355,9 @@ def _kinds(text: str) -> str:
 @lru_cache(maxsize=4096)
 def _kind(char: str) -> str:
     """The sign that stands in ``_CUT`` for every character of a kind: ``a`` for a part of a word,
-    ``9`` for a figure, ``$`` for a currency, ``=`` for a sign of mathematics, ``%`` for one that
-    follows its figure, ``/`` for one that joins two units. Any other character is its own."""
+    ``9`` for a figure, ``$`` for a currency, ``<`` for a sign of mathematics, ``=`` for one that
+    leaves the figure after it as it is when it is set apart, ``%`` for one that follows its
+    figure, ``/`` for one that joins two units. Any other character is its own."""
     if char in "+^|":  # the last parts the cells of a table
         return char
     if char in "/\u00b7\u2044\u2215\u22c5":
@@ -365,4 +374,6 @@ def _kind(char: str) -> str:
         return "9"
     if kind.startswith("L") or kind == "Pc":
         return "a"
-    return {"Sc": "$", "Sm": "="}.get(kind, char)
+    if kind == "Sm":
+        return "=" if char == "=" or "ARROW" in name(char) else "<"
+    return "$" if kind == "Sc" else char
