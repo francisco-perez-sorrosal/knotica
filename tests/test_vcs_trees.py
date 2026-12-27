@@ -7,6 +7,7 @@ bytes it stores, the names it allows and the settings a user may have given it.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -406,6 +407,80 @@ def test_the_line_of_a_name_that_is_no_commit_raises(repo: Path) -> None:
     for ref in ("nowhere", "--all", "main..main", "HEAD^{tree}"):
         with pytest.raises(GitError):
             VaultVcs(repo).line_commits(ref)
+
+
+def _child_with_date(repo: Path, name: str, date: str) -> str:
+    """A commit that writes ``name``, with ``date`` as all that follows its committer's address."""
+    _write(repo, name, f"dated {date!r}\n")
+    _commit(repo, "a broken date")
+    vcs = VaultVcs(repo)
+    head, _, rest = vcs._run_bytes(["cat-file", "commit", "HEAD"]).partition(b"\ncommitter ")
+    who, _, message = rest.partition(b"\n")
+    committer = who[: who.index(b">") + 1] + date.encode()
+    broken = b"\n".join([head, b"committer " + committer, message])
+    store = ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"]
+    commit = vcs._run_bytes(store, broken).decode().strip()
+    run_git(repo, "update-ref", "refs/heads/main", commit)
+    return commit
+
+
+@pytest.mark.parametrize("date", ["", " -5 +0000", " yesterday +0000"])
+def test_a_commit_with_no_date_git_can_read_is_on_the_line_without_one(
+    repo: Path, date: str
+) -> None:
+    _write(repo, "a.md", "one\n")
+    first = _commit(repo)
+    broken = _child_with_date(repo, "b.md", date)
+    _write(repo, "c.md", "one\n")
+    last = _commit(repo)
+
+    line = VaultVcs(repo).line_commits("main")
+
+    assert [commit.sha for commit in line] == [last, broken, first]
+    assert [commit.committed_at is None for commit in line] == [False, True, False]
+    assert (line[1].first_parent, line[1].subject, line[1].paths) == (
+        first,
+        "a broken date",
+        {"b.md"},
+    )
+
+
+@pytest.mark.parametrize("lost", ["HEAD~2^{tree}", "HEAD~2:folder"], ids=["whole", "folder"])
+def test_a_lost_tree_hides_what_changed_of_the_two_commits_that_need_it_alone(
+    repo: Path, lost: str
+) -> None:
+    for number in range(7):
+        _write(repo, "folder/a.md", f"{number}\n")
+        _commit(repo, f"number {number}", AGENT)
+    whole = VaultVcs(repo).line_commits("main")
+    _forget(repo, run_git(repo, "rev-parse", lost).strip())
+
+    line = VaultVcs(repo).line_commits("main")
+
+    unknown = [replace(commit, paths=None) for commit in whole[1:3]]
+    assert line == [whole[0], *unknown, *whole[3:]]
+
+
+def test_a_line_whose_commit_is_lost_cannot_be_walked_and_raises(repo: Path) -> None:
+    for number in range(4):
+        _write(repo, "a.md", f"{number}\n")
+        _commit(repo)
+    _forget(repo, run_git(repo, "rev-parse", "HEAD~2").strip())
+
+    with pytest.raises(GitError):
+        VaultVcs(repo).line_commits("main")
+
+
+def test_a_sound_line_is_read_in_one_log(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for number in range(4):
+        _write(repo, "a.md", f"{number}\n")
+        _commit(repo)
+    vcs, asked = VaultVcs(repo), []
+    run_bytes = vcs._run_bytes
+    monkeypatch.setattr(vcs, "_run_bytes", lambda *given: asked.append(given) or run_bytes(*given))
+
+    assert len(vcs.line_commits("main")) == 4
+    assert len(asked) == 1
 
 
 # --- who wrote a path last --------------------------------------------------------------------

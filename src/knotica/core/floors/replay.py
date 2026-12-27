@@ -34,6 +34,8 @@ __all__ = [
 #: and how many the line holds.
 Progress = Callable[[str, int, int], None]
 
+_UNDATED = "the commit holds no committer date git can read"
+
 
 class UnreadableHistoryError(Exception):
     """The replay cannot begin. The message says why, and never names the vault's place on disk."""
@@ -124,29 +126,35 @@ def _replayed(
     for done, commit in enumerate(line):
         if progress is not None:
             progress(topic, done, len(line))
-        if commit.first_parent is None or not _changes_a_page(commit, topic):
+        if commit.first_parent is None or not _may_change_a_page(commit, topic):
             continue
-        verdict = _verdict_of(reader, topic, commit.sha, commit.first_parent)
+        verdict = _verdict_of(reader, topic, commit, commit.first_parent)
         judged.append(JudgedCommit(commit, verdict))
     return TopicReplay(topic, len(line), tuple(judged))
 
 
-def _changes_a_page(commit: LineCommit, topic: str) -> bool:
+def _may_change_a_page(commit: LineCommit, topic: str) -> bool:
+    """Whether the commit changes a page, or git cannot say what it changes: the reader is then
+    asked for the change, and says why there is none."""
+    if commit.paths is None:
+        return True
     # Which paths are pages is the snapshot's to say. It asks for no text of an entry that is no
     # file, so the changed names alone are put to it as links, and nothing is read from git.
     named = {path: Entry(EntryKind.LINK, "") for path in commit.paths}
     return bool(Snapshot(commit.sha, named, {}).pages(topic))
 
 
-def _verdict_of(reader: ChangeReader, topic: str, commit: str, parent: str) -> Verdict:
+def _verdict_of(reader: ChangeReader, topic: str, commit: LineCommit, parent: str) -> Verdict:
+    if commit.committed_at is None:
+        return unreadable_verdict(topic, commit=commit.sha, base=parent, reason=_UNDATED)
     try:
-        return judge(reader.commit(topic, commit, parent))
+        return judge(reader.commit(topic, commit.sha, parent))
     except UnreadableChangeError as error:
         reason = str(error)
     except Exception as error:  # one commit must not end the walk, whatever it holds
         # By its type alone: a message may hold the vault's place on disk.
         reason = f"judging the change raised {type(error).__name__}"
-    return unreadable_verdict(topic, commit=commit, base=parent, reason=reason)
+    return unreadable_verdict(topic, commit=commit.sha, base=parent, reason=reason)
 
 
 def _by_outcome(outcomes: Iterable[Outcome]) -> dict[Outcome, int]:

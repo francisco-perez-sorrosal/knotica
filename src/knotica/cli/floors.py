@@ -46,6 +46,7 @@ from knotica.core.floors.verdict import (
 )
 from knotica.core.page import TopicNotFoundError
 from knotica.core.vcs import VaultVcs
+from knotica.core.vcs_trees import LineCommit
 
 __all__ = ["configure", "run"]
 
@@ -243,7 +244,7 @@ def _verdict_document(judged: JudgedCommit) -> dict[str, object]:
     principal = judged.commit.principal
     return {
         **document(judged.verdict),
-        "committed_at": _utc(judged.commit.committed_at),
+        "committed_at": _date(judged.commit),
         "subject": judged.commit.subject,
         "principal": None if principal is None else {"kind": principal.kind, "id": principal.id},
     }
@@ -312,7 +313,7 @@ def _failed_verdict_lines(judged: JudgedCommit) -> list[str]:
     who = [] if commit.principal is None else [f"{commit.principal.kind} {commit.principal.id}"]
     lines = [
         f"  {verdict.id}",
-        "    " + "  ".join([_utc(commit.committed_at), *who, commit.subject]),
+        "    " + "  ".join([_date(commit) or "no date", *who, commit.subject]),
         f"    git diff {verdict.base[:_SHOWN_ID_LENGTH]} {verdict.commit[:_SHOWN_ID_LENGTH]}",
     ]
     for floor, result in verdict.floors.items():
@@ -370,6 +371,10 @@ def _audit_lines(topic: TopicReplay, audit: AuditList) -> list[str]:
 
 def _words(value: str) -> str:
     return value.replace("_", " ")
+
+
+def _date(commit: LineCommit) -> str | None:
+    return None if commit.committed_at is None else _utc(commit.committed_at)
 
 
 def _utc(seconds: int) -> str:

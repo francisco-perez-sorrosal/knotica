@@ -212,6 +212,78 @@ def test_a_commit_that_cannot_be_judged_is_doubtful_and_the_walk_goes_on(
     assert said in reason and "/a/path" not in reason
 
 
+def _lose_the_tree_of(vault: Path, commit_id: str) -> None:
+    tree = run_git(vault, "rev-parse", f"{commit_id}^{{tree}}").strip()
+    (vault / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+
+
+def _break_the_date_of_the_tip(vault: Path) -> str:
+    """Put in the tip's place the same commit with a negative committer date; its id."""
+    vcs = VaultVcs(vault)
+    lines = vcs._run_bytes(["cat-file", "commit", "HEAD"]).split(b"\n")
+    broken = [
+        line[: line.index(b">") + 1] + b" -5 +0000" if line.startswith(b"committer ") else line
+        for line in lines
+    ]
+    store = ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"]
+    commit_id = vcs._run_bytes(store, b"\n".join(broken)).decode().strip()
+    run_git(vault, "update-ref", "refs/heads/main", commit_id)
+    return commit_id
+
+
+def _outcomes(found: TopicReplay) -> dict[str, Outcome]:
+    return {judged.verdict.commit: judged.verdict.outcome for judged in found.judged}
+
+
+def test_a_lost_tree_makes_the_commits_that_need_it_doubtful_and_the_walk_goes_on(
+    vault: Path,
+) -> None:
+    before = commit(vault, {PAGE: f"{BAD}\n"})
+    broken = commit(vault, {PAGE: "changed twice\n"})
+    on_the_broken = commit(vault, {PAGE: "changed three times\n"})
+    after = commit(vault, {PAGE: f"{BAD} again\n"})
+    _lose_the_tree_of(vault, broken)
+
+    found = only_topic(vault)
+
+    assert _outcomes(found) == {
+        before: Outcome.FAILED,
+        broken: Outcome.DOUBTFUL,
+        on_the_broken: Outcome.DOUBTFUL,
+        after: Outcome.FAILED,
+    }
+    assert (found.commits_on_the_line, found.commits_not_judged) == (5, 1)
+    for judged in found.judged[1:3]:
+        assert f"git cannot list the files of commit {broken[:12]}" in judged.verdict.reason
+        assert str(vault) not in judged.verdict.reason
+
+
+def test_a_commit_with_no_date_git_can_read_is_doubtful_and_the_walk_goes_on(vault: Path) -> None:
+    before = commit(vault, {PAGE: f"{BAD}\n"})
+    commit(vault, {PAGE: "changed twice\n"})
+    broken = _break_the_date_of_the_tip(vault)
+    after = commit(vault, {PAGE: f"{BAD} again\n"})
+
+    found = only_topic(vault)
+
+    assert _outcomes(found) == {
+        before: Outcome.FAILED,
+        broken: Outcome.DOUBTFUL,
+        after: Outcome.FAILED,
+    }
+    assert (found.commits_on_the_line, found.commits_not_judged) == (4, 1)
+    assert "no committer date git can read" in found.judged[1].verdict.reason
+
+
+def test_a_commit_with_no_date_that_changes_no_page_is_counted_and_not_judged(vault: Path) -> None:
+    commit(vault, {"log.md": "a line\n"})
+    _break_the_date_of_the_tip(vault)
+
+    found = only_topic(vault)
+
+    assert (found.commits_on_the_line, found.judged) == (2, ())
+
+
 # --- what it says of the history ---------------------------------------------------------------
 
 
@@ -228,7 +300,7 @@ def test_the_verdicts_come_oldest_first_with_what_their_commit_says(vault: Path)
     ]
     named = [j.commit.principal for j in found.judged]
     assert (named[0].kind, named[0].id, named[1]) == ("agent", "night-run", None)
-    assert all(j.commit.committed_at > 0 for j in found.judged)
+    assert all((j.commit.committed_at or 0) > 0 for j in found.judged)
 
 
 def test_every_count_is_given_the_zeros_included(vault: Path) -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import time
 from collections.abc import Iterator
@@ -22,6 +23,7 @@ from knotica.cli import main
 from knotica.core.floors import judge as judging
 from knotica.core.floors.change import Change, Text
 from knotica.core.floors.verdict import Finding, Floor, FloorResult, Outcome
+from knotica.core.vcs import VaultVcs
 from support.vault import run_git
 
 TOPIC, VAULT = "memory-core", "scratch"
@@ -140,6 +142,25 @@ def test_a_commit_dated_past_the_calendar_of_the_clock_is_replayed_with_its_date
 
     assert topic["verdicts"][0]["committed_at"] == shown
     assert f"    {shown}  far ahead\n".encode() in written(monkeypatch)
+
+
+def test_a_commit_with_no_date_git_can_read_is_shown_without_one(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(vault, {PAGE: "BAD\n"}, "undated")
+    vcs = VaultVcs(vault)
+    stored = vcs._run_bytes(["cat-file", "commit", "HEAD"])
+    broken = re.sub(rb"(\ncommitter [^\n]*>)[^\n]*", rb"\1", stored)
+    store = ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"]
+    commit_id = vcs._run_bytes(store, broken).decode().strip()
+    run_git(vault, "update-ref", "refs/heads/main", commit_id)
+
+    (topic,) = json.loads(written(monkeypatch, "--json"))["topics"]
+    text = written(monkeypatch).decode()
+
+    (verdict,) = topic["verdicts"]
+    assert (verdict["outcome"], verdict["committed_at"]) == ("doubtful", None)
+    assert f"  {TOPIC}.{commit_id[:12]}  " in text and "no committer date git can read" in text
 
 
 @pytest.fixture

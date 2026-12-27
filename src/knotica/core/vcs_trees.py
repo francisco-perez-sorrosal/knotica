@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from textwrap import dedent
 from typing import TYPE_CHECKING, Literal
 
@@ -67,6 +67,8 @@ _WHO = f"%B%x00{_TRAILERS}"
 #: A NUL opens each record: a name is never empty, so an empty field ends a commit's names.
 _LINE_FORMAT = f"--format=%x00%H%x00%P%x00%ct%x00%s%x00{_WHO}%x00"
 _LINE_FIELDS = 6
+#: Has the line's log name what each commit changed against its first parent.
+_CHANGED_NAMES = ("-m", "--no-renames", "--ignore-submodules=none", "--name-only")
 _WRITER_FORMAT = f"--format=%H%x00%P%x00{_WHO}%x00"
 #: On macOS git folds the Unicode form of a path given as an argument; this one is taken as is.
 _EXACT_UNICODE = ("-c", "core.precomposeunicode=false")
@@ -93,17 +95,19 @@ class LineCommit:
     """One commit of a branch's first-parent line, and what it changed there.
 
     ``paths`` names every path the commit added, changed or removed against its first parent,
-    whatever came in through a merge included; for a commit with no parent, all it holds.
-    ``committed_at`` is in seconds since the epoch. ``principal`` is ``None`` for a commit
-    whose trailer block is not complete and valid, or is not the only one of its message.
+    whatever came in through a merge included; for a commit with no parent, all it holds. It is
+    ``None`` when git has lost a tree that says so, the commit's own or its first parent's.
+    ``committed_at`` is in seconds since the epoch, ``None`` when the commit holds no committer
+    date git can read. ``principal`` is ``None`` for a commit whose trailer block is not
+    complete and valid, or is not the only one of its message.
     """
 
     sha: str
     first_parent: str | None
-    committed_at: int
+    committed_at: int | None
     subject: str
     principal: Principal | None
-    paths: frozenset[str]
+    paths: frozenset[str] | None
 
 
 @dataclass(frozen=True)
@@ -172,25 +176,39 @@ class VaultTreeReads:
 
         The line is the one :meth:`first_parent_line` names, read in one ``git log`` with what
         each commit changed. A merge is one commit, compared with its first parent; both names
-        of a renamed file are changed. Read-only. Raises ``GitError`` when ``ref`` is not one
-        commit git can read and ``ValueError`` when git's output does not split into records.
+        of a renamed file are changed. A lost tree fails that log, and the line is then read in
+        parts, so the commits that need the tree are the only ones with no ``paths``. Read-only.
+        Raises ``GitError`` when ``ref`` is not one commit git can read or the line cannot be
+        walked to its end, and ``ValueError`` when git's output does not split into records.
         """
+        from knotica.core.vcs import GitError  # here: ``core.vcs`` imports this module
+
         commit = self._resolve_commit(ref)
-        output = self._run_bytes(
-            [
-                *_PLAIN_LOG,
-                "--first-parent",
-                "-m",
-                "--no-renames",
-                "--ignore-submodules=none",
-                "--name-only",
-                "-z",
-                _LINE_FORMAT,
-                commit,
-                "--",
-            ]
-        )
-        return list(_parse_line(output))
+        try:
+            return self._line_log(commit, *_CHANGED_NAMES)
+        except GitError:
+            unnamed = self._line_log(commit)  # opens no tree: it fails when the walk itself does
+        return self._with_paths([replace(one, paths=None) for one in unnamed])
+
+    def _with_paths(self, stretch: list[LineCommit]) -> list[LineCommit]:
+        """Name what each commit of an unbroken stretch of the line changed, where git can tell.
+
+        A stretch git fails on is read again in halves, down to the commits at fault: one lost
+        tree costs about four logs for each doubling of the line's length.
+        """
+        from knotica.core.vcs import GitError  # here: ``core.vcs`` imports this module
+
+        try:
+            return self._line_log(stretch[0].sha, *_CHANGED_NAMES, f"--max-count={len(stretch)}")
+        except GitError:
+            if len(stretch) == 1:
+                return stretch
+        middle = len(stretch) // 2
+        return [*self._with_paths(stretch[:middle]), *self._with_paths(stretch[middle:])]
+
+    def _line_log(self, commit: str, *options: str) -> list[LineCommit]:
+        command = [*_PLAIN_LOG, "--first-parent", "-z", _LINE_FORMAT, *options, commit, "--"]
+        return list(_parse_line(self._run_bytes(command)))
 
     def last_writer(self, commit: str, path: str) -> PathWriter | None:
         """Return the newest commit up to ``commit`` that wrote ``path`` as it stands there.
@@ -280,7 +298,8 @@ def _line_commit(record: list[bytes], names: list[bytes]) -> LineCommit:
     return LineCommit(
         sha=sha.decode(),
         first_parent=parents.split(b" ")[0].decode() or None,
-        committed_at=int(committed_at),
+        # Git leaves the date empty when it is missing, negative or no number.
+        committed_at=int(committed_at) if committed_at.isdigit() else None,
         subject=subject.decode("utf-8", errors="replace"),
         principal=None if recorded is None else recorded.principal,
         paths=frozenset(_name(name) for name in names),
