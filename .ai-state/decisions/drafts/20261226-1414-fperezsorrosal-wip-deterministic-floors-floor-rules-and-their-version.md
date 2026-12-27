@@ -32,15 +32,17 @@ The rules will change: the falsifier exists to change them. A stored verdict mus
 1. **The rules are those of REQ-02 to REQ-07.** They are not restated here.
 2. **Folding is a closed list**, by composition (NFC) and named folds. Compatibility folding (NFKC) is not used: it turns a raised figure into a plain one.
 3. **No likeness score decides anything.**
-4. **Who applied a trial is read from git:** the newest commit that wrote the trial's record as it now stands, through the one reader of trailer blocks. A complete block that names `human` clears; one that names another kind clears nothing and is named; no complete block asks for a look.
-5. **A trial applied twice belongs to whoever applied it last.**
+4. **Who applied a trial is read from git:** the newest commit that wrote the trial's record as it now stands, through the one reader of trailer blocks. It counts as applying the trial only when its message holds exactly one trailer block and that block names the guillotine's own operation. Such a block that names `human` clears; one that names another kind clears nothing and is named; anything else (no block, two blocks, another operation) asks for a look.
+5. **A trial applied twice belongs to whoever applied it last**, through the guillotine's own operation. A repair that restores a trial's record, and a commit that only moves or renames it, apply nothing.
+5a. **What a trial clears is what its page shows.** A trial's passage counts only when it is a passage of a page of the topic, cut exactly from the record's own lines at the trial's commit, without what a comment hides.
+5b. **Four rules the owner settled on 2026-12-27, after the floors' reviews.** A quotation whose only citation is a source that is not stored fails. A quotation may run across two passages that stand next to each other in its source; only two passages that do not, joined with no mark, fail. A word broken at a line-break hyphen is read as one word, and the false failure of a quotation that starts inside a suspended hyphen is accepted. A stored source is damaged when the bytes of its body differ, readable or not.
 6. **The version is a whole number raised by hand.** A test pins a digest of the rule modules' code, lint's and the link reader's included, beside it. The author of a change either raises the version or states that no outcome moves.
 7. **The shrink threshold is part of the rules.** Changing it raises the version.
 
 ## Considered Options
 
 ### Who applied the trial
-- **From the newest commit that wrote the record (chosen).** Tells the three cases apart, for trials already recorded too.
+- **From the newest commit that wrote the record, when it is the guillotine's own (chosen).** Tells the three cases apart, for trials already recorded too. The reviews measured why the operation must be named: a person's repair that restored an agent's record, and a fixup that left only a person's block, each read as the person's apply; and a squashed commit with two blocks named the last one.
 - **From the commit that first added the file.** Wrong when an agent's dry run is applied by a person on the same day, since both write one file.
 - **From a new field in the trial's record.** Clearer to read, but it changes the guillotine, says nothing of older trials, and repeats what the commit already says.
 
@@ -52,7 +54,8 @@ The rules will change: the falsifier exists to change them. A stored verdict mus
 
 - A trial applied before commits named a principal, or recorded by hand, reads look. None exists today: the three trials on the owner's vaults are dry runs and clear nothing.
 - A trial's passage holds the lines around its hits. A citation on a later line of a long wrapped bullet may lie outside, and the trial then clears nothing for that source.
-- Nothing proves a principal: a caller that declares itself a person is one, as everywhere in knotica.
+- Nothing proves a principal: a caller that declares itself a person is one, as everywhere in knotica, and an apply made with no principal declared is recorded as a person's. A history rewritten by hand can leave a person's block on a trial no person applied.
+- The rule for who applied a trial took four reviews and three fixes before the last one passed, within knotica's own operations and one ordinary git command.
 
 ## Disconfirmation
 
