@@ -338,6 +338,22 @@ def test_a_word_is_whole_only_as_the_page_shows_it(before: str) -> None:
     assert finding.outcome is FAILED
 
 
+@pytest.mark.parametrize(
+    "before", ["<i>non</i>-", "<em>non-</em>\n", '<span class="x">non</span>-', "un<b>"]
+)
+def test_a_word_goes_on_behind_marks_of_html(before: str) -> None:
+    source = f"The {before}important results of the trial."
+
+    assert quoting("important results of the trial", source).outcome is FAILED
+
+
+@pytest.mark.parametrize("before", ["<i>", "<b>the</b> ", "one<br>", "<p>"])
+def test_a_quotation_may_begin_at_a_mark_of_html(before: str) -> None:
+    source = f"See {before}important results of the trial</i><sup>3</sup> then."
+
+    assert quoting("important results of the trial", source).outcome is PASSED
+
+
 @pytest.mark.parametrize("after", ["-*free*", "-[free](https://x.org)", "](https://x.org)-free"])
 def test_a_word_goes_on_behind_the_marks_that_follow_it(after: str) -> None:
     before = "[" if after.startswith("]") else ""

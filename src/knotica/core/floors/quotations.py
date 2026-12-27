@@ -308,6 +308,8 @@ _HERE = "\ufdd2"
 #: How much of a page around the words is read for the marks that a page does not show.
 _MARKUP_NEARBY = 1000
 _EMPHASIS = "*_`"
+#: The marks of HTML that change how letters look and part no words.
+_STYLE = re.compile(r"</?(?:b|em|i|mark|s|small|span|strong|u)\b[^<>]*>", re.IGNORECASE)
 _NEIGHBOURS = 8
 
 
@@ -342,8 +344,9 @@ _CUT = re.compile(
 
 
 def _is_cut(before: str, after: str) -> bool:
-    """Whether a word or a figure goes on from ``before`` to ``after``, whatever emphasis or code
-    marks stand between them."""
+    """Whether a word or a figure goes on from ``before`` to ``after``, whatever marks of
+    emphasis, code or style stand between them."""
+    before, after = _STYLE.sub("", before), _STYLE.sub("", after)
     before = before[-_NEIGHBOURS:].replace("\\", "").rstrip(_EMPHASIS)
     after = after[:_NEIGHBOURS].replace("\\", "").lstrip(_EMPHASIS)
     return _CUT.search(_kinds(before) + _HERE + _kinds(after)) is not None
