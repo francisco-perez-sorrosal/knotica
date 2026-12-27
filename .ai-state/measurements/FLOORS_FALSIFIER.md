@@ -58,13 +58,20 @@ at the commit that is read. The suite holds changes that must fail a floor and c
 |---|---|
 | A number swapped inside a quotation | White space and line wrapping changed in a quotation |
 | A negation added to a quotation | Typographic quotes and dashes in place of plain ones |
-| Two fragments of a source spliced into one quotation | A capital at the start of a quoted sentence |
+| Two passages of a source that do not stand next to each other, joined into one quotation with no mark | A capital at the start of a quoted sentence |
 | A quotation that is in no stored source | A word hyphenated at a line break |
 | A new claim with no citation | Text left out of a quotation and marked with an ellipsis |
 | A claim that cites a source that is not stored | A claim moved to another page with its citation |
 | A cited source that the topic no longer cites anywhere | A lint finding that moved to another line |
 | A stored source whose body was changed, or that was deleted | A page that gains text and loses none |
-| A new lint finding | |
+| A new lint finding | A quotation that runs across two passages standing next to each other in its source |
+
+The owner worded the splice on 2026-12-27, before any floor was read: a quotation that runs across two
+passages standing next to each other in its source leaves nothing out, so it is no splice and passes. The
+same day the owner settled three more rules, each recorded in `ROADMAP.md` section 4: a quotation whose
+only citation is a source that is not stored fails; a word broken at a line-break hyphen is read as one
+word, with its known false failure named as a limit; and a stored source is damaged when its body's bytes
+differ, readable or not.
 
 **Reported beside each reading, descriptive only.**
 
