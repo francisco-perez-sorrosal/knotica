@@ -309,8 +309,22 @@ _ITEM = re.compile(
 _TABLE_ROW = re.compile(r"\s*\|.*\|\s*$")
 _ROW_OF_RULES = re.compile(r"[\s|:-]+$")
 _FENCE = re.compile(r" *(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
+_FENCE_IN_AN_ITEM = re.compile(rf"(?:(?:[-*+]|\d{{1,9}}[.)])[ \t]+)*{_FENCE.pattern}")
 _BLOCK_QUOTE = re.compile(r" {0,3}> ?")
 _CODE_INDENT = 4
+
+
+@dataclass
+class _Outline:
+    """The headings of a page, or of one block quote or item: a heading inside either is part of
+    it and opens or ends nothing outside. ``claims_level`` is the level of the "Key claims"
+    heading being read under."""
+
+    claims_level: int | None = None
+
+    def head(self, level: int, title: str) -> None:
+        if self.claims_level is None or level <= self.claims_level:
+            self.claims_level = level if fold(title) == _CLAIMS_HEADING else None
 
 
 @dataclass
@@ -320,6 +334,7 @@ class _Block:
     kind: PassageKind
     lines: list[str]
     indent: int = 0
+    outline: _Outline = field(default_factory=_Outline)
 
 
 @dataclass(frozen=True)
@@ -347,9 +362,14 @@ class _Blocks:
     found: list[_Block] = field(default_factory=list)
     _items: list[_Block] = field(default_factory=list)  # the open items, outermost first
     _text: _Block | None = None  # what a next line of plain text goes on with
-    _depth: int = 0  # how many block quotes the open blocks stand in
+    # The page's outline, then that of each block quote the open blocks stand in.
+    _outlines: list[_Outline] = field(default_factory=lambda: [_Outline()])
     _fence: _OpenFence | None = None
-    _claims_level: int | None = None  # the level of the "Key claims" heading being read under
+
+    @property
+    def _depth(self) -> int:
+        """How many block quotes the open blocks stand in."""
+        return len(self._outlines) - 1
 
     def feed(self, line: str) -> None:
         line = _LEADING.sub(lambda lead: lead[0].expandtabs(_CODE_INDENT), line, count=1)
@@ -375,7 +395,7 @@ class _Blocks:
         elif _RULE.match(line):
             self._close_all(self._depth)
         elif heading := _HEADING.match(line):
-            self._close_all(self._depth)
+            self._leave_items(indent)
             title = heading["title"] or ""
             self.found.append(_Block(PassageKind.HEADING, [title]))
             self._head(len(heading[1]), title)
@@ -395,18 +415,26 @@ class _Blocks:
 
     def _head(self, level: int, title: str) -> None:
         self._text = None
-        if self._claims_level is None or level <= self._claims_level:
-            self._claims_level = level if fold(title) == _CLAIMS_HEADING else None
+        innermost = self._items[-1].outline if self._items else self._outlines[-1]
+        innermost.head(level, title)
 
     def _open_item(self, item: re.Match[str], indent: int) -> None:
         self._leave_items(indent)
         gap = len(item["gap"] or " ")
         text_starts = indent + len(item["mark"]) + (gap if gap <= _CODE_INDENT else 1)
-        kind = PassageKind.ITEM if self._claims_level is None else PassageKind.CLAIM
-        block = _Block(kind, [item["said"] or ""], text_starts)
+        outlines = (*self._outlines, *(above.outline for above in self._items))
+        claimed = any(outline.claims_level is not None for outline in outlines)
+        said = item["said"] or ""
+        block = _Block(PassageKind.CLAIM if claimed else PassageKind.ITEM, [], text_starts)
         self.found.append(block)
         self._items.append(block)
-        self._text = block
+        if _FENCE_IN_AN_ITEM.match(said):
+            self._text = None
+            text_at = item.start("said")
+            self._read(" " * text_at + said, text_at)
+        else:
+            block.lines.append(said)
+            self._text = block
 
     def _add_text(self, text: str, indent: int) -> None:
         if self._text is None:
@@ -464,7 +492,7 @@ class _Blocks:
     def _close_all(self, depth: int) -> None:
         self._items.clear()
         self._text = None
-        self._depth = depth
+        self._outlines[depth + 1 :] = [_Outline() for _ in range(depth - self._depth)]
 
 
 def _starts_a_block(line: str) -> bool:

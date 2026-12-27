@@ -125,6 +125,16 @@ HEADING, ROW = PassageKind.HEADING, PassageKind.TABLE_ROW
             [(ITEM, "item\ngoes on"), (ITEM, "open"), (ITEM, "next")],
             id="a-block-of-code-inside-an-item-ends-with-it",
         ),
+        pytest.param(
+            "- ```python\n  - no item\n  ```\n  goes on\n1. - ~~~\n     no item\n     ~~~\n- next",
+            [(ITEM, "goes on"), (ITEM, "next")],
+            id="a-block-of-code-that-opens-on-an-items-own-line",
+        ),
+        pytest.param(
+            "- item\n  ## Inside\n  goes on\n- next",
+            [(ITEM, "item\ngoes on"), (HEADING, "Inside"), (ITEM, "next")],
+            id="a-heading-inside-an-item",
+        ),
     ],
 )
 def test_a_body_is_read_as_its_passages_in_order(
@@ -152,6 +162,30 @@ def test_a_body_is_read_as_its_passages_in_order(
         pytest.param("## Key claims\nProse.\n\n| - row |\n", [], id="prose-and-rows-are-none"),
         pytest.param("## Key claims and more\n- a", [], id="another-heading"),
         pytest.param("## Key claims\n- \n-\n- a", ["a"], id="an-empty-item-claims-nothing"),
+        pytest.param(
+            "## Key claims\n- a\n\n> [!note]\n> # Caveat\n> - b\n\n- c\n# End\n- d",
+            ["a", "b", "c"],
+            id="a-heading-in-a-block-quote-ends-nothing-outside-it",
+        ),
+        pytest.param(
+            "> ## Key claims\n> - a\n>> # Deeper\n>\n> - b\n> ## Later\n> - c",
+            ["a", "b"],
+            id="a-section-inside-a-block-quote",
+        ),
+        pytest.param(
+            "> ## Key claims\n> - a\n\n- b\n\n> - c", ["a"], id="a-section-ends-with-its-quote"
+        ),
+        pytest.param(
+            "## Key claims\n- a\n  # Aside\n- b\n  > # Said\n- c",
+            ["a", "b\n> # Said", "c"],
+            id="a-heading-in-an-item-ends-nothing-outside-it",
+        ),
+        pytest.param("- ## x\n\n  ## Key claims\n  - a\n- b", ["a"], id="a-section-inside-an-item"),
+        pytest.param(
+            "## Key claims\n- ```\n  code\n  ```\n  - a\n- b",
+            ["a", "b"],
+            id="after-code-that-opens-on-an-items-own-line",
+        ),
     ],
 )
 def test_the_claims_are_the_items_of_the_section_to_the_next_heading_of_its_level(
@@ -164,6 +198,12 @@ def test_a_wrapped_claim_cites_what_its_last_line_cites() -> None:
     body = f"## Key claims\n\n- Stores double when\n  nobody looks\n  for a week ({RIVERA} §3)."
 
     (claim,) = parsed(body).claims
+
+    assert claim.citations == (CITES_RIVERA,)
+
+
+def test_a_claim_that_opens_with_code_cites_what_it_says_after_it() -> None:
+    (claim,) = parsed(f"## Key claims\n- ```sh\n  {OKAFOR}\n  ```\n  As {RIVERA} runs it.").claims
 
     assert claim.citations == (CITES_RIVERA,)
 
