@@ -9,6 +9,9 @@ from knotica.core.floors.folding import fold, fold_dehyphenated
 READ_THE_SAME = [
     pytest.param("Zoe\u0308", "Zo\u00eb", id="an-accent-as-its-own-character"),
     pytest.param("no\u00adtes", "notes", id="a-soft-hyphen"),
+    pytest.param("non\u00ad\nstop", "non-\nstop", id="a-soft-hyphen-at-a-line-end"),
+    pytest.param("no\u00ad \r\n> tes", "no-\n> tes", id="and-in-a-block-quote"),
+    pytest.param("the no\u00ad", "the no", id="a-soft-hyphen-at-the-end-of-the-text"),
     pytest.param("e\u200b\u0308", "\u00eb", id="a-character-of-no-width"),
     pytest.param("\ufb01nal o\ufb03ce \ufb02ow", "final office flow", id="joined-letters"),
     pytest.param("\u201creaders\u2019 own\u201d", '"readers\' own"', id="quotation-marks"),
@@ -48,6 +51,7 @@ KEPT_APART = [
     pytest.param("> 40% of notes", "40% of notes", id="a-sign-that-opens-the-text"),
     pytest.param("Ma\u00dfe", "Masse", id="two-letters-that-are-not-one-letters-capitals"),
     pytest.param("expen-\nsive", "expensive", id="a-hyphen-at-a-line-break"),
+    pytest.param("non\u00ad\nstop", "non stop", id="a-soft-hyphen-and-a-space"),
 ]
 
 
@@ -64,6 +68,7 @@ def test_emphasis_never_reaches_over_a_blank_line() -> None:
     ("text", "folded"),
     [
         pytest.param("expen-\nsive to search", "expensive to search", id="at-a-line-break"),
+        pytest.param("expen\u00ad\nsive no\u00adtes", "expensive notes", id="soft-hyphens"),
         pytest.param("a well-known-fact", "a wellknownfact", id="in-a-compound"),
         pytest.param("win - and", "win - and", id="a-dash-between-words-stays"),
         pytest.param("3-5 and x\u00b2-y and v-2", "3-5 and x\u00b2-y and v-2", id="figures-stay"),

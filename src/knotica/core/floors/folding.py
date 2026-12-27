@@ -31,6 +31,8 @@ WIKILINK = re.compile(rf"!?\[\[(?P<target>[^\[\]|]+)(?:\|{SHOWN_TEXT})?\]\]")
 _NO_WIDTH = (
     "\u00ad\u034f\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"
 )
+#: A soft hyphen shows only where it breaks a word, and there it is the hyphen of a line break.
+_SOFT_HYPHEN_THAT_SHOWS = re.compile(r"\u00ad(?=[ \t]*[\r\n])")
 _TYPOGRAPHY = str.maketrans(
     dict.fromkeys(_NO_WIDTH)
     | dict.fromkeys("\u201c\u201d\u201e\u201f\u00ab\u00bb\uff02", '"')
@@ -65,7 +67,8 @@ _HYPHEN = re.compile(r"(?<=(\w))- ?(?=(\w))")
 @lru_cache(maxsize=8192)
 def fold(text: str) -> str:
     """``text`` as it reads: two texts read the same exactly when their foldings are equal."""
-    plain = normalize("NFC", text.translate(_TYPOGRAPHY))
+    hyphenated = _SOFT_HYPHEN_THAT_SHOWS.sub("-", text)
+    plain = normalize("NFC", hyphenated.translate(_TYPOGRAPHY))
     written_out = _JOINED_LETTERS.sub(lambda joined: normalize("NFKC", joined[0]), plain)
     # Lower case, not case folding, which would also make one word of "Maße" and "Masse".
     return " ".join(_without_markdown(written_out).lower().split())
