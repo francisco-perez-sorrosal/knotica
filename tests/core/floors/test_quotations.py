@@ -407,6 +407,36 @@ def test_a_quotation_may_begin_and_end_wherever_a_word_does(words: str, source: 
     assert quoting(words, source).outcome is PASSED
 
 
+@pytest.mark.parametrize("dash", ["\u2014", "\u2014\n", "\u2015"])
+@pytest.mark.parametrize(
+    ("words", "rule"),
+    [
+        pytest.param("the experiment showed a large effect", DEHYPHENATED, id="between-two"),
+        pytest.param("clear\u2014the experiment showed a", DEHYPHENATED, id="over-one"),
+        pytest.param(
+            "clear-the experiment showed a large", DEHYPHENATED, id="over-one-typed-short"
+        ),
+        pytest.param("The results were clear ... the experiment showed", ELIDED, id="in-pieces"),
+    ],
+)
+def test_a_long_dash_parts_two_words_also_where_a_line_break_hyphen_is_left_out(
+    words: str, rule: MatchRule, dash: str
+) -> None:
+    source = (
+        f"The results were clear{dash}the experi-\nment showed a large effect{dash}and we agreed."
+    )
+
+    finding = quoting(words, source)
+
+    assert (finding.outcome, finding.matched_by) == (PASSED, rule)
+
+
+def test_a_hyphen_joins_two_words_beside_a_long_dash() -> None:
+    source = "It was clear\u2014the non-\nsignificant experi-\nment showed an effect."
+
+    assert quoting("significant experiment showed an effect", source).outcome is FAILED
+
+
 # --- text left out --------------------------------------------------------------------------------
 
 LEFT, RIGHT = "the agent kept notes", "until the week ended"

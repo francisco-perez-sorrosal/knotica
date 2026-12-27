@@ -16,6 +16,7 @@ import re
 from bisect import bisect_right
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
+from itertools import accumulate
 from typing import NamedTuple
 from unicodedata import category, decomposition
 
@@ -208,30 +209,37 @@ def _follows(ends: list[int], start: int, most_left_out: float) -> bool:
 _PARTED, _MINUS = "\ufdd0", "\ufdd1"
 _LONG_DASHES = str.maketrans(dict.fromkeys("\u2014\u2015\u2e3a\u2e3b", _PARTED))
 _MINUS_OF_A_FIGURE = re.compile(r"\u2212(?=\s*[^\w\s]*\d)")
+_LONG_DASH_BETWEEN_LETTERS = re.compile(rf"(?<=[^\W\d_]){_PARTED} ?(?=[^\W\d_])")
 _AS_HYPHENS = str.maketrans(dict.fromkeys((_PARTED, _MINUS), "-"))
 
 
 class _Reading(NamedTuple):
     """``text`` is what words are looked for in. ``told`` is the same text, character for
-    character, with its long dashes and minus signs still told from its hyphens."""
+    character, with its long dashes and minus signs still told from its hyphens. ``parted`` holds
+    the places where a long dash was left out between two words."""
 
     text: str
     told: str
+    parted: frozenset[int] = frozenset()
 
 
 @lru_cache(maxsize=16384)
 def _read(rule: MatchRule, text: str) -> _Reading:
     if rule is MatchRule.EXACT:
         return _Reading(text, text)
-    told = _folded(rule, text)
-    return _Reading(told.translate(_AS_HYPHENS), told)
+    signed = _with_signs(text)
+    if rule is MatchRule.NORMALIZED:
+        told = fold(signed)
+        return _Reading(told.translate(_AS_HYPHENS), told)
+    # A long dash is left out as a hyphen is, but the words beside it stay two.
+    stretches = _LONG_DASH_BETWEEN_LETTERS.split(fold_dehyphenated(signed))
+    told = "".join(stretches)
+    ends = accumulate(map(len, stretches[:-1]))
+    return _Reading(told.translate(_AS_HYPHENS), told, frozenset(ends))
 
 
-def _folded(rule: MatchRule, text: str) -> str:
-    text = _MINUS_OF_A_FIGURE.sub(_MINUS, text)
-    if rule is MatchRule.DEHYPHENATED:
-        return fold_dehyphenated(text)
-    return fold(text.translate(_LONG_DASHES))
+def _with_signs(text: str) -> str:
+    return _MINUS_OF_A_FIGURE.sub(_MINUS, text).translate(_LONG_DASHES)
 
 
 # The point of ".5" and the sign of "-5" or "- 5" belong to the figure and stay.
@@ -256,8 +264,11 @@ def _places(rule: MatchRule, words: str, body: str) -> Iterator[int]:
     reading = _read(rule, body)
     start = reading.text.find(words)
     while start >= 0:
-        before, found, after = _surroundings(rule, reading.told, start, start + len(words))
-        if not (_is_cut(before, found) or _is_cut(found, after)):
+        end = start + len(words)
+        before, found, after = _surroundings(rule, reading.told, start, end)
+        cut_at_start = start not in reading.parted and _is_cut(before, found)
+        cut_at_end = end not in reading.parted and _is_cut(found, after)
+        if not (cut_at_start or cut_at_end):
             yield start
         start = reading.text.find(words, start + 1)
 
@@ -280,7 +291,7 @@ def _surroundings(rule: MatchRule, text: str, start: int, end: int) -> tuple[str
     after = text[end : end + _MARKUP_NEARBY]
     if rule is MatchRule.EXACT:
         marked = f"{before}{_HERE}{text[start:end]}{_HERE}{after}"
-        shown = _folded(MatchRule.NORMALIZED, marked).split(_HERE)
+        shown = fold(_with_signs(marked)).split(_HERE)
         if len(shown) == 3:  # fewer when the words stand in a link's address, which is not shown
             return shown[0], shown[1], shown[2]
     return before, text[start:end], after
