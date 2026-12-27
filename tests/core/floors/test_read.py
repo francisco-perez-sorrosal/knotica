@@ -164,10 +164,32 @@ def test_a_file_whose_text_cannot_be_had_says_why_and_the_others_are_read(vault:
 
     base = ChangeReader(VaultVcs(vault)).commit(TOPIC, commit, parent).base
 
-    assert base.read(f"{TOPIC}/binary.md") == NotText("the file is not UTF-8 text")
+    assert base.read(f"{TOPIC}/binary.md") == NotText(
+        "the file is not UTF-8 text", b"\xff\xfe not text"
+    )
     assert base.read(f"{TOPIC}/lost.md") == NotText("git can no longer read the file's content")
     assert isinstance(base.read(f"{TOPIC}/link.md"), NotText)
     assert base.read(PAGE) == Text("the page\n")
+
+
+@pytest.mark.parametrize(
+    ("stored", "body"),
+    [
+        (b"---\r\ntitle: \xe9\r\n---\r\nThe tide.\r\n", b"The tide.\r\n"),
+        (b"---\ntitle: One\n---\nThe t\xefde.\n", b"The t\xefde.\n"),
+        ("---\n---\nThe tide.\n".encode("utf-16"), "---\n---\nThe tide.\n".encode("utf-16")),
+    ],
+    ids=["in-the-frontmatter", "in-the-body", "another-encoding"],
+)
+def test_a_file_that_is_no_text_keeps_the_exact_bytes_of_its_body(
+    vault: Path, stored: bytes, body: bytes
+) -> None:
+    _write(vault, SOURCE, stored)
+    tip = _commit(vault)
+
+    held = ChangeReader(VaultVcs(vault)).commit(TOPIC, tip, tip).after.read(SOURCE)
+
+    assert held == NotText("the file is not UTF-8 text", body)
 
 
 def test_a_damaged_file_of_another_topic_leaves_the_change_readable(vault: Path) -> None:

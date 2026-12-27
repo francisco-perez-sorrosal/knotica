@@ -41,7 +41,8 @@ Files = dict[str, str | None]
 
 
 def snapshot(files: Files, commit: str, links: tuple[str, ...] = ()) -> Snapshot:
-    """The given texts; ``None`` stands for bytes that are no text, ``links`` for symbolic links."""
+    """The given texts; ``None`` stands for a file whose bytes cannot be had, ``links`` for
+    symbolic links."""
     ids = {path: f"id of {path if text is None else repr(text)}" for path, text in files.items()}
     blobs: dict[str, Blob] = {
         ids[path]: NotText(NOT_UTF8) if text is None else Text(text) for path, text in files.items()
@@ -281,6 +282,31 @@ def test_a_changed_source_that_cannot_be_read_on_a_side_is_a_doubt() -> None:
         (finding,) = result.findings
         assert (finding.outcome, finding.about) == (Outcome.DOUBTFUL, RIVERA)
         assert f"cannot be read {side}: {NOT_UTF8}" in finding.reason
+
+
+def test_a_source_left_as_bytes_that_are_no_text_is_told_by_the_bytes_of_its_body() -> None:
+    held = snapshot({**SOURCES, PAGE: SILENT}, "b" * 40)
+    entries = {**held.entries, RIVERA_PATH: Entry(EntryKind.FILE, "rewritten")}
+
+    def left_with(body: bytes) -> FloorResult:
+        blobs = {**held.blobs, "rewritten": NotText(NOT_UTF8, body)}
+        return preservation.check(Change(TOPIC, held, Snapshot("a" * 40, entries, blobs)))
+
+    assert left_with(b"The t\xefde.\n").findings == (
+        Finding(Outcome.FAILED, None, RIVERA, f"The text of {RIVERA_PATH} was changed."),
+    )
+    assert left_with(b"The tide.\n") == FloorResult(examined=2), "its frontmatter alone changed"
+
+
+def test_a_source_that_was_no_text_on_the_base_is_a_doubt_when_it_changes() -> None:
+    text = snapshot({**SOURCES, PAGE: SILENT}, "a" * 40)
+    entries = {**text.entries, RIVERA_PATH: Entry(EntryKind.FILE, "no text")}
+    base = Snapshot("b" * 40, entries, {**text.blobs, "no text": NotText(NOT_UTF8, b"\xff\xfe")})
+
+    (finding,) = preservation.check(Change(TOPIC, base, text)).findings
+
+    assert finding.outcome == Outcome.DOUBTFUL
+    assert f"cannot be read on the base: {NOT_UTF8}" in finding.reason
 
 
 @pytest.mark.parametrize("kind", [EntryKind.LINK, EntryKind.SUBMODULE])

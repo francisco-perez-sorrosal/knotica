@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator, Mapping
 
 from knotica.core.floors.change import (
     Another,
+    Blob,
     Change,
     EntryKind,
     NotText,
@@ -131,13 +132,24 @@ def _damage(change: Change, source: str) -> Finding | None:
     if left is None or (held.kind is EntryKind.FILE and left.kind is not EntryKind.FILE):
         return Finding(Outcome.FAILED, None, key, f"{source} is no longer stored.")
     before, after = change.base.read(source), change.after.read(source)
-    for blob, side in ((before, "on the base"), (after, "after the change")):
-        if isinstance(blob, NotText):
-            why = f"{source} was changed, and it cannot be read {side}: {blob.reason}."
-            return Finding(Outcome.DOUBTFUL, None, key, why)
-    if isinstance(before, Text) and isinstance(after, Text) and before.body == after.body:
+    if isinstance(before, NotText):
+        return _incomparable(source, "on the base", before)
+    if isinstance(after, NotText) and after.body is None:
+        return _incomparable(source, "after the change", after)
+    if _body_bytes(before) == _body_bytes(after):
         return None
     return Finding(Outcome.FAILED, None, key, f"The text of {source} was changed.")
+
+
+def _incomparable(source: str, side: str, blob: NotText) -> Finding:
+    why = f"{source} was changed, and it cannot be read {side}: {blob.reason}."
+    return Finding(Outcome.DOUBTFUL, None, citation_key(source), why)
+
+
+def _body_bytes(blob: Blob | None) -> bytes | None:
+    if isinstance(blob, Text):
+        return blob.body.encode("utf-8")
+    return None if blob is None else blob.body
 
 
 # ---------------------------------------------------------------------------

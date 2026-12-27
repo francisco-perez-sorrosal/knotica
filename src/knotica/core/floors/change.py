@@ -84,9 +84,14 @@ class Text:
 
 @dataclass(frozen=True)
 class NotText:
-    """A file whose text cannot be had, and why in words."""
+    """A file whose text cannot be had, and why in words.
+
+    ``body`` is the bytes of what follows its frontmatter when git gave the file: they are never
+    read as text, only compared with another's. ``None`` when there are no bytes to compare.
+    """
 
     reason: str
+    body: bytes | None = None
 
 
 Blob = Text | NotText

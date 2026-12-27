@@ -130,7 +130,10 @@ def _blob(content: bytes | None) -> Blob:
     try:
         return Text(content.decode("utf-8"))
     except UnicodeDecodeError:
-        return NotText("the file is not UTF-8 text")
+        # The bytes that are no text stand as escapes, so the one rule for a body cuts it here too.
+        escaped = Text(content.decode("utf-8", errors="surrogateescape"))
+        body = escaped.body.encode("utf-8", errors="surrogateescape")
+        return NotText("the file is not UTF-8 text", body)
 
 
 # The records of trials
