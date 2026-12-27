@@ -26,6 +26,7 @@ from knotica.core.floors.change import (
     Trial,
     TrialVerdict,
     citation_key,
+    is_page,
     may_be_read,
 )
 from knotica.core.floors.verdict import (
@@ -404,6 +405,25 @@ def test_a_snapshot_tells_a_topics_pages_and_stored_sources_from_every_other_fil
         "sources/second/lind2018silence.md",
     }
     assert citation_key("sources/memory-core/rivera2021tides.md") == "rivera2021tides"
+
+
+@pytest.mark.parametrize(
+    ("path", "answer"),
+    [
+        ("memory-core/a.md", True),
+        ("memory-core/concepts/b.md", True),
+        ("memory-core/SCHEMA.md", False),
+        ("memory-core/reports/guillotine/2026-12-01-claim.md", False),
+        ("memory-core/.knotica/prompts/query.md", False),
+        ("memory-core/picture.png", False),
+        ("memory-core-two/a.md", False),
+        ("sources/memory-core/rivera2021tides.md", False),
+        ("", False),
+        ("/memory-core/a.md", False),
+    ],
+)
+def test_a_path_alone_tells_whether_it_is_a_page_of_the_topic(path: str, answer: bool) -> None:
+    assert is_page(path, TOPIC) is answer
 
 
 def test_a_snapshot_reads_a_file_and_says_why_it_cannot_read_what_stands_in_for_one() -> None:

@@ -94,8 +94,10 @@ def _passage(path: str, text: str) -> Passage:
     )
 
 
-def _record(verdict: Verdict = Verdict.RETRACT, *, applied: bool = True) -> str:
-    """A trial's record as the guillotine itself writes it."""
+def _record(
+    verdict: Verdict = Verdict.RETRACT, *, applied: bool = True, also: Iterable[Passage] = ()
+) -> str:
+    """A trial's record as the guillotine itself writes it, with the passages ``also`` in it."""
     result = GuillotineResult(
         claim="The tide turns twice",
         normalized_claim="the tide turns twice",
@@ -103,7 +105,11 @@ def _record(verdict: Verdict = Verdict.RETRACT, *, applied: bool = True) -> str:
         recommendation=verdict,
         risk_score=70,
         summary="",
-        passages=[_passage(PAGE, PAGE_PASSAGE), _passage(SOURCE, "Tides turn twice a day.")],
+        passages=[
+            _passage(PAGE, PAGE_PASSAGE),
+            _passage(SOURCE, "Tides turn twice a day."),
+            *also,
+        ],
     )
     return json.dumps(render_report_json(result, "r.md", "r.diff", "r.json", dry_run=not applied))
 
@@ -494,6 +500,18 @@ def test_trials_come_in_the_order_of_their_names_each_with_its_own_verdict(vault
         ("a", TrialVerdict.DISPUTE),
         ("b", TrialVerdict.KEEP),
     ]
+
+
+def test_a_trial_keeps_only_the_passages_of_the_topics_pages(vault: Path) -> None:
+    no_pages = (f"{TOPIC}/SCHEMA.md", f"{REPORTS}/an-earlier-trial.md", "other-topic/page.md")
+    gone_since = _passage(f"{TOPIC}/gone.md", "A page no commit holds any more.")
+    also = [*(_passage(path, f"Read in {path}.") for path in no_pages), gone_since]
+    _write(vault, RECORD, _record(also=also))
+    parent = _commit(vault, PERSON)
+
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
+
+    assert trial.passages == (PAGE_PASSAGE, gone_since.text)
 
 
 def _without(field: str) -> str:

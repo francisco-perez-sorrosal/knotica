@@ -30,6 +30,7 @@ from knotica.core.floors.change import (
     Trial,
     TrialVerdict,
     Unnamed,
+    is_page,
     may_be_read,
 )
 from knotica.core.operation_classes import RecordedCommit, TransactionOperation
@@ -70,7 +71,7 @@ class ChangeReader:
         unreadable: list[str] = []
         for name, path in _trial_records(topic, base):
             try:
-                trial = self._trial(name, path, base)
+                trial = self._trial(topic, name, path, base)
             except (_UnreadableRecordError, GitError, ValueError):
                 unreadable.append(name)
                 continue
@@ -99,12 +100,13 @@ class ChangeReader:
             raise UnreadableChangeError(f"git cannot read the files of commit {shown}") from error
         return Snapshot(commit, entries, self._blobs)
 
-    def _trial(self, name: str, path: str, base: Snapshot) -> Trial | None:
+    def _trial(self, topic: str, name: str, path: str, base: Snapshot) -> Trial | None:
         """The trial recorded at ``path``, or ``None`` for a dry run."""
         record = _parse_record(self._record(base.entries[path]))
         if isinstance(record, _DryRun):
             return None
-        passages = tuple(passage.text for passage in record.passages if not passage.is_source)
+        # Told by the path alone: a page may be gone from the base since its trial.
+        passages = tuple(one.text for one in record.passages if is_page(one.path, topic))
         writer = self._vcs.last_writer(base.commit, path)
         applier = _applier(None if writer is None else writer.recorded)
         return Trial(name, record.recommendation, passages, applier)
@@ -141,8 +143,8 @@ class _DryRun(BaseModel):
 
 
 class _Passage(BaseModel):
+    path: str
     text: str
-    is_source: bool
 
 
 class _Applied(BaseModel):

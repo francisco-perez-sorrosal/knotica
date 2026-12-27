@@ -11,7 +11,7 @@ machine record, a sealed canary among them, so asking a snapshot for one raises.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property, lru_cache
@@ -39,6 +39,7 @@ __all__ = [
     "TrialVerdict",
     "Unnamed",
     "citation_key",
+    "is_page",
     "may_be_read",
 ]
 
@@ -128,14 +129,9 @@ class Snapshot:
         return self.blobs[entry.object_id]
 
     def pages(self, topic: str) -> tuple[str, ...]:
-        """The paths of the topic's pages, sorted. Its schema file and its trials' reports are
-        no pages. A path whose text cannot be had is listed all the same."""
-        schema, reports = f"{topic}/{_SCHEMA_FILENAME}", f"{reports_dir(topic)}/"
-        return tuple(
-            path
-            for path in self._markdown_paths()
-            if path.startswith(f"{topic}/") and path != schema and not path.startswith(reports)
-        )
+        """The paths of the topic's pages, sorted. A path whose text cannot be had is listed all
+        the same."""
+        return tuple(path for path in sorted(self.entries) if is_page(path, topic))
 
     def sources(self, topic: str) -> tuple[str, ...]:
         """The paths of the topic's stored sources, sorted."""
@@ -145,10 +141,9 @@ class Snapshot:
     @cached_property
     def source_paths(self) -> frozenset[str]:
         """The path of every stored source of the vault, whatever its topic."""
-        return frozenset(path for path in self._markdown_paths() if _is_stored_source(path))
-
-    def _markdown_paths(self) -> Iterator[str]:
-        return (path for path in sorted(self.entries) if may_be_read(path))
+        return frozenset(
+            path for path in self.entries if may_be_read(path) and _is_stored_source(path)
+        )
 
 
 @dataclass(frozen=True)
@@ -226,6 +221,17 @@ def may_be_read(path: str) -> bool:
     opens: a second could open what a snapshot refuses to hold.
     """
     return path.endswith(_MARKDOWN_SUFFIX) and not is_dot_location(PurePosixPath(path))
+
+
+def is_page(path: str, topic: str) -> bool:
+    """Whether ``path`` names a page of ``topic``: a Markdown file in its folder that is neither
+    its schema file nor a report of a trial, whether or not anything stands there."""
+    return (
+        path.startswith(f"{topic}/")
+        and path != f"{topic}/{_SCHEMA_FILENAME}"
+        and not path.startswith(f"{reports_dir(topic)}/")
+        and may_be_read(path)
+    )
 
 
 def _is_stored_source(path: str) -> bool:
