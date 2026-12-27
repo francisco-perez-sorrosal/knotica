@@ -94,7 +94,8 @@ def _bodies(snapshot: Snapshot, paths: tuple[str, ...]) -> dict[str, str]:
 def _judged(change: Change, page: str, quotation: Quotation) -> Finding:
     words, after = quotation.text, change.after
     cited = tuple(citation.path for citation in quotation.citations)
-    bodies = _bodies(after, tuple(cite.path for cite in quotation.citations if cite.stored))
+    stored = _stored(quotation)
+    bodies = _bodies(after, stored)
     if found := _found(words, bodies):
         return Finding(Outcome.PASSED, page, words, f"found in {_keys(found.path)}", found.rule)
 
@@ -105,7 +106,9 @@ def _judged(change: Change, page: str, quotation: Quotation) -> Finding:
     if doubts:
         rule = elsewhere.rule if elsewhere else None
         return Finding(Outcome.DOUBTFUL, page, words, "; ".join(doubts), rule)
-    return Finding(Outcome.FAILED, page, words, f"words not found in {_keys(*cited)}")
+    dead_links = "; ".join(f"{_keys(path)} is not stored" for path in cited)
+    reason = f"words not found in {_keys(*stored)}" if stored else dead_links
+    return Finding(Outcome.FAILED, page, words, reason)
 
 
 def _other_doubts(change: Change, quotation: Quotation, bodies: _Bodies) -> Iterator[str]:
@@ -117,13 +120,14 @@ def _other_doubts(change: Change, quotation: Quotation, bodies: _Bodies) -> Iter
         yield f"pieces more than {_MOST_LEFT_OUT} characters apart"
     if _holds_an_editors_words(words, bodies):
         yield "an editor's words in square brackets"
-    stored = [citation.path for citation in quotation.citations if citation.stored]
-    for path in stored:
+    # A source that is not stored is no reason: one dead link would excuse any words at all.
+    for path in _stored(quotation):
         if isinstance(blob := change.after.read(path), NotText):
             yield f"{_keys(path)} cannot be read: {blob.reason}"
-    if not stored:
-        # Beside a stored source, a dead link would excuse any words that source does not hold.
-        yield from (f"{_keys(citation.path)} is not stored" for citation in quotation.citations)
+
+
+def _stored(quotation: Quotation) -> tuple[str, ...]:
+    return tuple(citation.path for citation in quotation.citations if citation.stored)
 
 
 def _holds_an_editors_words(words: str, bodies: _Bodies) -> bool:

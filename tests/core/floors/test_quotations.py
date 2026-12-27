@@ -615,20 +615,37 @@ def test_a_cited_source_that_cannot_be_read_asks_for_a_look_unless_another_holds
 
 
 @pytest.mark.parametrize("folder", [TOPIC, ".hidden"])
-def test_a_link_to_a_source_that_is_not_stored_asks_for_a_look(folder: str) -> None:
+def test_a_quotation_that_only_a_source_that_is_not_stored_could_hold_fails(folder: str) -> None:
     page = f'"{SAID}" ([[sources/{folder}/ghost1999none]])'
 
     (finding,) = judged({}, {PAGE: page}).findings
 
-    assert (finding.outcome, finding.reason) == (DOUBTFUL, "ghost1999none is not stored")
+    assert (finding.outcome, finding.reason) == (FAILED, "ghost1999none is not stored")
 
 
-def test_a_link_to_a_source_that_is_not_stored_excuses_nothing_beside_one_that_is() -> None:
+@pytest.mark.parametrize(
+    ("words", "outcome", "reason"),
+    [
+        pytest.param(SAID, PASSED, f"found in {RIVERA}", id="its-words"),
+        pytest.param(f"{SAID} again", FAILED, f"words not found in {RIVERA}", id="other-words"),
+    ],
+)
+def test_beside_a_link_to_a_source_that_is_not_stored_the_stored_one_alone_decides(
+    words: str, outcome: Outcome, reason: str
+) -> None:
     cites = f"({RIVERA}, [x](../sources/{TOPIC}/ghost1999none.md))"
 
-    floor = judged(SOURCES, {**SOURCES, PAGE: f'"{SAID} again" {cites}'})
+    (finding,) = judged(SOURCES, {**SOURCES, PAGE: f'"{words}" {cites}'}).findings
 
-    assert [finding.outcome for finding in floor.findings] == [FAILED]
+    assert (finding.outcome, finding.reason) == (outcome, reason)
+
+
+def test_words_cited_to_a_source_that_is_not_stored_may_still_be_found_in_another() -> None:
+    page = f'"{SAID}" ([[sources/{TOPIC}/ghost1999none]])'
+
+    (finding,) = judged(SOURCES, {**SOURCES, PAGE: page}).findings
+
+    assert (finding.outcome, finding.reason) == (DOUBTFUL, f"words found only in {RIVERA}")
 
 
 def test_every_doubt_that_holds_is_named() -> None:
