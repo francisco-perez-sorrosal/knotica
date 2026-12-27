@@ -2,9 +2,9 @@
 
 A change is read by object id, from commits alone: nothing is checked out, written or locked,
 and what stands uncommitted in the work tree is never seen. Two kinds of file are opened and no
-other: the Markdown files a snapshot holds the text of, and the records of the topic's own
-trials. Nothing at or below a dot name is opened, so no machine record is, a sealed canary
-included.
+other: Markdown files, of the change's two commits and, for a page put on trial, of the commit
+that recorded the trial; and the records of the topic's own trials. Nothing at or below a dot
+name is opened, so no machine record is, a sealed canary included.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, PositiveInt, TypeAdapter, ValidationError
 
 from knotica.core.floors.change import (
     Another,
@@ -105,11 +105,29 @@ class ChangeReader:
         record = _parse_record(self._record(base.entries[path]))
         if isinstance(record, _DryRun):
             return None
-        # Told by the path alone: a page may be gone from the base since its trial.
-        passages = tuple(one.text for one in record.passages if is_page(one.path, topic))
         writer = self._vcs.last_writer(base.commit, path)
         applier = _applier(None if writer is None else writer.recorded)
-        return Trial(name, record.recommendation, passages, applier)
+        # Told by the path alone: a page may be gone from the base since its trial.
+        windows = [passage for passage in record.passages if is_page(passage.path, topic)]
+        # A trial's own commit changes no page, so the pages stand there as it examined them.
+        pages = {} if writer is None else self._files_at(writer.commit, windows)
+        placed: list[str] = []
+        unplaced: list[str] = []
+        for window in windows:
+            text = _without_frontmatter(window, pages.get(window.path))
+            if text is None:
+                unplaced.append(window.text)
+            else:
+                placed.append(text)
+        return Trial(name, record.recommendation, tuple(placed), applier, tuple(unplaced))
+
+    def _files_at(self, commit: str, windows: Iterable[_Passage]) -> dict[str, Blob]:
+        """The file each window was cut from as ``commit`` holds it, by path, where it is one."""
+        listed = self._vcs.tree_entries(commit)
+        found = {window.path: listed[window.path] for window in windows if window.path in listed}
+        files = {path: one.object_id for path, one in found.items() if one.kind == "file"}
+        self._fetch(files.values())
+        return {path: self._blobs[object_id] for path, object_id in files.items()}
 
     def _record(self, entry: Entry) -> Blob:
         if entry.kind is not EntryKind.FILE:
@@ -146,7 +164,10 @@ class _DryRun(BaseModel):
 
 
 class _Passage(BaseModel):
+    """A window of lines the guillotine cut out of a file; the first line of a file is 1."""
+
     path: str
+    line_start: PositiveInt
     text: str
 
 
@@ -184,6 +205,24 @@ def _parse_record(blob: Blob) -> _Record:
         return _RECORD.validate_json(blob.raw)
     except ValidationError as error:
         raise _UnreadableRecordError("the record does not parse") from error
+
+
+def _without_frontmatter(window: _Passage, page: Blob | None) -> str | None:
+    """The window without the lines of its page's frontmatter, or ``None`` when ``page`` does not
+    hold it where the record says: the page was edited and not committed when it was tried.
+
+    The list of sources in a frontmatter cites for the page as a whole. Left in, a match on a
+    page's tags would clear every source the page lists.
+    """
+    if not isinstance(page, Text):
+        return None
+    above = window.line_start - 1
+    lines = window.text.split("\n")
+    # ``splitlines``, as the guillotine counts lines: its numbers mean nothing by another rule.
+    if page.raw.splitlines()[above : above + len(lines)] != lines:
+        return None
+    frontmatter = page.raw.removesuffix(page.body).splitlines()
+    return "\n".join(lines[max(0, len(frontmatter) - above) :])
 
 
 def _applier(recorded: RecordedCommit | None) -> Applier:

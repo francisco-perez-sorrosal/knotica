@@ -37,6 +37,8 @@ from support.vault import git_head_sha, git_status_porcelain, run_git
 
 TOPIC = "memory-core"
 PAGE = f"{TOPIC}/page.md"
+#: The page whose one line the trials put on trial.
+TRIED = f"{TOPIC}/tried.md"
 SOURCE = f"sources/{TOPIC}/rivera2021tides.md"
 REPORTS = f"{TOPIC}/reports/guillotine"
 TRIAL = "2026-12-01-the-tides"
@@ -56,6 +58,7 @@ def vault(tmp_path: Path) -> Path:
     run_git(root, "config", "user.name", "Tester")
     run_git(root, "config", "user.email", "tester@example.invalid")
     _write(root, PAGE, "the page\n")
+    _write(root, TRIED, f"{PAGE_PASSAGE}\n")
     _write(root, SOURCE, "the source\n")
     _commit(root)
     return root
@@ -78,11 +81,11 @@ def _commit(
     return git_head_sha(vault)
 
 
-def _passage(path: str, text: str) -> Passage:
+def _passage(path: str, text: str, line_start: int = 1) -> Passage:
     return Passage(
         path=path,
-        line_start=1,
-        line_end=1,
+        line_start=line_start,
+        line_end=line_start + text.count("\n"),
         text=text,
         role=PassageRole.ASSERTS,
         strength="strong",
@@ -106,7 +109,7 @@ def _record(
         risk_score=70,
         summary="",
         passages=[
-            _passage(PAGE, PAGE_PASSAGE),
+            _passage(TRIED, PAGE_PASSAGE),
             _passage(SOURCE, "Tides turn twice a day."),
             *also,
         ],
@@ -241,6 +244,7 @@ def test_nothing_below_a_dot_folder_and_nothing_but_pages_and_trials_is_asked_of
     assert set(vcs.asked) == {
         _object_id(vault, PAGE, parent),
         _object_id(vault, PAGE, commit),
+        _object_id(vault, TRIED),
         _object_id(vault, SOURCE),
         _object_id(vault, RECORD),
     }
@@ -261,7 +265,7 @@ def test_a_file_that_did_not_change_is_read_once_in_a_whole_history(vault: Path)
         Text("three\n"),
         Text("two\n"),
     ]
-    assert len(vcs.asked) == len(set(vcs.asked)) == 4
+    assert len(vcs.asked) == len(set(vcs.asked)) == 5
 
 
 def test_a_commit_git_cannot_read_raises_one_error_that_does_not_say_where_the_vault_is(
@@ -468,6 +472,21 @@ def test_a_trial_the_guillotine_applied_names_who_applied_it(
     assert _applier(wiki) == applier
 
 
+def test_a_window_the_guillotine_cut_near_the_top_of_a_page_loses_its_frontmatter(
+    wiki: Path,
+) -> None:
+    page = f"---\ntype: concept\nsources: [rivera2021tides]\n---\n\n{CLAIM}\n"
+    _write(wiki, PAGE, page)
+    _commit(wiki, PERSON, TransactionOperation.WRITE_PAGE)
+    record = json.loads((wiki / _apply(wiki, PERSON)).read_text(encoding="utf-8"))
+    assert "---" in record["passages"][0]["text"], "the window reaches into the frontmatter"
+    tip = git_head_sha(wiki)
+
+    (trial,) = ChangeReader(VaultVcs(wiki)).commit(TOPIC, tip, tip).trials
+
+    assert (trial.passages, trial.unplaced) == ((f"\n{CLAIM}",), ())
+
+
 def test_a_trial_an_agent_applied_and_a_person_applied_again_is_the_persons(wiki: Path) -> None:
     by_the_agent = _apply(wiki, AGENT)
 
@@ -524,16 +543,99 @@ def test_trials_come_in_the_order_of_their_names_each_with_its_own_verdict(vault
     ]
 
 
+def _the_trial(vault: Path, *also: Passage) -> Trial:
+    """The one trial, as it is read once a person has applied it with the passages ``also``."""
+    _write(vault, RECORD, _record(also=also))
+    tip = _commit(vault, PERSON)
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, tip, tip).trials
+    return trial
+
+
 def test_a_trial_keeps_only_the_passages_of_the_topics_pages(vault: Path) -> None:
     no_pages = (f"{TOPIC}/SCHEMA.md", f"{REPORTS}/an-earlier-trial.md", "other-topic/page.md")
-    gone_since = _passage(f"{TOPIC}/gone.md", "A page no commit holds any more.")
-    also = [*(_passage(path, f"Read in {path}.") for path in no_pages), gone_since]
-    _write(vault, RECORD, _record(also=also))
-    parent = _commit(vault, PERSON)
+    for path in no_pages:
+        _write(vault, path, "The tide turns.\n")
+
+    trial = _the_trial(vault, *(_passage(path, "The tide turns.") for path in no_pages))
+
+    assert (trial.passages, trial.unplaced) == ((PAGE_PASSAGE,), ())
+
+
+def test_a_trial_keeps_the_passage_of_a_page_that_is_gone_since(vault: Path) -> None:
+    _the_trial(vault)
+    (vault / TRIED).unlink()
+    parent = _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
 
     (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
 
-    assert trial.passages == (PAGE_PASSAGE, gone_since.text)
+    assert trial == THE_TRIAL
+
+
+# --- what of a trial's window is the page's text ----------------------------------------------
+
+FRONTED = "---\nsources:\n  - rivera2021tides\nnote: tides\n---\n\n# Tides\n\n- It turns.\n"
+LEFT_OPEN = "---\nsources:\n  - rivera2021tides\n# Tides\n"
+RULED = "- It turns.\n- rivera2021tides\n---\nMore.\n"
+
+
+def _window(page: str, first: int, last: int) -> str:
+    return "\n".join(page.splitlines()[first - 1 : last])
+
+
+@pytest.mark.parametrize(
+    ("page", "lines", "kept"),
+    [
+        pytest.param(FRONTED, (1, 4), "", id="only-frontmatter"),
+        pytest.param(FRONTED, (3, 5), "", id="up-to-the-closing-fence"),
+        pytest.param(FRONTED, (3, 7), "\n# Tides", id="across-the-closing-fence"),
+        pytest.param(FRONTED, (6, 9), "\n# Tides\n\n- It turns.", id="below-the-frontmatter"),
+        pytest.param(FRONTED.replace("\n", "\r\n"), (3, 7), "\n# Tides", id="other-line-ends"),
+        pytest.param(LEFT_OPEN, (1, 4), LEFT_OPEN.rstrip(), id="a-fence-that-is-never-closed"),
+        pytest.param(RULED, (1, 4), RULED.rstrip(), id="items-above-a-rule"),
+    ],
+)
+def test_a_trials_window_is_cut_where_its_pages_frontmatter_ends(
+    vault: Path, page: str, lines: tuple[int, int], kept: str
+) -> None:
+    first, last = lines
+    _write(vault, PAGE, page)
+
+    trial = _the_trial(vault, _passage(PAGE, _window(page, first, last), first))
+
+    assert (trial.passages, trial.unplaced) == ((PAGE_PASSAGE, kept), ())
+
+
+@pytest.mark.parametrize(
+    "committed",
+    [
+        pytest.param(FRONTED.replace("note: tides\n", ""), id="edited-and-not-committed"),
+        pytest.param("---\n", id="shorter"),
+        pytest.param(b"\xff" + FRONTED.encode(), id="no-text"),
+        pytest.param(None, id="never-committed"),
+    ],
+)
+def test_a_window_its_page_does_not_hold_where_the_record_says_is_kept_apart(
+    vault: Path, committed: str | bytes | None
+) -> None:
+    edited = f"{TOPIC}/edited.md"
+    if committed is not None:
+        _write(vault, edited, committed)
+    window = _window(FRONTED, 3, 7)
+
+    trial = _the_trial(vault, _passage(edited, window, 3))
+
+    assert (trial.passages, trial.unplaced) == ((PAGE_PASSAGE,), (window,))
+
+
+def test_a_window_is_cut_by_the_page_as_it_was_when_the_trial_was_applied(vault: Path) -> None:
+    _write(vault, PAGE, FRONTED)
+    _the_trial(vault, _passage(PAGE, _window(FRONTED, 3, 7), 3))
+    _write(vault, PAGE, "Another text.\n")
+    parent = _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
+
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
+
+    assert (trial.passages, trial.unplaced) == ((PAGE_PASSAGE, "\n# Tides"), ())
 
 
 def _without(field: str) -> str:

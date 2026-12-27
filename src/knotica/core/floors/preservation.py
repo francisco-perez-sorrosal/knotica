@@ -7,7 +7,6 @@ clears a loss, and nothing clears a damage.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Iterator, Mapping
 
 from knotica.core.floors.change import (
@@ -166,7 +165,12 @@ def _loss(change: Change, source: str, cited_by: list[str], after: _CitedByPage)
     def finding(outcome: Outcome, reason: str) -> Finding:
         return Finding(outcome, None, citation_key(source), reason)
 
-    if cleared_by := [trial.name for trial in trials if isinstance(trial.applier, Person)]:
+    cleared_by = [
+        trial.name
+        for trial in trials
+        if isinstance(trial.applier, Person) and _cited_by_any(trial.passages, source, change)
+    ]
+    if cleared_by:
         names = _joined(cleared_by)
         return finding(
             Outcome.PASSED, f"{lost}. The trial {names}, which a person applied, clears it."
@@ -196,6 +200,11 @@ def _open_questions(change: Change, trials: Iterable[Trial]) -> Iterator[str]:
     for trial in trials:
         if isinstance(trial.applier, Unnamed):
             yield f"who applied the trial {trial.name} is not known"
+        elif isinstance(trial.applier, Person):  # one that cleared the loss ends it before this
+            yield (
+                f"the page the trial {trial.name} examined did not read as its record says when "
+                "the trial was committed"
+            )
     for name in change.unreadable_trials:
         yield f"the record of the trial {name} cannot be read"
 
@@ -212,53 +221,20 @@ def _unknown_losses(change: Change, before: _CitedByPage) -> Iterator[Finding]:
 
 
 def _trials_condemning(change: Change, source: str) -> Iterator[Trial]:
-    """The trials on the base that examined a passage citing ``source`` and did not let it stand.
+    """The trials on the base that examined a passage citing ``source`` and did not let it stand,
+    those whose passage cannot be placed in its page included.
 
     Who applied each is left to the caller."""
     for trial in change.trials:
-        if trial.verdict not in _CLEAR_NOTHING and any(
-            source in _cited_in(_without_frontmatter(text), change.topic, change.base.source_paths)
-            for text in trial.passages
+        if trial.verdict not in _CLEAR_NOTHING and _cited_by_any(
+            (*trial.passages, *trial.unplaced), source, change
         ):
             yield trial
 
 
-_FRONTMATTER_FENCE = "---"
-#: A line a frontmatter can hold: an empty or an indented one, an item, a comment, or a field.
-_FRONTMATTER_LINE = re.compile(r"$|\s|-(?:\s|$)|#(?!#)|[A-Za-z_][\w -]*:(?:\s|$)")
-#: A field as the vaults name them. A label in a page's text ("Evidence:") begins with a capital.
-_FIELD = re.compile(r"[a-z_][\w -]*:(?:\s|$)")
-_ITEM = re.compile(r"\s*-(?:\s|$)")
-#: An item that is a key or a link and says nothing about it, as in a page's list of sources.
-_BARE_ITEM = re.compile(
-    r"""\s*-\s+["']?(?:\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)|[^\s"']+)["']?\s*(?:\s\#.*)?$"""
-)
-
-
-def _without_frontmatter(window: str) -> str:
-    """What a trial's passage holds of its page's text.
-
-    The guillotine cuts a window of lines out of a page's file, so one near the top can hold the
-    end of the frontmatter, or stand inside it. The list of sources there cites for the page as a
-    whole: left in, a match on a page's tags would clear every source the page lists.
-
-    The window does not say where in the file it stood, so its lines must tell: those above a
-    fence, or all of them, are frontmatter when each has the shape of it and either one is a field
-    or every item is bare. An item that states something, with no field near, is a page's text.
-    """
-    lines = window.split("\n")
-    end = 1 if lines[0] == _FRONTMATTER_FENCE else 0
-    while end < len(lines) and _FRONTMATTER_LINE.match(lines[end]):
-        end += 1
-    closed = end == len(lines) or lines[end] == _FRONTMATTER_FENCE
-    return "\n".join(lines[end + 1 :]) if closed and _is_frontmatter(lines[:end]) else window
-
-
-def _is_frontmatter(lines: list[str]) -> bool:
-    items = [line for line in lines if _ITEM.match(line)]
-    return any(_FIELD.match(line) for line in lines) or (
-        bool(items) and all(_BARE_ITEM.match(item) for item in items)
-    )
+def _cited_by_any(texts: Iterable[str], source: str, change: Change) -> bool:
+    source_paths = change.base.source_paths
+    return any(source in _cited_in(text, change.topic, source_paths) for text in texts)
 
 
 def _joined(names: Iterable[str]) -> str:

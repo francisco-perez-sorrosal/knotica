@@ -422,53 +422,9 @@ def test_every_verdict_but_keep_and_qualify_clears(verdict: TrialVerdict) -> Non
         pytest.param((SILENT, CITING), True, id="one-of-several"),
         pytest.param((f"## Key claims\n\n- It rises\n  ({RIVERA}).\n- More",), True, id="a-window"),
         pytest.param(
-            (f"sources: [{RIVERA}]\nstatus: active\ntags: [it rises]\n---\n# A",),
-            False,
-            id="the-pages-own-list",
-        ),
-        pytest.param(
-            (f"  - {RIVERA}\nstatus: active\ntags: [it rises]\n---\n# A",),
-            False,
-            id="the-end-of-a-list-as-a-block",
-        ),
-        pytest.param(
-            (f"---\nsources:\n  - {RIVERA}\ntags: [it rises]",), False, id="only-frontmatter"
-        ),
-        pytest.param(
             (f"sources: [{RIVERA}]\ntags: [it rises]\n---\n\n- {CITING}",),
             True,
             id="its-list-and-a-claim",
-        ),
-        pytest.param(
-            (f"  - {OKAFOR}\n  - {RIVERA}\ndescription: It rises\n---\n",),
-            False,
-            id="a-list-above-a-field-of-any-name",
-        ),
-        pytest.param(
-            (f"  - {RIVERA}\naliases:\n  - It rises\n---\n# A",),
-            False,
-            id="a-list-above-another-list",
-        ),
-        pytest.param(
-            (f"  - {OKAFOR}\n  - {RIVERA}\n---\n# It rises\n",), False, id="a-list-that-comes-last"
-        ),
-        pytest.param(
-            (f'  - "[[sources/{TOPIC}/{RIVERA}|the study]]"\n---\n# It rises\n',),
-            False,
-            id="a-list-of-links-that-comes-last",
-        ),
-        pytest.param(
-            (f"sources: [{RIVERA}]\n# It rises\nsuperseded_by:\n---",), False, id="a-comment"
-        ),
-        pytest.param(
-            (f"  - {RIVERA}\nlast reviewed: today\nsummary: >\n  It rises.\n---",),
-            False,
-            id="a-field-over-several-lines",
-        ),
-        pytest.param(
-            (f"  - {RIVERA}\ndescription: It rises\naliases:\n  - Tides",),
-            False,
-            id="inside-the-frontmatter-with-no-field-of-the-core",
         ),
         pytest.param((f"- {CITING}\n- More\n\n---\n\nText",), True, id="items-above-a-rule"),
         pytest.param((f"- {CITING}\n- More\n---\nText",), True, id="items-close-above-a-rule"),
@@ -486,6 +442,47 @@ def test_a_trial_clears_only_what_a_passage_it_examined_cites(
     finding = lost_with(trial(passages=passages))
 
     assert finding.outcome == (Outcome.PASSED if clears else Outcome.FAILED)
+
+
+def test_a_persons_trial_that_cites_only_in_a_window_with_no_place_is_a_doubt() -> None:
+    finding = lost_with(Trial("t1", TrialVerdict.RETRACT, (SILENT,), Person(), (CITING,)))
+
+    assert finding.outcome == Outcome.DOUBTFUL
+    assert finding.reason == (
+        f"{LOST}; whether this loss stands cannot be told: the page the trial t1 examined did not "
+        "read as its record says when the trial was committed."
+    )
+
+
+@pytest.mark.parametrize(
+    ("unplaced", "outcome"),
+    [
+        pytest.param(
+            Trial("t1", TrialVerdict.RETRACT, (CITING,), Person(), (CITING,)),
+            Outcome.PASSED,
+            id="another-window-clears",
+        ),
+        pytest.param(
+            Trial("t1", TrialVerdict.RETRACT, (), Another("agent", "a"), (CITING,)),
+            Outcome.FAILED,
+            id="no-person-applied-it",
+        ),
+        pytest.param(
+            Trial("t1", TrialVerdict.KEEP, (), Person(), (CITING,)),
+            Outcome.FAILED,
+            id="it-let-the-claim-stand",
+        ),
+        pytest.param(
+            Trial("t1", TrialVerdict.RETRACT, (), Person(), (SILENT,)),
+            Outcome.FAILED,
+            id="it-does-not-cite-the-source",
+        ),
+    ],
+)
+def test_a_window_with_no_place_matters_only_when_it_could_have_cleared(
+    unplaced: Trial, outcome: Outcome
+) -> None:
+    assert lost_with(unplaced).outcome == outcome
 
 
 def test_a_trial_another_principal_applied_clears_nothing_and_the_finding_says_who() -> None:

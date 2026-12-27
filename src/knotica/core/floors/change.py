@@ -180,14 +180,17 @@ Applier = Person | Another | Unnamed
 class Trial:
     """One guillotine trial recorded as applied. A dry run clears nothing, so it is no trial here.
 
-    ``name`` is the common stem of the trial's files; ``passages`` are the texts of the page
-    passages it examined, none of a source's.
+    ``name`` is the common stem of the trial's files. The guillotine examines windows of lines
+    cut out of a page's file: ``passages`` are the texts of those cut from the topic's pages,
+    each without the lines of its page's frontmatter. ``unplaced`` are the windows its page did
+    not hold where the record says, so whether frontmatter stands in one cannot be told.
     """
 
     name: str
     verdict: TrialVerdict
     passages: tuple[str, ...]
     applier: Applier
+    unplaced: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
