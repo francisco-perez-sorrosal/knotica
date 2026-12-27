@@ -5,7 +5,8 @@ forgiving a word. No likeness is measured: words that are nearly the source's ar
 
 The words must stand there whole. A figure or a word that the quotation cuts short is another
 one ("10" of "10.5", "significant" of "non-significant"), so a place where the words begin or
-end inside a longer word or figure is no place where they stand.
+end inside a longer word or figure is no place where they stand. That is judged on the text as
+a page shows it, whichever rule finds the words.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from bisect import bisect_right
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from typing import NamedTuple
-from unicodedata import category
+from unicodedata import category, decomposition
 
 from knotica.core.floors.change import Change, NotText, Snapshot, Text, citation_key
 from knotica.core.floors.folding import fold, fold_dehyphenated
@@ -112,12 +113,13 @@ def _other_doubts(change: Change, quotation: Quotation, bodies: _Bodies) -> Iter
         yield f"pieces more than {_MOST_LEFT_OUT} characters apart"
     if _EDITORS_WORDS.search(ELLIPSIS.sub(" ", fold(words))):
         yield "an editor's words in square brackets"
-    for citation in quotation.citations:
-        key = _keys(citation.path)
-        if not citation.stored:
-            yield f"{key} is not stored"
-        elif isinstance(blob := change.after.read(citation.path), NotText):
-            yield f"{key} cannot be read: {blob.reason}"
+    stored = [citation.path for citation in quotation.citations if citation.stored]
+    for path in stored:
+        if isinstance(blob := change.after.read(path), NotText):
+            yield f"{_keys(path)} cannot be read: {blob.reason}"
+    if not stored:
+        # Beside a stored source, a dead link would excuse any words that source does not hold.
+        yield from (f"{_keys(citation.path)} is not stored" for citation in quotation.citations)
 
 
 def _page_that_says(words: str, snapshot: Snapshot, topic: str) -> str | None:
@@ -156,7 +158,7 @@ def _stand(rule: MatchRule, words: str, body: str) -> bool:
     if rule is MatchRule.ELIDED:
         return _stand_in_order(words, body, _MOST_LEFT_OUT)
     sought = _without_ends(rule, _read(rule, words).text)
-    return bool(sought) and next(_places(sought, _read(rule, body)), None) is not None
+    return bool(sought) and next(_places(rule, sought, body), None) is not None
 
 
 def _stand_in_order(words: str, body: str, most_left_out: float) -> bool:
@@ -164,9 +166,10 @@ def _stand_in_order(words: str, body: str, most_left_out: float) -> bool:
 
     Every piece is looked for in one reading of the body, so that their distance has a measure.
     A later rule forgives what an earlier one does, so pieces that need different rules are found
-    together in the reading of the last one needed.
+    together in the reading of the last one needed. That one is tried first: which of them it was
+    is not told, and a place in the text as written takes longest to judge.
     """
-    return any(_pieces_stand(rule, words, body, most_left_out) for rule in _UNBROKEN)
+    return any(_pieces_stand(rule, words, body, most_left_out) for rule in reversed(_UNBROKEN))
 
 
 def _pieces_stand(rule: MatchRule, words: str, body: str, most_left_out: float) -> bool:
@@ -175,12 +178,14 @@ def _pieces_stand(rule: MatchRule, words: str, body: str, most_left_out: float) 
     if len(parted) == 1:
         return False
     pieces = [piece for piece in (_without_ends(rule, part) for part in parted) if piece]
+    if not all(piece in _read(rule, body).text for piece in pieces):
+        return False
     ends: list[int] = []
     for nth, piece in enumerate(pieces):
         # All the places a piece can stand are kept: a later one may be near enough to the next.
         ends = [
             start + len(piece)
-            for start in _places(piece, _read(rule, body))
+            for start in _places(rule, piece, body)
             if nth == 0 or _follows(ends, start, most_left_out)
         ]
     return bool(ends)
@@ -196,33 +201,43 @@ def _follows(ends: list[int], start: int, most_left_out: float) -> bool:
 # A text as a rule reads it, and where words stand in it
 # ---------------------------------------------------------------------------
 
-#: A long dash parts two words, a hyphen joins them, and the folding makes both a hyphen. So a
-#: long dash is folded as this sign, which no text holds, and written as a hyphen afterwards.
-_PARTED = "\ufdd0"
+#: The folding makes a hyphen of every dash, but a long dash parts two words where a hyphen joins
+#: them, and a minus sign belongs to the figure after it even when it is set apart, where a hyphen
+#: may open an item of a list. So each is folded as a sign that no text holds, and written as a
+#: hyphen afterwards.
+_PARTED, _MINUS = "\ufdd0", "\ufdd1"
 _LONG_DASHES = str.maketrans(dict.fromkeys("\u2014\u2015\u2e3a\u2e3b", _PARTED))
+_MINUS_OF_A_FIGURE = re.compile(r"\u2212(?=\s*[^\w\s]*\d)")
+_AS_HYPHENS = str.maketrans(dict.fromkeys((_PARTED, _MINUS), "-"))
 
 
 class _Reading(NamedTuple):
-    """``text`` is what words are looked for in. ``parted`` is the same text, character for
-    character, with its long dashes still told from its hyphens."""
+    """``text`` is what words are looked for in. ``told`` is the same text, character for
+    character, with its long dashes and minus signs still told from its hyphens."""
 
     text: str
-    parted: str
+    told: str
 
 
 @lru_cache(maxsize=16384)
 def _read(rule: MatchRule, text: str) -> _Reading:
     if rule is MatchRule.EXACT:
         return _Reading(text, text)
+    told = _folded(rule, text)
+    return _Reading(told.translate(_AS_HYPHENS), told)
+
+
+def _folded(rule: MatchRule, text: str) -> str:
+    text = _MINUS_OF_A_FIGURE.sub(_MINUS, text)
     if rule is MatchRule.DEHYPHENATED:
-        joined = fold_dehyphenated(text)
-        return _Reading(joined, joined)
-    parted = fold(text.translate(_LONG_DASHES))
-    return _Reading(parted.replace(_PARTED, "-"), parted)
+        return fold_dehyphenated(text)
+    return fold(text.translate(_LONG_DASHES))
 
 
-# The point of ".5" and the sign of "-5" belong to the figure and stay.
-_OPENING_PUNCTUATION = re.compile(r"(?:[\s;:!?'\"()\[\]{}\u2026]|[.,](?!\d)|-+(?=\s))+")
+# The point of ".5" and the sign of "-5" or "- 5" belong to the figure and stay.
+_OPENING_PUNCTUATION = re.compile(
+    r"(?:[\s;:!?'\"()\[\]{}\u2026]|[.,](?!\d)|-+(?=\s)(?!\s+[^\w\s]*\d))+"
+)
 _CLOSING_PUNCTUATION = " \t\r\n.,;:!?'\"()[]{}\u2026-"
 
 
@@ -235,42 +250,86 @@ def _without_ends(rule: MatchRule, words: str) -> str:
     return words[opening.end() if opening else 0 :].rstrip(_CLOSING_PUNCTUATION)
 
 
-def _places(words: str, reading: _Reading) -> Iterator[int]:
-    """Where the words begin, at each place where they stand whole."""
+def _places(rule: MatchRule, words: str, body: str) -> Iterator[int]:
+    """Where the words begin in the body as the rule reads it, at each place where they stand
+    whole."""
+    reading = _read(rule, body)
     start = reading.text.find(words)
     while start >= 0:
-        if not (
-            _is_inside(reading.parted, start) or _is_inside(reading.parted, start + len(words))
-        ):
+        before, found, after = _surroundings(rule, reading.told, start, start + len(words))
+        if not (_is_cut(before, found) or _is_cut(found, after)):
             yield start
         start = reading.text.find(words, start + 1)
 
 
-_HYPHENS = "-\u2010\u2011\u2012\u2013\u2212"
-_HERE = "\ufdd1"
-#: What stands around a place inside a word or a figure.
-_INSIDE = re.compile(
-    rf"\w{_HERE}\w"
-    rf"|\w{_HERE}[{_HYPHENS}'\u2019]\w|\w[{_HYPHENS}'\u2019]{_HERE}\w"  # non-significant, can't
-    rf"|\w{_HERE}[+#^]"  # C++, 5+, 10^2
-    rf"|\d{_HERE}[.,:/]\d|\d[.,:/]{_HERE}\d"  # 3.5, 3,500, 10:30, 1/2
-    rf"|\d{_HERE}\\?[%\u2030\u00b0\u00d7\u00b1<\u20ac\u00a3\u00a5]"  # 5%, 10<sup>2</sup>
-    rf"|(?:(?<!-)[{_HYPHENS}]|[.+^<>~\u00b1\u2264\u2265\u2248$\u20ac\u00a3\u00a5]){_HERE}\d"  # -5
-)
+# ---------------------------------------------------------------------------
+# Whether a word or a figure is cut
+# ---------------------------------------------------------------------------
+
+#: Marks a place in a text. Like the signs above, no text holds it.
+_HERE = "\ufdd2"
+#: How much of a page around the words is read for the marks that a page does not show.
+_MARKUP_NEARBY = 1000
 _EMPHASIS = "*_`"
 _NEIGHBOURS = 8
 
 
-def _is_inside(text: str, place: int) -> bool:
-    """Whether ``place`` lies inside a word or a figure of ``text``, whatever emphasis or code
-    marks stand there."""
-    before = text[max(0, place - _NEIGHBOURS) : place].rstrip(_EMPHASIS)
-    after = text[place : place + _NEIGHBOURS].lstrip(_EMPHASIS)
-    around = "".join(map(_as_letter, f"{before[-2:]}{_HERE}{after[:2]}"))
-    return _INSIDE.search(around) is not None
+def _surroundings(rule: MatchRule, text: str, start: int, end: int) -> tuple[str, str, str]:
+    """What stands before the words, the words and what stands after them, as a page shows it."""
+    before = text[max(0, start - _MARKUP_NEARBY) : start]
+    after = text[end : end + _MARKUP_NEARBY]
+    if rule is MatchRule.EXACT:
+        marked = f"{before}{_HERE}{text[start:end]}{_HERE}{after}"
+        shown = _folded(MatchRule.NORMALIZED, marked).split(_HERE)
+        if len(shown) == 3:  # fewer when the words stand in a link's address, which is not shown
+            return shown[0], shown[1], shown[2]
+    return before, text[start:end], after
 
 
-def _as_letter(char: str) -> str:
-    """An accent written apart from its letter, or a sign of no width, as the part of a word it
-    is."""
-    return "a" if category(char) in ("Mn", "Mc", "Me", "Cf") else char
+#: What stands around a place inside a word or a figure, each character written as its ``_kind``.
+_CUT = re.compile(
+    rf"[a9]{_HERE}[a9]"
+    rf"|[a9]{_HERE}['/][a9]|[a9]['/]{_HERE}[a9]"  # can't, and/or, mg/kg, 1/2
+    # non-significant, also over the end of a line; 3-5, $3-$5
+    rf"|[a9]{_HERE}[-{_MINUS}] ?[=+$]*[a9]|[a9][-{_MINUS}]{_HERE} ?[a9]|[a9]- {_HERE}[=+$]*[a9]"
+    rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
+    rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
+    rf"|9{_HERE}[%=$]"  # 5%, 10<sup>2</sup>
+    rf"|(?:(?<!-)-|{_MINUS} ?|[.+^=$]){_HERE}[-{_MINUS}]?[=+$]*\.?9"  # -5, <5, -$5
+)
+
+
+def _is_cut(before: str, after: str) -> bool:
+    """Whether a word or a figure goes on from ``before`` to ``after``, whatever emphasis or code
+    marks stand between them."""
+    before = before[-_NEIGHBOURS:].replace("\\", "").rstrip(_EMPHASIS)
+    after = after[:_NEIGHBOURS].replace("\\", "").lstrip(_EMPHASIS)
+    return _CUT.search(_kinds(before) + _HERE + _kinds(after)) is not None
+
+
+def _kinds(text: str) -> str:
+    return "".join(map(_kind, text))
+
+
+@lru_cache(maxsize=4096)
+def _kind(char: str) -> str:
+    """The sign that stands in ``_CUT`` for every character of a kind: ``a`` for a part of a word,
+    ``9`` for a figure, ``$`` for a currency, ``=`` for a sign of mathematics, ``%`` for one that
+    follows its figure, ``/`` for one that joins two units. Any other character is its own."""
+    if char in "+^|":  # the last parts the cells of a table
+        return char
+    if char in "/\u00b7\u2044\u2215\u22c5":
+        return "/"
+    if char in "%\u2030\u2031\u2032\u2033\uff05":
+        return "%"
+    kind = category(char)
+    if kind == "So":
+        return "%"
+    # A sign of no width or an accent written apart, and a raised or lowered figure or sign.
+    if kind in ("Cf", "Mn", "Mc", "Me") or decomposition(char).startswith(("<super>", "<sub>")):
+        return "a"
+    if kind.startswith("N"):
+        return "9"
+    if kind.startswith("L") or kind == "Pc":
+        return "a"
+    return {"Sc": "$", "Sm": "="}.get(kind, char)

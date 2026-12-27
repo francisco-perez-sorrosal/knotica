@@ -219,6 +219,12 @@ def test_a_sources_frontmatter_holds_none_of_its_words() -> None:
         pytest.param("5 units were kept then", "Then 0.5 units were kept then.", id="a-decimal"),
         pytest.param(".5 units were kept then", "Then 5 units were kept then.", id="a-point-added"),
         pytest.param("5 units were kept then", "Then \u22125 units were kept then.", id="a-sign"),
+        pytest.param("\u2212 5 units were kept then", "Then 5 units were kept then.", id="a-minus"),
+        pytest.param("\u2013 5 units were kept then", "Then 5 units were kept then.", id="a-dash"),
+        pytest.param("- $5 were kept until then", "Then $5 were kept until then.", id="a-debt"),
+        pytest.param(
+            "5 units were kept then", "Then \u2212 5 units were kept then.", id="set-apart"
+        ),
         pytest.param("5 units were kept then", "Then <5 units were kept then.", id="a-bound"),
         pytest.param("5 units were kept then", "Then $5 units were kept then.", id="a-currency"),
         pytest.param("-5 units were kept then", "Some 3-5 units were kept then.", id="a-range-cut"),
@@ -254,6 +260,116 @@ def test_words_that_a_quotation_cuts_from_a_longer_word_or_figure_fail(
     assert quoting(words, source).outcome is FAILED
 
 
+@pytest.mark.parametrize("line_break", [" ", "\n", "\r\n", "\n\n", "\n> "])
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param(
+            "significant results of the trial", "The non-{}significant results of the trial."
+        ),
+        pytest.param("the store has no error", "The store has no error-{}free row."),
+        pytest.param("the store has no error-", "The store has no error-{}free row."),
+        pytest.param("5 weeks of the trial", "It took 3-{}5 weeks of the trial."),
+        pytest.param("$5 million of the year", "It took $3-{}$5 million of the year."),
+        pytest.param("so it took \u2026 5 weeks", "So it took some 3-{}5 weeks."),
+        pytest.param(
+            "in a trial \u2026 significant results", "In a trial of non-{}significant results"
+        ),
+    ],
+)
+def test_a_hyphen_at_a_line_break_joins_what_it_parts(
+    words: str, source: str, line_break: str
+) -> None:
+    assert quoting(words, source.format(line_break)).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "*non*-",
+        "**non**-",
+        "_non_-",
+        "`non`-",
+        "[non](https://x.org/a_(b))-",
+        "[[b|non]]-",
+        "*non*-\n",
+        "[non-](https://x.org)",
+        "non-[[b|",
+    ],
+)
+def test_a_word_is_whole_only_as_the_page_shows_it(before: str) -> None:
+    after = "]]" if before.endswith("|") else ""
+
+    finding = quoting(
+        "significant results of the trial", f"The {before}significant results of the trial{after}."
+    )
+
+    assert finding.outcome is FAILED
+
+
+@pytest.mark.parametrize("after", ["-*free*", "-[free](https://x.org)", "](https://x.org)-free"])
+def test_a_word_goes_on_behind_the_marks_that_follow_it(after: str) -> None:
+    before = "[" if after.startswith("]") else ""
+
+    finding = quoting("the store has no error", f"So {before}the store has no error{after} row.")
+
+    assert finding.outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "10\u207b\u00b3",
+        "10\u207a\u2076",
+        "10$^{-3}$",
+        "10\u2103",
+        "10\u00b75",
+        "10\u22c55",
+        "10\u20442",
+        "10\\%",
+        "10\\times5",
+        "10\u2013$20",
+        "10\u2033",
+        "10\u20b9",
+    ],
+)
+def test_a_figure_cut_before_its_end_fails(figure: str) -> None:
+    assert quoting("the error fell to 10", f"The error fell to {figure} then.").outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        *("\u223c", "\u2a7d", "\u226b", "\u2213", "\u221a", "\u20b9", ">=", "<=", "n="),
+        *("1\u2044", "3\u00b7", "\\~", "\\pm", "\u2212$", "$\u2212"),
+    ],
+)
+def test_a_figure_cut_after_its_beginning_fails(opening: str) -> None:
+    source = f"There were {opening}5 samples in the trial."
+
+    assert quoting("5 samples in the trial", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param("$5 million in the year", "It lost \u2212$5 million in the year."),
+        pytest.param("-5 points in the year", "It lost <-5 points in the year."),
+        pytest.param(".5 points in the year", "It lost \u2212.5 points in the year."),
+        pytest.param("the dose was 5 mg", "The dose was 5 mg/kg then."),
+        pytest.param("the dose was 5 mg", "The dose was 5 mg\u00b7kg then."),
+        pytest.param("the dose was 5 mg", "The dose was 5 mg\u207b\u00b9 then."),
+        pytest.param("the speed was 5 km", "The speed was 5 km/s then."),
+        pytest.param("it kept the notes and", "It kept the notes and/or rows."),
+        pytest.param("or rows of the store", "Notes and/or rows of the store."),
+    ],
+)
+def test_a_sign_or_a_unit_cut_from_a_figure_and_a_word_cut_at_a_slash_fail(
+    words: str, source: str
+) -> None:
+    assert quoting(words, source).outcome is FAILED
+
+
 @pytest.mark.parametrize(
     ("words", "source"),
     [
@@ -266,9 +382,25 @@ def test_words_that_a_quotation_cuts_from_a_longer_word_or_figure_fail(
         pytest.param("Five words of the study", "The end\u2014five words of the study\u2014is"),
         pytest.param("Five words of the study", "The end---five words of the study---is"),
         pytest.param("5 words of the study", "The end\u20145 words of the study.", id="long-dash"),
-        pytest.param("five words of the study", "short- and five words of the study/paper"),
+        pytest.param("five words of the study", "short- and five words of the study / paper"),
         pytest.param("five words of the study", "(\u2018five words of the study\u2019)"),
         pytest.param("the _whole_ of the study", "In the _whole_ of the study_", id="underscore"),
+        pytest.param(
+            "5 words of the study", "They are:\n\n- 5 words of the study\n- more", id="item"
+        ),
+        pytest.param("5 words of the study", "|5 words of the study|42|", id="a-table"),
+        pytest.param(
+            "\u2014 five words of the study", "Then five words of the study.", id="a-dash"
+        ),
+        pytest.param("- 5 words of the study", "They are:\n- 5 words of the study", id="its-dash"),
+        pytest.param("five words of the study", "[five words](https://x.org) of [the study](b)."),
+        pytest.param(
+            "five words of [the study](b)", "The five words of [the study](b), then.", id="a-link"
+        ),
+        pytest.param("x^{*} is the best of all", "x^{*} is the best of all y^{*}.", id="in-a-pair"),
+        pytest.param(
+            "five words of the study", '[so](b.md "five words of the study")', id="a-title"
+        ),
     ],
 )
 def test_a_quotation_may_begin_and_end_wherever_a_word_does(words: str, source: str) -> None:
@@ -413,6 +545,14 @@ def test_a_link_to_a_source_that_is_not_stored_asks_for_a_look(folder: str) -> N
     (finding,) = judged({}, {PAGE: page}).findings
 
     assert (finding.outcome, finding.reason) == (DOUBTFUL, "ghost1999none is not stored")
+
+
+def test_a_link_to_a_source_that_is_not_stored_excuses_nothing_beside_one_that_is() -> None:
+    cites = f"({RIVERA}, [x](../sources/{TOPIC}/ghost1999none.md))"
+
+    floor = judged(SOURCES, {**SOURCES, PAGE: f'"{SAID} again" {cites}'})
+
+    assert [finding.outcome for finding in floor.findings] == [FAILED]
 
 
 def test_every_doubt_that_holds_is_named() -> None:
