@@ -122,6 +122,8 @@ The `goals`, `hot` and `progress` verbs, and what a goal check costs, are explai
 | `improve session` | No | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--json` off (the text) | Read-only, no model, nothing billed: a topic's bearings and the one recommended work item, as `improve action=session session_action=begin` answers for the same topic, vault and declared principal (the recommendation is judged for a person or for an agent). The text is 80 columns of states spelled as words: the recommendation first, then the work in flight, the health, the goals, the gaps, the hot layer and the journal; a list line is cut at the column edge, never wrapped, and text a person or an agent wrote is printed with its control characters written out as escapes. With `--json` standard output is one JSON document, the tool's answer with no `next_stage` block (`begin` advances no stage), and nothing else. Exit `0` answered, a topic with nothing to recommend and failing checks included; `1` a topic the vault does not hold (no document); `2` no `--topic`, or a malformed principal declaration; `3` no vault configured or `--vault` naming none; `6` the declared principal is not granted the class `read`. |
 | `improve session claim` | Yes on `--apply` (a branch and a copy of the vault of its own, no commit) | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--work-item NAME` required: a goal's or gap's id, or a name of up to `64` letters, digits and `.` `_` `/` `-`<br>`--apply` off (a preview that writes nothing)<br>`--json` off (the text) | Takes a work item as the branch `work/claim/<topic>/<item>`, made at the default branch's tip (or at the newest commit of the item's refused work awaiting rework), with a copy of the vault of its own to write on; as `improve action=session session_action=claim` does for the same arguments. Without `--apply` it says what it would claim and writes nothing. The text names the branch (the `candidate` that `write_page` and `store_source` take), the copy, the commit it starts from and what the claim's next steps are; a published branch of the same item that still awaits the gate is a note on standard error. With `--json` standard output is one JSON document, the tool's answer with the lane's `next_stage` block, and nothing else. Exit `0` previewed or claimed; `1` a topic the vault does not hold, an item already held (the refusal names the held claim), a name no work item can carry, or a vault with a merge in progress; `2` no `--topic` or `--work-item`; `3` no vault configured or `--vault` naming none; `6` the declared principal is not granted the class `write`, in either mode. |
 | `improve session end` | Yes on `--apply` (one journal commit on the default branch; the claim's branch is moved or removed) | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--entry-title TEXT` required: one line naming what the session did<br>`--entry-body TEXT` required: the entry's body<br>`--work-item NAME` none: the item the session worked on; its open claim is ended too<br>`--claim-outcome {publish,keep_open}` none: required when `--work-item` has an open claim; `publish` hands its commits to the gate (a claim with none is removed), `keep_open` leaves it for a later session<br>`--apply` off (a preview that writes nothing)<br>`--json` off (the text) | Ends the session as `improve action=session session_action=end` does for the same arguments: refuses an unclean exit, appends one progress entry in one commit stamped with the command line's own clock, and publishes the claim to the gate or keeps it open. Without `--apply` it prints the entry it would append and lists the conditions that would refuse the end, writing nothing. With `--json` standard output is one JSON document, the tool's answer with the lane's `next_stage` block, and nothing else. A note (published work awaiting the gate, a file no merge may bring in) goes to standard error and never to the document's stream. Exit `0` previewed or ended (an unclean exit is listed by the preview, not refused); `1` a topic the vault does not hold, an unclean exit on `--apply`, a work item with an open claim and no `--claim-outcome`, or an outcome the claim does not allow; `2` no `--topic`, `--entry-title` or `--entry-body`, an outcome that is neither `publish` nor `keep_open`, or a malformed principal declaration; `3` no vault configured or `--vault` naming none; `6` the declared principal is not granted the class `write`, in either mode. |
+| `improve floors` | No | (common only) | Bare group: prints its usage to standard error and exits `2`. Reads nothing. |
+| `improve floors replay` | No | `--topic NAME` none = every topic of the tip's tree<br>`--vault NAME` the configured default vault<br>`--seed TEXT` none = no audit list<br>`--json` off (the text) | Read-only, no model, nothing billed: judges each commit of the default branch's line by the four floors, as [the floors](#the-floors-improve-floors-replay) describe. Writes nothing, takes no lock. |
 | `fill discover` | Yes (clean no-op without a search provider) | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--max-gaps N` none = all | Drains open `genuine_gap` records through the configured search provider + OpenAlex, stages ranked candidates in `suggestions.jsonl`. When no `KNOTICA_YOUCOM_API_KEY` resolves — process environment first, then `./.env`, then `~/.config/knotica/.env` — prints a no-op notice and exits `0`. |
 | `tend doctor` | No | `--quick` off<br>`--json` off<br>`--fix` off (read-only guidance) | Deterministic mechanical checks — never invokes an LLM. Exit `1` on any FAIL row. |
 | `tend doctor repair` | Yes | `--dry-run` / `--apply` mutually exclusive, required<br>`--paths PATH...` required with `--apply` unless `--all-tracked`<br>`--all-tracked` off<br>`--delete-untracked` off<br>`--json` off | Path-scoped restore to HEAD, vault-lock guarded. Never `git restore .`. |
@@ -680,6 +682,345 @@ Where a golden set records an `id` twice the generation is skipped as `golden_se
 - **Text that cannot be encoded as UTF-8 is shown as its escape written out**, so it cannot be told from text that held those six characters. The command prints in standard output's own encoding, as every knotica command does: an answer holding a character that encoding cannot take (under an ASCII locale, any character outside ASCII; under Latin-1, one outside Latin-1) fails at the print, after every read went right, and is outside this claim.
 - **An `eval-runs` that is not a real folder reads as no evaluation recorded.** A file, a symbolic link, or a folder reached through a link holds no generation, and an entry named for a generation that is not a real folder is listed as `skipped`. knotica writes no evaluation record through a link.
 - **A topic named in another letter case or Unicode form than its folder's can read as skipped.** Whether the vault holds a topic is asked of the vault's filesystem by the check every tool shares. On a filesystem that folds letter case or Unicode form (macOS's default) a topic named in another case or form than its folder's passes that check, and every generation of it then reads `skipped` with `golden_set_unavailable`, because git holds no golden set under that name; on a filesystem that folds nothing the same name is refused `TOPIC_NOT_FOUND`. The name to give is the one git holds for the topic's folder (listing the tree of the vault's head with git shows it). On a filesystem that keeps a name in another Unicode form than git does (macOS can), knotica's own list of topics spells the folder as the disk does, and that spelling reads every generation skipped.
+
+### The floors: `improve floors replay`
+
+`knotica improve floors replay` judges each commit of a topic's history by four floors (traceability, quotations, structure and source preservation) and prints what they found. It reads committed history only. It writes no file, makes no commit, takes no lock and calls no model. In this release the floors judge no candidate: no change is gated on a verdict yet.
+
+`knotica improve floors` with no subcommand prints its usage to standard error and exits `2`. It reads nothing.
+
+**Flags.** Every flag accepts the common flags (see [Flags common to every top-level subcommand](#flags-common-to-every-top-level-subcommand)); `--principal-kind` and `--principal-id` are accepted and change nothing, because the replay reads each commit's principal from the commit.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--topic NAME` | none: every topic of the tip's tree | The one topic to replay. Surrounding white space and slashes are removed first. A name the tip does not hold is refused (`TOPIC_NOT_FOUND`). Also accepted before `floors` (`knotica improve --topic NAME floors replay`); when both are given, the one after `replay` wins. |
+| `--vault NAME` | the configured default vault | A configured vault's name. |
+| `--seed TEXT` | none: no audit list | Draws an audit list (see below). The text is taken as the bytes typed, read as UTF-8: `7` and `07` are two seeds. An empty seed is refused with exit `2`. |
+| `--json` | off: the text | Prints one JSON document on standard output and nothing else there. |
+| `--quiet` / `-q` | off | Suppresses the progress lines on standard error. |
+
+**Standard output and standard error.** Standard output carries the replay only: the text, or with `--json` the document. Standard error carries the progress lines, `replaying <topic>` when a topic's walk starts and `<topic>: N of M commits done` every 100 commits of the line, where `N` counts commits of the line, judged or not. `--quiet` silences them. Refusals go to standard error and nothing is printed on standard output.
+
+**Exit statuses.**
+
+| Status | When |
+|---|---|
+| `0` | The replay completed, whatever its verdicts. |
+| `1` | A topic the tip does not hold (`TOPIC_NOT_FOUND`); the vault has no commit on a default branch; git cannot read the default branch's tip tree or a commit on its line. |
+| `2` | Misuse: an unknown flag or value, an empty `--seed`, or the bare group. |
+| `3` | `NOT_CONFIGURED`: no vault is configured, or `--vault` names a vault with no path. |
+| `6` | The principal may not `read` (its policy refuses the class). The shipped policy grants `read` to every kind, so this status does not occur under it. |
+
+**Refusals.**
+
+| Case | Standard error | Exit |
+|---|---|---|
+| Topic not held by the tip | `knotica improve floors replay: TOPIC_NOT_FOUND: vault '<vault>' holds no topic '<topic>'.` then `To fix: pass a topic the vault holds; knotica status lists them.` | `1` |
+| No commit on a default branch | `knotica improve floors replay: the vault has no commit on a default branch` | `1` |
+| History git cannot read | `knotica improve floors replay: git cannot read the default branch's history` | `1` |
+| Nothing configured | The shared not-configured message, then `knotica improve floors replay: NOT_CONFIGURED` | `3` |
+| `--vault` names no configured path | `knotica improve floors replay: NOT_CONFIGURED: <detail>`, then a `To fix:` line | `3` |
+| Empty `--seed`, unknown flag | argparse usage, with `argument --seed: must not be empty` for the seed | `2` |
+
+**What it reads.** The default branch is named by the first of these that exists: the branch `origin/HEAD` points to, a local `main`, a local `master`, the checked-out branch. The replay reads that branch as `refs/heads/<name>`, so a tag of the same name does not replace it. It walks the branch's first-parent line from the tip back to the root, oldest first, and judges a commit when:
+
+- it has a parent (a root commit is counted, not judged);
+- it adds, changes or removes a page of the topic. A page is a Markdown file in the topic's folder, excluding the topic's `SCHEMA.md`, its trial reports and any name below a dot.
+
+A merge is one change, read against its first parent. A commit whose changed paths git cannot list is judged anyway, and every floor then reads doubtful. A commit that changes only a stored source, or only files outside the topic, is counted and not judged for that topic. A commit that changes pages of this topic and also files of another topic is judged, and its verdict is doubtful because those other files are not judged.
+
+Each judged commit is read from git's objects alone: the Markdown files of its two sides, the file of a trial recorded at its base, and the trial records in the topic's reports folder. Nothing is checked out. Uncommitted work is never seen.
+
+**Counts.** Per topic: `on_line` (commits on the line), `judged`, `not_judged` (`on_line` minus `judged`, the first commit included), the verdicts by outcome and the floors by outcome. Every count is printed, zeros included.
+
+### The verdict
+
+A verdict belongs to one judged commit for one topic. Its id is the topic, a dot, and the first 12 characters of the commit: `agentic-systems.971cbf1751ae`.
+
+Each floor has an outcome, and the verdict's outcome follows from them. Nothing else is stored.
+
+| Floor outcome | Rule |
+|---|---|
+| `failed` | At least one finding failed. |
+| `doubtful` | No failed finding, and at least one doubtful one. |
+| `passed` | No failed or doubtful finding, and at least one thing examined. |
+| `not_applicable` | Nothing examined. |
+
+| Verdict outcome | Rule |
+|---|---|
+| `failed` | Any floor failed. |
+| `doubtful` | No floor failed, and any of these holds: a floor is doubtful; the size measure failed; a page is marked for size; a file of another topic is not judged. |
+| `passed` | No floor failed or doubtful, and at least one floor passed. |
+| `not_applicable` | Otherwise: nothing for any floor to judge. |
+
+The text form, from a replay of one commit that adds an unsourced claim:
+
+```text
+Replay of the floors over scratch
+tip 971cbf1751ae, rules 1, a page is marked when it loses 20% of its text or more
+
+agentic-systems
+  commits   2 on the line, 1 judged, 1 not judged
+  verdicts  1 failed, 0 doubtful, 0 passed, 0 not applicable
+
+  floor                failed  doubtful  passed  not applicable
+  traceability              1         0       0               0
+  quotations                0         0       0               1
+  structure                 0         0       1               0
+  source preservation       0         0       1               0
+
+  FAILED
+  agentic-systems.971cbf1751ae
+    2026-11-20T10:00:00Z  scenario fault_claim
+    git diff 2eb0ef217f33 971cbf1751ae
+    traceability failed, 1 examined
+      agentic-systems/slow-writing.md
+        Nobody ever measured this.
+        The claim cites no stored source.
+```
+
+The text has these sections, each left out when empty: `FAILED` (each failed verdict in full, with its failed floors and their findings), `DOUBTFUL` (one line per verdict with its reason), `PAGES THAT SHRANK` (every page that lost text, largest share first, `marked` where it reaches the threshold), and `AUDIT LIST` (with a seed). A share is cut to one decimal, never rounded. Every control character that could move a terminal's cursor is printed as its escape.
+
+**The `--json` document.**
+
+| Field | Value |
+|---|---|
+| `schema_version` | `1`. |
+| `vault` | The configured vault's name, never its path. |
+| `tip` | The full commit id of the default branch's tip. Never `null`. |
+| `rules_version` | `1` (see below). |
+| `shrink_threshold` | `0.2`. |
+| `topics` | Each topic replayed, sorted by name. A topic with nothing judged is included. |
+
+Each topic:
+
+| Field | Value |
+|---|---|
+| `topic` | The name. |
+| `commits` | `on_line`, `judged`, `not_judged`. |
+| `verdicts_by_outcome`, `floors_by_outcome` | Every outcome counted, zeros included. `floors_by_outcome` has all four floors. |
+| `verdicts` | Every judged verdict in full, oldest commit first. |
+| `audit` | `null` with no seed; otherwise `{"seed", "failed", "passed"}`. |
+
+Each verdict:
+
+| Field | Value |
+|---|---|
+| `id`, `topic` | As above. |
+| `commit`, `base` | Full ids: the judged commit and its first parent. `base` is never `null` in a replay. |
+| `outcome`, `reason` | The verdict's outcome, and one line of words. Do not parse `reason`. |
+| `floors` | All four floors. Each has `outcome`, `examined` (the count judged; `0` when `not_applicable`) and `findings`. |
+| `page_sizes` | One row per page of the topic the change touches: `page`, `before_bytes`, `after_bytes`, `lost_share`, `marked`. |
+| `topic_size` | `before` and `after`, each `{pages_bytes, sources_bytes, ratio}` or `null`. |
+| `not_judged` | Sorted paths of other topics' files the change touches. |
+| `shrink_threshold`, `rules_version` | As in the document. |
+| `committed_at` | ISO 8601, UTC, to the second; `null` when git gives the commit no readable committer date. |
+| `subject` | The commit's subject. |
+| `principal` | `{"kind", "id"}` of the commit's trailer block; `null` when the commit names none. |
+
+Each finding in `floors.<floor>.findings`:
+
+| Field | Value |
+|---|---|
+| `outcome` | `failed`, `doubtful` or `passed`. Failed findings are listed first, then doubtful, then passed. |
+| `page` | The page's path, or `null` when the finding concerns no single page. |
+| `about` | The claim's text, the quotation's words, the lint message or the source's key. |
+| `reason` | One line of words. |
+| `matched_by` | For a quotation found in a stored source: `exact`, `normalized`, `dehyphenated` or `elided`. Otherwise `null`. |
+
+Nulls, in one list: `committed_at`, `principal`, `audit` (no seed), `topic_size` (a side, or the whole, when a file cannot be measured), `ratio` (no stored source), `before_bytes` and `after_bytes` (the page is not on that side), `page` (no single page), `matched_by`.
+
+### Traceability
+
+**What is judged.** A claim is an item under a heading named "Key claims" (at any depth under it). A claim is new when no page of the topic on the base holds it, meaning the same claim text (folded, see the quotations floor) citing the same source paths. Only claims on pages the change touches are judged.
+
+**What a claim must carry.** A claim cites a source when its passage (not the page's frontmatter) does one of these:
+
+- names a stored source by its key as a whole word; a key is a run of letters and digits joined by single `-`, `_`, `.` or `+`;
+- links to a source below the `sources` folder: a Markdown link, a wiki link, an HTML anchor or a reference link.
+
+A key in plain text matches only sources of the topic. A link reaches any topic's stored source.
+
+**Outcomes.** A new claim:
+
+- fails when it cites no stored source, or links to a source that is not stored;
+- reads doubtful when none of its cited sources is a file of its own (a link or submodule stands there), and when it would otherwise fail while a page of the topic on the base cannot be read (whether it is new cannot then be told);
+- passes otherwise.
+
+A page that cannot be read on either side gives a doubtful finding for that page. Whether a source supports a claim is not judged.
+
+**Limits, traceability.**
+
+- A claim whose only citation is a footnote (`[^1]`) reads as uncited, and fails.
+- A key that holds a space or a double joiner can be cited only by a link.
+- Capitals in a source path below the topic folder (`sources/<Topic>/...`, `Rivera2021Tides.md`) read as not stored, and the claim fails; this errs toward failing.
+- A picture stored below `sources` and linked by a claim reads as not stored, and the claim fails.
+- A reference link whose label the page gives a web address does not cite its key.
+- A dead source link beside a sound citation is not seen when its shown text holds brackets three deep or an escaped bracket, when its reference's address stands on the line after its label or opens an item, when it is an image tag, or when it is `<img src>`; the claim then passes on the sound citation.
+
+### Quotations
+
+**What is a quotation.** Words of five or more, between double quotation marks, in a passage that cites a stored source. Pairs may nest. The marks are `"`, the typographic pairs, and the angle marks `«` and `»` read as `»` closing and `«` opening. Single quotation marks never make a quotation. Words inside code are not read. A quotation in a passage that cites no source is not judged. Counting words: letters and digits after folding; an em dash between words parts them.
+
+A quotation is judged when it is new: no page of the topic on the base holds the same folded words citing the same source.
+
+**Folding.** Two texts read the same when their foldings are equal. Folding drops layout: white space, letter case (lower case only), typographic variants of quotes, dashes and hyphens, Markdown marks (emphasis, code spans, links, block-quote marks, comments), and joined-letter ligatures are written out. It keeps digits, signs, accents, raised figures and fractions. A line-break hyphen is joined to the word after it, by the third rule below.
+
+**Matching.** The words are sought in the cited stored sources, by four rules in this order; the first that finds them in any cited source gives `matched_by`:
+
+| Rule | What it allows |
+|---|---|
+| `exact` | The words as written, with white space at their ends trimmed. |
+| `normalized` | Folding, as above. A line-break hyphen is kept. |
+| `dehyphenated` | A hyphen, dash or slash that stands against the text before it at a line break holds on to what follows; the white space after it is left out. The sign itself is left out only when it is a hyphen or long dash between two letters. Between figures, the sign stays. |
+| `elided` | Pieces separated by an ellipsis (`...` or `…`) stand in the source in order, each piece within 300 characters of the one before. The 300 characters are counted in the text as the rule reads it, without the hyphens. |
+
+The words must stand whole. A place where the words begin or end inside a longer word or figure is not a match (`10` is not found in `10.5`, `significant` not in `non-significant`), judged on the text as the page shows it.
+
+**Outcomes.** A quotation:
+
+- passes when the words are found in a cited stored source, with its `matched_by`;
+- reads doubtful when any of these holds: the words are found only in another stored source the passage does not cite; the words stand in the topic's own prose (outside quotation marks, on any page of the topic); an elided quotation's pieces stand in order but more than 300 characters apart; it holds an editor's words in square brackets that no cited source has beside the same word; a cited stored source cannot be read; the page cannot be read;
+- fails otherwise. A passage that cites only sources that are not stored fails with `<key> is not stored`, and a dead link beside a stored source adds nothing to the doubt.
+
+**Limits, quotations.** Each line is a case as measured.
+
+Quotations that are true and fail:
+
+- A quotation that begins after a suspended hyphen (`pre- and post-test`, then `and post-test scores were kept`) fails. The owner accepted this limit.
+- A quotation that begins after an en dash glued to the word before it (`the end– five words`) fails.
+- A quotation cut at a spaced dash between two figures that is not a range (`5 samples` from `in 2019 – 5 samples`) fails.
+- A quotation that begins at three digits after a figure of one to three digits (`300 people came` from `On May 12 300 people came`) fails; after a year it passes.
+- A quotation that begins at a figure inside a block quote in a list item fails.
+- A quotation that ends at a word whose raised note mark is one character (`trial¹`) fails; after a full stop, or with `<sup>`, it passes.
+- A quotation that begins after a closing bracket with no space where the source has none (`(see below)five words`), or after a dash glued to a bracket (`(LSTM)-five words`), fails.
+- A quotation that ends at a per cent before a glued dash and a figure that is no range (`fell by 5%-10 patients left`) fails.
+- A quotation across two list items, two table rows, or a paragraph and the heading after it fails, since a Markdown mark stands between them. Paragraph and paragraph, heading and paragraph, and block quote and paragraph pass.
+- A quotation over a word or figure the source writes with an escape (`\[12\]`) reads doubtful, true or not; the folding keeps the backslash.
+- A quotation holding `R&amp;D`, `<br>`, `max\_tokens` or `[the model][1]` is kept as written, so a faithful quotation over one can fail.
+- A quotation whose pieces stand in the topic's own prose with the dots dropped fails. The same words in single quotation marks, or in a block quote, read doubtful as the topic's own.
+- An inch mark (`the 5" pipe error`) or a closing mark glued to the next word (`all."The end`) is not paired, so the quotation is not read at all.
+- Quotations with `»...«`, or with full-width quotation marks, are never read.
+
+False quotations that pass:
+
+- `10` from `10—12` passes, since a long dash parts the two figures; `significant` from `non—significant` passes by design.
+- `5 samples` from `#5`, `№5`, `€ 5`, `+ 5` or `\geq 5` passes; `10` from `10 ± 5` passes; a bound or unit cut off in words (`10 percent`, `at least 5`) passes.
+- `important` from `non-<br>important` passes.
+- A source line that opens with `>` is a block quote in Markdown: `(p > 0.05)` fails against it, and `(p 0.05)` passes.
+- `5 mg` passes against `5 mg/` ending a line with `kg` on the next; likewise `kg ...`. On one line both fail.
+- `5%` from `5% - 10%` (spaces around the dash) passes.
+- `linear models` from `(non-) linear models`, `the model` from `the model(s)` and `the model is (non)` from `(non)-linear` pass.
+- `10-` (with its hyphen) passes against `10--` at a line's end followed by `20`; the bare `10` fails.
+- `based group` from `U.S.-based group`, and `U.S.` from it, pass.
+- `0.42***` and `0.42` read the same, so either passes against the other.
+- `Maße` and `Masse` do not read the same, and `STRASSE` and `Straße` do not read the same: case folding is lower case only.
+
+Speed: an elided quotation whose last piece cuts a figure takes about 17 seconds on a source of 289,000 characters.
+
+**Limits, parser (shared by the traceability and quotations floors).**
+
+- Two `%%` marks that each open a line hide everything between them, claims and quotations included.
+- An Obsidian block id at a passage's end (` ^2`) is dropped: `fell to 10 ^2` reads as `fell to 10`.
+- A page with a byte-order mark before its frontmatter has the frontmatter read as body; its claims are still read.
+- Comments opened and never closed: 5,000 on one page take about 0.9 seconds to read.
+
+### Structure
+
+The topic's `lint_check` rules run over the base and over the change, with the same code. Each finding is identified by its check, its page and its message; a frontmatter line number in a message is ignored. A finding the change holds more often than the base fails the floor, and a finding the change removes passes. Structure examines the topic's files the change touches.
+
+A finding may be doubtful instead, when a file the lint cannot read could account for it. A file cannot be read when git gives no text for it (not UTF-8, a link or a submodule). A missing page or a missing index entry may come from an unread file that holds a link; an unresolved link or citation may come from a folder reached through a link that is not followed. A touched file of the topic that cannot be read is doubtful; a lint run that raises is doubtful for its side.
+
+**Limits, structure.**
+
+- Names are case-sensitive in this floor. A new link that differs from its file name only in case, or in Unicode form, fails here, while `lint_check` resolves it on a case-insensitive disk such as a Mac's.
+- A dropped index line stays doubtful while any Markdown file of the vault cannot be read, though the line could only be a finding of the topic. This errs toward doubt.
+
+### Source preservation
+
+A stored source is a file of the topic's `sources` folder. Its key is its file name without `.md`. A page cites a source when its body cites it, or its frontmatter `sources` field names it (the frontmatter counts here, unlike for claims). A source is lost when some page of the topic cites it on the base and no page cites it after the change.
+
+**Damage fails.** A stored source that the change deletes, or replaces with something that is not a file, fails as no longer stored. A source whose text changes fails when the bytes after its frontmatter differ; a change to its frontmatter alone passes. A changed source that cannot be read on the base, or on the change side without bytes, is doubtful. A source the change does not touch is not compared.
+
+**Loss.** A lost source passes when a person applied a trial that cleared it; it reads doubtful when any of these holds, and otherwise fails:
+
+- a page that cited it cannot be read after the change;
+- an applied trial that examined it has no known applier;
+- a person's trial examined a page whose window did not read as its record says when the trial was committed;
+- a trial record in the topic's reports folder cannot be read (this applies to every lost source, unless a person's trial clears it).
+
+A failed loss names each applied trial that examined the source by someone other than a person, and says only a person's trial clears it.
+
+**Trials.** A trial is an applied record in the topic's reports folder (status `applied`; a dry run clears nothing). A record is read only when it could clear a loss the change makes. Its verdict must be neither `keep` nor `qualify`. It clears a loss only through its recorded passages that cite the source; its applier is read from the trailer block of the commit that last wrote the record on the base:
+
+- a block that names the guillotine's verdict operation and a `human` principal: a person;
+- the same operation with an `agent`, `gate` or `policy` principal: that principal, which clears nothing;
+- anything else (no block, another operation, two blocks): unknown, which reads doubtful.
+
+**Limits, source preservation.**
+
+- A trial's window that starts inside a code block can read a key in the code as a citation, so the trial may clear a loss it should not.
+- A window that starts on a line indented by a tab or four spaces misses that line's citation, so a true trial can fail to clear its loss.
+- A window that opens on a closing code fence can miss a citation below it.
+- A trial's window holds up to two lines beside its match, so a trial of one claim can clear the source of the claim beside it.
+- A window the page does not show where the record says (edited but not committed when tried) reads doubtful, not cleared.
+- A page saved with a byte-order mark: its frontmatter is read as body, as described under the parser above.
+- A dry run of a claim made the same day as an applied trial of that claim overwrites the applied trial's record, so a person's clearance is lost.
+- An apply made from the command line with no principal declared is recorded as a person's, so it reads as a person's act.
+- A commit with no trailer block, squashed by hand into a person's commit, names the person.
+- A commit with a complete person's block that only changes a trial record's file mode, or renames it, reads as the person's writing of the record. No route of knotica makes such a commit.
+- A trailer block quoted as its own paragraph above a real one makes the commit name no one, which errs toward doubt; a squash of two blocks names no one, even when both name the same person.
+- A hand-made commit message that hides a second trailer block is not caught.
+- An agent's apply rewritten by hand into a person's own verdict commit reads as the person's.
+- A cherry-pick or rebase run with a strategy option that decides conflicts by itself (`-X theirs`) can leave a person's block on a verdict no person chose.
+- A commit that only deletes or alters a stored source gets no verdict, since it touches no page of the topic.
+- A git configuration that changes trailer reading (`core.commentChar`, `core.commentString`, a `trailer.*.key` alias) can change which commit names a principal, and so who applied a trial.
+
+### Sizes
+
+A size is the bytes of a page's body, after its frontmatter, as UTF-8. A change to frontmatter alone moves no size. A page's `lost_share` is the share of its bytes it lost: `0` when it lost none or is new, `1` when it is removed. A page is marked when its lost share is at least `0.2` (one fifth). A marked page makes the verdict doubtful, never failed.
+
+A page with no text git can give gets no row, and its side of the topic total is `null` (unknown, never zero). A size measure that raises makes the verdict doubtful for its reason.
+
+**Limits, sizes.**
+
+- A page renamed or moved out of the topic is removed on its old path, so its lost share is `1` and it is marked.
+- The measure counts bytes, not words.
+- The threshold is one fifth in this release. It is a rule: a change to it raises `rules_version`.
+
+### The rules' version
+
+`rules_version` is `1`. It is raised by hand when a floor's rule, the folding, the parser, lint or the threshold changes in a way that can move an outcome. Compare two replays only when their `rules_version` values are equal: at the same version, the same history gives the same bytes. Across versions an outcome may differ though the verdict's `id` does not change (`id` is the topic and the commit alone), so compare outcomes only within one version.
+
+### The audit list
+
+`--seed TEXT` draws, for each topic, the verdicts a reader is asked to look at. It takes up to 30 of the failed verdicts and up to 10 of the passed ones, from the topic's judged verdicts only. Each id is ranked by the SHA-256 of the seed, a NUL byte and the id, and the first ones in ascending order are taken. There is no random generator: the same seed over the same verdicts gives the same list in the same order on every platform. A different seed gives a different order. A new judged verdict can change the list.
+
+The text heading is `AUDIT LIST, seed <seed>`, with each backslash of the seed doubled. The list prints `failed, K of N` with each drawn id and its failed floors, then `passed, K of M` with each drawn id. A count of `0 of 0` is printed as it stands; the section is not left out.
+
+**Limits, audit list.**
+
+- In `--json`, a seed given as a byte that is not UTF-8 (`0xff`) and a seed given as the six characters of its escape (`\udcff`) print alike.
+
+### Output characters
+
+In the text, every control character, every lone surrogate and each line or paragraph separator is printed as its escape (`\x1b`, `\u2028`), one line at a time. Other characters print as they are, including bidirectional format characters such as U+202E. In `--json`, a lone surrogate is written as the six characters of its escape.
+
+### Dates
+
+A date past the year 9999 is written in ISO 8601's signed form, for example `+10000-01-01T00:00:00Z`, computed over the calendar's 400-year cycle without asking the platform's clock.
+
+### Limits, the history and the command
+
+- An undated commit (no committer date git can read) gets `committed_at` `null`. It is doubtful when it changes a page, and counted without a verdict otherwise.
+- A commit that changes only a page's file mode is judged, and its pages carry no findings.
+- The replay judges the first-parent line only: a merge is one change against its first parent, and a side branch is judged through its merge.
+- The default branch is named by `origin/HEAD`, then `main`, then `master`, then the checked-out branch. A vault with none of the first three replays whatever is checked out, so checking out another branch changes the tip. A clone whose `origin/HEAD` names another branch replays that branch.
+- A replace ref or a shallow clone can change the output.
+- A branch or tag named `origin/<default>` can make the default branch's name come from the wrong place.
+- A tip whose tree git cannot read, or a commit on the line that git cannot read, refuses the replay with exit `1`. A lost tree in the history makes its commit doubtful and the next commit, which is read against it, doubtful too; the walk goes on.
+- `--topic` and `--vault` arrive as the locale decoded them. On a system whose locale is not UTF-8, a non-ASCII topic name may be refused as not held. This was inferred from the code and not measured on such a system.
+- The `vault` field is the configured name, so two configurations of one vault under different names print different names.
 
 ## MCP tools
 
