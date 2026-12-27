@@ -33,7 +33,10 @@ _MOST_LEFT_OUT = 300
 #: The rules that find words in one stretch, in the order they are tried.
 _UNBROKEN = (MatchRule.EXACT, MatchRule.NORMALIZED, MatchRule.DEHYPHENATED)
 
-_EDITORS_WORDS = re.compile(r"\[[^\[\]]*[^\W_][^\[\]]*\]")
+#: Words in square brackets, with the word before them and the word after them where there is one.
+_BRACKETED = re.compile(
+    r"(?P<before>\w*\s*)(?P<bracket>\[[^\[\]]*[^\W_][^\[\]]*\])(?=(?P<after>\s*\w*))"
+)
 
 _Bodies = Mapping[str, str]
 
@@ -112,7 +115,7 @@ def _other_doubts(change: Change, quotation: Quotation, bodies: _Bodies) -> Iter
         yield f"the topic's own words, on {ours}"
     if any(_stand_in_order(words, body, math.inf) for body in bodies.values()):
         yield f"pieces more than {_MOST_LEFT_OUT} characters apart"
-    if _EDITORS_WORDS.search(ELLIPSIS.sub(" ", fold(words))):
+    if _holds_an_editors_words(words, bodies):
         yield "an editor's words in square brackets"
     stored = [citation.path for citation in quotation.citations if citation.stored]
     for path in stored:
@@ -121,6 +124,21 @@ def _other_doubts(change: Change, quotation: Quotation, bodies: _Bodies) -> Iter
     if not stored:
         # Beside a stored source, a dead link would excuse any words that source does not hold.
         yield from (f"{_keys(citation.path)} is not stored" for citation in quotation.citations)
+
+
+def _holds_an_editors_words(words: str, bodies: _Bodies) -> bool:
+    """Whether the quotation holds words in square brackets that no cited source has there.
+
+    A source has them there when they stand beside one of the two words they stand beside in the
+    quotation: the other one may be what the quotation altered."""
+    sources = [fold(body) for body in bodies.values()]
+    return any(
+        not any(
+            part["before"] + part["bracket"] in source or part["bracket"] + part["after"] in source
+            for source in sources
+        )
+        for part in _BRACKETED.finditer(ELLIPSIS.sub(" ", fold(words)))
+    )
 
 
 def _page_that_says(words: str, snapshot: Snapshot, topic: str) -> str | None:

@@ -550,6 +550,52 @@ def test_words_in_square_brackets_ask_for_a_look_when_an_editor_put_them_there(
     assert ("square brackets" in finding.reason) is (outcome is DOUBTFUL)
 
 
+@pytest.mark.parametrize("mark", ["[12]", "[^3]", "[3, 4]", "[sic]", "[Lind 2018]"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        pytest.param("it rose to 75 percent {} in the second month", id="a-figure-swapped"),
+        pytest.param("it did not rise to 57 percent {} in the second month", id="a-not-added"),
+        pytest.param("it rose to 57 {} in the second month", id="a-word-dropped-before-it"),
+        pytest.param("it rose to 57 percent {} not in the second month", id="a-not-behind-it"),
+        pytest.param("it rose to 75 percent {}", id="at-the-end"),
+        pytest.param("{} in the first month of all", id="at-the-start"),
+    ],
+)
+def test_a_bracket_the_cited_source_holds_there_excuses_no_other_words(
+    words: str, mark: str
+) -> None:
+    source = f"So it rose to 57 percent {mark} in the second month."
+
+    assert quoting(words.format(mark), source).outcome is FAILED
+
+
+def test_an_index_the_cited_source_holds_is_no_editors_word() -> None:
+    source = "The program reads argv[1] at the start."
+
+    assert quoting("the program never reads argv[1] at the start", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param("in [2019] the agent kept notes", "In that year the agent kept notes."),
+        pytest.param(
+            "then [the agent] kept some notes",
+            "Asked why, [the agent] slept. Then it kept some notes.",
+            id="the-same-bracket-elsewhere",
+        ),
+        pytest.param(
+            "it kept [a few] notes [12] in all", "It kept 42 notes [12] in all.", id="beside-a-mark"
+        ),
+    ],
+)
+def test_a_bracket_the_cited_source_does_not_hold_there_is_an_editors(
+    words: str, source: str
+) -> None:
+    assert quoting(words, source).outcome is DOUBTFUL
+
+
 def test_words_in_square_brackets_that_the_source_holds_pass() -> None:
     assert quoting("kept [a great many] notes here", "It kept [a great many] notes here.") == (
         Finding(PASSED, PAGE, "kept [a great many] notes here", f"found in {RIVERA}", EXACT)
