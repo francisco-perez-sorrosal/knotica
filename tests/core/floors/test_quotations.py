@@ -509,6 +509,22 @@ def test_a_figure_stands_whole_behind_a_mark_that_is_not_its_own(opening: str) -
     assert quoting("5 samples in the trial", f"{opening}5 samples in the trial.").outcome is PASSED
 
 
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f"])
+def test_a_figure_whose_thousands_are_set_apart_is_one_figure(space: str) -> None:
+    source = f"The store fell to 10{space}500{space}000 notes in all then."
+
+    assert quoting("the store fell to 10", source).outcome is FAILED
+    assert quoting("the store fell to 10 500", source).outcome is FAILED
+    assert quoting("000 notes in all then", source).outcome is FAILED
+    assert quoting("the store fell to 10 500 000", source).outcome is PASSED
+
+
+def test_a_figure_after_a_year_is_another_one() -> None:
+    assert (
+        quoting("300 notes were kept then", "In 2019 300 notes were kept then.").outcome is PASSED
+    )
+
+
 # --- text left out --------------------------------------------------------------------------------
 
 LEFT, RIGHT = "the agent kept notes", "until the week ended"

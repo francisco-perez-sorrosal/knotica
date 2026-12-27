@@ -331,6 +331,7 @@ _CUT = re.compile(
     rf"|[a9]{_HERE}[-{_MINUS}] ?[<=+$]*[a9]|[a9][-{_MINUS}]{_HERE} ?[a9]|[a9]- {_HERE}[<=+$]*[a9]"
     rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
     rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
+    rf"|(?<!9)9{{1,3}}(?:{_HERE} | {_HERE})999(?!9)"  # 3 500
     rf"|9{_HERE}(?: ?%|[<=$])"  # 5%, 5 %, 10<sup>2</sup>
     rf"|(?:(?<!-)-|{_MINUS} ?|[.+^<=$]){_HERE}[-{_MINUS}]?[<=+$]*\.?9"  # -5, <5, -$5
     # < 5, >= 5; at the very start of a text the sign is the mark of a block quote
