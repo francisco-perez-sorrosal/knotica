@@ -14,15 +14,15 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Iterator, Mapping
-from functools import lru_cache
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from functools import cached_property, lru_cache
 from itertools import accumulate
 from typing import NamedTuple
 from unicodedata import category, decomposition, name
 
 from knotica.core.floors.change import Change, NotText, Snapshot, Text, citation_key
 from knotica.core.floors.folding import fold, fold_dehyphenated
-from knotica.core.floors.passages import ELLIPSIS, Quotation, parse_page
+from knotica.core.floors.passages import ELLIPSIS, ParsedPage, Quotation, parse_page
 from knotica.core.floors.verdict import Finding, FloorResult, MatchRule, Outcome
 
 __all__ = ["check"]
@@ -38,7 +38,7 @@ _BRACKETED = re.compile(
     r"(?P<before>\w*\s*)(?P<bracket>\[[^\[\]]*[^\W_][^\[\]]*\])(?=(?P<after>\s*\w*))"
 )
 
-_Bodies = Mapping[str, str]
+_Bodies = Mapping[str, "_Written"]
 
 
 def check(change: Change) -> FloorResult:
@@ -59,7 +59,8 @@ def check(change: Change) -> FloorResult:
         Finding(Outcome.DOUBTFUL, page, "the page", f"the page cannot be read: {why}")
         for page, why in unreadable.items()
     ]
-    findings = [_judged(change, page, quotation) for page, quotation in judged]
+    texts = _Texts(change)
+    findings = [_judged(texts, page, quotation) for page, quotation in judged]
     return FloorResult(examined=len(judged), findings=(*doubts, *findings))
 
 
@@ -75,15 +76,51 @@ def _unreadable_pages(change: Change) -> Iterator[tuple[str, str]]:
 
 
 def _quotations(snapshot: Snapshot, topic: str) -> Iterator[tuple[str, Quotation]]:
-    for page, body in _bodies(snapshot, snapshot.pages(topic)).items():
-        for quotation in parse_page(body, topic, snapshot.source_paths).quotations:
+    for page, parsed in _parsed_pages(snapshot, topic):
+        for quotation in parsed.quotations:
             yield page, quotation
 
 
-def _bodies(snapshot: Snapshot, paths: tuple[str, ...]) -> dict[str, str]:
-    """The body of each of the files whose text can be had."""
-    blobs = ((path, snapshot.read(path)) for path in paths)
-    return {path: blob.body for path, blob in blobs if isinstance(blob, Text)}
+def _parsed_pages(snapshot: Snapshot, topic: str) -> Iterator[tuple[str, ParsedPage]]:
+    """Each page of the topic whose text can be had."""
+    for page in snapshot.pages(topic):
+        if isinstance(blob := snapshot.read(page), Text):
+            yield page, parse_page(blob.body, topic, snapshot.source_paths)
+
+
+class _Texts:
+    """What the quotations of one change are looked for in, each text read once for them all.
+
+    A false quotation is looked for in every text of the topic. A cache of a fixed size would
+    lose each of them before it is asked for again, once the topic holds more than fits in it,
+    and read the whole topic anew for every such quotation. So the texts are held here, and only
+    while one change is judged: over a long history nothing is kept but what ``fold`` keeps.
+    """
+
+    def __init__(self, change: Change) -> None:
+        self.change = change
+        self._bodies: dict[str, _Written] = {}
+
+    def bodies(self, paths: tuple[str, ...]) -> _Bodies:
+        """The body of each of the sources whose text can be had."""
+        for path in paths:
+            if path not in self._bodies and isinstance(blob := self.change.after.read(path), Text):
+                self._bodies[path] = _Written(blob.body)
+        return {path: self._bodies[path] for path in paths if path in self._bodies}
+
+    @cached_property
+    def sources(self) -> _Bodies:
+        """The topic's stored sources."""
+        return self.bodies(self.change.after.sources(self.change.topic))
+
+    @cached_property
+    def prose(self) -> tuple[tuple[str, _Written], ...]:
+        """The words outside quotation marks of each passage of the topic, after its page."""
+        return tuple(
+            (page, _Written(passage.prose))
+            for page, parsed in _parsed_pages(self.change.after, self.change.topic)
+            for passage in parsed.passages
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -91,38 +128,41 @@ def _bodies(snapshot: Snapshot, paths: tuple[str, ...]) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _judged(change: Change, page: str, quotation: Quotation) -> Finding:
-    words, after = quotation.text, change.after
+def _judged(texts: _Texts, page: str, quotation: Quotation) -> Finding:
+    words = _Written(quotation.text)
     cited = tuple(citation.path for citation in quotation.citations)
     stored = _stored(quotation)
-    bodies = _bodies(after, stored)
+    bodies = texts.bodies(stored)
     if found := _found(words, bodies):
-        return Finding(Outcome.PASSED, page, words, f"found in {_keys(found.path)}", found.rule)
+        return Finding(
+            Outcome.PASSED, page, words.text, f"found in {_keys(found.path)}", found.rule
+        )
 
-    others = tuple(path for path in after.sources(change.topic) if path not in cited)
-    elsewhere = _found(words, _bodies(after, others))
+    others = {path: body for path, body in texts.sources.items() if path not in cited}
+    elsewhere = _found(words, others)
     doubts = [f"words found only in {_keys(elsewhere.path)}"] if elsewhere else []
-    doubts += _other_doubts(change, quotation, bodies)
+    doubts += _other_doubts(texts, quotation, words, bodies)
     if doubts:
         rule = elsewhere.rule if elsewhere else None
-        return Finding(Outcome.DOUBTFUL, page, words, "; ".join(doubts), rule)
+        return Finding(Outcome.DOUBTFUL, page, words.text, "; ".join(doubts), rule)
     dead_links = "; ".join(f"{_keys(path)} is not stored" for path in cited)
     reason = f"words not found in {_keys(*stored)}" if stored else dead_links
-    return Finding(Outcome.FAILED, page, words, reason)
+    return Finding(Outcome.FAILED, page, words.text, reason)
 
 
-def _other_doubts(change: Change, quotation: Quotation, bodies: _Bodies) -> Iterator[str]:
+def _other_doubts(
+    texts: _Texts, quotation: Quotation, words: _Written, bodies: _Bodies
+) -> Iterator[str]:
     """What else the words may be than a false quotation, or why that cannot be told."""
-    words = quotation.text
-    if ours := _page_that_says(words, change.after, change.topic):
+    if ours := _page_that_says(words, texts.prose):
         yield f"the topic's own words, on {ours}"
     if any(_stand_in_order(words, body, math.inf) for body in bodies.values()):
         yield f"pieces more than {_MOST_LEFT_OUT} characters apart"
-    if _holds_an_editors_words(words, bodies):
+    if _holds_an_editors_words(words.text, bodies):
         yield "an editor's words in square brackets"
     # A source that is not stored is no reason: one dead link would excuse any words at all.
     for path in _stored(quotation):
-        if isinstance(blob := change.after.read(path), NotText):
+        if isinstance(blob := texts.change.after.read(path), NotText):
             yield f"{_keys(path)} cannot be read: {blob.reason}"
 
 
@@ -135,7 +175,7 @@ def _holds_an_editors_words(words: str, bodies: _Bodies) -> bool:
 
     A source has them there when they stand beside one of the two words they stand beside in the
     quotation: the other one may be what the quotation altered."""
-    sources = [fold(body) for body in bodies.values()]
+    sources = [fold(body.text) for body in bodies.values()]
     return any(
         not any(
             part["before"] + part["bracket"] in source or part["bracket"] + part["after"] in source
@@ -145,13 +185,10 @@ def _holds_an_editors_words(words: str, bodies: _Bodies) -> bool:
     )
 
 
-def _page_that_says(words: str, snapshot: Snapshot, topic: str) -> str | None:
-    """The first page of the topic that holds the words outside its quotation marks."""
-    for page, body in _bodies(snapshot, snapshot.pages(topic)).items():
-        for passage in parse_page(body, topic, snapshot.source_paths).passages:
-            if any(_stand(rule, words, passage.prose) for rule in _UNBROKEN):
-                return page
-    return None
+def _page_that_says(words: _Written, prose: Iterable[tuple[str, _Written]]) -> str | None:
+    """The first page that holds the words outside its quotation marks, in one passage."""
+    saying = (page for page, said in prose if any(_stand(rule, words, said) for rule in _UNBROKEN))
+    return next(saying, None)
 
 
 def _keys(*source_paths: str) -> str:
@@ -168,7 +205,7 @@ class _Match(NamedTuple):
     rule: MatchRule
 
 
-def _found(words: str, bodies: _Bodies) -> _Match | None:
+def _found(words: _Written, bodies: _Bodies) -> _Match | None:
     """The first rule that finds the words in any of the sources, and the source."""
     for rule in MatchRule:
         for path, body in bodies.items():
@@ -177,14 +214,14 @@ def _found(words: str, bodies: _Bodies) -> _Match | None:
     return None
 
 
-def _stand(rule: MatchRule, words: str, body: str) -> bool:
+def _stand(rule: MatchRule, words: _Written, body: _Written) -> bool:
     if rule is MatchRule.ELIDED:
         return _stand_in_order(words, body, _MOST_LEFT_OUT)
-    sought = _without_ends(rule, _read(rule, words).text)
+    sought = _without_ends(rule, words.read(rule).text)
     return bool(sought) and next(_places(rule, sought, body), None) is not None
 
 
-def _stand_in_order(words: str, body: str, most_left_out: float) -> bool:
+def _stand_in_order(words: _Written, body: _Written, most_left_out: float) -> bool:
     """Whether the pieces of a quotation with an ellipsis stand in ``body`` in its order.
 
     Every piece is looked for in one reading of the body, so that their distance has a measure.
@@ -195,13 +232,13 @@ def _stand_in_order(words: str, body: str, most_left_out: float) -> bool:
     return any(_pieces_stand(rule, words, body, most_left_out) for rule in reversed(_UNBROKEN))
 
 
-def _pieces_stand(rule: MatchRule, words: str, body: str, most_left_out: float) -> bool:
+def _pieces_stand(rule: MatchRule, words: _Written, body: _Written, most_left_out: float) -> bool:
     # Read before it is parted: emphasis may open in one piece and close in another.
-    parted = ELLIPSIS.split(_read(rule, words).text)
+    parted = ELLIPSIS.split(words.read(rule).text)
     if len(parted) == 1:
         return False
     pieces = [piece for piece in (_without_ends(rule, part) for part in parted) if piece]
-    if not all(piece in _read(rule, body).text for piece in pieces):
+    if not all(piece in body.read(rule).text for piece in pieces):
         return False
     # Whether a word is cut takes long to judge, so it is asked only where the pieces are in order.
     return all(
@@ -210,10 +247,10 @@ def _pieces_stand(rule: MatchRule, words: str, body: str, most_left_out: float) 
 
 
 def _in_order(
-    places: Callable[[MatchRule, str, str], Iterator[int]],
+    places: Callable[[MatchRule, str, _Written], Iterator[int]],
     rule: MatchRule,
     pieces: list[str],
-    body: str,
+    body: _Written,
     most_left_out: float,
 ) -> bool:
     ends: list[int] = []
@@ -242,7 +279,7 @@ def _follows(ends: list[int], start: int, most_left_out: float) -> bool:
 #: may open an item of a list. So each is folded as a sign that no text holds, and written as a
 #: hyphen afterwards.
 _PARTED, _MINUS = "\ufdd0", "\ufdd1"
-_LONG_DASHES = str.maketrans(dict.fromkeys("\u2014\u2015\u2e3a\u2e3b", _PARTED))
+_LONG_DASH = re.compile("[\u2014\u2015\u2e3a\u2e3b]")
 #: The minus sign before a figure, and the dash of a range written with spaces ("3 - 5"): a hyphen
 #: with a figure before it on its line opens no item.
 _MINUS_OF_A_FIGURE = re.compile(
@@ -252,7 +289,6 @@ _MINUS_OF_A_FIGURE = re.compile(
 #: stands against what is before it. The sign is the word's own, so the space alone is dropped.
 _BROKEN_AFTER_ITS_SIGN = re.compile(rf"(?<=[^\s-])(-+|[/{_PARTED}{_MINUS}]) (?=\S)")
 _LONG_DASH_BETWEEN_LETTERS = re.compile(rf"(?<=[^\W\d_]){_PARTED}(?=[^\W\d_])")
-_AS_HYPHENS = str.maketrans(dict.fromkeys((_PARTED, _MINUS), "-"))
 
 
 class _Reading(NamedTuple):
@@ -265,24 +301,40 @@ class _Reading(NamedTuple):
     parted: frozenset[int] = frozenset()
 
 
-@lru_cache(maxsize=16384)
+class _Written:
+    """A text, and what each rule reads in it, made when it is first asked for."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._readings: dict[MatchRule, _Reading] = {}
+
+    def read(self, rule: MatchRule) -> _Reading:
+        if rule not in self._readings:
+            self._readings[rule] = _read(rule, self.text)
+        return self._readings[rule]
+
+
 def _read(rule: MatchRule, text: str) -> _Reading:
     if rule is MatchRule.EXACT:
         return _Reading(text, text)
     signed = _with_signs(text)
     if rule is MatchRule.NORMALIZED:
         told = fold(signed)
-        return _Reading(told.translate(_AS_HYPHENS), told)
+        return _Reading(_with_hyphens(told), told)
     joined = _BROKEN_AFTER_ITS_SIGN.sub(r"\1", fold_dehyphenated(signed))
     # A long dash is left out as a hyphen is, but the words beside it stay two.
     stretches = _LONG_DASH_BETWEEN_LETTERS.split(joined)
     told = "".join(stretches)
     ends = accumulate(map(len, stretches[:-1]))
-    return _Reading(told.translate(_AS_HYPHENS), told, frozenset(ends))
+    return _Reading(_with_hyphens(told), told, frozenset(ends))
 
 
 def _with_signs(text: str) -> str:
-    return _MINUS_OF_A_FIGURE.sub(_MINUS, text).translate(_LONG_DASHES)
+    return _LONG_DASH.sub(_PARTED, _MINUS_OF_A_FIGURE.sub(_MINUS, text))
+
+
+def _with_hyphens(told: str) -> str:
+    return told.replace(_PARTED, "-").replace(_MINUS, "-")
 
 
 # The point of ".5" and the sign of "-5" or "- 5" belong to the figure and stay.
@@ -301,10 +353,10 @@ def _without_ends(rule: MatchRule, words: str) -> str:
     return words[opening.end() if opening else 0 :].rstrip(_CLOSING_PUNCTUATION)
 
 
-def _places(rule: MatchRule, words: str, body: str) -> Iterator[int]:
+def _places(rule: MatchRule, words: str, body: _Written) -> Iterator[int]:
     """Where the words begin in the body as the rule reads it, at each place where they stand
     whole."""
-    reading = _read(rule, body)
+    reading = body.read(rule)
     for start in _occurrences(rule, words, body):
         end = start + len(words)
         before, found, after = _surroundings(rule, reading.told, start, end)
@@ -314,9 +366,9 @@ def _places(rule: MatchRule, words: str, body: str) -> Iterator[int]:
             yield start
 
 
-def _occurrences(rule: MatchRule, words: str, body: str) -> Iterator[int]:
+def _occurrences(rule: MatchRule, words: str, body: _Written) -> Iterator[int]:
     """Where the words begin in the body as the rule reads it, cut short or not."""
-    text = _read(rule, body).text
+    text = body.read(rule).text
     start = text.find(words)
     while start >= 0:
         yield start

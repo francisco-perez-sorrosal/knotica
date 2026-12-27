@@ -74,7 +74,6 @@ def fold(text: str) -> str:
     return " ".join(_without_markdown(written_out).lower().split())
 
 
-@lru_cache(maxsize=8192)
 def fold_dehyphenated(text: str) -> str:
     """``fold``, with each hyphen between two letters left out, and the space after it.
 

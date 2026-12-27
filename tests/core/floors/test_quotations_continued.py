@@ -1,16 +1,29 @@
-"""The quotation floor over a word in two parts: one a line's end breaks, one a bracket opens.
+"""The quotation floor, continued: a word in two parts, and what a large topic costs.
 
 A line may end after a hyphen, a dash or a slash that stands against the word before it. What is
-broken there is one word or one figure still: whole, it is its source's, and half of it is not.
+broken there is one word or one figure still: whole, it is its source's, and half of it is not. The same holds of a word that begins in
+brackets.
 """
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
+from knotica.core.floors import folding, quotations
 from knotica.core.floors.verdict import MatchRule
 
-from .test_quotations import FAILED, PASSED, quoting
+from .test_quotations import (
+    FAILED,
+    OTHER_PAGE,
+    PAGE,
+    PASSED,
+    RIVERA,
+    SOURCES,
+    judged,
+    quoting,
+)
 
 DEHYPHENATED, ELIDED = MatchRule.DEHYPHENATED, MatchRule.ELIDED
 
@@ -162,3 +175,29 @@ def test_a_figure_cut_after_a_bracket_fails() -> None:
 )
 def test_a_quotation_may_begin_and_end_beside_a_bracket(words: str, source: str) -> None:
     assert quoting(words, source).outcome is PASSED
+
+
+# --- a topic of many passages ---------------------------------------------------------------------
+
+#: So many that a cache of a fixed, ordinary size would not hold the three readings of each.
+PASSAGES = 6000
+
+
+def test_false_quotations_read_each_text_of_a_large_topic_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    times_read: Counter[str] = Counter()
+
+    def counting(text: str) -> str:
+        times_read[text] += 1
+        return folding.fold(text)
+
+    monkeypatch.setattr(quotations, "fold", counting)
+    notes = [f"note number {n}" for n in range(PASSAGES)]
+    base = {**SOURCES, OTHER_PAGE: "\n".join(f"- {note}" for note in notes)}
+    said = [f'It says "no source holds the words {n}" ({RIVERA}).' for n in range(3)]
+
+    floor = judged(base, {**base, PAGE: "\n\n".join(said)})
+
+    assert [finding.outcome for finding in floor.findings] == [FAILED] * 3
+    assert {times_read[note] for note in notes} == {1}
