@@ -70,6 +70,7 @@ NOT_REF_MOVERS = frozenset(
         "create_bundle",
         "current_branch",
         "default_branch",
+        "default_ref",
         "default_tip",
         "diff_between",
         "entry_names_under",

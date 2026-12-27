@@ -43,7 +43,7 @@ class VaultContentReads:
 
     if TYPE_CHECKING:
         # The members the mixin depends on, declared for the type checker only.
-        def default_branch(self) -> str: ...
+        def default_ref(self) -> str: ...
 
         def ref_sha(self, ref: str) -> str: ...
 
@@ -128,6 +128,6 @@ class VaultContentReads:
         from knotica.core.vcs import GitError  # here: ``core.vcs`` imports this module
 
         try:
-            return self.ref_sha(self.default_branch())
+            return self.ref_sha(self.default_ref())
         except GitError:
             return None

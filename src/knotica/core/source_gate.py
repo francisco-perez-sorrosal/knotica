@@ -135,7 +135,7 @@ def gate_source_candidate(
         if not holds_the_baseline(runner, stored_now, outcome):
             return handle_source_refuse(runner, stored_now, branch, sha, outcome)
         # The default branch's tip before the merge: what the grower diffs from.
-        merge_base = runner._vcs.ref_sha(runner._vcs.default_branch())
+        merge_base = runner._vcs.ref_sha(runner._vcs.default_ref())
         result = handle_source_pass(runner, stored_now, branch, sha, outcome)
     _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result

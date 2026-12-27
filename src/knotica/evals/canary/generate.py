@@ -193,7 +193,7 @@ def plan_generation(
     if checked_out != default:
         return Refused(reason=RefusalReason.BRANCH_NOT_DEFAULT, ids=(checked_out, default))
     commit = commit_named(vcs, ref)
-    if commit not in vcs.first_parent_line(default):
+    if commit not in vcs.first_parent_line(vcs.default_ref()):
         return Refused(reason=RefusalReason.COMMIT_OFF_LINE, ids=(commit, default))
     stored = sources_at(vcs, commit, topic)
     left_out = tuple(sorted({DocumentKey(key) for key in excluded_documents}))

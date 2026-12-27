@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     import subprocess
     from collections.abc import Sequence
 
-_LOCAL_BRANCHES = "refs/heads/"
+LOCAL_BRANCHES = "refs/heads/"
 
 
 class VaultRefMoves:
@@ -60,7 +60,7 @@ class VaultRefMoves:
                 fix=f"Write the bundle into a folder of {git_dir}.",
             )
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
-        self._run(["bundle", "create", str(dest), f"{base}..{_LOCAL_BRANCHES}{branch}"])
+        self._run(["bundle", "create", str(dest), f"{base}..{LOCAL_BRANCHES}{branch}"])
 
     def verify_bundle(self, path: Path) -> None:
         """Read the whole bundle with git and raise ``GitError`` unless it can be fetched here.
@@ -108,7 +108,7 @@ class VaultRefMoves:
 
     def _local_head(self, branch: str) -> str | None:
         found = self._run(
-            ["rev-parse", "--verify", "-q", f"{_LOCAL_BRANCHES}{branch}"],
+            ["rev-parse", "--verify", "-q", f"{LOCAL_BRANCHES}{branch}"],
             check=False,
             optional_locks=False,
         )
@@ -116,7 +116,7 @@ class VaultRefMoves:
 
     def _require_checked_out_and_tracked_clean(self, branch: str) -> None:
         checked_out = self._run(["symbolic-ref", "-q", "HEAD"], check=False, optional_locks=False)
-        if checked_out.stdout.strip() != f"{_LOCAL_BRANCHES}{branch}":
+        if checked_out.stdout.strip() != f"{LOCAL_BRANCHES}{branch}":
             raise _refused(f"the work tree is not on {branch}")
         changes = self._run(["status", "--porcelain", "--untracked-files=no"], optional_locks=False)
         if changes.stdout.strip():

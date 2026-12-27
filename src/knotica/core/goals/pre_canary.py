@@ -50,7 +50,7 @@ def pre_canary_rows(
     branch's history (``NotOnHistory`` otherwise): the population is only as right as the
     commit the owner names, so a name that is not a commit there is refused, never guessed at.
     """
-    tip = vcs.default_branch()
+    tip = vcs.default_ref()
     cut = _resolve_cut(vcs, cut_commit, tip)
     folder = sources_folder(topic)
     stored = {
@@ -83,7 +83,8 @@ def _resolve_cut(vcs: VaultVcs, cut_commit: str, tip: str) -> str:
         if len(bases) == 1 and bases[0].startswith(cut_commit):
             return bases[0]
     raise NotOnHistory(
-        f"{cut_commit!r} is not a commit id on the history of the default branch ({tip})"
+        f"{cut_commit!r} is not a commit id on the history of the default branch"
+        f" ({vcs.default_branch()})"
     )
 
 

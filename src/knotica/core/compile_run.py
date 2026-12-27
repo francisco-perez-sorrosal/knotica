@@ -322,7 +322,7 @@ def run_compile(
                 vcs.delete_branch(branch, force=True)
             vcs.fetch_ref_from(clone_dir, "HEAD", branch)
             head_sha = vcs.ref_sha(branch)
-            base_sha = vcs.ref_sha(vcs.default_branch())
+            base_sha = vcs.ref_sha(vcs.default_ref())
 
         message = (
             f"Compiled artifact ready on branch {branch}. "

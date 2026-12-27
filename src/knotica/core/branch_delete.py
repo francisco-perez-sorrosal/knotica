@@ -132,7 +132,7 @@ def branch_delete(
     merge_sha: str | None = None
     try:
         head_sha = vcs.ref_sha(cleaned_branch)
-        default_sha = vcs.ref_sha(default)
+        default_sha = vcs.ref_sha(vcs.default_ref())
         if vcs.is_ancestor(head_sha, default_sha) and head_sha != default_sha:
             merge_sha = vcs.find_merge_commit_for_branch(cleaned_branch)
             if merge_sha is not None:

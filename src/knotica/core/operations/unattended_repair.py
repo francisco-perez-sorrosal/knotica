@@ -243,7 +243,7 @@ def _branch_to_move(action: MoveBranch, apply_: _Apply) -> str:
     """The default branch, once every commit the move leaves is one the plan showed as unattended."""
     vcs = VaultVcs(apply_.root)
     branch = vcs.default_branch()
-    leaving = _commits_between(history_of(vcs, branch), action.from_sha, action.to_sha)
+    leaving = _commits_between(history_of(vcs, vcs.default_ref()), action.from_sha, action.to_sha)
     if strangers := sorted(leaving - apply_.unattended):
         raise KnoticaError(
             ErrorCode.INVALID_ARGUMENT,
@@ -332,7 +332,7 @@ def revert(
 def _revert(action: Revert, apply_: _Apply) -> None:
     """Put each path a flagged commit changed back to its text before the oldest one that changed it."""
     vcs = VaultVcs(apply_.root)
-    rows = history_of(vcs, vcs.default_branch())
+    rows = history_of(vcs, vcs.default_ref())
     revert(
         apply_.store,
         apply_.root,

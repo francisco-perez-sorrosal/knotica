@@ -455,7 +455,7 @@ def _topics_of(entry: ConfiguredVault) -> list[ConfiguredTopic]:
             if not isinstance(name, Unlistable)
         ]
         vcs = VaultVcs(entry.root)
-        readings = read_switches(vcs, vcs.default_branch(), names)
+        readings = read_switches(vcs, vcs.default_ref(), names)
     except READ_FAILURES as failure:
         _LOGGER.warning(
             "service: vault %r is skipped, its topics could not be read (%s)",

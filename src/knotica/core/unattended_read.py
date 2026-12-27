@@ -47,6 +47,7 @@ from knotica.core.unattended_facts import (
 )
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.vcs_history import HistoryRow
+from knotica.core.vcs_refs import LOCAL_BRANCHES
 
 __all__ = ["HistoryUnavailable", "read_vault_history"]
 
@@ -96,10 +97,11 @@ def read_vault_history(
 def _read(
     vcs: VaultVcs, topics: frozenset[str], rows: Sequence[HistoryRow] | None
 ) -> VaultHistoryFacts:
-    default = vcs.default_branch()
+    default = vcs.default_ref()
     history = rows if rows is not None else vcs.history_rows(default)
     commits = [_scan(row, position, topics) for position, row in enumerate(history)]
-    upstream = _upstream_of(vcs, default)
+    # Git finds an upstream by the branch's name alone, and never takes a tag for one there.
+    upstream = _upstream_of(vcs, default.removeprefix(LOCAL_BRANCHES))
     unpushed = _unpushed(commits, _unpushed_shas(vcs, default, upstream))
     touches, acts = _newest_touches(commits)
     oldest = _oldest_attributed(commits)
@@ -194,8 +196,8 @@ def _newest_touches(
 # --- the unpushed commits --------------------------------------------------------------------
 
 
-def _upstream_of(vcs: VaultVcs, default: str) -> UpstreamReading:
-    sha = vcs.upstream_sha(default)
+def _upstream_of(vcs: VaultVcs, branch: str) -> UpstreamReading:
+    sha = vcs.upstream_sha(branch)
     return NoUpstream() if sha is None else Upstream(sha)
 
 

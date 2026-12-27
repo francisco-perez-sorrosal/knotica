@@ -159,7 +159,7 @@ def compile_promote(
     if parents is not None:
         base_sha, head_sha = parents
     else:
-        base_sha = vcs.ref_sha(default)
+        base_sha = vcs.ref_sha(vcs.default_ref())
         head_sha = vcs.ref_sha(cleaned_branch)
     record_compile_promoted(
         store,

@@ -145,7 +145,7 @@ def gather_branch_scoreboard(
         status = "unknown"
         note = None
         created = None
-        merged = vcs is not None and _compile_branch_merged_into_default(vcs, sha, default_branch)
+        merged = vcs is not None and _compile_branch_merged_into_default(vcs, sha)
         if compile_state is not None and compile_state.branch == branch:
             scalar = compile_state.scalar_after
             scalar_before = compile_state.scalar_before
@@ -484,14 +484,10 @@ def _compile_status(
 def _compile_branch_merged_into_default(
     vcs: VaultVcs,
     branch_sha: str,
-    default_branch: str,
 ) -> bool:
-    """Return whether the compile branch tip is strictly contained in ``default_branch``."""
-    try:
-        default_sha = vcs.ref_sha(default_branch)
-    except GitError:
-        return False
-    if branch_sha == default_sha:
+    """Return whether the compile branch tip is strictly contained in the default branch."""
+    default_sha = vcs.default_tip()
+    if default_sha is None or branch_sha == default_sha:
         return False
     return vcs.is_ancestor(branch_sha, default_sha)
 

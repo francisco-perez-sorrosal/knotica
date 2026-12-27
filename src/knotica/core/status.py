@@ -232,7 +232,7 @@ def _topic_autonomy(vcs: VaultVcs, topic: str) -> str:
     A vault whose tip cannot be read reads ``off``: what cannot be read is never permission.
     """
     try:
-        return autonomy_of(read_switches(vcs, vcs.default_branch(), [topic])[topic])
+        return autonomy_of(read_switches(vcs, vcs.default_ref(), [topic])[topic])
     except (GitError, ValueError):
         return "off"
 

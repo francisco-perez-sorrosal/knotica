@@ -417,7 +417,7 @@ def _commit(
         if derived is None:
             raise
         return CommitOffLine(commit=CommitSha(derived[0]), default=default)
-    if commit not in vcs.first_parent_line(default):
+    if commit not in vcs.first_parent_line(vcs.default_ref()):
         return CommitOffLine(commit=commit, default=default)
     return _Chosen(commit=commit, why=derived[1] if derived else "ref" if ref else "head")
 

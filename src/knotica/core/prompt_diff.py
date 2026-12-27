@@ -19,6 +19,7 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.prompts import override_prompt_path, resolve_prompt, root_prompt_path
 from knotica.core.schema import validated_topic
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.vcs_refs import LOCAL_BRANCHES
 from knotica.store import VaultStore
 
 _SCHEMA_VERSION = 1
@@ -107,7 +108,7 @@ def prompt_diff(
         triple_dot = False
     elif cleaned_branch:
         head_ref_resolved = cleaned_branch
-        base_ref_resolved = vcs.default_branch()
+        base_ref_resolved = vcs.default_ref()
         triple_dot = True
     else:
         head_ref_resolved = "HEAD"
@@ -125,7 +126,7 @@ def prompt_diff(
             code=ErrorCode.PAGE_NOT_FOUND,
             message=(
                 f"No query.md prompt found for topic {cleaned_topic!r} at "
-                f"{head_ref_resolved} or {base_ref_resolved}."
+                f"{head_ref_resolved} or {_shown(base_ref_resolved)}."
             ),
             fix=("Ensure `.knotica/prompts/query.md` exists at the vault root or under the topic."),
         )
@@ -141,7 +142,7 @@ def prompt_diff(
         "schema_version": _SCHEMA_VERSION,
         "topic": cleaned_topic,
         "path": path,
-        "base_ref": base_ref_resolved,
+        "base_ref": _shown(base_ref_resolved),
         "head_ref": head_ref_resolved,
         "source": source,
         "patch": patch,
@@ -232,7 +233,7 @@ def compiled_prompt_diff(
                 fix="Re-run `improve action=compile compile_action=run` or fetch the branch before "
                 "comparing prompts.",
             )
-        query_ref = vcs.default_branch()
+        query_ref = vcs.default_ref()
         compiled_ref = cleaned_branch
     else:
         query_ref = None
@@ -248,7 +249,7 @@ def compiled_prompt_diff(
         if path_at_base is None:
             raise KnoticaError(
                 code=ErrorCode.PAGE_NOT_FOUND,
-                message=f"No query.md prompt found for topic {cleaned_topic!r} at {query_ref}.",
+                message=f"No query.md prompt found for topic {cleaned_topic!r} at {_shown(query_ref)}.",
                 fix="Ensure `.knotica/prompts/query.md` exists at the vault root or under the topic.",
             )
         vault_path = path_at_base
@@ -297,7 +298,7 @@ def compiled_prompt_diff(
         "schema_version": _SCHEMA_VERSION,
         "topic": cleaned_topic,
         "path": f"{vault_path} ↔ {compiled_display}",
-        "base_ref": metadata.get("base_sha") or query_ref or vault_path,
+        "base_ref": metadata.get("base_sha") or _shown(query_ref or vault_path),
         "head_ref": metadata.get("head_sha") or compiled_ref,
         "source": source,
         "comparison": "vault_query_md_vs_compiled_program",
@@ -360,7 +361,7 @@ def _compiled_diff_metadata(
             head_sha = None
         if base_sha is None:
             try:
-                base_sha = vcs.ref_sha(vcs.default_branch())
+                base_sha = vcs.ref_sha(vcs.default_ref())
             except GitError:
                 base_sha = None
     elif compiled_ref == "HEAD" and head_sha is None:
@@ -472,8 +473,7 @@ def _resolve_from_history(
             return entry.base_sha, entry.head_sha, "history"
         if entry.head_sha:
             try:
-                default = vcs.default_branch()
-                return vcs.ref_sha(default), entry.head_sha, "history"
+                return vcs.ref_sha(vcs.default_ref()), entry.head_sha, "history"
             except GitError:
                 return None
 
@@ -495,10 +495,15 @@ def resolve_query_path_at(
     return None
 
 
+def _shown(ref: str) -> str:
+    """A ref as a person reads it: a branch by its name alone."""
+    return ref.removeprefix(LOCAL_BRANCHES)
+
+
 def _previous_ref_for_query(vcs: VaultVcs, topic: str) -> str:
     """Best-effort parent ref for HEAD when no candidate branch is supplied."""
-    for ref in ("HEAD", vcs.default_branch()):
-        path = resolve_query_path_at(vcs, topic, ref, vcs.default_branch())
+    for ref in ("HEAD", vcs.default_ref()):
+        path = resolve_query_path_at(vcs, topic, ref, vcs.default_ref())
         if path is None:
             continue
         shas = vcs.path_commit_shas(path, limit=2)

@@ -32,6 +32,7 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import RESERVED_TOP_LEVEL_NAMES
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.vcs_refs import LOCAL_BRANCHES
 
 __all__ = [
     "Acting",
@@ -141,7 +142,7 @@ def reads_on(vcs: VaultVcs, topic: str) -> bool:
     Raises what :func:`read_switches` raises: a caller that holds work back on a switch that
     cannot be read treats the failure as no permission.
     """
-    return isinstance(read_switches(vcs, vcs.default_branch(), [topic])[topic], On)
+    return isinstance(read_switches(vcs, vcs.default_ref(), [topic])[topic], On)
 
 
 def refuse_if_switched_off(vcs: VaultVcs, acting: Acting) -> None:
@@ -155,8 +156,8 @@ def refuse_if_switched_off(vcs: VaultVcs, acting: Acting) -> None:
     """
     if not acting.unattended:
         return
-    tip = vcs.default_branch()
-    if tip.startswith(_WORK_BRANCH_PREFIXES):
+    tip = vcs.default_ref()
+    if tip.removeprefix(LOCAL_BRANCHES).startswith(_WORK_BRANCH_PREFIXES):
         # A vault with no ``main``, ``master`` or remote head names its checked-out branch the
         # default: when that is a work branch the default is unknown, and a switch read there
         # would be whatever a person committed on it.

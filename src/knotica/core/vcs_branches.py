@@ -78,7 +78,7 @@ class VaultBranchOps:
 
     if TYPE_CHECKING:
         # The members the mixin depends on, declared for the type checker only.
-        def default_branch(self) -> str: ...
+        def default_ref(self) -> str: ...
 
         def _run(
             self,
@@ -197,7 +197,7 @@ class VaultBranchOps:
             raise ValueError(f"limit must be at least 1, got {limit}")
         if not paths:
             raise ValueError("paths must name at least one path to scope the log to")
-        return self._commits(["-n", str(limit), self.default_branch(), "--", *paths])
+        return self._commits(["-n", str(limit), self.default_ref(), "--", *paths])
 
     def branch_work(self, branch: str) -> BranchWork:
         """What ``branch`` holds past the default branch: its commit count, first principal, newest time.
@@ -208,7 +208,7 @@ class VaultBranchOps:
         Raises:
             GitError: ``branch`` does not exist.
         """
-        commits = self._commits(["--topo-order", branch, f"^{self.default_branch()}", "--"])
+        commits = self._commits(["--topo-order", branch, f"^{self.default_ref()}", "--"])
         if not commits:
             return BranchWork(0, None, None)
         newest, first = commits[0], commits[-1]

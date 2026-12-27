@@ -196,7 +196,7 @@ def _decide(vcs: VaultVcs, topic: str, item: WorkItemName) -> tuple[Start, list[
     """
     published = _published_work(vcs, topic, item)
     rework = None if published else _rework_start(vcs, topic, item)
-    default_tip = vcs.ref_sha(vcs.default_branch())
+    default_tip = vcs.ref_sha(vcs.default_ref())
     decision = decide_claim(topic, item, open_claim_names(vcs, topic), default_tip, rework)
     if isinstance(decision, Held):
         raise _held(topic, item, decision, _holder(vcs, decision.claim))

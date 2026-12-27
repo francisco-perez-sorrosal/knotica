@@ -231,7 +231,7 @@ def _read_vault_history(
     """
     try:
         vcs = VaultVcs(root)
-        default = vcs.default_branch()
+        default = vcs.default_ref()
         rows = vcs.history_rows(default)
         switches = read_switches(vcs, default, topic_names)
     except READ_FAILURES as failure:

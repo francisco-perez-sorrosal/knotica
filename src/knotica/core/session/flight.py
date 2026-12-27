@@ -206,7 +206,7 @@ def counts_by_topic(vcs: VaultVcs, topics: Iterable[str]) -> Mapping[str, Flight
 
     @cache
     def merged() -> frozenset[str]:
-        return vcs.merged_branches(tuple(_REWORK_ROOTS), vcs.default_branch())
+        return vcs.merged_branches(tuple(_REWORK_ROOTS), vcs.default_ref())
 
     named = _names_by_topic((tip.name for tip in tips), frozenset(topics))
     return {
@@ -323,7 +323,7 @@ def _awaiting_rework_of(vcs: VaultVcs, names: _Names) -> list[RefusedWork]:
 
     @cache
     def default() -> str:
-        return vcs.default_branch()
+        return vcs.default_ref()
 
     return _awaiting_rework(
         names,

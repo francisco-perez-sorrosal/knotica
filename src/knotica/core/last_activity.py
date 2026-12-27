@@ -98,7 +98,7 @@ def read_last_activity(
 ) -> ActivityRead | ActivityUnavailable:
     """Read the default branch's history once and fold it; unreadable history is unavailable."""
     try:
-        rows = vcs.activity_rows(vcs.default_branch())
+        rows = vcs.activity_rows(vcs.default_ref())
     except (GitError, OSError, ValueError, subprocess.TimeoutExpired):
         return ActivityUnavailable()
     return fold_activity(rows, topic_names)

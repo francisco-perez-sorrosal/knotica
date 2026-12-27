@@ -55,7 +55,7 @@ TouchMetric = Measured | Unavailable
 def read_touch_metric(vcs: VaultVcs) -> TouchMetric:
     """Measure the vault's default branch with one history read."""
     try:
-        rows = vcs.commit_rows(vcs.default_branch())
+        rows = vcs.commit_rows(vcs.default_ref())
     except (GitError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         return Unavailable(str(error))
     return compute_touch_metric(rows, rows[0].sha) if rows else Measured(0, 0, 0)

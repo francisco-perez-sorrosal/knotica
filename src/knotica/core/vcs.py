@@ -41,7 +41,7 @@ from knotica.core.vault_layout import merge_refusal
 from knotica.core.vcs_branches import VaultBranchOps
 from knotica.core.vcs_content import VaultContentReads
 from knotica.core.vcs_history import IncomingEntry, VaultHistoryQueries
-from knotica.core.vcs_refs import VaultRefMoves
+from knotica.core.vcs_refs import LOCAL_BRANCHES, VaultRefMoves
 from knotica.core.vcs_trees import VaultTreeReads
 
 #: Seconds to wait before retrying a git command that lost a transient race
@@ -361,6 +361,18 @@ class VaultVcs(
         if current is not None:
             return current
         raise GitError("could not determine the vault's default branch")
+
+    def default_ref(self) -> str:
+        """The default branch as git's full ref, for every read of its commits.
+
+        :meth:`default_branch` is the name, to show, compare or check out. Git looks a bare name
+        up among the tags first, so a tag named like the branch would be read in its place.
+        """
+        name = self.default_branch()
+        # Git itself names a checked-out branch ``heads/<name>`` when a tag shadows it.
+        if name.startswith("heads/") and not self.branch_exists(name):
+            return f"refs/{name}"
+        return f"{LOCAL_BRANCHES}{name}"
 
     def merge_branch(
         self,

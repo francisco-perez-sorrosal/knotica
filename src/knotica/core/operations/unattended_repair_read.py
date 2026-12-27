@@ -103,7 +103,7 @@ def read_facts(store: VaultStore, root: Path) -> RepairFacts:
     vcs = VaultVcs(root)
     names = topic_directories(store)
     try:
-        default = vcs.default_branch()
+        default = vcs.default_ref()
         head = vcs.ref_sha(default)
         rows = vcs.history_rows(default)
         history = read_vault_history(vcs, names, rows=rows)
@@ -113,7 +113,7 @@ def read_facts(store: VaultStore, root: Path) -> RepairFacts:
         switches = read_switches(vcs, default, names)
         at_head = _standings(vcs, default, history, names)
         at_base = _standings(vcs, run.base, history, names) if run else {}
-        work_tree = _work_tree(vcs, default, _paths_written(rows, history, run))
+        work_tree = _work_tree(vcs, _paths_written(rows, history, run))
         kept, unrestorable = _kept_by_topic(vcs, rows, history, names)
     except _READ_FAILURES as failure:
         raise _unreadable(f"{type(failure).__name__}: {failure}") from failure
@@ -148,7 +148,7 @@ def _unreadable(reason: str) -> KnoticaError:
     )
 
 
-def _work_tree(vcs: VaultVcs, default: str, written: Collection[str]) -> WorkTree:
+def _work_tree(vcs: VaultVcs, written: Collection[str]) -> WorkTree:
     """Whether the repair can act on the work tree, which it changes where it stands.
 
     A work tree off the default branch (another branch, a detached head) would take the revert's
@@ -158,7 +158,7 @@ def _work_tree(vcs: VaultVcs, default: str, written: Collection[str]) -> WorkTre
     """
     if vcs.is_merge_in_progress():
         return WorkTree.MERGING
-    if vcs.current_branch() != default:
+    if vcs.current_branch() != vcs.default_branch():
         return WorkTree.OFF_DEFAULT_BRANCH
     entries = vcs.list_dirty_entries()
     if any(entry["tracked"] for entry in entries):
