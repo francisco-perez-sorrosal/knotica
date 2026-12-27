@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_right
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import lru_cache
 from itertools import accumulate
 from typing import NamedTuple
@@ -203,12 +203,25 @@ def _pieces_stand(rule: MatchRule, words: str, body: str, most_left_out: float) 
     pieces = [piece for piece in (_without_ends(rule, part) for part in parted) if piece]
     if not all(piece in _read(rule, body).text for piece in pieces):
         return False
+    # Whether a word is cut takes long to judge, so it is asked only where the pieces are in order.
+    return all(
+        _in_order(places, rule, pieces, body, most_left_out) for places in (_occurrences, _places)
+    )
+
+
+def _in_order(
+    places: Callable[[MatchRule, str, str], Iterator[int]],
+    rule: MatchRule,
+    pieces: list[str],
+    body: str,
+    most_left_out: float,
+) -> bool:
     ends: list[int] = []
     for nth, piece in enumerate(pieces):
         # All the places a piece can stand are kept: a later one may be near enough to the next.
         ends = [
             start + len(piece)
-            for start in _places(rule, piece, body)
+            for start in places(rule, piece, body)
             if nth == 0 or _follows(ends, start, most_left_out)
         ]
     return bool(ends)
@@ -288,15 +301,22 @@ def _places(rule: MatchRule, words: str, body: str) -> Iterator[int]:
     """Where the words begin in the body as the rule reads it, at each place where they stand
     whole."""
     reading = _read(rule, body)
-    start = reading.text.find(words)
-    while start >= 0:
+    for start in _occurrences(rule, words, body):
         end = start + len(words)
         before, found, after = _surroundings(rule, reading.told, start, end)
         cut_at_start = start not in reading.parted and _is_cut(before, found)
         cut_at_end = end not in reading.parted and _is_cut(found, after)
         if not (cut_at_start or cut_at_end):
             yield start
-        start = reading.text.find(words, start + 1)
+
+
+def _occurrences(rule: MatchRule, words: str, body: str) -> Iterator[int]:
+    """Where the words begin in the body as the rule reads it, cut short or not."""
+    text = _read(rule, body).text
+    start = text.find(words)
+    while start >= 0:
+        yield start
+        start = text.find(words, start + 1)
 
 
 # ---------------------------------------------------------------------------
