@@ -15,18 +15,18 @@ import re
 from functools import lru_cache
 from unicodedata import normalize
 
-__all__ = ["MARKDOWN_LINK", "WIKILINK", "fold", "fold_dehyphenated"]
+__all__ = ["MARKDOWN_LINK", "SHOWN_TEXT", "WIKILINK", "fold", "fold_dehyphenated"]
 
-#: ``[shown](target "title")`` and ``[[target|shown]]``, either as an embed too. The text a link
-#: shows may hold one more pair of brackets, as in ``[...]``.
+#: The text a link shows, as a pattern. It may hold brackets in pairs, one pair inside another.
+SHOWN_TEXT = r"(?P<shown>(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*+\])*+)"
+
+#: ``[shown](target "title")`` and ``[[target|shown]]``, either as an embed too.
 MARKDOWN_LINK = re.compile(
-    r"!?\[(?P<shown>(?:[^\[\]]|\[[^\[\]]*\])*+)\]"
+    rf"!?\[{SHOWN_TEXT}\]"
     r"\(\s*(?P<target><[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
 )
-WIKILINK = re.compile(
-    r"!?\[\[(?P<target>[^\[\]|]+)(?:\|(?P<shown>(?:[^\[\]]|\[[^\[\]]*\])*+))?\]\]"
-)
+WIKILINK = re.compile(rf"!?\[\[(?P<target>[^\[\]|]+)(?:\|{SHOWN_TEXT})?\]\]")
 
 _NO_WIDTH = (
     "\u00ad\u034f\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"

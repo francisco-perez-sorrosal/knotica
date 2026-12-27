@@ -135,12 +135,80 @@ HEADING, ROW = PassageKind.HEADING, PassageKind.TABLE_ROW
             [(ITEM, "item\ngoes on"), (HEADING, "Inside"), (ITEM, "next")],
             id="a-heading-inside-an-item",
         ),
+        pytest.param(
+            "One\n\n[1]: https://x.org 'A title'\n[two words]: <a b.md>\n\n[^1]: a note\n"
+            "[3]: goes on",
+            [(PARAGRAPH, "One"), (PARAGRAPH, "[^1]: a note\n[3]: goes on")],
+            id="the-address-of-a-reference-is-no-passage",
+        ),
     ],
 )
 def test_a_body_is_read_as_its_passages_in_order(
     body: str, expected: list[tuple[PassageKind, str]]
 ) -> None:
     assert shapes(body) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param("a <!-- x --> b\n%%x%%\nc%% x %%", [(PARAGRAPH, "a  b\nc")], id="in-a-line"),
+        pytest.param(
+            "- a <!-- x\ny --> b\n- c", [(ITEM, "a  b"), (ITEM, "c")], id="over-two-lines"
+        ),
+        pytest.param(
+            "- a\n%%\n- x\n\n```\n%%\n- b\n\n> <!--\n> - x\n>\n> # x -->\n> c",
+            [(ITEM, "a"), (ITEM, "b"), (PARAGRAPH, "c")],
+            id="over-whole-blocks",
+        ),
+        pytest.param(
+            "One\n<!-- x\n\ny -->\nTwo", [(PARAGRAPH, "One"), (PARAGRAPH, "Two")], id="blank-line"
+        ),
+        pytest.param("a <!-->\n\nb -->", [(PARAGRAPH, "a"), (PARAGRAPH, "b -->")], id="empty"),
+        pytest.param(
+            "- 100%% of it\n- b\n- 50%%",
+            [(ITEM, "100%% of it"), (ITEM, "b"), (ITEM, "50%%")],
+            id="a-mark-in-a-line-reaches-no-other-item",
+        ),
+        pytest.param(
+            "- 100%% of it\n\nand 50%%",
+            [(ITEM, "100%% of it"), (PARAGRAPH, "and 50%%")],
+            id="nor-over-a-blank-line",
+        ),
+        pytest.param(
+            "> %% x\n\n- b\n\n%%",
+            [(PARAGRAPH, "%% x"), (ITEM, "b"), (PARAGRAPH, "%%")],
+            id="nor-out-of-its-block-quote",
+        ),
+        pytest.param("<!-- a\n\n- b", [(PARAGRAPH, "<!-- a"), (ITEM, "b")], id="one-never-closed"),
+        pytest.param(
+            "Write `<!--` first\n\n- b\n\nand `-->` last",
+            [(PARAGRAPH, "Write `<!--` first"), (ITEM, "b"), (PARAGRAPH, "and `-->` last")],
+            id="a-mark-in-code",
+        ),
+        pytest.param(
+            "- ```html <!--\n  %%\n  ```\n- b\n\n~~~ %%\n<!--\n~~~\n\n-->",
+            [(ITEM, "b"), (PARAGRAPH, "-->")],
+            id="a-mark-in-a-block-of-code",
+        ),
+        pytest.param(
+            "One\n\n    <!--\n\n- b\n\n    -->",
+            [(PARAGRAPH, "One"), (ITEM, "b\n-->")],
+            id="in-indented-code",
+        ),
+    ],
+)
+def test_a_comment_is_no_part_of_the_page_it_stands_on(
+    body: str, expected: list[tuple[PassageKind, str]]
+) -> None:
+    assert shapes(body) == expected
+
+
+@pytest.mark.parametrize("text", [f"It fell ^{RIVERA}", f"It fell\n^{RIVERA}\n"])
+def test_the_id_of_a_block_is_no_part_of_what_it_says(text: str) -> None:
+    (passage,) = parsed(text).passages
+
+    assert (passage.text, passage.citations) == ("It fell", ())
 
 
 # --- claims ---------------------------------------------------------------------------------------
@@ -185,6 +253,12 @@ def test_a_body_is_read_as_its_passages_in_order(
             "## Key claims\n- ```\n  code\n  ```\n  - a\n- b",
             ["a", "b"],
             id="after-code-that-opens-on-an-items-own-line",
+        ),
+        pytest.param("## Key claims ^the-claims\n- a", ["a"], id="a-heading-with-an-id"),
+        pytest.param("## Key claims <!-- x --> \n- a", ["a"], id="a-heading-with-a-comment"),
+        pytest.param("\ufeff## Key claims\n- a", ["a"], id="after-a-byte-order-mark"),
+        pytest.param(
+            "## Key claims\n- a <!-- x\n```\n-->\n- b", ["a", "b"], id="a-fence-in-a-comment"
         ),
     ],
 )
@@ -232,6 +306,7 @@ def test_a_claim_that_opens_with_code_cites_what_it_says_after_it() -> None:
             id="a-link-to-no-stored-source",
         ),
         pytest.param("ghost1999none", [], id="a-key-of-no-stored-source"),
+        pytest.param(f"fell <!-- {RIVERA} --> %%{RIVERA}%%", [], id="a-key-in-a-comment"),
         pytest.param("lind2018silence", [], id="the-key-of-another-topics-source"),
         pytest.param(f"{RIVERA}-s3, my-{RIVERA}, {RIVERA}.md", [], id="a-key-in-a-longer-word"),
         pytest.param(f"https://x.org/{RIVERA}", [], id="a-key-in-an-address"),
@@ -246,6 +321,78 @@ def test_a_passage_cites_the_sources_it_links_to_and_the_keys_it_names(
     (passage,) = parsed(text).passages
 
     assert list(passage.citations) == expected
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        pytest.param("[the *study*][The  Study]", id="by-its-label"),
+        pytest.param("[the study][]", id="with-an-empty-label"),
+        pytest.param("[the study]", id="by-what-it-shows"),
+        pytest.param("[the [a [b]]][the study]", id="with-brackets-in-brackets"),
+        pytest.param("![the [3]][the study]", id="as-an-embed"),
+    ],
+)
+@pytest.mark.parametrize(("key", "stored"), [(RIVERA, True), ("ghost1999none", False)])
+def test_a_reference_cites_the_source_its_address_names(link: str, key: str, stored: bool) -> None:
+    body = f'It fell {link}.\n\n[the study]: ../{stored_path(key)} "A title"\n[The Study]: b.md'
+
+    (passage,) = parsed(body).passages
+
+    assert passage.citations == (Citation(stored_path(key), stored),)
+
+
+def test_a_reference_may_be_named_in_code() -> None:
+    (passage,) = parsed("It fell [`it`].\n\n[`it`]: ../sources/t/ghost.md\n[`if`]: b.md").passages
+
+    assert passage.citations == (Citation("sources/t/ghost.md", stored=False),)
+
+
+def test_a_reference_with_no_address_is_plain_text() -> None:
+    body = f"It fell [{RIVERA}][1] and [x][{OKAFOR}].\n\n`[1]: a.md`\n\n    [1]: a.md\n\n%%\n[1]: a.md\n%%"
+
+    assert parsed(body).passages[0].citations == (CITES_RIVERA, CITES_OKAFOR)
+
+
+@pytest.mark.parametrize(
+    ("link", "named"),
+    [
+        pytest.param("[a [b [c]]](../sources/t/ghost.md)", "sources/t/ghost.md", id="in-brackets"),
+        pytest.param(
+            '<a id="x" href="../sources/t/ghost.md">it</a>', "sources/t/ghost.md", id="html"
+        ),
+        pytest.param(
+            "<A HREF=/sources/t/ghost.md\nid=x>it</A>", "sources/t/ghost.md", id="html-unquoted"
+        ),
+        pytest.param("[it](../Sources/t/ghost.md)", "Sources/t/ghost.md", id="folder-in-capitals"),
+        pytest.param("[[sources/t/ghost.md|a [b [c]]]]", "sources/t/ghost.md", id="in-a-wiki-link"),
+        pytest.param("[it](../sources/t/ghost)", "sources/t/ghost", id="no-suffix"),
+        pytest.param("[it](../sources/t/ghost.md?v=1#a)", "sources/t/ghost.md?v=1", id="a-query"),
+        pytest.param("![](../sources/t/a%20fig.png)", "sources/t/a fig.png", id="a-picture"),
+        pytest.param("![[sources/t/fig.png]]", "sources/t/fig.png", id="an-embedded-picture"),
+        pytest.param("[it](../sources/t/)", "sources/t", id="a-folder"),
+        pytest.param("[[sources/t]]", "sources/t", id="a-folder-by-a-wiki-link"),
+        pytest.param("[[sources/t/ghost]]", "sources/t/ghost.md", id="a-wiki-link-leaves-md-out"),
+    ],
+)
+def test_a_link_to_what_is_not_stored_is_named_as_the_page_names_it(link: str, named: str) -> None:
+    (passage,) = parsed(link).passages
+
+    assert passage.citations == (Citation(named, stored=False),)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        f"[it](../Sources/{TOPIC}/{RIVERA}.md)",
+        f"[it](../sources/{TOPIC}/{RIVERA})",
+        f"<a href='../sources/{TOPIC}/{RIVERA}.md'>it</a>",
+    ],
+)
+def test_each_way_to_link_to_a_stored_source_cites_it(link: str) -> None:
+    (passage,) = parsed(link).passages
+
+    assert passage.citations == (CITES_RIVERA,)
 
 
 # --- quotations -----------------------------------------------------------------------------------
@@ -317,6 +464,13 @@ def test_a_quotation_inside_the_text_a_source_link_shows_is_that_sources_alone()
         Quotation(shown.strip('"'), (CITES_RIVERA,)),
         Quotation(f"{WORDS} too", (CITES_RIVERA, CITES_OKAFOR)),
     ]
+
+
+def test_a_quotation_is_read_without_the_comment_inside_it() -> None:
+    (passage,) = parsed(f'"{WORDS}%% "check this one again please" %%" ({RIVERA})').passages
+
+    assert passage.quotations == (Quotation(WORDS, (CITES_RIVERA,)),)
+    assert passage.prose == f'"" ({RIVERA})'
 
 
 def test_a_quotation_around_a_source_link_is_the_passages() -> None:

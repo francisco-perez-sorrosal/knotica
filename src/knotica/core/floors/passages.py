@@ -2,8 +2,9 @@
 
 It reads the Markdown the vaults are written in, in two passes. ``_Blocks`` cuts the body into
 passages line by line: an item with the lines that continue it, a paragraph, a heading, a row of
-a table. Then each passage is read alone for what it cites and quotes, with its code blanked
-first, so that nothing inside code ever counts.
+a table. What a page never shows is left out there: a comment, the id of a block, the address a
+reference link is given. Then each passage is read alone for what it cites and quotes, with its
+code blanked first, so that nothing inside code ever counts.
 
 Marks are looked for in a copy of the passage where what must not count is blanked to the same
 length. The offsets found there cut the passage itself, so a quotation keeps its words as they
@@ -13,15 +14,17 @@ are written.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections import deque
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import PurePosixPath
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from knotica.core.floors.change import citation_key
-from knotica.core.floors.folding import MARKDOWN_LINK, WIKILINK, fold
+from knotica.core.floors.folding import MARKDOWN_LINK, SHOWN_TEXT, WIKILINK, fold
 from knotica.core.vault_layout import SOURCES_DIR
 
 __all__ = [
@@ -55,7 +58,8 @@ class PassageKind(StrEnum):
 
 @dataclass(frozen=True)
 class Citation:
-    """A source a passage points at. One that is not ``stored`` can only come from a link."""
+    """A source a passage points at. One that is not ``stored`` can only come from a link, and
+    its ``path`` is then the one the page names, whatever kind of file or folder that is."""
 
     path: str
     stored: bool
@@ -110,16 +114,22 @@ def parse_page(body: str, topic: str, source_paths: frozenset[str]) -> ParsedPag
     ``source_paths`` are the vault's stored sources (``sources/<topic>/<key>.md``), of every
     topic: a link reaches any of them, a key in plain text only those of ``topic``.
     """
-    paths_by_key = _paths_by_key(topic, source_paths)
-    return ParsedPage(
-        tuple(_read_passage(kind, text, paths_by_key, source_paths) for kind, text in _blocks(body))
-    )
+    blocks, addresses = _blocks(body)
+    stored = _Stored(source_paths, _paths_by_key(topic, source_paths))
+    return ParsedPage(tuple(_read_passage(kind, text, addresses, stored) for kind, text in blocks))
 
 
 @lru_cache(maxsize=64)
 def _paths_by_key(topic: str, source_paths: frozenset[str]) -> dict[str, str]:
     folder = PurePosixPath(SOURCES_DIR, topic)
     return {citation_key(p): p for p in source_paths if PurePosixPath(p).parent == folder}
+
+
+class _Stored(NamedTuple):
+    """The vault's stored sources, and those of the page's topic by their keys."""
+
+    paths: frozenset[str]
+    paths_by_key: Mapping[str, str]
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +145,12 @@ _BLANK = "\ufffc"
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
 _ADDRESS = re.compile(r"\w+://[^\s\"\u201d<>]+")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
+_ANCHOR = re.compile(
+    r"<a\b[^<>]*?\shref\s*=\s*(?P<target>\"[^\"]*\"|'[^']*'|[^\s\"'<>]+)[^<>]*>(?P<shown>.*?)</a\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+#: ``[shown][label]``, ``[label][]`` or ``[label]``: a link where the page gives the label an address.
+_REFERENCE = re.compile(rf"!?\[{SHOWN_TEXT}\](?:\[(?P<label>[^\[\]]*)\])?")
 # A key ends where a possessive, a comma or a closing dot begins, and holds single joiners.
 _WORD = re.compile(r"[^\W_]+(?:[-_.+][^\W_]+)*")
 
@@ -143,29 +159,29 @@ _WORD = re.compile(r"[^\W_]+(?:[-_.+][^\W_]+)*")
 class _Link:
     span: _Span
     shown: _Span | None
-    source_path: str | None  # the path it names below the sources folder, stored or not
+    source_path: str | None  # the stored source it opens, or what else it names among them
 
 
 def _read_passage(
-    kind: PassageKind, text: str, paths_by_key: dict[str, str], source_paths: frozenset[str]
+    kind: PassageKind, text: str, addresses: Mapping[str, str], stored: _Stored
 ) -> Passage:
     readable = _CODE_SPAN.sub(_blanked, text)
-    links = _links(readable)
+    links = _links(text, readable, addresses, stored.paths)
     # The text a source link shows is that source's alone, so the rest is read without it.
     rest = _blank_spans(readable, _spans_apart_from_the_rest(links))
 
     named = [(link.span[0], link.source_path) for link in links if link.source_path] + [
-        (word.start(), paths_by_key[word[0]])
+        (word.start(), stored.paths_by_key[word[0]])
         for word in _WORD.finditer(_ADDRESS.sub(_blanked, rest))
-        if word[0] in paths_by_key
+        if word[0] in stored.paths_by_key
     ]
-    citations = _citations((path for _, path in sorted(named)), source_paths)
+    citations = _citations((path for _, path in sorted(named)), stored.paths)
 
     offered = [(span, citations) for span in _quoted_spans(rest)]
     for link in links:
         if link.source_path and link.shown:
             start, end = link.shown
-            own = _citations([link.source_path], source_paths)
+            own = _citations([link.source_path], stored.paths)
             offered += [
                 ((start + opened, start + closed), own)
                 for opened, closed in _quoted_spans(readable[start:end])
@@ -193,30 +209,56 @@ def _count_words(text: str) -> int:
     return sum(any(char.isalnum() for char in word) for word in fold(parted).split())
 
 
-def _links(readable: str) -> list[_Link]:
-    """Every link of a passage. A web link's shown text may hold brackets, so it goes first."""
+def _links(
+    text: str, readable: str, addresses: Mapping[str, str], source_paths: frozenset[str]
+) -> list[_Link]:
+    """Every link of a passage. A web link's shown text may hold brackets, so it goes first; what
+    is still in brackets after the others may be a reference."""
     links: list[_Link] = []
-    for pattern, source_of in ((MARKDOWN_LINK, _source_linked), (WIKILINK, _source_named)):
+    for pattern, source_of in (
+        (MARKDOWN_LINK, _source_linked),
+        (WIKILINK, _source_in_wiki_link),
+        (_ANCHOR, _source_linked),
+    ):
         for link in pattern.finditer(readable):
             shown = link.span("shown") if link["shown"] is not None else None
-            links.append(_Link(link.span(), shown, source_of(link["target"])))
+            links.append(_Link(link.span(), shown, source_of(link["target"], source_paths)))
         readable = pattern.sub(_blanked, readable)
+    for link in _REFERENCE.finditer(readable):
+        label = text[slice(*link.span("label" if link["label"] else "shown"))]
+        if address := addresses.get(_as_label(label)):
+            source = _source_linked(address, source_paths)
+            links.append(_Link(link.span(), link.span("shown"), source))
     return links
 
 
-def _source_linked(address: str) -> str | None:
-    """The source a Markdown link's address names, from the page's folder or the vault's root."""
-    address = address.strip("<>")
-    return None if _SCHEME.match(address) else _source_named(unquote(address))
+def _as_label(written: str) -> str:
+    return " ".join(written.casefold().split())
 
 
-def _source_named(target: str) -> str | None:
-    """The path below the sources folder that ``target`` names, or ``None`` for any other page."""
+def _source_linked(address: str, source_paths: frozenset[str]) -> str | None:
+    """The source a web link's address names, from the page's folder or the vault's root."""
+    address = address.strip("<>\"'")
+    return None if _SCHEME.match(address) else _source_named(unquote(address), source_paths)
+
+
+def _source_in_wiki_link(target: str, source_paths: frozenset[str]) -> str | None:
+    named = _source_named(target, source_paths)
+    if named is None or named.count("/") < 2 or "." in PurePosixPath(named).name:
+        return named
+    return f"{named}.md"  # a wiki link leaves out the suffix of the page it opens
+
+
+def _source_named(target: str, source_paths: frozenset[str]) -> str | None:
+    """The stored source that ``target`` names, or else the path below the sources folder as it
+    is named there; ``None`` for any other page. The folder counts whatever its capitals, as a
+    file system that takes no account of them opens it."""
     path = target.partition("#")[0].strip().rstrip("\\")
     parts = [part for part in path.split("/") if part not in ("", ".", "..")]
-    if len(parts) < 2 or parts[0] != SOURCES_DIR:
+    if len(parts) < 2 or parts[0].lower() != SOURCES_DIR:
         return None
-    return "/".join(parts).removesuffix(".md") + ".md"
+    source = "/".join((SOURCES_DIR, *parts[1:])).removesuffix(".md") + ".md"
+    return source if source in source_paths else "/".join(parts)
 
 
 def _spans_apart_from_the_rest(links: Iterable[_Link]) -> Iterator[_Span]:
@@ -311,6 +353,14 @@ _ROW_OF_RULES = re.compile(r"[\s|:-]+$")
 _FENCE = re.compile(r" *(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
 _FENCE_IN_AN_ITEM = re.compile(rf"(?:(?:[-*+]|\d{{1,9}}[.)])[ \t]+)*{_FENCE.pattern}")
 _BLOCK_QUOTE = re.compile(r" {0,3}> ?")
+_ADDRESS_OF_A_REFERENCE = re.compile(
+    r"\s*\[(?!\^)(?P<label>(?=\s*[^\[\]\s])[^\[\]]++)\]:\s*(?P<address><[^<>]*>|[^\s<]\S*)"
+    r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*$"  # not "[^1]: ...", which is a footnote
+)
+_BLOCK_ID = re.compile(r"(?:\A|\s)\^[A-Za-z0-9-]+\s*\Z")
+_CODE_SPAN_OR_COMMENT = re.compile(rf"{_CODE_SPAN.pattern}|(?P<comment><!--|%%)")
+_COMMENT_ENDS = {"<!--": "-->", "%%": "%%"}
+_BYTE_ORDER_MARK = "\ufeff"
 _CODE_INDENT = 4
 
 
@@ -324,7 +374,8 @@ class _Outline:
 
     def head(self, level: int, title: str) -> None:
         if self.claims_level is None or level <= self.claims_level:
-            self.claims_level = level if fold(title) == _CLAIMS_HEADING else None
+            title = fold(_BLOCK_ID.sub("", title))
+            self.claims_level = level if title == _CLAIMS_HEADING else None
 
 
 @dataclass
@@ -344,14 +395,23 @@ class _OpenFence:
     indent: int
 
 
+class _Shown(NamedTuple):
+    """The passages of a body, each with its text, and the addresses it gives its references."""
+
+    blocks: tuple[tuple[PassageKind, str], ...]
+    addresses: Mapping[str, str]
+
+
 @lru_cache(maxsize=8192)
-def _blocks(body: str) -> tuple[tuple[PassageKind, str], ...]:
-    """The passages of a body, each with its text. It is read once whatever sources are stored."""
+def _blocks(body: str) -> _Shown:
+    """What a body holds. It is read once whatever sources are stored."""
     reader = _Blocks()
-    for line in _LINE_END.split(body):
-        reader.feed(line)
+    lines = deque(_LINE_END.split(body.removeprefix(_BYTE_ORDER_MARK)))
+    while lines:
+        reader.feed(lines.popleft(), lines)
     texts = ((block.kind, "\n".join(block.lines).strip()) for block in reader.found)
-    return tuple((kind, text) for kind, text in texts if text)
+    shown = ((kind, _BLOCK_ID.sub("", text)) for kind, text in texts)
+    return _Shown(tuple((kind, text) for kind, text in shown if text), reader.addresses)
 
 
 @dataclass
@@ -360,6 +420,7 @@ class _Blocks:
     a page shows it."""
 
     found: list[_Block] = field(default_factory=list)
+    addresses: dict[str, str] = field(default_factory=dict)  # of the references, by label
     _items: list[_Block] = field(default_factory=list)  # the open items, outermost first
     _text: _Block | None = None  # what a next line of plain text goes on with
     # The page's outline, then that of each block quote the open blocks stand in.
@@ -371,12 +432,17 @@ class _Blocks:
         """How many block quotes the open blocks stand in."""
         return len(self._outlines) - 1
 
-    def feed(self, line: str) -> None:
+    def feed(self, line: str, following: deque[str]) -> None:
+        """Read a line, and with it the ``following`` ones that a comment it opens runs over."""
         line = _LEADING.sub(lambda lead: lead[0].expandtabs(_CODE_INDENT), line, count=1)
         depth, line = self._out_of_block_quotes(line)
         if self._is_code(depth, line):
             return
-        if not line.strip():
+        if line.strip():
+            line = self._without_comments(line, depth, following)
+            if not line.strip():
+                return
+        else:
             self._text = None
             if depth < self._depth:
                 self._close_all(depth)
@@ -439,10 +505,13 @@ class _Blocks:
     def _add_text(self, text: str, indent: int) -> None:
         if self._text is None:
             self._leave_items(indent)
+            if not self._items and indent >= _CODE_INDENT:
+                return
+            if given := _ADDRESS_OF_A_REFERENCE.match(text):
+                self.addresses.setdefault(_as_label(given["label"]), given["address"])
+                return
             if self._items:
                 self._text = self._items[-1]
-            elif indent >= _CODE_INDENT:
-                return
             else:
                 self._text = _Block(PassageKind.PARAGRAPH, [])
                 self.found.append(self._text)
@@ -468,6 +537,53 @@ class _Blocks:
         if closing and not closing["info"].strip() and closing["fence"].startswith(fence.fence):
             self._fence = None
         return True
+
+    def _without_comments(self, line: str, depth: int, following: deque[str]) -> str:
+        """The line as a page shows it, up to its end or that of the last comment it opens."""
+        is_indented_code = (
+            self._text is None and _indent(line) - self._container(_indent(line)) >= _CODE_INDENT
+        )
+        if is_indented_code or _FENCE_IN_AN_ITEM.match(line.lstrip()):
+            return line
+        read_to = 0
+        while mark := _CODE_SPAN_OR_COMMENT.search(line, read_to):
+            read_to = mark.end()
+            if mark["comment"]:
+                before = line[: mark.start()]
+                rest = self._after_comment(mark, depth, following)
+                if rest is not None:
+                    line, read_to = before + rest, len(before)
+        return line
+
+    def _after_comment(self, mark: re.Match[str], depth: int, following: deque[str]) -> str | None:
+        """What stands after the comment on the line it ends on; ``None`` when it never ends.
+
+        One that opens a line runs over any block. One that opens within a line is part of that
+        line's passage and must end there: two stray marks hide nothing that stands between them.
+        """
+        ends = _COMMENT_ENDS[mark["comment"]]
+        _, end, rest = mark.string[mark.start() + 2 :].partition(ends)  # "<!-->" is a whole one
+        if end:
+            return rest
+        if not any(ends in raw for raw in following):
+            return None
+        opens_the_line = not mark.string[: mark.start()].strip()
+        over_a_blank_line = False
+        for taken, raw in enumerate(following, start=1):
+            inside, text = self._out_of_block_quotes(raw)
+            is_blank = not text.strip()
+            starts_another = is_blank or (_starts_a_block(text) and not _FENCE.match(text))
+            if inside < depth or (starts_another and not opens_the_line):
+                return None
+            _, end, rest = text.partition(ends)
+            if end:
+                for _ in range(taken):
+                    following.popleft()
+                if over_a_blank_line:
+                    self._text = None
+                return rest
+            over_a_blank_line = over_a_blank_line or is_blank
+        return None
 
     def _out_of_block_quotes(self, line: str) -> tuple[int, str]:
         """How many block quotes the line stands in, and the line without their marks. A mark
