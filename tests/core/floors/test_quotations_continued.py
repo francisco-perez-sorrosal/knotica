@@ -115,14 +115,38 @@ def test_a_broken_word_keeps_its_hyphen_and_forgives_no_other_figure_sign_or_wor
         pytest.param("the error fell to 3", "The error fell to 3--|5 units."),
         pytest.param("5 units in the trial", "It was 3--|5 units in the trial."),
         pytest.param("10% of the patients left", "Some 5%-|10% of the patients left."),
-        pytest.param("the dose was 5 mg", "The dose was 5 mg/|kg then."),
-        pytest.param("kg body weight given twice", "It was 5 mg/|kg body weight given twice."),
+        pytest.param("the share fell to 1", "The share fell to 1/|2 then."),
+        pytest.param("2 of the store was kept", "Then 1/|2 of the store was kept."),
     ],
 )
-def test_half_of_a_word_that_a_line_breaks_after_its_hyphen_or_slash_fails(
+def test_half_of_a_word_that_a_line_breaks_after_its_hyphen_or_a_figures_slash_fails(
     words: str, source: str, line_end: str
 ) -> None:
     assert quoting(words, source.replace("|", line_end)).outcome is FAILED
+
+
+@pytest.mark.parametrize("mark", ["", "`"])
+def test_a_quotation_may_begin_and_end_at_a_folders_name_that_ends_in_a_slash(mark: str) -> None:
+    source = f"It keeps the pa-\npers in the {mark}sources/{mark} folder of the open va-\nult."
+
+    assert quoting(f"pers in the {mark}sources/{mark} folder", source).outcome is FAILED
+    assert quoting("folder of the open va-\nult", source).outcome is PASSED
+    assert quoting("folder of the open vault", source).outcome is PASSED
+    assert quoting(f"keeps the pa-\npers in the {mark}sources/{mark}", source).outcome is PASSED
+    assert quoting(f"keeps the papers in the {mark}sources/{mark}", source).outcome is PASSED
+
+
+def test_accepted_limit_half_of_a_unit_that_a_line_breaks_after_its_slash_passes() -> None:
+    assert quoting("the dose was 5 mg", "The dose was 5 mg/kg then.").outcome is FAILED
+    assert quoting("the dose was 5 mg", "The dose was 5 mg/\nkg then.").outcome is PASSED
+
+
+@pytest.mark.parametrize("words", ["2 of the papers was kept", "2 of the pa-\npers was kept"])
+def test_half_of_a_fraction_fails_also_beside_a_word_that_a_line_breaks(words: str) -> None:
+    source = "Then 1/\n2 of the pa-\npers was kept."
+
+    assert quoting(words, source).outcome is FAILED
+    assert quoting(f"Then 1/{words}", source).outcome is PASSED
 
 
 # --- begun in brackets ----------------------------------------------------------------------------

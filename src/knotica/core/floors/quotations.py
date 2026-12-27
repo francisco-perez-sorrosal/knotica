@@ -287,14 +287,16 @@ _MINUS_OF_A_FIGURE = re.compile(
 )
 #: Where a line's end broke a word, which a line may do after a hyphen, a dash or a slash that
 #: stands against what is before it. The sign is the word's own, so the space alone is dropped.
-_BROKEN_AFTER_ITS_SIGN = re.compile(rf"(?<=[^\s-])(-+|[/{_PARTED}{_MINUS}]) (?=\S)")
-_LONG_DASH_BETWEEN_LETTERS = re.compile(rf"(?<=[^\W\d_]){_PARTED}(?=[^\W\d_])")
+_BROKEN_AFTER_ITS_SIGN = re.compile(rf"(?<=[^\s-])(-+|[{_PARTED}{_MINUS}]|(?<=\d)/(?= \d)) (?=\S)")
+#: What is left out between two words that stay two: a long dash, and the space after a slash,
+#: which may break a word and may as well end the name of a folder.
+_LEFT_OUT_BETWEEN_WORDS = re.compile(rf"(?<=[^\W\d_]){_PARTED}(?=[^\W\d_])|(?<=[^\s-]/) (?=\S)")
 
 
 class _Reading(NamedTuple):
     """``text`` is what words are looked for in. ``told`` is the same text, character for
     character, with its long dashes and minus signs still told from its hyphens. ``parted`` holds
-    the places where a long dash was left out between two words."""
+    the places where something was left out between two words, so that neither is cut there."""
 
     text: str
     told: str
@@ -322,8 +324,7 @@ def _read(rule: MatchRule, text: str) -> _Reading:
         told = fold(signed)
         return _Reading(_with_hyphens(told), told)
     joined = _BROKEN_AFTER_ITS_SIGN.sub(r"\1", fold_dehyphenated(signed))
-    # A long dash is left out as a hyphen is, but the words beside it stay two.
-    stretches = _LONG_DASH_BETWEEN_LETTERS.split(joined)
+    stretches = _LEFT_OUT_BETWEEN_WORDS.split(joined)
     told = "".join(stretches)
     ends = accumulate(map(len, stretches[:-1]))
     return _Reading(_with_hyphens(told), told, frozenset(ends))
@@ -404,12 +405,13 @@ def _surroundings(rule: MatchRule, text: str, start: int, end: int) -> tuple[str
 #: What stands around a place inside a word or a figure, each character written as its ``_kind``.
 _CUT = re.compile(
     rf"[a9]{_HERE}[a9]"
-    rf"|[a9]{_HERE}'[a9]|[a9]'{_HERE}[a9]"  # can't
+    rf"|[a9]{_HERE}['/][a9]|[a9)\]}}]['/]{_HERE}[a9]"  # can't, and/or, mg/kg, 1/2
+    # 1/2 over the end of a line; after a word, a slash and a space may end a folder's name
+    rf"|9{_HERE}/ 9|9/(?:{_HERE} | {_HERE})9"
     rf"|[)\]}}]{_HERE}[a9]|{_HERE}[)\]}}][a9]"  # (un)supervised
-    # non-significant, (non)-linear, mg/kg, 3-5, $3-$5, also over the end of a line; then
-    # 5%-10% over one
-    rf"|[a9]{_HERE}[-/{_MINUS}] ?[<=+$]*[a9]"
-    rf"|[a9)\]}}][-/{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*[a9]"
+    # non-significant, (non)-linear, 3-5, $3-$5, also over the end of a line; then 5%-10% over one
+    rf"|[a9]{_HERE}[-{_MINUS}] ?[<=+$]*[a9]"
+    rf"|[a9)\]}}][-{_MINUS}](?:{_HERE} ?| {_HERE})[<=+$]*[a9]"
     rf"|%[-{_MINUS}] {_HERE}[<=+$]*9"
     rf"|[a9]{_HERE}[+#^]"  # C++, 5+, 10^2
     rf"|9{_HERE}[.,:]9|9[.,:]{_HERE}9"  # 3.5, 3,500, 10:30
