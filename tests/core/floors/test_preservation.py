@@ -392,6 +392,57 @@ def test_a_page_unreadable_on_the_base_is_no_doubt_when_nothing_can_have_been_lo
     assert untouched == all_cited == FloorResult(examined=2)
 
 
+# --- which sources are lost, asked before any trial is read ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("base", "after"),
+    [
+        pytest.param({**SOURCES, PAGE: CITING}, {**SOURCES, PAGE: SILENT}, id="one-lost"),
+        pytest.param({**SOURCES, PAGE: CITING}, {**SOURCES, PAGE: f"{CITING}."}, id="still-cited"),
+        pytest.param({**SOURCES, PAGE: CITING}, {PAGE: SILENT}, id="lost-and-deleted"),
+        pytest.param({**SOURCES, PAGE: CITING}, {**SOURCES, PAGE: None}, id="page-unreadable"),
+        pytest.param(
+            {FOREIGN_PATH: "Silence.", PAGE: f"See [[{FOREIGN_PATH}]]."},
+            {FOREIGN_PATH: "Silence.", PAGE: SILENT},
+            id="not-applicable",
+        ),
+    ],
+)
+def test_the_lost_sources_are_those_the_floor_calls_lost(base: Files, after: Files) -> None:
+    change = Change(TOPIC, snapshot(base, "b" * 40), snapshot(after, "a" * 40))
+
+    called_lost = [f for f in preservation.check(change).findings if "any more" in f.reason]
+
+    assert len(preservation.lost_sources(change)) == len(called_lost)
+    assert all(path in f.reason for path, f in zip(preservation.lost_sources(change), called_lost))
+
+
+@pytest.mark.parametrize(
+    ("verdict", "window", "answer"),
+    [
+        (TrialVerdict.RETRACT, CITING, True),
+        (TrialVerdict.RETRACT, f"  - {RIVERA}\ntags: [`tide]\n---\n- {CITING}", True),
+        (TrialVerdict.RETRACT, SILENT, False),
+        (TrialVerdict.RETRACT, f"It falls ({OKAFOR}).", False),
+        (TrialVerdict.KEEP, CITING, False),
+        (TrialVerdict.QUALIFY, CITING, False),
+    ],
+    ids=["cites-it", "behind-frontmatter", "silent", "another-source", "keep", "qualify"],
+)
+def test_only_a_trial_that_names_a_lost_source_and_condemned_it_could_clear(
+    verdict: TrialVerdict, window: str, answer: bool
+) -> None:
+    assert preservation.could_clear(verdict, [window], [RIVERA_PATH]) is answer
+
+
+def test_a_key_escaped_in_a_links_address_could_clear() -> None:
+    window = f"See [the notes](../sources/{TOPIC}/session%201.md)."
+
+    lost = [f"sources/{TOPIC}/session 1.md"]
+    assert preservation.could_clear(TrialVerdict.RETRACT, [window], lost)
+
+
 # --- what a trial clears --------------------------------------------------------------------------
 
 

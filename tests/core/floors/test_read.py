@@ -29,6 +29,7 @@ from knotica.core.operations import unattended_repair
 from knotica.core.operations.guillotine import apply_guillotine
 from knotica.core.principal import Principal
 from knotica.core.vcs import VaultVcs
+from knotica.core.vcs_trees import PathWriter
 from knotica.guillotine.models import GuillotineResult, Passage, PassageRole, Verdict
 from knotica.guillotine.report import render_report_json
 from knotica.guillotine.runner import run_guillotine
@@ -81,6 +82,13 @@ def _commit(
     return git_head_sha(vault)
 
 
+def _drop(vault: Path, principal: Principal | None = None) -> str:
+    """Leave no page of the topic citing anything: who applied a trial is read only for a loss."""
+    for page in sorted((vault / TOPIC).glob("*.md")):
+        page.write_text("Nothing is cited.\n", encoding="utf-8")
+    return _commit(vault, principal)
+
+
 def _passage(path: str, text: str, line_start: int = 1) -> Passage:
     return Passage(
         path=path,
@@ -126,11 +134,16 @@ def _forget(vault: Path, object_id: str) -> None:
 
 
 class _Asked(VaultVcs):
-    """The vault's git, keeping the id of every object it was asked for."""
+    """The vault's git, keeping what it was asked for: objects by id, last writers by path."""
 
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.asked: list[str] = []
+        self.asked_who_wrote: list[str] = []
+
+    def last_writer(self, commit: str, path: str) -> PathWriter | None:
+        self.asked_who_wrote.append(path)
+        return super().last_writer(commit, path)
 
     def read_objects(self, object_ids: Iterable[str]) -> dict[str, bytes | None]:
         ids = list(object_ids)
@@ -235,6 +248,7 @@ def test_nothing_below_a_dot_folder_and_nothing_but_pages_and_trials_is_asked_of
     parent = _commit(vault, PERSON)
     _write(vault, f"{TOPIC}/.knotica/canary/sealed.md", "never read, changed\n")
     _write(vault, PAGE, "changed\n")
+    _write(vault, TRIED, "- The tide turns twice.\n")
     commit = _commit(vault)
     vcs = _Asked(vault)
 
@@ -244,7 +258,8 @@ def test_nothing_below_a_dot_folder_and_nothing_but_pages_and_trials_is_asked_of
     assert set(vcs.asked) == {
         _object_id(vault, PAGE, parent),
         _object_id(vault, PAGE, commit),
-        _object_id(vault, TRIED),
+        _object_id(vault, TRIED, parent),
+        _object_id(vault, TRIED, commit),
         _object_id(vault, SOURCE),
         _object_id(vault, RECORD),
     }
@@ -286,9 +301,9 @@ def test_a_commit_git_cannot_read_raises_one_error_that_does_not_say_where_the_v
 def test_reading_a_change_writes_nothing_and_answers_whatever_is_checked_out(vault: Path) -> None:
     _write(vault, RECORD, _record())
     parent = _commit(vault, PERSON)
-    _write(vault, PAGE, "changed\n")
-    commit = _commit(vault)
+    commit = _drop(vault)
     expected = ChangeReader(VaultVcs(vault)).commit(TOPIC, commit, parent)
+    assert expected.trials == (THE_TRIAL,)
     run_git(vault, "checkout", "-q", "-b", "elsewhere", f"{parent}~1")
     _write(vault, PAGE, "an edit that is not committed\n")
     status = git_status_porcelain(vault)
@@ -325,7 +340,7 @@ def test_an_applied_trial_names_who_applied_it(
 ) -> None:
     _write(vault, RECORD, _record())
     parent = _commit(vault, principal)
-    commit = _commit(vault, PERSON)
+    commit = _drop(vault, PERSON)
 
     change = ChangeReader(VaultVcs(vault)).commit(TOPIC, commit, parent)
 
@@ -339,7 +354,7 @@ def test_a_block_that_is_not_complete_names_no_one(vault: Path) -> None:
     run_git(vault, "commit", "-q", "-m", "by hand", "-m", "Knotica-Principal-Kind: human")
     parent = git_head_sha(vault)
 
-    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), parent).trials
 
     assert trial.applier == Unnamed()
 
@@ -353,11 +368,11 @@ def test_a_trial_recorded_twice_is_the_last_writers_at_each_point_of_the_history
     by_a_person = _commit(vault, PERSON)
     _write(vault, RECORD, _record(Verdict.DISPUTE))
     by_an_agent = _commit(vault, AGENT)
-    last = _commit(vault)
+    last = _drop(vault)
     reader = ChangeReader(VaultVcs(vault))
 
-    bases = [(by_a_person, dry_run), (by_an_agent, by_a_person), (last, by_an_agent)]
-    found = [reader.commit(TOPIC, commit, base).trials for commit, base in bases]
+    bases = [dry_run, by_a_person, by_an_agent]
+    found = [reader.commit(TOPIC, last, base).trials for base in bases]
 
     assert found[0] == ()
     assert [trial.applier for trial in found[1]] == [Person()]
@@ -365,9 +380,10 @@ def test_a_trial_recorded_twice_is_the_last_writers_at_each_point_of_the_history
 
 
 def _applier(vault: Path) -> Applier:
-    """Who applied the one trial that stands at the newest commit."""
+    """Who applied the one trial that stands at the newest commit; the vault is left as it was."""
     tip = git_head_sha(vault)
-    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, tip, tip).trials
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), tip).trials
+    run_git(vault, "reset", "-q", "--hard", tip)
     return trial.applier
 
 
@@ -445,7 +461,9 @@ CLAIM = "The tide always turns twice a day in every sea."
 @pytest.fixture
 def wiki(template_vault: Path) -> Path:
     """A vault as knotica makes one, with a page that makes the claim to be tried."""
-    _write(template_vault, PAGE, f"---\ntype: concept\n---\n\n# Tides\n\n{CLAIM}\n")
+    _write(template_vault, SOURCE, "the source\n")
+    page = f"---\ntype: concept\n---\n\n# Tides\n\n{CLAIM} (rivera2021tides)\n"
+    _write(template_vault, TRIED, page)
     _commit(template_vault, PERSON, TransactionOperation.WRITE_PAGE)
     return template_vault
 
@@ -475,16 +493,16 @@ def test_a_trial_the_guillotine_applied_names_who_applied_it(
 def test_a_window_the_guillotine_cut_near_the_top_of_a_page_loses_its_frontmatter(
     wiki: Path,
 ) -> None:
-    page = f"---\ntype: concept\nsources: [rivera2021tides]\n---\n\n{CLAIM}\n"
-    _write(wiki, PAGE, page)
+    page = f"---\ntype: concept\nsources: [rivera2021tides]\n---\n\n{CLAIM} (rivera2021tides)\n"
+    _write(wiki, TRIED, page)
     _commit(wiki, PERSON, TransactionOperation.WRITE_PAGE)
     record = json.loads((wiki / _apply(wiki, PERSON)).read_text(encoding="utf-8"))
     assert "---" in record["passages"][0]["text"], "the window reaches into the frontmatter"
     tip = git_head_sha(wiki)
 
-    (trial,) = ChangeReader(VaultVcs(wiki)).commit(TOPIC, tip, tip).trials
+    (trial,) = ChangeReader(VaultVcs(wiki)).commit(TOPIC, _drop(wiki), tip).trials
 
-    assert (trial.passages, trial.unplaced) == ((f"\n{CLAIM}",), ())
+    assert (trial.passages, trial.unplaced) == ((f"\n{CLAIM} (rivera2021tides)",), ())
 
 
 def test_a_trial_an_agent_applied_and_a_person_applied_again_is_the_persons(wiki: Path) -> None:
@@ -531,15 +549,15 @@ def test_a_trial_the_change_itself_brings_is_not_on_its_base(vault: Path) -> Non
 
 
 def test_trials_come_in_the_order_of_their_names_each_with_its_own_verdict(vault: Path) -> None:
-    _write(vault, f"{REPORTS}/b.json", _record(Verdict.KEEP))
+    _write(vault, f"{REPORTS}/b.json", _record(Verdict.RETRACT))
     _write(vault, f"{REPORTS}/a.json", _record(Verdict.DISPUTE))
     parent = _commit(vault, PERSON)
 
-    trials = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
+    trials = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), parent).trials
 
     assert [(trial.name, trial.verdict) for trial in trials] == [
         ("a", TrialVerdict.DISPUTE),
-        ("b", TrialVerdict.KEEP),
+        ("b", TrialVerdict.RETRACT),
     ]
 
 
@@ -547,7 +565,7 @@ def _the_trial(vault: Path, *also: Passage) -> Trial:
     """The one trial, as it is read once a person has applied it with the passages ``also``."""
     _write(vault, RECORD, _record(also=also))
     tip = _commit(vault, PERSON)
-    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, tip, tip).trials
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), tip).trials
     return trial
 
 
@@ -564,11 +582,40 @@ def test_a_trial_keeps_only_the_passages_of_the_topics_pages(vault: Path) -> Non
 def test_a_trial_keeps_the_passage_of_a_page_that_is_gone_since(vault: Path) -> None:
     _the_trial(vault)
     (vault / TRIED).unlink()
+    _write(vault, PAGE, "Said elsewhere (rivera2021tides).\n")
     parent = _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
 
-    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), parent).trials
 
     assert trial == THE_TRIAL
+
+
+def test_who_applied_a_trial_is_asked_only_when_it_could_clear_a_loss_of_the_change(
+    vault: Path,
+) -> None:
+    other = f"sources/{TOPIC}/okafor2019salt.md"
+    _write(vault, other, "The salt.\n")
+    _write(vault, f"{TOPIC}/salt.md", "- Salt stays (okafor2019salt).\n")
+    _write(vault, RECORD, _record())
+    _write(vault, f"{REPORTS}/it-stands.json", _record(Verdict.KEEP))
+    tried = _commit(vault, PERSON)
+    _write(vault, PAGE, "no citation goes\n")
+    nothing_lost = _commit(vault)
+    _write(vault, f"{TOPIC}/salt.md", "- Salt stays.\n")
+    another_lost = _commit(vault)
+    lost = _drop(vault)
+    vcs = _Asked(vault)
+    reader = ChangeReader(vcs)
+
+    before = [
+        reader.commit(TOPIC, nothing_lost, tried),
+        reader.commit(TOPIC, another_lost, nothing_lost),
+    ]
+    assert [change.trials for change in before] == [(), ()]
+    assert vcs.asked_who_wrote == []
+
+    assert reader.commit(TOPIC, lost, another_lost).trials == (THE_TRIAL,)
+    assert vcs.asked_who_wrote == [RECORD]
 
 
 # --- what of a trial's window is the page's text ----------------------------------------------
@@ -588,7 +635,8 @@ def _window(page: str, first: int, last: int) -> str:
         pytest.param(FRONTED, (1, 4), "", id="only-frontmatter"),
         pytest.param(FRONTED, (3, 5), "", id="up-to-the-closing-fence"),
         pytest.param(FRONTED, (3, 7), "\n# Tides", id="across-the-closing-fence"),
-        pytest.param(FRONTED, (6, 9), "\n# Tides\n\n- It turns.", id="below-the-frontmatter"),
+        pytest.param(FRONTED, (6, 9), "\n# Tides\n\n- It turns.", id="right-below-the-frontmatter"),
+        pytest.param(FRONTED, (7, 9), "# Tides\n\n- It turns.", id="further-below"),
         pytest.param(FRONTED.replace("\n", "\r\n"), (3, 7), "\n# Tides", id="other-line-ends"),
         pytest.param(LEFT_OPEN, (1, 4), LEFT_OPEN.rstrip(), id="a-fence-that-is-never-closed"),
         pytest.param(RULED, (1, 4), RULED.rstrip(), id="items-above-a-rule"),
@@ -630,10 +678,10 @@ def test_a_window_its_page_does_not_hold_where_the_record_says_is_kept_apart(
 def test_a_window_is_cut_by_the_page_as_it_was_when_the_trial_was_applied(vault: Path) -> None:
     _write(vault, PAGE, FRONTED)
     _the_trial(vault, _passage(PAGE, _window(FRONTED, 3, 7), 3))
-    _write(vault, PAGE, "Another text.\n")
+    _write(vault, PAGE, "Another text (rivera2021tides).\n")
     parent = _commit(vault, PERSON, TransactionOperation.WRITE_PAGE)
 
-    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent).trials
+    (trial,) = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), parent).trials
 
     assert (trial.passages, trial.unplaced) == ((PAGE_PASSAGE, "\n# Tides"), ())
 
@@ -674,7 +722,7 @@ def test_a_record_that_cannot_be_parsed_is_remembered_by_name(
     _write(vault, f"{REPORTS}/sound.json", _record())
     parent = _commit(vault, PERSON)
 
-    change = ChangeReader(VaultVcs(vault)).commit(TOPIC, _commit(vault), parent)
+    change = ChangeReader(VaultVcs(vault)).commit(TOPIC, _drop(vault), parent)
 
     assert change.unreadable_trials == (TRIAL,)
     assert [trial.name for trial in change.trials] == ["sound"]
@@ -707,10 +755,10 @@ def test_a_trial_whose_history_cannot_be_read_is_remembered_by_name(vault: Path)
     _commit(vault, PERSON)
     _write(vault, PAGE, "changed\n")
     parent = _commit(vault)
-    commit = _commit(vault)
+    commit = _drop(vault)
     _forget(vault, first_tree)
 
     change = ChangeReader(VaultVcs(vault)).commit(TOPIC, commit, parent)
 
     assert (change.trials, change.unreadable_trials) == ((), (TRIAL,))
-    assert change.after.read(PAGE) == Text("changed\n")
+    assert change.base.read(PAGE) == Text("changed\n")

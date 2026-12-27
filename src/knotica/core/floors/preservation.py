@@ -8,6 +8,7 @@ clears a loss, and nothing clears a damage.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+from urllib.parse import unquote
 
 from knotica.core.floors.change import (
     Another,
@@ -28,7 +29,7 @@ from knotica.core.floors.verdict import Finding, FloorResult, Outcome
 from knotica.core.page import parse_page as split_page
 from knotica.core.vault_layout import SOURCES_DIR
 
-__all__ = ["check"]
+__all__ = ["check", "could_clear", "lost_sources"]
 
 #: Each page of the topic with the paths of the sources it cites, or why it cannot be read.
 _CitedByPage = Mapping[str, frozenset[str] | NotText]
@@ -38,23 +39,58 @@ _CLEAR_NOTHING = (TrialVerdict.KEEP, TrialVerdict.QUALIFY)
 
 def check(change: Change) -> FloorResult:
     """Judge the sources the topic stores, or cites, on the base against what the change leaves."""
-    stored = change.base.sources(change.topic)
-    if not stored or not _touches_the_topic(change):
+    if not _is_judged(change):
         return FloorResult(examined=0)
+    stored = change.base.sources(change.topic)
     before, after = _cited_by_page(change, change.base), _cited_by_page(change, change.after)
     pages_citing = _pages_citing(before, change.base.source_paths)
     still_cited = _pages_citing(after)
-    lost = [source for source in sorted(pages_citing) if source not in still_cited]
     findings = [
         *(finding for source in stored if (finding := _damage(change, source))),
-        *(_loss(change, source, pages_citing[source], after) for source in lost),
+        *(
+            _loss(change, source, pages_citing[source], after)
+            for source in _lost(pages_citing, still_cited)
+        ),
     ]
     if change.base.source_paths - still_cited.keys() - pages_citing.keys():
         findings += _unknown_losses(change, before)
     return FloorResult(examined=len({*stored, *pages_citing}), findings=tuple(findings))
 
 
-def _touches_the_topic(change: Change) -> bool:
+def lost_sources(change: Change) -> tuple[str, ...]:
+    """The stored sources this change leaves with no page of the topic citing them, sorted.
+
+    The floor's own rule, for the reader: only a trial that could clear one of these is worth
+    asking git about."""
+    if not _is_judged(change):
+        return ()
+    before, after = _cited_by_page(change, change.base), _cited_by_page(change, change.after)
+    return _lost(_pages_citing(before, change.base.source_paths), _pages_citing(after))
+
+
+def could_clear(verdict: TrialVerdict, windows: Iterable[str], lost: Iterable[str]) -> bool:
+    """Whether a trial with this verdict could clear the loss of a source of ``lost``, going by
+    its windows as they were recorded, frontmatter included.
+
+    It never says no to a trial the floor would count: what a window cites can be read only once
+    its frontmatter is cut, but every citation holds the source's key, as it is or escaped in a
+    link's address."""
+    if verdict in _CLEAR_NOTHING:
+        return False
+    keys = [citation_key(source) for source in lost]
+    return any(key in text or key in unquote(text) for text in windows for key in keys)
+
+
+def _lost(
+    pages_citing: Mapping[str, list[str]], still_cited: Mapping[str, list[str]]
+) -> tuple[str, ...]:
+    return tuple(source for source in sorted(pages_citing) if source not in still_cited)
+
+
+def _is_judged(change: Change) -> bool:
+    """Whether the topic stored a source on the base and the change touches a page or a source."""
+    if not change.base.sources(change.topic):
+        return False
     of_the_topic = {
         path
         for snapshot in (change.base, change.after)

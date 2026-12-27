@@ -33,6 +33,7 @@ from knotica.core.floors.change import (
     is_page,
     may_be_read,
 )
+from knotica.core.floors.preservation import could_clear, lost_sources
 from knotica.core.operation_classes import RecordedCommit, TransactionOperation
 from knotica.core.vault_layout import is_dot_location
 from knotica.core.vcs import GitError, VaultVcs
@@ -62,22 +63,33 @@ class ChangeReader:
     def commit(self, topic: str, commit: str, parent: str) -> Change:
         """The change ``commit`` made to ``topic`` against ``parent``, both given by whole id.
 
-        Its trials are those recorded as applied on the parent: one the commit itself brings
-        is not among them. Raises :class:`UnreadableChangeError` when git cannot list either
-        commit or cannot answer for its files.
+        Its trials are those recorded as applied on the parent that could clear a source the
+        commit loses: one the commit itself brings is not among them. Raises
+        :class:`UnreadableChangeError` when git cannot list either commit or cannot answer for
+        its files.
         """
         base, after = self._snapshot(parent), self._snapshot(commit)
-        trials: list[Trial] = []
+        applied: list[tuple[str, str, _Applied]] = []
         unreadable: list[str] = []
         for name, path in _trial_records(topic, base):
             try:
-                trial = self._trial(topic, name, path, base)
+                record = _parse_record(self._record(base.entries[path]))
             except (_UnreadableRecordError, GitError, ValueError):
                 unreadable.append(name)
                 continue
-            if trial is not None:
-                trials.append(trial)
-        return Change(topic, base, after, tuple(trials), tuple(unreadable))
+            if isinstance(record, _Applied):
+                applied.append((name, path, record))
+        # The trials are read only for a loss, and each costs three reads of git.
+        lost = lost_sources(Change(topic, base, after)) if applied else ()
+        trials: list[Trial] = []
+        for name, path, record in applied:
+            try:
+                windows = record.windows_of_pages(topic)
+                if could_clear(record.recommendation, [one.text for one in windows], lost):
+                    trials.append(self._trial(name, path, base.commit, record, windows))
+            except (GitError, ValueError):
+                unreadable.append(name)
+        return Change(topic, base, after, tuple(trials), tuple(sorted(unreadable)))
 
     def _read_snapshot(self, commit: str) -> Snapshot:
         shown = commit[:_SHOWN_ID_LENGTH]
@@ -100,15 +112,13 @@ class ChangeReader:
             raise UnreadableChangeError(f"git cannot read the files of commit {shown}") from error
         return Snapshot(commit, entries, self._blobs)
 
-    def _trial(self, topic: str, name: str, path: str, base: Snapshot) -> Trial | None:
-        """The trial recorded at ``path``, or ``None`` for a dry run."""
-        record = _parse_record(self._record(base.entries[path]))
-        if isinstance(record, _DryRun):
-            return None
-        writer = self._vcs.last_writer(base.commit, path)
+    def _trial(
+        self, name: str, path: str, base: str, record: _Applied, windows: Iterable[_Passage]
+    ) -> Trial:
+        """The trial recorded at ``path``: who applied it, and what of its windows is the text
+        of a page."""
+        writer = self._vcs.last_writer(base, path)
         applier = _applier(None if writer is None else writer.recorded)
-        # Told by the path alone: a page may be gone from the base since its trial.
-        windows = [passage for passage in record.passages if is_page(passage.path, topic)]
         # A trial's own commit changes no page, so the pages stand there as it examined them.
         pages = {} if writer is None else self._files_at(writer.commit, windows)
         placed: list[str] = []
@@ -177,6 +187,11 @@ class _Applied(BaseModel):
     status: Literal["applied"]
     recommendation: TrialVerdict
     passages: tuple[_Passage, ...]
+
+    def windows_of_pages(self, topic: str) -> list[_Passage]:
+        """The passages cut from the topic's pages. The path alone tells one: a page may be gone
+        from the base since its trial."""
+        return [passage for passage in self.passages if is_page(passage.path, topic)]
 
 
 _Record = _DryRun | _Applied

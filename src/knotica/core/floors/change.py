@@ -197,8 +197,9 @@ class Trial:
 class Change:
     """A topic's base and the state that follows it, with the trials that stand on the base.
 
-    ``unreadable_trials`` names the records of trials that could not be parsed: what one of
-    them would have cleared cannot be told.
+    ``trials`` may leave out one that could clear no loss this change makes: who applied a trial
+    is costly to tell, and is asked only where it matters. ``unreadable_trials`` names the
+    records of trials that could not be read: what one of them would have cleared cannot be told.
     """
 
     topic: str
