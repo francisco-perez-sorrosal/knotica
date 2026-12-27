@@ -13,6 +13,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from knotica.core.floors.change import (
     Another,
     Change,
+    EntryKind,
     NotText,
     Person,
     Snapshot,
@@ -24,7 +25,6 @@ from knotica.core.floors.change import (
 )
 from knotica.core.floors.passages import parse_page
 from knotica.core.floors.verdict import Finding, FloorResult, Outcome
-from knotica.core.page import REQUIRED_FIELDS
 from knotica.core.page import parse_page as split_page
 from knotica.core.vault_layout import SOURCES_DIR
 
@@ -125,10 +125,11 @@ def _pages_citing(
 
 def _damage(change: Change, source: str) -> Finding | None:
     key = citation_key(source)
-    if source not in change.after.entries:
-        return Finding(Outcome.FAILED, None, key, f"{source} is no longer stored.")
-    if change.base.entries[source] == change.after.entries[source]:
+    held, left = change.base.entries[source], change.after.entries.get(source)
+    if left == held:
         return None
+    if left is None or (held.kind is EntryKind.FILE and left.kind is not EntryKind.FILE):
+        return Finding(Outcome.FAILED, None, key, f"{source} is no longer stored.")
     before, after = change.base.read(source), change.after.read(source)
     for blob, side in ((before, "on the base"), (after, "after the change")):
         if isinstance(blob, NotText):
@@ -211,8 +212,15 @@ def _trials_condemning(change: Change, source: str) -> Iterator[Trial]:
 
 
 _FRONTMATTER_FENCE = "---"
-_FRONTMATTER_LINE = re.compile(r"\s*(?:- .*)?$|[A-Za-z_][\w-]*:(?:\s.*)?$")
-_CORE_FIELD = re.compile(rf"(?:{'|'.join(REQUIRED_FIELDS)}):")
+#: A line a frontmatter can hold: an empty or an indented one, an item, a comment, or a field.
+_FRONTMATTER_LINE = re.compile(r"$|\s|-(?:\s|$)|#(?!#)|[A-Za-z_][\w -]*:(?:\s|$)")
+#: A field as the vaults name them. A label in a page's text ("Evidence:") begins with a capital.
+_FIELD = re.compile(r"[a-z_][\w -]*:(?:\s|$)")
+_ITEM = re.compile(r"\s*-(?:\s|$)")
+#: An item that is a key or a link and says nothing about it, as in a page's list of sources.
+_BARE_ITEM = re.compile(
+    r"""\s*-\s+["']?(?:\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)|[^\s"']+)["']?\s*(?:\s\#.*)?$"""
+)
 
 
 def _without_frontmatter(window: str) -> str:
@@ -221,15 +229,24 @@ def _without_frontmatter(window: str) -> str:
     The guillotine cuts a window of lines out of a page's file, so one near the top can hold the
     end of the frontmatter, or stand inside it. The list of sources there cites for the page as a
     whole: left in, a match on a page's tags would clear every source the page lists.
+
+    The window does not say where in the file it stood, so its lines must tell: those above a
+    fence, or all of them, are frontmatter when each has the shape of it and either one is a field
+    or every item is bare. An item that states something, with no field near, is a page's text.
     """
     lines = window.split("\n")
     end = 1 if lines[0] == _FRONTMATTER_FENCE else 0
     while end < len(lines) and _FRONTMATTER_LINE.match(lines[end]):
         end += 1
     closed = end == len(lines) or lines[end] == _FRONTMATTER_FENCE
-    if closed and any(_CORE_FIELD.match(line) for line in lines[:end]):
-        return "\n".join(lines[end + 1 :])
-    return window
+    return "\n".join(lines[end + 1 :]) if closed and _is_frontmatter(lines[:end]) else window
+
+
+def _is_frontmatter(lines: list[str]) -> bool:
+    items = [line for line in lines if _ITEM.match(line)]
+    return any(_FIELD.match(line) for line in lines) or (
+        bool(items) and all(_BARE_ITEM.match(item) for item in items)
+    )
 
 
 def _joined(names: Iterable[str]) -> str:

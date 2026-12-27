@@ -283,13 +283,32 @@ def test_a_changed_source_that_cannot_be_read_on_a_side_is_a_doubt() -> None:
         assert f"cannot be read {side}: {NOT_UTF8}" in finding.reason
 
 
-def test_a_link_put_in_the_place_of_a_source_is_a_doubt() -> None:
-    base = {**SOURCES, PAGE: SILENT}
+@pytest.mark.parametrize("kind", [EntryKind.LINK, EntryKind.SUBMODULE])
+def test_a_source_replaced_by_what_is_no_file_is_no_longer_stored(kind: EntryKind) -> None:
+    held = snapshot({**SOURCES, PAGE: SILENT}, "b" * 40)
+    replaced = {**held.entries, RIVERA_PATH: Entry(kind, "elsewhere")}
 
-    (finding,) = judged(base, base, links=(RIVERA_PATH,)).findings
+    result = preservation.check(Change(TOPIC, held, Snapshot("a" * 40, replaced, held.blobs)))
 
-    assert finding.outcome == Outcome.DOUBTFUL
-    assert "a link stands in for the file" in finding.reason
+    assert result.findings == (
+        Finding(Outcome.FAILED, None, RIVERA, f"{RIVERA_PATH} is no longer stored."),
+    )
+
+
+def test_a_link_on_the_base_that_changes_is_a_doubt() -> None:
+    text = snapshot({**SOURCES, PAGE: SILENT}, "a" * 40)
+    linked = Snapshot(
+        "b" * 40, {**text.entries, RIVERA_PATH: Entry(EntryKind.LINK, "elsewhere")}, text.blobs
+    )
+
+    elsewhere = Snapshot(
+        "a" * 40, {**text.entries, RIVERA_PATH: Entry(EntryKind.LINK, "a third place")}, text.blobs
+    )
+
+    for after in (text, elsewhere):
+        (finding,) = preservation.check(Change(TOPIC, linked, after)).findings
+        assert finding.outcome == Outcome.DOUBTFUL
+        assert "cannot be read on the base: a link stands in for the file" in finding.reason
 
 
 def test_an_unreadable_source_is_no_doubt_when_left_alone_and_a_failure_when_deleted() -> None:
@@ -394,7 +413,43 @@ def test_every_verdict_but_keep_and_qualify_clears(verdict: TrialVerdict) -> Non
             True,
             id="its-list-and-a-claim",
         ),
+        pytest.param(
+            (f"  - {OKAFOR}\n  - {RIVERA}\ndescription: It rises\n---\n",),
+            False,
+            id="a-list-above-a-field-of-any-name",
+        ),
+        pytest.param(
+            (f"  - {RIVERA}\naliases:\n  - It rises\n---\n# A",),
+            False,
+            id="a-list-above-another-list",
+        ),
+        pytest.param(
+            (f"  - {OKAFOR}\n  - {RIVERA}\n---\n# It rises\n",), False, id="a-list-that-comes-last"
+        ),
+        pytest.param(
+            (f'  - "[[sources/{TOPIC}/{RIVERA}|the study]]"\n---\n# It rises\n',),
+            False,
+            id="a-list-of-links-that-comes-last",
+        ),
+        pytest.param(
+            (f"sources: [{RIVERA}]\n# It rises\nsuperseded_by:\n---",), False, id="a-comment"
+        ),
+        pytest.param(
+            (f"  - {RIVERA}\nlast reviewed: today\nsummary: >\n  It rises.\n---",),
+            False,
+            id="a-field-over-several-lines",
+        ),
+        pytest.param(
+            (f"  - {RIVERA}\ndescription: It rises\naliases:\n  - Tides",),
+            False,
+            id="inside-the-frontmatter-with-no-field-of-the-core",
+        ),
         pytest.param((f"- {CITING}\n- More\n\n---\n\nText",), True, id="items-above-a-rule"),
+        pytest.param((f"- {CITING}\n- More\n---\nText",), True, id="items-close-above-a-rule"),
+        pytest.param((f"Evidence:\n- {CITING}\n- More",), True, id="items-below-a-label"),
+        pytest.param((f"Source: {RIVERA}",), True, id="a-label-alone"),
+        pytest.param((f"- It rises:\n  - {RIVERA}\n- More",), True, id="a-key-below-its-claim"),
+        pytest.param((f"---\n# Tides ({RIVERA})\n\n- It rises.",), True, id="a-title"),
         pytest.param((f"sources: one.\n{CITING}",), True, id="text-that-begins-as-a-field-does"),
         pytest.param((f"sources: {CITING}\nMore text.",), True, id="a-field-in-the-text"),
     ],
