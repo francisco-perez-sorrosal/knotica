@@ -141,13 +141,13 @@ Package counts step 2.3 added, counted as the `*.py` files directly in each pack
 
 ### Planned in step 3.1 (deterministic floors)
 
-Nothing in this section is built. The step lands in two parts, and the gate does not change in the first. A row moves to `Built`, and the counts below move, in the commit that adds its modules.
+Part one is built; part two is not. The step lands in two parts, and the gate does not change in the first. Part one's rows moved to `Built`, and the counts below moved, in one commit after its modules; a row of part two does the same when its modules exist.
 
 | Component | Responsibility | Status |
 |---|---|---|
-| `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and the gate. Only `read` and `replay` touch git (`dec-draft-4066cbd2`, `dec-draft-b1098839`) | Planned, part one |
-| `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-draft-4066cbd2`) | Planned, part one |
-| `core/vcs_trees.py` | A `VaultVcs` mixin: a commit's whole tree with object ids, the bytes of many objects by id, and the default branch's own line with what each commit changed | Planned, part one |
+| `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and, in part two, the gate. Only `read` and `replay` touch git (`dec-draft-4066cbd2`, `dec-draft-b1098839`) | Built |
+| `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-draft-4066cbd2`) | Built |
+| `core/vcs_trees.py` | A `VaultVcs` mixin: a commit's whole tree with object ids, the bytes of many objects by id, the default branch's own line with what each commit changed, and the commit that last wrote a path | Built |
 | `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: floors, record, evaluation, ending, record. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Planned, part two |
 | `core/records/floor_verdict.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it, written by the gate and never pruned (`dec-draft-465ac657`) | Planned, part two |
 | `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-draft-b80f3a23`) | Planned, part two |
@@ -169,9 +169,10 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | Package | Modules |
 |---|---|
 | `src/knotica/` | 1 |
-| `src/knotica/cli/` | 33 |
-| `src/knotica/core/` | 109 |
+| `src/knotica/cli/` | 34 |
+| `src/knotica/core/` | 110 |
 | `src/knotica/core/catalog/` | 14 |
+| `src/knotica/core/floors/` | 14 |
 | `src/knotica/core/gapfill/` | 7 |
 | `src/knotica/core/goals/` | 10 |
 | `src/knotica/core/notes/` | 8 |
@@ -190,7 +191,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 | `src/knotica/programs/` | 2 |
 | `src/knotica/search/` | 4 |
 | `src/knotica/service/` | 3 |
-| `src/knotica/store/` | 2 |
+| `src/knotica/store/` | 3 |
 
 <!-- aac:end -->
 

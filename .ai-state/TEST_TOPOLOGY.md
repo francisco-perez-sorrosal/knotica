@@ -298,6 +298,7 @@ selectors:
       - tests/test_store.py
       - tests/test_store_links.py
       - tests/test_store_read_as_stored.py
+      - tests/test_store_tree.py
       - tests/test_vault_layout.py
       - tests/test_vcs_refs.py
       - tests/test_writer_floor.py
@@ -328,6 +329,7 @@ selectors:
     arg:
       - tests/core/catalog/
       - tests/core/charter/
+      - tests/core/floors/
       - tests/core/session/
       - tests/test_access_decision.py
       - tests/test_access_refusal_fix.py
@@ -354,6 +356,7 @@ selectors:
       - tests/test_core_topics.py
       - tests/test_topics_listing.py
       - tests/test_datasets_inventory.py
+      - tests/test_default_branch_tip.py
       - tests/test_errors.py
       - tests/test_eval_characterization.py
       - tests/test_file_size_ratchet.py
@@ -414,6 +417,7 @@ selectors:
       - tests/test_vcs_history.py
       - tests/test_vcs_history_canary.py
       - tests/test_vcs_trailers.py
+      - tests/test_vcs_trees.py
       - tests/test_goals_approval.py
       - tests/test_goals_check_core.py
       - tests/test_goals_check_run.py
@@ -456,6 +460,7 @@ file_dependencies:
   - "src/knotica/core/process_model.py"
   - "src/knotica/core/prompts.py"
   - "src/knotica/core/catalog/"
+  - "src/knotica/core/floors/"
   - "src/knotica/core/records/"
   - "src/knotica/core/session/"
   - "src/knotica/core/retrieval_diagnostics.py"
@@ -477,6 +482,7 @@ file_dependencies:
   - "src/knotica/core/vcs_branches.py"
   - "src/knotica/core/vcs_content.py"
   - "src/knotica/core/vcs_history.py"
+  - "src/knotica/core/vcs_trees.py"
   - "src/knotica/core/operations/__init__.py"
   - "src/knotica/core/operations/create_topic.py"
   - "src/knotica/core/operations/curate_example.py"
@@ -668,6 +674,8 @@ selectors:
       - tests/test_cli_canary_looks.py
       - tests/test_cli_canary_vault_flag.py
       - tests/test_cli_eval_canary_line.py
+      - tests/test_cli_floors.py
+      - tests/test_cli_floors_bytes.py
       - tests/test_mode_selection.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
