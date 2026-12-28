@@ -895,7 +895,12 @@ Quotations that are true and fail:
 - A quotation that ends at a word whose raised note mark is one character (`trial¹`) fails; after a full stop, or with `<sup>`, it passes.
 - A quotation that begins after a closing bracket with no space where the source has none (`(see below)five words`), or after a dash glued to a bracket (`(LSTM)-five words`), fails.
 - A quotation that ends at a per cent before a glued dash and a figure that is no range (`fell by 5%-10 patients left`) fails.
-- A quotation across two list items, two table rows, or a paragraph and the heading after it fails, since a Markdown mark stands between them. Paragraph and paragraph, heading and paragraph, and block quote and paragraph pass.
+- A quotation across two blocks that stand next to each other passes, with or without the mark between them: folding also drops, at the start of a line, the bullet of a list item (`-`, `*`, `+`) and the hashes of a heading, and the pipes of a table that has its row of rules (`|---|`). It drops no digit and keeps a mark that may carry meaning, so these fail unless the quotation shows what stands between:
+  - two numbered items: the number stays (`ran to the end. 2. Then it stopped` passes, without `2.` it fails);
+  - an item that opens with a figure or with a letter standing alone (`- 5 degrees`, `- x is the input`), where the bullet may be a sign;
+  - two table cells, or a line's end and the heading after it, that would read as one figure or range (`3 | 500`, `3 | - | 5`).
+
+  Marks inside a block of code or a `$$` formula stay too, as do the check box of a task item, a horizontal rule and the underline of a heading written with one. Before a word, a sign at the start of a line counts as a bullet: from `Adam`, a line's end, `+ weight decay`, both `Adam + weight decay` and `Adam weight decay` pass, and `Adam - weight decay` fails.
 - A quotation over a word or figure the source writes with an escape (`\[12\]`) reads doubtful, true or not; the folding keeps the backslash.
 - A quotation holding `R&amp;D`, `<br>`, `max\_tokens` or `[the model][1]` is kept as written, so a faithful quotation over one can fail.
 - A quotation whose pieces stand in the topic's own prose with the dots dropped fails. The same words in single quotation marks, or in a block quote, read doubtful as the topic's own.
