@@ -1,7 +1,7 @@
 # Floors falsifier: measurement record
 
 **Drafted:** 2026-12-26. **Status:** the rule is adopted; its mechanics were written on 2026-12-28, before
-the replay ran on any vault of the owner's; nothing is counted.
+the replay ran on any vault of the owner's; two verdicts are audited, and the first reading is "cannot tell yet".
 **Step:** 3.1, deterministic floors. **Rule:** adopted by the owner on 2026-12-26, at the step's intake.
 
 This record is committed before any floor exists. The rule and its bounds do not change after the first
@@ -139,26 +139,28 @@ one's parent to the last. This replaces "a replayed commit" as the counted unit 
 parameters; the bounds, the audit question and the seed stand. It lowers the count of failures, and it was
 chosen after they were seen: a reader should weigh a first reading with that in mind.
 
-**Left to the owner, before any verdict is audited: what one stream of the replay is.** The command draws
-for each topic. Whether the replay is read for each topic apart, with up to 30 failed verdicts each, or as
-one stream over all vaults, is asked of the owner with the counts of failed verdicts in view and before the
-owner reads a single verdict. The counts are seen before that choice; no answer of the audit is.
+**One stream of the replay is all vaults together**, by the owner's answer of 2026-12-28. The coordinator asked
+it after the first two verdicts were audited, where this record said before. It could not change which were
+read: only two verdicts had failed, and both were audited. The passing verdicts are drawn from the one stream
+by the same ranking.
 
 ## Audited verdicts
 
-Nothing is audited yet. One row is added per audited verdict, in the order of the audit.
+One row is added per audited verdict, in the order of the audit.
 
 | # | Stream | Verdict id | Vault and topic | Floors that failed | The owner's answer | Wrong |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 1 | replay | `build-journal.ec3f5f64364f` | `knotica-memory`, `build-journal` | quotations | "No, not as it was" | no |
+| 2 | replay | `memory-core.9f5e336a09cf` | `knotica-memory`, `memory-core` | structure (lint reads `pg8000` as a key, `td-073`) | "Yes, I would have accepted it" | yes |
 
 ## Readings
 
-No reading has been taken.
+The first reading ran the replay with `--within 10 --seed floors-reading-1` at `2d9f13f7`, rules version 1, on the
+vault commits named above. The owner's reading of ten passing verdicts is still to come.
 
 | Date | Stream | Verdicts read | Failing | Audited | Wrong | Planted faults | Reading |
 |---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 2026-12-28 | replay | 56 | 2 | 2 | 1 | pass in full | cannot tell yet |
 
 ## What the rule cannot tell
 
