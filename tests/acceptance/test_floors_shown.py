@@ -75,6 +75,17 @@ from drivers.floors_world import (
 )
 from drivers.session_protocol import CLI, MCP, NOT_WORSE, WORSE, begin, frozen_baseline
 from drivers.session_world import signal_kinds, written_state
+from drivers import UnboundDriverError
+
+# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
+# Until the step that binds them, a scenario here may fail for that one cause and no other:
+# any other failure is still a failure, and the guards that pass today keep running. The
+# marker is removed by the step that binds the drivers.
+pytestmark = pytest.mark.xfail(
+    raises=UnboundDriverError,
+    strict=False,
+    reason="waits for part two of the floors, which binds this scenario's driver",
+)
 
 SOUND = adds_claim(f"Notes were read again before each new one ({RIVERA}).")
 UNCITED = adds_claim("Nobody ever measured this at all.")

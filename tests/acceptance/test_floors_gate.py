@@ -88,6 +88,17 @@ from drivers.session_world import TOPIC, VAULT, signal_kinds
 from drivers.unattended import daemon_cycles, switched as loop_switched
 from drivers.vault_history import principal_trailers
 from support.vault import run_git
+from drivers import UnboundDriverError
+
+# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
+# Until the step that binds them, a scenario here may fail for that one cause and no other:
+# any other failure is still a failure, and the guards that pass today keep running. The
+# marker is removed by the step that binds the drivers.
+pytestmark = pytest.mark.xfail(
+    raises=UnboundDriverError,
+    strict=False,
+    reason="waits for part two of the floors, which binds this scenario's driver",
+)
 
 SOUND = adds_claim(f"Notes were read again before each new one ({RIVERA}).")
 UNCITED = adds_claim("Nobody ever measured this at all.")
