@@ -66,6 +66,11 @@ at the commit that is read. The suite holds changes that must fail a floor and c
 | A stored source whose body was changed, or that was deleted | A page that gains text and loses none |
 | A new lint finding | A quotation that runs across two passages standing next to each other in its source |
 
+The suite is `tests/acceptance/test_floors_planted_faults.py`, and it holds every row but the last of
+the right column. That row came with the owner's answer of 2026-12-27 and is held by
+`test_a_quotation_may_run_across_two_passages_that_stand_next_to_each_other` in
+`tests/core/floors/test_quotations.py`; a reading counts only when that test passes as well.
+
 The owner worded the splice on 2026-12-27, before any floor was read: a quotation that runs across two
 passages standing next to each other in its source leaves nothing out, so it is no splice and passes. The
 same day the owner settled three more rules, each recorded in `ROADMAP.md` section 4: a quotation whose

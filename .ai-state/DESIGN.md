@@ -141,7 +141,7 @@ Package counts step 2.3 added, counted as the `*.py` files directly in each pack
 
 ### Planned in step 3.1 (deterministic floors)
 
-Part one is built; part two is not. The step lands in two parts, and the gate does not change in the first. Part one's rows moved to `Built`, and the counts below moved, in one commit after its modules; a row of part two does the same when its modules exist.
+Part one is built; part two is not. The step lands in two parts, and the gate does not change in the first, but for one landed reading: every read of the default branch now goes through `VaultVcs.default_ref()`, so a tag of the branch's name no longer stands in for it. Part one's rows moved to `Built`, and the counts below moved, in one commit after its modules; a row of part two does the same when its modules exist.
 
 | Component | Responsibility | Status |
 |---|---|---|
@@ -690,7 +690,7 @@ The goals harness's eight decisions (roadmap step 2.1, built) are proposed draft
 - `dec-159`: the progress journal is kept per topic.
 - `dec-150`: the goals and session-layer surface.
 
-The deterministic floors' five decisions (roadmap step 3.1, planned) are proposed drafts:
+The deterministic floors' six decisions (roadmap step 3.1, part one built) are proposed drafts:
 
 - `dec-draft-4066cbd2`: the floors are pure functions over two git trees, and lint reads a commit through a read-only store.
 - `dec-draft-6448be23`: one content gate judges work and source candidates, the floors first.

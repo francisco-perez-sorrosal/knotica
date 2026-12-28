@@ -828,7 +828,7 @@ Each finding in `floors.<floor>.findings`:
 | `reason` | One line of words. |
 | `matched_by` | For a quotation found in a stored source: `exact`, `normalized`, `dehyphenated` or `elided`. Otherwise `null`. |
 
-Nulls, in one list: `committed_at`, `principal`, `audit` (no seed), `topic_size` (a side, or the whole, when a file cannot be measured), `ratio` (no stored source), `before_bytes` and `after_bytes` (the page is not on that side), `page` (no single page), `matched_by`.
+Nulls, in one list: `committed_at`, `principal`, `audit` (no seed), `topic_size.before` and `topic_size.after` (a file of that side cannot be measured), `ratio` (no stored source), `before_bytes` and `after_bytes` (the page is not on that side), `page` (no single page), `matched_by`.
 
 ### Traceability
 
@@ -844,7 +844,7 @@ A key in plain text matches only sources of the topic. A link reaches any topic'
 **Outcomes.** A new claim:
 
 - fails when it cites no stored source, or links to a source that is not stored;
-- reads doubtful when none of its cited sources is a file of its own (a link or submodule stands there), and when it would otherwise fail while a page of the topic on the base cannot be read (whether it is new cannot then be told);
+- reads doubtful when none of its cited sources is a file of its own (a link or submodule stands there), and when it would otherwise fail while a page of the topic on the base cannot be read (whether it is new cannot then be told). One such page, touched by the change or not, keeps every claim of its topic from failing until it is repaired;
 - passes otherwise.
 
 A page that cannot be read on either side gives a doubtful finding for that page. Whether a source supports a claim is not judged.
@@ -855,8 +855,9 @@ A page that cannot be read on either side gives a doubtful finding for that page
 - A key that holds a space or a double joiner can be cited only by a link.
 - Capitals in a source path below the topic folder (`sources/<Topic>/...`, `Rivera2021Tides.md`) read as not stored, and the claim fails; this errs toward failing.
 - A picture stored below `sources` and linked by a claim reads as not stored, and the claim fails.
-- A reference link whose label the page gives a web address does not cite its key.
-- A dead source link beside a sound citation is not seen when its shown text holds brackets three deep or an escaped bracket, when its reference's address stands on the line after its label or opens an item, when it is an image tag, or when it is `<img src>`; the claim then passes on the sound citation.
+- A reference link written `[text][key]`, whose label the page gives a web address, does not cite its key; `[key]` and `[key][]` do.
+- A claim written as prose, or on a page with no "Key claims" heading, is not seen.
+- A dead source link beside a sound citation is not seen when its shown text holds brackets three deep or an escaped bracket, when its reference's address stands on the line after its label or opens an item, or when it is an `<img src>` tag (a Markdown picture, `![x](...)`, is seen); the claim then passes on the sound citation.
 
 ### Quotations
 
@@ -864,7 +865,7 @@ A page that cannot be read on either side gives a doubtful finding for that page
 
 A quotation is judged when it is new: no page of the topic on the base holds the same folded words citing the same source.
 
-**Folding.** Two texts read the same when their foldings are equal. Folding drops layout: white space, letter case (lower case only), typographic variants of quotes, dashes and hyphens, Markdown marks (emphasis, code spans, links, block-quote marks, comments, and at the start of a line the bullet of a list item, the hashes of a heading and the pipes of a table that has its row of rules), and joined-letter ligatures are written out. It keeps digits, signs, accents, raised figures and fractions. A line-break hyphen is joined to the word after it, by the third rule below.
+**Folding.** Two texts read the same when their foldings are equal. Folding drops layout: white space, letter case (lower case only), typographic variants of quotes, dashes and hyphens, Markdown marks (emphasis, code spans, links, block-quote marks, and at the start of a line the bullet of a list item, the hashes of a heading and the pipes of a table that has its row of rules), and joined-letter ligatures are written out. It keeps digits, signs, accents, raised figures and fractions. A line-break hyphen is joined to the word after it, by the third rule below.
 
 **Matching.** The words are sought in the cited stored sources, by four rules in this order; the first that finds them in any cited source gives `matched_by`:
 
@@ -880,13 +881,16 @@ The words must stand whole. A place where the words begin or end inside a longer
 **Outcomes.** A quotation:
 
 - passes when the words are found in a cited stored source, with its `matched_by`;
-- reads doubtful when any of these holds: the words are found only in another stored source the passage does not cite; the words stand in the topic's own prose (outside quotation marks, on any page of the topic); an elided quotation's pieces stand in order but more than 300 characters apart; it holds an editor's words in square brackets that no cited source has beside the same word; a cited stored source cannot be read; the page cannot be read;
-- fails otherwise. A passage that cites only sources that are not stored fails with `<key> is not stored`, and a dead link beside a stored source adds nothing to the doubt.
+- fails when its passage cites only sources that are not stored, with `<key> is not stored`, wherever else the words stand;
+- otherwise reads doubtful when any of these holds: the words are found only in another stored source the passage does not cite; the words stand in the topic's own prose (outside quotation marks, on any page of the topic); an elided quotation's pieces stand in order but more than 300 characters apart; it holds an editor's words in square brackets that no cited source has beside the same word; a cited stored source cannot be read; the page cannot be read;
+- fails otherwise. A dead link beside a stored source changes nothing: the stored source decides.
 
 **Limits, quotations.** Each line is a case as measured.
 
 Quotations that are true and fail:
 
+- A set-off phrase of five words or more in double quotation marks, in a passage that cites a source, fails when the source does not hold it: the floor cannot tell it from a false quotation.
+- A quotation over a comment in the source (`one <!-- x --> two`) fails: the folding keeps the comment.
 - A quotation that begins after a suspended hyphen (`pre- and post-test`, then `and post-test scores were kept`) fails. The owner accepted this limit.
 - A quotation that begins after an en dash glued to the word before it (`the end– five words`) fails.
 - A quotation cut at a spaced dash between two figures that is not a range (`5 samples` from `in 2019 – 5 samples`) fails.
@@ -909,6 +913,7 @@ Quotations that are true and fail:
 
 False quotations that pass:
 
+- An ellipsis that hides a "not" passes: the pieces stand in order, and what was left out is not read.
 - `10` from `10—12` passes, since a long dash parts the two figures; `significant` from `non—significant` passes by design.
 - `5 samples` from `#5`, `№5`, `€ 5`, `+ 5` or `\geq 5` passes; `10` from `10 ± 5` passes; a bound or unit cut off in words (`10 percent`, `at least 5`) passes.
 - `important` from `non-<br>important` passes.
@@ -934,16 +939,20 @@ Speed: an elided quotation whose last piece cuts a figure takes about 17 seconds
 
 The topic's `lint_check` rules run over the base and over the change, with the same code. Each finding is identified by its check, its page and its message; a frontmatter line number in a message is ignored. A finding the change holds more often than the base fails the floor, and a finding the change removes passes. Structure examines the topic's files the change touches.
 
-A finding may be doubtful instead, when a file the lint cannot read could account for it. A file cannot be read when git gives no text for it (not UTF-8, a link or a submodule). A missing page or a missing index entry may come from an unread file that holds a link; an unresolved link or citation may come from a folder reached through a link that is not followed. A touched file of the topic that cannot be read is doubtful; a lint run that raises is doubtful for its side.
+A finding may be doubtful instead, when a file the lint cannot read could account for it. A file cannot be read when git gives no text for it (not UTF-8, a link or a submodule). A missing page or a missing index entry may come from an unread file that holds a link; an unresolved link or citation may come from a folder reached through a link that is not followed. A page of the topic that cannot be read is doubtful, touched by the change or not, so no later verdict of that topic reads structure as passed until it is repaired; a lint run that raises is doubtful for its side.
 
 **Limits, structure.**
 
+- One wiki link that leaves the vault (`[[../../x]]`, `[[/x]]`), on any page of any topic or in a private note, makes lint raise, and structure then reads doubtful for every topic and never fails until the link is gone.
+- A list where frontmatter wants a word (`confidence: [high]`) makes lint raise too, with the same effect on its topic.
+- A linked folder or a submodule inside the topic that the change does not touch gives no doubt: what stands behind it is not seen.
+- Lint reads some words as a citation key, so a page that newly names `pg8000` fails.
 - Names are case-sensitive in this floor. A new link that differs from its file name only in case, or in Unicode form, fails here, while `lint_check` resolves it on a case-insensitive disk such as a Mac's.
 - A dropped index line stays doubtful while any Markdown file of the vault cannot be read, though the line could only be a finding of the topic. This errs toward doubt.
 
 ### Source preservation
 
-A stored source is a file of the topic's `sources` folder. Its key is its file name without `.md`. A page cites a source when its body cites it, or its frontmatter `sources` field names it (the frontmatter counts here, unlike for claims). A source is lost when some page of the topic cites it on the base and no page cites it after the change.
+A stored source is a file of the topic's `sources` folder; another topic's stored source that a page of this topic cites is judged for loss as well. Its key is its file name without `.md`. A page cites a source when its body cites it, or its frontmatter `sources` field names it (the frontmatter counts here, unlike for claims). A source is lost when some page of the topic cites it on the base and no page cites it after the change.
 
 **Damage fails.** A stored source that the change deletes, or replaces with something that is not a file, fails as no longer stored. A source whose text changes fails when the bytes after its frontmatter differ; a change to its frontmatter alone passes. A changed source that cannot be read on the base, or on the change side without bytes, is doubtful. A source the change does not touch is not compared.
 
@@ -964,6 +973,8 @@ A failed loss names each applied trial that examined the source by someone other
 
 **Limits, source preservation.**
 
+- Text moved between two pages in two commits, removed in the first, can read as a lost source.
+- A key kept in a page's frontmatter alone keeps its source cited, though no passage names it.
 - A trial's window that starts inside a code block can read a key in the code as a citation, so the trial may clear a loss it should not.
 - A window that starts on a line indented by a tab or four spaces misses that line's citation, so a true trial can fail to clear its loss.
 - A window that opens on a closing code fence can miss a citation below it.

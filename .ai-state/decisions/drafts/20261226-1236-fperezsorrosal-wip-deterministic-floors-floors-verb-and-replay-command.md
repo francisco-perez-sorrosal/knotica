@@ -88,8 +88,7 @@ already means `best` or `latest`. In the reference a "look" is a billed evaluati
 
 - **Falsifier:** a client that turns the loop's switch when it was asked for the floors', or the reverse; a person who
   cannot find the replay from the switch's preview; or a reader that takes `doubtful` for a refusal.
-- **Steelmanned runner-up:** `improve floors replay`. The three acts share a subject, and a group's `--help` is the
-  cheapest documentation there is. It loses to an approved limit, not to a better design, and the switch's
-  `condition` names the command to make up for it.
-- **Reversal trigger:** a second command about the floors that is neither the read nor the switch. The group is then
-  worth its unit, and the replay should move under it with its old name kept for a release.
+- **Steelmanned runner-up:** `improve replay`, the interface designer's choice. It needs no command group, so one
+  unit fewer. It loses because steps 3.3 and 5.2 bring two more replays, and the bare word would name only one.
+- **Reversal trigger:** the later replays land as one command that takes what to replay as an argument. The floors'
+  replay should then join it, with its old name kept for a release.
