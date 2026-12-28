@@ -31,7 +31,7 @@ RECORDED_RULES_VERSION = 1
 #: the rules before it. An outcome did move since the first digest recorded here: a quotation that
 #: cites only a source that is not stored fails, wherever else its words stand.
 #: Since then the replay can join commits into one change, and joins none unless it is asked to.
-RECORDED_CODE_DIGEST = "80312f4fedcc2918cf8b2599bb428e1309d498561e559440851e7cad771271b9"
+RECORDED_CODE_DIGEST = "384978da991cafec74456c83dda97416c3f968306f0124609d0571362a05d797"
 
 _SOURCE = Path(knotica.__file__).parent
 

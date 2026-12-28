@@ -14,7 +14,8 @@ from knotica.core.floors.replay import TopicReplay, replay
 from knotica.core.floors.verdict import Floor, Outcome
 from knotica.core.operation_classes import TransactionOperation, render_trailer_block
 from knotica.core.principal import Principal
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.vcs_trees import TreeEntry
 from support.vault import git_head_sha, run_git
 
 from .test_replay import _break_the_date_of_the_tip, _lose_the_tree_of
@@ -257,6 +258,37 @@ def test_a_commit_whose_tree_is_lost_is_alone_and_so_is_the_one_read_against_it(
     assert runs(replayed(vault)) == [made[:1], made[1:2], made[2:3], made[3:]]
 
 
+def test_two_undated_commits_side_by_side_are_not_joined(vault: Path) -> None:
+    undated = []
+    for nth in range(2):
+        commit(vault, {PAGE: page(f"{CITING} Edit {nth}.")}, at=nth * MINUTE)
+        undated.append(_break_the_date_of_the_tip(vault))
+
+    assert runs(replayed(vault)) == [[sha] for sha in undated]
+
+
+class _CannotList(VaultVcs):
+    """A vault in which git cannot list the files of one commit."""
+
+    lost = ""
+
+    def tree_entries(self, commit: str) -> dict[str, TreeEntry]:
+        if commit == self.lost:
+            raise GitError("cannot list")
+        return super().tree_entries(commit)
+
+
+def test_a_commit_read_against_one_git_cannot_list_is_alone(vault: Path) -> None:
+    vcs = _CannotList(vault)
+    vcs.lost = commit(vault, {"log.md": "a line\n"}, at=0)
+    made = edits(vault, MINUTE, 2 * MINUTE)
+
+    (found,) = replay(vcs, TOPIC, within_minutes=WITHIN).topics
+
+    assert runs(found) == [made[:1], made[1:]]
+    assert outcomes(found) == [Outcome.DOUBTFUL, Outcome.PASSED]
+
+
 # --- what stands between, and other topics --------------------------------------------------------
 
 
@@ -285,6 +317,24 @@ def test_another_topics_file_that_a_commit_of_the_run_changed_is_named_as_not_ju
 
     assert run.verdict.not_judged == (TIDE,)
     assert run.verdict.outcome is Outcome.DOUBTFUL
+
+
+def test_another_topics_file_that_only_the_last_commit_changed_is_named_too(vault: Path) -> None:
+    edits(vault, 0)
+    commit(vault, {PAGE: page(f"{CITING} Later."), TIDE: page("Changed.")}, at=MINUTE)
+
+    (run,) = replayed(vault).judged
+
+    assert run.verdict.not_judged == (TIDE,)
+
+
+def test_an_index_line_a_commit_between_dropped_fails_the_run(vault: Path) -> None:
+    edits(vault, 0)
+    commit(vault, {"index.md": index(TIDE), TIDE: page("Between.")}, at=MINUTE)
+    commit(vault, {PAGE: page(f"{CITING} Later.")}, at=2 * MINUTE)
+
+    assert outcomes(replayed(vault, within=0), Floor.STRUCTURE) == [Outcome.PASSED] * 2
+    assert outcomes(replayed(vault), Floor.STRUCTURE) == [Outcome.FAILED]
 
 
 def test_what_a_commit_between_did_to_the_topics_sources_is_part_of_the_run(vault: Path) -> None:
@@ -319,9 +369,10 @@ def test_the_counts_are_of_commits_and_the_outcomes_of_verdicts(vault: Path) -> 
         (NIGHT_RUN, "night-run"),
         (Principal("agent", "night-run", "cli"), "night-run"),
         (Principal("agent", "day-run", "mcp"), None),
+        (Principal("policy", "night-run", "mcp"), None),
         (None, None),
     ],
-    ids=["the-same", "by-another-surface", "another", "unnamed"],
+    ids=["the-same", "by-another-surface", "another", "another-kind", "unnamed"],
 )
 def test_a_run_names_the_principal_only_when_all_its_commits_name_it(
     vault: Path, second: Principal | None, named: str | None

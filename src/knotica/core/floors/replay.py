@@ -205,7 +205,10 @@ def _joins(
         return False
     if abs(commit.committed_at - before.committed_at) > within_minutes * _SECONDS_PER_MINUTE:
         return False
-    return all(one.paths is not None and reader.can_list(one.sha) for one in (before, commit))
+    if before.paths is None or commit.paths is None:
+        return False
+    sides = (before.first_parent, before.sha, commit.first_parent, commit.sha)
+    return all(side is None or reader.can_list(side) for side in sides)
 
 
 def _judged(reader: ChangeReader, topic: str, run: _Run) -> JudgedRun:

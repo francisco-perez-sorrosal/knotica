@@ -741,14 +741,15 @@ An author may write a page that links to another page and write that other page 
 **What a run is.** With a number above 0, the commits of a topic that would be judged alone are taken in the line's order, oldest first. A commit joins the one before it when their committer dates are at most that many minutes apart; a gap of exactly that many joins. The gap is to the topic's judged commit before it, not to the run's first, so a run may last longer than the number given. Each topic has its own runs. A commit between two of a run that changes no page of the topic neither parts the run nor counts in it.
 
 - **A date that goes backwards** counts as the distance between the two dates: a commit dated a little before the one it follows joins it, one dated further back than the minutes given starts a new run.
-- **A commit that cannot be judged alone is never joined**: one with no readable committer date, one whose files git cannot list, and one whose changed paths git cannot list. It has its own verdict, and the commits on its two sides are in different runs.
+- **A commit that cannot be judged alone is never joined**: one with no readable committer date, one whose files, or whose first parent's files, git cannot list, and one whose changed paths git cannot list. It has its own verdict, and the commits on its two sides are in different runs.
 
 **What its verdict says.** A run has one verdict. It is read as one change from tree to tree: `base` is the first parent of its first commit, `commit` is its last commit, and the id is made from the last commit. Only trials recorded on that base count. `committed_at` and `subject` are the last commit's. `principal` is the one that every commit of the run names, by kind and id, and `null` otherwise. A run of one commit has the verdict that commit has alone.
 
 **What stands between.** The change from tree to tree also holds what the commits between those of the run did.
 
-- Another topic's file is listed in `not_judged`, and makes the verdict doubtful, only when a commit of the run changed it. Other topics' work in the commits between is left out.
-- What a commit between did to the topic's own stored sources is part of the run: a source damaged there fails the run, though that commit alone gets no verdict.
+- Another topic's file is listed in `not_judged`, and makes the verdict doubtful, only when a commit of the run changed it. Files of other topics that only a commit between changed are not listed. Leaving them out of that list is all that is left out: the floors still read the run's two trees whole.
+- So what a commit between did can move the run's verdict, though no commit of the run did it. It can fail the run: by damaging or removing a stored source the topic holds, cites or quotes (another topic's included), by dropping a line of `index.md`, or by removing a page, or the only link to a page, that the topic counts on.
+- It can also hide a fault of the run: a page written between may be the one a dangling link names, and a file that cannot be read, written between in any topic, can turn a failed structure finding doubtful.
 
 **How it is shown.** The text adds a line under its heading, `commits of a topic at most N min apart are judged as one change`, and the number of commits after each verdict's id: `agentic-systems.971cbf1751ae (3 commits)`. The document gives each verdict its `commits`.
 
@@ -756,7 +757,6 @@ An author may write a page that links to another page and write that other page 
 
 - A fault made and repaired inside a run is not seen. A source lost and cited again, a page added and removed, and a page whose text git has lost and a later commit of the run replaced leave nothing to find.
 - Two unrelated pieces of work close in time read as one, and a fault of either fails both. Only the dates are compared, never the author or the subject.
-- When a commit between removes a page of another topic that this topic links to, the structure floor can fail the run for it.
 - `git diff` of a run's two ids also shows what the commits between did, other topics' work included.
 - One id can name two verdicts: that of a commit alone, and that of the run it ends. Compare two replays only when their `--within` values are equal.
 
