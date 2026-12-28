@@ -280,8 +280,10 @@ def test_the_document_lists_the_verdicts_oldest_first_with_what_each_commit_says
         "tip",
         "rules_version",
         "shrink_threshold",
+        "within_minutes",
         "topics",
     ]
+    assert document["within_minutes"] == 0
     assert (document["vault"], document["tip"]) == (VAULT, history["trims"])
     (topic,) = document["topics"]
     assert list(topic) == [
@@ -308,6 +310,7 @@ def test_the_document_lists_the_verdicts_oldest_first_with_what_each_commit_says
         {"kind": "agent", "id": "night-run"},
     )
     assert second["principal"] is None
+    assert "commits" not in first
     assert topic["verdicts"][3]["page_sizes"][0]["lost_share"] == pytest.approx(0.1999)
 
 
@@ -321,6 +324,94 @@ def test_the_document_draws_the_list_the_text_ends_with(
         "failed": [f"{TOPIC}.{history['fails'][:12]}"],
         "passed": [f"{TOPIC}.{history['trims'][:12]}"],
     }
+
+
+# --- commits joined -------------------------------------------------------------------------------
+
+#: The commits of ``history`` stand a day apart.
+A_DAY = str(24 * 60)
+
+
+def test_the_text_says_of_each_verdict_shown_how_many_commits_it_covers(
+    vault: Path, history: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    passes = commit(vault, {PAGE: SOUND}, "Add a sound line", day=10)
+    shrinks = commit(vault, {LONG: "x" * 100 + "\n"}, "Cut it again", day=20)
+    run = f"{TOPIC}.{history['trims'][:12]} (4 commits)"
+
+    text = printed(capsys, "--within", A_DAY, "--seed", "7")
+
+    head, _, rest = text.partition("  FAILED\n")
+    assert head.splitlines()[2:7] == [
+        "commits of a topic at most 1440 min apart are judged as one change",
+        "",
+        TOPIC,
+        "  commits   7 on the line, 6 judged, 1 not judged",
+        "  verdicts  1 failed, 1 doubtful, 1 passed, 0 not applicable",
+    ]
+    assert rest == "\n".join(
+        [
+            f"  {run}",
+            "    2026-03-05T09:12:44Z  Trim the short page",
+            f"    git diff {history['first'][:12]} {history['trims'][:12]}",
+            "    traceability failed, 3 examined",
+            f"      {PAGE}",
+            "        BAD nobody measured this",
+            "        It cites no source.",
+            "",
+            "  DOUBTFUL",
+            f"  {TOPIC}.{shrinks[:12]} (1 commit)  1 page marked for size",
+            "",
+            "  PAGES THAT SHRANK",
+            f"  {run}  87.0%  marked  {LONG}",
+            f"  {TOPIC}.{shrinks[:12]} (1 commit)  22.3%  marked  {LONG}",
+            f"  {run}  19.9%  {SHORT}",
+            "",
+            "  AUDIT LIST, seed 7",
+            "  failed, 1 of 1",
+            f"    {run}  traceability",
+            "  passed, 1 of 1",
+            f"    {TOPIC}.{passes[:12]} (1 commit)",
+            "",
+        ]
+    )
+
+
+def test_the_document_counts_the_commits_of_each_verdict_and_states_the_minutes(
+    vault: Path, history: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    passes = commit(vault, {PAGE: SOUND}, "Add a sound line", day=10)
+
+    document = answered(capsys, "--within", A_DAY)
+
+    (topic,) = document["topics"]
+    assert document["within_minutes"] == 1440
+    assert topic["commits"] == {"on_line": 6, "judged": 5, "not_judged": 1}
+    assert [(v["commit"], v["commits"]) for v in topic["verdicts"]] == [
+        (history["trims"], 4),
+        (passes, 1),
+    ]
+    assert sum(topic["verdicts_by_outcome"].values()) == len(topic["verdicts"])
+    run = topic["verdicts"][0]
+    assert (run["base"], run["committed_at"], run["subject"], run["principal"]) == (
+        history["first"],
+        "2026-03-05T09:12:44Z",
+        "Trim the short page",
+        None,
+    )
+
+
+@pytest.mark.parametrize("value", ["-1", "ten", "1.5", "", "+5", " 5", "1_0", "٣"])
+def test_minutes_that_are_no_whole_number_of_zero_or_more_are_a_misuse(
+    vault: Path, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    with pytest.raises(SystemExit) as refused:
+        replay_cli("--within", value)
+
+    said = capsys.readouterr()
+    assert refused.value.code == 2
+    assert said.out == ""
+    assert "argument --within: must be a whole number of minutes, 0 or more" in said.err
 
 
 # --- progress -------------------------------------------------------------------------------------

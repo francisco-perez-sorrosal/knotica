@@ -2,7 +2,8 @@
 
 The group holds ``replay`` alone, and with no subcommand only says how it is used. ``replay``
 prints what ``core.floors.replay`` judged of a vault's history and, given a seed, the audit list
-``core.floors.audit`` draws. It writes nothing and calls no model.
+``core.floors.audit`` draws. It writes nothing and calls no model. Given ``--within``, commits
+close in time are judged as one, and each verdict shown says how many it covers.
 
 Two replays of one history print the same bytes: nothing printed reads the terminal, a clock or
 the vault's place on disk, no colour is used and nothing is cut. The bytes are UTF-8 whatever the
@@ -30,7 +31,7 @@ from knotica.core.config import ConfigDiagnosis, ConfigState, diagnose
 from knotica.core.errors import ErrorCode, transport_safe
 from knotica.core.floors.audit import AuditList, draw
 from knotica.core.floors.replay import (
-    JudgedCommit,
+    JudgedRun,
     Progress,
     Replay,
     TopicReplay,
@@ -58,11 +59,13 @@ The floors are four checks a change to a topic must stand on: traceability, quot
 structure and source preservation. They call no model."""
 _DESCRIPTION = """\
 Judge each commit of the default branch's own line that changes a page, by the four floors,
-against its first parent. Read-only: no commit, no file written, no lock, no model called."""
+against its first parent. With --within, commits that follow one another closely are judged as
+one change. Read-only: no commit, no file written, no lock, no model called."""
 _EXAMPLES = """\
 examples:
   knotica improve floors replay
   knotica improve floors replay --topic decision-making --seed 7
+  knotica improve floors replay --within 10
   knotica improve floors replay --json"""
 
 _PROGRESS_EVERY = 100
@@ -119,6 +122,14 @@ def configure(
         help="draw an audit list with this text, taken as written (default: no list)",
     )
     leaf.add_argument(
+        "--within",
+        type=_minutes,
+        default=0,
+        metavar="MINUTES",
+        help="judge a topic's commits at most this far apart as one change "
+        "(default: 0, each commit alone)",
+    )
+    leaf.add_argument(
         "--json",
         action="store_true",
         help="print one JSON document on standard output (default: off, text)",
@@ -147,6 +158,12 @@ def _seed(text: str) -> str:
     return fsencode(text).decode("utf-8", errors="surrogateescape")
 
 
+def _minutes(text: str) -> int:
+    if not (text.isascii() and text.isdigit()):  # ``int`` alone takes signs, spaces and more
+        raise argparse.ArgumentTypeError("must be a whole number of minutes, 0 or more")
+    return int(text)
+
+
 def _run_replay(args: argparse.Namespace) -> int:
     console = common.console_from_args(args, err=_messages())
     diagnosis = diagnose(vault=args.vault)
@@ -155,7 +172,12 @@ def _run_replay(args: argparse.Namespace) -> int:
     name = diagnosis.vault.name
     topic = getattr(args, "topic", None)
     try:
-        replayed = replay(VaultVcs(diagnosis.vault.path), topic, progress=_progress(console))
+        replayed = replay(
+            VaultVcs(diagnosis.vault.path),
+            topic,
+            within_minutes=args.within,
+            progress=_progress(console),
+        )
     except TopicNotFoundError:
         said = f"vault '{name}' holds no topic '{topic}'."
         console.error(_printable(f"{_PROG}: {ErrorCode.TOPIC_NOT_FOUND.value}: {said}"))
@@ -167,10 +189,10 @@ def _run_replay(args: argparse.Namespace) -> int:
     drawn = {one.topic: _drawn(one, args.seed) for one in replayed.topics}
     _set_utf8(console.out)
     if args.json:
-        answer = transport_safe(_replay_document(name, replayed, drawn))
+        answer = transport_safe(_replay_document(name, replayed, drawn, args.within))
         console.data(json.dumps(answer, ensure_ascii=False, indent=2))
     else:
-        console.data(_render(name, replayed, drawn))
+        console.data(_render(name, replayed, drawn, args.within))
     return common.EXIT_SUCCESS
 
 
@@ -210,7 +232,7 @@ def _drawn(topic: TopicReplay, seed: str | None) -> AuditList | None:
 
 
 def _replay_document(
-    vault: str, replayed: Replay, drawn: dict[str, AuditList | None]
+    vault: str, replayed: Replay, drawn: dict[str, AuditList | None], within: int
 ) -> dict[str, object]:
     return {
         "schema_version": _SCHEMA_VERSION,
@@ -218,16 +240,17 @@ def _replay_document(
         "tip": replayed.tip,
         "rules_version": RULES_VERSION,
         "shrink_threshold": float(SHRINK_THRESHOLD),
-        "topics": [_topic_document(topic, drawn[topic.topic]) for topic in replayed.topics],
+        "within_minutes": within,
+        "topics": [_topic_document(topic, drawn[topic.topic], within) for topic in replayed.topics],
     }
 
 
-def _topic_document(topic: TopicReplay, audit: AuditList | None) -> dict[str, object]:
+def _topic_document(topic: TopicReplay, audit: AuditList | None, within: int) -> dict[str, object]:
     return {
         "topic": topic.topic,
         "commits": {
             "on_line": topic.commits_on_the_line,
-            "judged": len(topic.judged),
+            "judged": topic.commits_judged,
             "not_judged": topic.commits_not_judged,
         },
         "verdicts_by_outcome": _counts_document(topic.verdicts_by_outcome),
@@ -235,7 +258,7 @@ def _topic_document(topic: TopicReplay, audit: AuditList | None) -> dict[str, ob
             floor.value: _counts_document(counts)
             for floor, counts in topic.floors_by_outcome.items()
         },
-        "verdicts": [_verdict_document(one) for one in topic.judged],
+        "verdicts": [_verdict_document(one, within) for one in topic.judged],
         "audit": None
         if audit is None
         else {"seed": audit.seed, "failed": list(audit.failed), "passed": list(audit.passed)},
@@ -246,36 +269,39 @@ def _counts_document(counts: dict[Outcome, int]) -> dict[str, int]:
     return {outcome.value: count for outcome, count in counts.items()}
 
 
-def _verdict_document(judged: JudgedCommit) -> dict[str, object]:
-    principal = judged.commit.principal
+def _verdict_document(judged: JudgedRun, within: int) -> dict[str, object]:
+    principal = judged.principal
     return {
         **document(judged.verdict),
         "committed_at": _date(judged.commit),
         "subject": judged.commit.subject,
         "principal": None if principal is None else {"kind": principal.kind, "id": principal.id},
+        **({"commits": len(judged.commits)} if within else {}),
     }
 
 
 # --- the text -------------------------------------------------------------------------------------
 
 
-def _render(vault: str, replayed: Replay, drawn: dict[str, AuditList | None]) -> str:
+def _render(vault: str, replayed: Replay, drawn: dict[str, AuditList | None], within: int) -> str:
     threshold = f"{float(SHRINK_THRESHOLD * 100):g}%"
     lines = [
         f"Replay of the floors over {vault}",
         f"tip {replayed.tip[:_SHOWN_ID_LENGTH]}, rules {RULES_VERSION}, "
         f"a page is marked when it loses {threshold} of its text or more",
     ]
+    if within:
+        lines.append(f"commits of a topic at most {within} min apart are judged as one change")
     for topic in replayed.topics:
         lines += ["", topic.topic, *_count_lines(topic), "", *_table_lines(topic)]
-        lines += _section("FAILED", _failed_lines(topic))
-        lines += _section("DOUBTFUL", _doubtful_lines(topic))
-        lines += _section("PAGES THAT SHRANK", _shrunk_lines(topic))
+        lines += _section("FAILED", _failed_lines(topic, within))
+        lines += _section("DOUBTFUL", _doubtful_lines(topic, within))
+        lines += _section("PAGES THAT SHRANK", _shrunk_lines(topic, within))
         audit = drawn[topic.topic]
         if audit is not None:
             # Its own backslashes doubled, a seed never reads as another one's escapes.
             seed = audit.seed.replace("\\", r"\\")
-            lines += _section(f"AUDIT LIST, seed {seed}", _audit_lines(topic, audit))
+            lines += _section(f"AUDIT LIST, seed {seed}", _audit_lines(topic, audit, within))
     # Escaped here, one line at a time, so nothing a vault holds can break or rewrite a line.
     return "\n".join(_printable(line) for line in lines)
 
@@ -290,7 +316,7 @@ def _count_lines(topic: TopicReplay) -> list[str]:
         f"{count} {_words(outcome.value)}" for outcome, count in topic.verdicts_by_outcome.items()
     )
     return [
-        f"  commits   {topic.commits_on_the_line} on the line, {len(topic.judged)} judged, "
+        f"  commits   {topic.commits_on_the_line} on the line, {topic.commits_judged} judged, "
         f"{topic.commits_not_judged} not judged",
         f"  verdicts  {verdicts}",
     ]
@@ -310,17 +336,25 @@ def _table_row(name: str, cells: dict[Outcome, str] | dict[Outcome, int]) -> str
     return f"  {name:<{_FLOOR_WIDTH}}{columns}"
 
 
-def _failed_lines(topic: TopicReplay) -> list[str]:
+def _shown_id(judged: JudgedRun, within: int) -> str:
+    """The verdict's id and, when commits may be joined, how many it covers."""
+    if not within:
+        return judged.verdict.id
+    count = len(judged.commits)
+    return f"{judged.verdict.id} ({count} commit{'' if count == 1 else 's'})"
+
+
+def _failed_lines(topic: TopicReplay, within: int) -> list[str]:
     failed = (one for one in topic.judged if one.verdict.outcome is Outcome.FAILED)
-    return [line for one in failed for line in _failed_verdict_lines(one)]
+    return [line for one in failed for line in _failed_verdict_lines(one, within)]
 
 
-def _failed_verdict_lines(judged: JudgedCommit) -> list[str]:
+def _failed_verdict_lines(judged: JudgedRun, within: int) -> list[str]:
     """One failed verdict in full: its commit, then each failed floor with its findings."""
-    verdict, commit = judged.verdict, judged.commit
-    who = [] if commit.principal is None else [f"{commit.principal.kind} {commit.principal.id}"]
+    verdict, commit, principal = judged.verdict, judged.commit, judged.principal
+    who = [] if principal is None else [f"{principal.kind} {principal.id}"]
     lines = [
-        f"  {verdict.id}",
+        f"  {_shown_id(judged, within)}",
         "    " + "  ".join([_date(commit) or "no date", *who, commit.subject]),
         f"    git diff {verdict.base[:_SHOWN_ID_LENGTH]} {verdict.commit[:_SHOWN_ID_LENGTH]}",
     ]
@@ -337,43 +371,43 @@ def _failed_verdict_lines(judged: JudgedCommit) -> list[str]:
     return lines
 
 
-def _doubtful_lines(topic: TopicReplay) -> list[str]:
+def _doubtful_lines(topic: TopicReplay, within: int) -> list[str]:
     return [
-        f"  {one.verdict.id}  {one.verdict.reason}"
+        f"  {_shown_id(one, within)}  {one.verdict.reason}"
         for one in topic.judged
         if one.verdict.outcome is Outcome.DOUBTFUL
     ]
 
 
-def _shrunk_lines(topic: TopicReplay) -> list[str]:
+def _shrunk_lines(topic: TopicReplay, within: int) -> list[str]:
     """Every page that lost text, the largest share first and then oldest first."""
     shrunk = [
-        (page.lost_share, one.verdict, page)
+        (page.lost_share, one, page)
         for one in topic.judged
         for page in one.verdict.sizes.pages
         if page.lost_share > 0
     ]
     shrunk.sort(key=lambda row: row[0], reverse=True)
     return [
-        f"  {verdict.id}  {_cut_share(share)}  "
-        f"{'marked  ' if page.is_marked(verdict.shrink_threshold) else ''}{page.page}"
-        for share, verdict, page in shrunk
+        f"  {_shown_id(one, within)}  {_cut_share(share)}  "
+        f"{'marked  ' if page.is_marked(one.verdict.shrink_threshold) else ''}{page.page}"
+        for share, one, page in shrunk
     ]
 
 
-def _audit_lines(topic: TopicReplay, audit: AuditList) -> list[str]:
-    verdicts = {one.verdict.id: one.verdict for one in topic.judged}
+def _audit_lines(topic: TopicReplay, audit: AuditList, within: int) -> list[str]:
+    judged = {one.verdict.id: one for one in topic.judged}
     counts = topic.verdicts_by_outcome
     lines = [f"  failed, {len(audit.failed)} of {counts[Outcome.FAILED]}"]
     for verdict_id in audit.failed:
         floors = ", ".join(
             _words(floor.value)
-            for floor, result in verdicts[verdict_id].floors.items()
+            for floor, result in judged[verdict_id].verdict.floors.items()
             if result.outcome is Outcome.FAILED
         )
-        lines.append(f"    {verdict_id}  {floors}")
+        lines.append(f"    {_shown_id(judged[verdict_id], within)}  {floors}")
     lines.append(f"  passed, {len(audit.passed)} of {counts[Outcome.PASSED]}")
-    lines += [f"    {verdict_id}" for verdict_id in audit.passed]
+    lines += [f"    {_shown_id(judged[verdict_id], within)}" for verdict_id in audit.passed]
     return lines
 
 

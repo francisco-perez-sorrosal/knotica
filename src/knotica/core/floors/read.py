@@ -92,6 +92,14 @@ class ChangeReader:
                 unreadable.append(name)
         return Change(topic, base, after, tuple(trials), tuple(sorted(unreadable)))
 
+    def can_list(self, commit: str) -> bool:
+        """Whether the files of ``commit`` can be had. Why not is said where its change is read."""
+        try:
+            self._snapshot(commit)
+        except Exception:  # whatever it is, reading the commit's own change meets it again
+            return False
+        return True
+
     def _read_snapshot(self, commit: str) -> Snapshot:
         shown = commit[:_SHOWN_ID_LENGTH]
         try:
