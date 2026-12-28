@@ -92,6 +92,12 @@ Each reading is a dated row of `ROADMAP.md` section 4, with the counts and the r
 measurement. A topic's switch is turned on by a person, once that topic's replay over its own history and
 its audits support it; no switch is turned on while a stream reads fired.
 
+**What supports a switch while a stream reads "cannot tell yet"** (the owner's rule of 2026-12-28; the
+bounds above and the streams' readings stay as they are). All three hold for the topic: the planted faults
+pass on the installed build; every failed verdict of the topic under the current rules is audited; none of
+those was wrong. Few or no failures make this weak evidence, so the switch's preview says how many were
+audited, and the owner decides.
+
 ## Parameters
 
 | Parameter | Value |
