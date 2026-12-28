@@ -132,6 +132,10 @@ def _judged(texts: _Texts, page: str, quotation: Quotation) -> Finding:
     words = _Written(quotation.text)
     cited = tuple(citation.path for citation in quotation.citations)
     stored = _stored(quotation)
+    if not stored:
+        # Wherever else the words stand: one dead link would excuse any words at all.
+        dead_links = "; ".join(f"{_keys(path)} is not stored" for path in cited)
+        return Finding(Outcome.FAILED, page, words.text, dead_links)
     bodies = texts.bodies(stored)
     if found := _found(words, bodies):
         return Finding(
@@ -145,9 +149,7 @@ def _judged(texts: _Texts, page: str, quotation: Quotation) -> Finding:
     if doubts:
         rule = elsewhere.rule if elsewhere else None
         return Finding(Outcome.DOUBTFUL, page, words.text, "; ".join(doubts), rule)
-    dead_links = "; ".join(f"{_keys(path)} is not stored" for path in cited)
-    reason = f"words not found in {_keys(*stored)}" if stored else dead_links
-    return Finding(Outcome.FAILED, page, words.text, reason)
+    return Finding(Outcome.FAILED, page, words.text, f"words not found in {_keys(*stored)}")
 
 
 def _other_doubts(
@@ -164,7 +166,7 @@ def _other_doubts(
         yield f"pieces more than {_MOST_LEFT_OUT} characters apart"
     if _holds_an_editors_words(words.text, bodies):
         yield "an editor's words in square brackets"
-    # A source that is not stored is no reason: one dead link would excuse any words at all.
+    # A source that is not stored is no reason: the stored ones beside it decide.
     for path in _stored(quotation):
         if isinstance(blob := texts.change.after.read(path), NotText):
             yield f"{_keys(path)} cannot be read: {blob.reason}"

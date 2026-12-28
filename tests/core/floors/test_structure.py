@@ -319,3 +319,12 @@ def test_a_tree_is_linted_once_however_often_bookkeeping_moves(
 
     checked(tree, tree | {A: page("And this for the second lint.")})
     assert linted == [TOPIC, TOPIC]
+
+
+def test_an_unreadable_page_the_change_leaves_alone_is_a_doubt() -> None:
+    base = {**SOUND, "index.md": catalog(A, B, C), C: None}
+
+    result = checked(base, {**base, A: page("Reworded.")})
+
+    assert (Outcome.DOUBTFUL, C) in [(found.outcome, found.page) for found in result.findings]
+    assert result.outcome is Outcome.DOUBTFUL

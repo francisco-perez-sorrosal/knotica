@@ -744,12 +744,12 @@ def test_beside_a_link_to_a_source_that_is_not_stored_the_stored_one_alone_decid
     assert (finding.outcome, finding.reason) == (outcome, reason)
 
 
-def test_words_cited_to_a_source_that_is_not_stored_may_still_be_found_in_another() -> None:
+def test_words_cited_only_to_a_source_that_is_not_stored_fail_wherever_else_they_stand() -> None:
     page = f'"{SAID}" ([[sources/{TOPIC}/ghost1999none]])'
 
     (finding,) = judged(SOURCES, {**SOURCES, PAGE: page}).findings
 
-    assert (finding.outcome, finding.reason) == (DOUBTFUL, f"words found only in {RIVERA}")
+    assert (finding.outcome, finding.reason) == (FAILED, "ghost1999none is not stored")
 
 
 def test_every_doubt_that_holds_is_named() -> None:

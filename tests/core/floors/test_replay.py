@@ -340,3 +340,11 @@ def test_the_progress_tells_each_topic_and_each_commit_of_the_line_walked(vault:
     replay(VaultVcs(vault), None, progress=lambda *said: told.append(said))
 
     assert told == [(TOPIC, 0, 2), (TOPIC, 1, 2), (OTHER, 0, 2), (OTHER, 1, 2)]
+
+
+def test_a_newest_commit_whose_tree_is_lost_refuses_the_replay(vault: Path) -> None:
+    commit(vault, {f"{TOPIC}/a.md": "one"})
+    _lose_the_tree_of(vault, git_head_sha(vault))
+
+    with pytest.raises(UnreadableHistoryError, match="cannot read the default branch"):
+        replayed(vault)

@@ -27,9 +27,10 @@ from knotica.core.vcs import VaultVcs
 from knotica.core.vcs_trees import VaultTreeReads
 
 RECORDED_RULES_VERSION = 1
-#: Why this digest stands under that version: it is the first recorded for it, and no reading has
-#: been taken under the rules before it.
-RECORDED_CODE_DIGEST = "6c0d340edac5e6e2448009bfd8a58580590ed68e9b4345fd391b046d5214b80c"
+#: Why this digest stands under that version: no reading has been taken and no release made under
+#: the rules before it. An outcome did move since the first digest recorded here: a quotation that
+#: cites only a source that is not stored fails, wherever else its words stand.
+RECORDED_CODE_DIGEST = "da6c93a45cf08a0c531c2bd1a194268b9a7c9f2865896afb3a8525a0c0fd04c0"
 
 _SOURCE = Path(knotica.__file__).parent
 

@@ -270,7 +270,7 @@ def test_the_claims_are_the_items_of_the_section_to_the_next_heading_of_its_leve
 
 
 def test_a_wrapped_claim_cites_what_its_last_line_cites() -> None:
-    body = f"## Key claims\n\n- Stores double when\n  nobody looks\n  for a week ({RIVERA} §3)."
+    body = f"## Key claims\n\n- Stores double when\n  nobody looks\n  for a week ({RIVERA} p. 3)."
 
     (claim,) = parsed(body).claims
 
@@ -289,7 +289,7 @@ def test_a_claim_that_opens_with_code_cites_what_it_says_after_it() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        pytest.param(f"[[sources/{TOPIC}/{RIVERA}|the study §3]]", [CITES_RIVERA], id="a-link"),
+        pytest.param(f"[[sources/{TOPIC}/{RIVERA}|the study p. 3]]", [CITES_RIVERA], id="a-link"),
         pytest.param(f"[[sources/{TOPIC}/{RIVERA}.md#A part]]", [CITES_RIVERA], id="to-a-part"),
         pytest.param(f"| [[sources/{TOPIC}/{RIVERA}\\|it]] |", [CITES_RIVERA], id="in-a-table"),
         pytest.param(f"[it](../sources/{TOPIC}/{RIVERA}.md)", [CITES_RIVERA], id="a-page-link"),

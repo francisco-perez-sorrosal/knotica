@@ -231,3 +231,32 @@ def test_a_stored_source_that_is_no_text_can_still_be_cited() -> None:
     result = judged(base, {**base, PAGE: claims(f"Held ({RIVERA}).")})
 
     assert (result.outcome, result.examined) == (Outcome.PASSED, 1)
+
+
+def test_a_claim_copied_from_a_page_the_change_leaves_alone_is_not_new() -> None:
+    base = {**SOURCES, OTHER_PAGE: claims(UNCITED)}
+
+    result = judged(base, {**base, PAGE: claims(UNCITED)})
+
+    assert (result.outcome, result.examined) == (Outcome.NOT_APPLICABLE, 0)
+
+
+def test_a_page_unreadable_on_the_base_and_deleted_since_is_a_doubt() -> None:
+    result = judged({**SOURCES, PAGE: None}, SOURCES)
+
+    assert [(found.outcome, found.page) for found in result.findings] == [(Outcome.DOUBTFUL, PAGE)]
+
+
+def test_a_source_that_is_another_repository_is_no_file_a_claim_can_rest_on() -> None:
+    entries = {RIVERA_PATH: Entry(EntryKind.SUBMODULE, "elsewhere")}
+    base = Snapshot(commit="b" * 40, entries=entries, blobs={})
+    page = claims(f"Held ({RIVERA}).")
+    after = Snapshot(
+        commit="a" * 40,
+        entries={**entries, PAGE: Entry(EntryKind.FILE, "the page")},
+        blobs={"the page": Text(page)},
+    )
+
+    (finding,) = traceability.check(Change(TOPIC, base=base, after=after)).findings
+
+    assert (finding.outcome, finding.page) == (Outcome.DOUBTFUL, PAGE)
