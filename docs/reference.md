@@ -123,7 +123,7 @@ The `goals`, `hot` and `progress` verbs, and what a goal check costs, are explai
 | `improve session claim` | Yes on `--apply` (a branch and a copy of the vault of its own, no commit) | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--work-item NAME` required: a goal's or gap's id, or a name of up to `64` letters, digits and `.` `_` `/` `-`<br>`--apply` off (a preview that writes nothing)<br>`--json` off (the text) | Takes a work item as the branch `work/claim/<topic>/<item>`, made at the default branch's tip (or at the newest commit of the item's refused work awaiting rework), with a copy of the vault of its own to write on; as `improve action=session session_action=claim` does for the same arguments. Without `--apply` it says what it would claim and writes nothing. The text names the branch (the `candidate` that `write_page` and `store_source` take), the copy, the commit it starts from and what the claim's next steps are; a published branch of the same item that still awaits the gate is a note on standard error. With `--json` standard output is one JSON document, the tool's answer with the lane's `next_stage` block, and nothing else. Exit `0` previewed or claimed; `1` a topic the vault does not hold, an item already held (the refusal names the held claim), a name no work item can carry, or a vault with a merge in progress; `2` no `--topic` or `--work-item`; `3` no vault configured or `--vault` naming none; `6` the declared principal is not granted the class `write`, in either mode. |
 | `improve session end` | Yes on `--apply` (one journal commit on the default branch; the claim's branch is moved or removed) | `--topic NAME` required<br>`--vault NAME` the configured default vault<br>`--entry-title TEXT` required: one line naming what the session did<br>`--entry-body TEXT` required: the entry's body<br>`--work-item NAME` none: the item the session worked on; its open claim is ended too<br>`--claim-outcome {publish,keep_open}` none: required when `--work-item` has an open claim; `publish` hands its commits to the gate (a claim with none is removed), `keep_open` leaves it for a later session<br>`--apply` off (a preview that writes nothing)<br>`--json` off (the text) | Ends the session as `improve action=session session_action=end` does for the same arguments: refuses an unclean exit, appends one progress entry in one commit stamped with the command line's own clock, and publishes the claim to the gate or keeps it open. Without `--apply` it prints the entry it would append and lists the conditions that would refuse the end, writing nothing. With `--json` standard output is one JSON document, the tool's answer with the lane's `next_stage` block, and nothing else. A note (published work awaiting the gate, a file no merge may bring in) goes to standard error and never to the document's stream. Exit `0` previewed or ended (an unclean exit is listed by the preview, not refused); `1` a topic the vault does not hold, an unclean exit on `--apply`, a work item with an open claim and no `--claim-outcome`, or an outcome the claim does not allow; `2` no `--topic`, `--entry-title` or `--entry-body`, an outcome that is neither `publish` nor `keep_open`, or a malformed principal declaration; `3` no vault configured or `--vault` naming none; `6` the declared principal is not granted the class `write`, in either mode. |
 | `improve floors` | No | (common only) | Bare group: prints its usage to standard error and exits `2`. Reads nothing. |
-| `improve floors replay` | No | `--topic NAME` none = every topic of the tip's tree<br>`--vault NAME` the configured default vault<br>`--seed TEXT` none = no audit list<br>`--json` off (the text) | Read-only, no model, nothing billed: judges each commit of the default branch's line by the four floors, as [the floors](#the-floors-improve-floors-replay) describe. Writes nothing, takes no lock. |
+| `improve floors replay` | No | `--topic NAME` none = every topic of the tip's tree<br>`--vault NAME` the configured default vault<br>`--seed TEXT` none = no audit list<br>`--within MINUTES` `0` = each commit alone<br>`--json` off (the text) | Read-only, no model, nothing billed: judges each commit of the default branch's line, or each run of commits close in time, by the four floors, as [the floors](#the-floors-improve-floors-replay) describe. Writes nothing, takes no lock. |
 | `fill discover` | Yes (clean no-op without a search provider) | `--topic NAME` required<br>`--vault PATH` config's resolved vault<br>`--max-gaps N` none = all | Drains open `genuine_gap` records through the configured search provider + OpenAlex, stages ranked candidates in `suggestions.jsonl`. When no `KNOTICA_YOUCOM_API_KEY` resolves — process environment first, then `./.env`, then `~/.config/knotica/.env` — prints a no-op notice and exits `0`. |
 | `tend doctor` | No | `--quick` off<br>`--json` off<br>`--fix` off (read-only guidance) | Deterministic mechanical checks — never invokes an LLM. Exit `1` on any FAIL row. |
 | `tend doctor repair` | Yes | `--dry-run` / `--apply` mutually exclusive, required<br>`--paths PATH...` required with `--apply` unless `--all-tracked`<br>`--all-tracked` off<br>`--delete-untracked` off<br>`--json` off | Path-scoped restore to HEAD, vault-lock guarded. Never `git restore .`. |
@@ -696,6 +696,7 @@ Where a golden set records an `id` twice the generation is skipped as `golden_se
 | `--topic NAME` | none: every topic of the tip's tree | The one topic to replay. Surrounding white space and slashes are removed first. A name the tip does not hold is refused (`TOPIC_NOT_FOUND`). Also accepted before `floors` (`knotica improve --topic NAME floors replay`); when both are given, the one after `replay` wins. |
 | `--vault NAME` | the configured default vault | A configured vault's name. |
 | `--seed TEXT` | none: no audit list | Draws an audit list (see below). The text is taken as the bytes typed, read as UTF-8: `7` and `07` are two seeds. An empty seed is refused with exit `2`. |
+| `--within MINUTES` | `0`: each commit alone | Judges commits of a topic that follow one another at most this many minutes apart as one change (see [Runs](#runs-commits-judged-as-one---within)). A whole number of 0 or more, written in digits alone; anything else is refused with exit `2`. |
 | `--json` | off: the text | Prints one JSON document on standard output and nothing else there. |
 | `--quiet` / `-q` | off | Suppresses the progress lines on standard error. |
 
@@ -707,7 +708,7 @@ Where a golden set records an `id` twice the generation is skipped as `golden_se
 |---|---|
 | `0` | The replay completed, whatever its verdicts. |
 | `1` | A topic the tip does not hold (`TOPIC_NOT_FOUND`); the vault has no commit on a default branch; git cannot read the default branch's tip tree or a commit on its line. |
-| `2` | Misuse: an unknown flag or value, an empty `--seed`, or the bare group. |
+| `2` | Misuse: an unknown flag or value, an empty `--seed`, a `--within` that is no whole number of 0 or more, or the bare group. |
 | `3` | `NOT_CONFIGURED`: no vault is configured, or `--vault` names a vault with no path. |
 | `6` | The principal may not `read` (its policy refuses the class). The shipped policy grants `read` to every kind, so this status does not occur under it. |
 
@@ -720,7 +721,7 @@ Where a golden set records an `id` twice the generation is skipped as `golden_se
 | History git cannot read | `knotica improve floors replay: git cannot read the default branch's history` | `1` |
 | Nothing configured | The shared not-configured message, then `knotica improve floors replay: NOT_CONFIGURED` | `3` |
 | `--vault` names no configured path | `knotica improve floors replay: NOT_CONFIGURED: <detail>`, then a `To fix:` line | `3` |
-| Empty `--seed`, unknown flag | argparse usage, with `argument --seed: must not be empty` for the seed | `2` |
+| Empty `--seed`, bad `--within`, unknown flag | argparse usage, with `argument --seed: must not be empty` for the seed and `argument --within: must be a whole number of minutes, 0 or more` for the minutes | `2` |
 
 **What it reads.** The default branch is named by the first of these that exists: the branch `origin/HEAD` points to, a local `main`, a local `master`, the checked-out branch. The replay reads that branch as `refs/heads/<name>`, so a tag of the same name does not replace it. It walks the branch's first-parent line from the tip back to the root, oldest first, and judges a commit when:
 
@@ -731,11 +732,37 @@ A merge is one change, read against its first parent. A commit whose changed pat
 
 Each judged commit is read from git's objects alone: the Markdown files of its two sides, the file of a trial recorded at its base, and the trial records in the topic's reports folder. Nothing is checked out. Uncommitted work is never seen.
 
-**Counts.** Per topic: `on_line` (commits on the line), `judged`, `not_judged` (`on_line` minus `judged`, the first commit included), the verdicts by outcome and the floors by outcome. Every count is printed, zeros included.
+**Counts.** Per topic: `on_line` (commits on the line), `judged` (commits a verdict covers), `not_judged` (`on_line` minus `judged`, the first commit included), the verdicts by outcome and the floors by outcome. Every count is printed, zeros included. The first three count commits. The outcomes count verdicts, and add up to the number of verdicts: that is `judged` when each commit is judged alone, and can be less with `--within`.
+
+### Runs: commits judged as one (`--within`)
+
+An author may write a page that links to another page and write that other page in the next commit. Judged alone, the first commit fails the structure floor, though the finished work holds no fault. `--within MINUTES` judges such commits as one change. The default is `0`: each commit is judged alone, those of the same second too.
+
+**What a run is.** With a number above 0, the commits of a topic that would be judged alone are taken in the line's order, oldest first. A commit joins the one before it when their committer dates are at most that many minutes apart; a gap of exactly that many joins. The gap is to the topic's judged commit before it, not to the run's first, so a run may last longer than the number given. Each topic has its own runs. A commit between two of a run that changes no page of the topic neither parts the run nor counts in it.
+
+- **A date that goes backwards** counts as the distance between the two dates: a commit dated a little before the one it follows joins it, one dated further back than the minutes given starts a new run.
+- **A commit that cannot be judged alone is never joined**: one with no readable committer date, one whose files git cannot list, and one whose changed paths git cannot list. It has its own verdict, and the commits on its two sides are in different runs.
+
+**What its verdict says.** A run has one verdict. It is read as one change from tree to tree: `base` is the first parent of its first commit, `commit` is its last commit, and the id is made from the last commit. Only trials recorded on that base count. `committed_at` and `subject` are the last commit's. `principal` is the one that every commit of the run names, by kind and id, and `null` otherwise. A run of one commit has the verdict that commit has alone.
+
+**What stands between.** The change from tree to tree also holds what the commits between those of the run did.
+
+- Another topic's file is listed in `not_judged`, and makes the verdict doubtful, only when a commit of the run changed it. Other topics' work in the commits between is left out.
+- What a commit between did to the topic's own stored sources is part of the run: a source damaged there fails the run, though that commit alone gets no verdict.
+
+**How it is shown.** The text adds a line under its heading, `commits of a topic at most N min apart are judged as one change`, and the number of commits after each verdict's id: `agentic-systems.971cbf1751ae (3 commits)`. The document gives each verdict its `commits`.
+
+**Limits, runs.**
+
+- A fault made and repaired inside a run is not seen. A source lost and cited again, a page added and removed, and a page whose text git has lost and a later commit of the run replaced leave nothing to find.
+- Two unrelated pieces of work close in time read as one, and a fault of either fails both. Only the dates are compared, never the author or the subject.
+- When a commit between removes a page of another topic that this topic links to, the structure floor can fail the run for it.
+- `git diff` of a run's two ids also shows what the commits between did, other topics' work included.
+- One id can name two verdicts: that of a commit alone, and that of the run it ends. Compare two replays only when their `--within` values are equal.
 
 ### The verdict
 
-A verdict belongs to one judged commit for one topic. Its id is the topic, a dot, and the first 12 characters of the commit: `agentic-systems.971cbf1751ae`.
+A verdict belongs to one judged commit for one topic, or with `--within` to one run of them. Its id is the topic, a dot, and the first 12 characters of the commit: `agentic-systems.971cbf1751ae`.
 
 Each floor has an outcome, and the verdict's outcome follows from them. Nothing else is stored.
 
@@ -790,6 +817,7 @@ The text has these sections, each left out when empty: `FAILED` (each failed ver
 | `tip` | The full commit id of the default branch's tip. Never `null`. |
 | `rules_version` | `1` (see below). |
 | `shrink_threshold` | `0.2`. |
+| `within_minutes` | The value of `--within`; `0` when it is not given. |
 | `topics` | Each topic replayed, sorted by name. A topic with nothing judged is included. |
 
 Each topic:
@@ -797,9 +825,9 @@ Each topic:
 | Field | Value |
 |---|---|
 | `topic` | The name. |
-| `commits` | `on_line`, `judged`, `not_judged`. |
+| `commits` | `on_line`, `judged`, `not_judged`, each a number of commits. |
 | `verdicts_by_outcome`, `floors_by_outcome` | Every outcome counted, zeros included. `floors_by_outcome` has all four floors. |
-| `verdicts` | Every judged verdict in full, oldest commit first. |
+| `verdicts` | Every verdict in full, oldest commit first. |
 | `audit` | `null` with no seed; otherwise `{"seed", "failed", "passed"}`. |
 
 Each verdict:
@@ -807,16 +835,17 @@ Each verdict:
 | Field | Value |
 |---|---|
 | `id`, `topic` | As above. |
-| `commit`, `base` | Full ids: the judged commit and its first parent. `base` is never `null` in a replay. |
+| `commit`, `base` | Full ids: the judged commit and its first parent; for a run, its last commit and the first parent of its first. `base` is never `null` in a replay. |
 | `outcome`, `reason` | The verdict's outcome, and one line of words. Do not parse `reason`. |
 | `floors` | All four floors. Each has `outcome`, `examined` (the count judged; `0` when `not_applicable`) and `findings`. |
 | `page_sizes` | One row per page of the topic the change touches: `page`, `before_bytes`, `after_bytes`, `lost_share`, `marked`. |
 | `topic_size` | `before` and `after`, each `{pages_bytes, sources_bytes, ratio}` or `null`. |
-| `not_judged` | Sorted paths of other topics' files the change touches. |
+| `not_judged` | Sorted paths of other topics' files the change touches; for a run, those its own commits touch. |
 | `shrink_threshold`, `rules_version` | As in the document. |
 | `committed_at` | ISO 8601, UTC, to the second; `null` when git gives the commit no readable committer date. |
 | `subject` | The commit's subject. |
-| `principal` | `{"kind", "id"}` of the commit's trailer block; `null` when the commit names none. |
+| `principal` | `{"kind", "id"}` of the commit's trailer block; `null` when the commit names none, or the commits of a run do not all name the same. |
+| `commits` | How many commits the verdict covers. Present only when `--within` is above `0`. |
 
 Each finding in `floors.<floor>.findings`:
 
@@ -1006,7 +1035,7 @@ A page with no text git can give gets no row, and its side of the topic total is
 
 ### The rules' version
 
-`rules_version` is `1`. It is raised by hand when a floor's rule, the folding, the parser, lint or the threshold changes in a way that can move an outcome. Compare two replays only when their `rules_version` values are equal: at the same version, the same history gives the same bytes. Across versions an outcome may differ though the verdict's `id` does not change (`id` is the topic and the commit alone), so compare outcomes only within one version.
+`rules_version` is `1`. It is raised by hand when a floor's rule, the folding, the parser, lint or the threshold changes in a way that can move an outcome. Compare two replays only when their `rules_version` values are equal: at the same version, the same history and the same flags give the same bytes. Across versions an outcome may differ though the verdict's `id` does not change (`id` is the topic and the commit alone), so compare outcomes only within one version.
 
 ### The audit list
 
