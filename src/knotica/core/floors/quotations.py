@@ -156,7 +156,11 @@ def _other_doubts(
     """What else the words may be than a false quotation, or why that cannot be told."""
     if ours := _page_that_says(words, texts.prose):
         yield f"the topic's own words, on {ours}"
-    if any(_stand_in_order(words, body, math.inf) for body in bodies.values()):
+    if any(
+        _stand_in_order(words, as_read, math.inf)
+        for body in bodies.values()
+        for as_read in _as_read_for(words, body)
+    ):
         yield f"pieces more than {_MOST_LEFT_OUT} characters apart"
     if _holds_an_editors_words(words.text, bodies):
         yield "an editor's words in square brackets"
@@ -209,9 +213,17 @@ def _found(words: _Written, bodies: _Bodies) -> _Match | None:
     """The first rule that finds the words in any of the sources, and the source."""
     for rule in MatchRule:
         for path, body in bodies.items():
-            if _stand(rule, words, body):
+            if any(_stand(rule, words, as_read) for as_read in _as_read_for(words, body)):
                 return _Match(path, rule)
     return None
+
+
+def _as_read_for(words: _Written, body: _Written) -> Iterator[_Written]:
+    """The body, and for words that show a mark of a block among them, copied with it or written
+    as a dash or a sign, also the body with such marks as text."""
+    yield body
+    if words.shows_a_mark:
+        yield body.with_marks_as_text
 
 
 def _stand(rule: MatchRule, words: _Written, body: _Written) -> bool:
@@ -303,6 +315,13 @@ class _Reading(NamedTuple):
     parted: frozenset[int] = frozenset()
 
 
+#: What the folding drops at the start of a line, and keeps as text anywhere else.
+_MARK_AMONG_WORDS = re.compile(r"(?<!\S)(?:[-*+]|#{1,6})(?!\S)|\|")
+_BEFORE_A_MARK_THAT_OPENS_A_LINE = re.compile(r"^[ \t>]*+(?=[-*+#|:])", re.MULTILINE)
+#: A character of no width, which the folding drops: a mark behind it opens no line.
+_NO_WIDTH = "\u2060"
+
+
 class _Written:
     """A text, and what each rule reads in it, made when it is first asked for."""
 
@@ -314,6 +333,15 @@ class _Written:
         if rule not in self._readings:
             self._readings[rule] = _read(rule, self.text)
         return self._readings[rule]
+
+    @cached_property
+    def shows_a_mark(self) -> bool:
+        return _MARK_AMONG_WORDS.search(self.text) is not None
+
+    @cached_property
+    def with_marks_as_text(self) -> _Written:
+        """The text as it reads when no mark that opens a line is dropped."""
+        return _Written(_BEFORE_A_MARK_THAT_OPENS_A_LINE.sub(rf"\g<0>{_NO_WIDTH}", self.text))
 
 
 def _read(rule: MatchRule, text: str) -> _Reading:

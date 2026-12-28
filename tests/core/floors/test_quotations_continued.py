@@ -1,4 +1,4 @@
-"""The quotation floor, continued: a word in two parts, and what a large topic costs.
+"""The quotation floor, continued: a word in two parts, a block's mark, a large topic's cost.
 
 A line may end after a hyphen, a dash or a slash that stands against the word before it. What is
 broken there is one word or one figure still: whole, it is its source's, and half of it is not. The same holds of a word that begins in
@@ -15,7 +15,9 @@ from knotica.core.floors import folding, quotations
 from knotica.core.floors.verdict import MatchRule
 
 from .test_quotations import (
+    DOUBTFUL,
     FAILED,
+    NORMALIZED,
     OTHER_PAGE,
     PAGE,
     PASSED,
@@ -223,6 +225,345 @@ def test_a_figure_cut_after_a_bracket_fails() -> None:
 )
 def test_a_quotation_may_begin_and_end_beside_a_bracket(words: str, source: str) -> None:
     assert quoting(words, source).outcome is PASSED
+
+
+# --- across the marks that open a block -----------------------------------------------------------
+
+TABLE = "| Method | Verdict |\n|:---|---|\n| Dense search | works well |\n| Sparse search | works badly |"
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        *(
+            pytest.param(
+                "ran to the end. Then it stopped",
+                f"They say:\n\n{mark} It ran to the end.{apart}{mark} Then it stopped.",
+                id=f"two-items-{name}",
+            )
+            for mark, name in (("-", "hyphen"), ("*", "star"), ("+", "plus"))
+            for apart in ("\n", "\r\n", "\n\n", "\n  ")
+        ),
+        pytest.param(
+            "ran to the end Then it stopped",
+            "> - It ran to the end\n> - Then it stopped",
+            id="two-items-of-a-block-quote",
+        ),
+        pytest.param(
+            "is up 5% The cost is down", "- The gain is up 5%\n- The cost is down", id="a-per-cent"
+        ),
+        pytest.param("works well Sparse search works badly", TABLE, id="two-rows-of-a-table"),
+        pytest.param("Method Verdict Dense search works", TABLE, id="a-table-head-and-its-row"),
+        pytest.param(
+            "works well Sparse search works badly",
+            TABLE.replace("\n", "\r\n> "),
+            id="two-rows-in-a-block-quote",
+        ),
+        pytest.param(
+            "works well Sparse search works badly",
+            "Method | Verdict\n--- | ---\nDense search | works well\nSparse search | works badly",
+            id="two-rows-with-no-pipe-at-their-ends",
+        ),
+        pytest.param(
+            "one 5 two 7 in all",
+            "| Run | Count |\n|--|--|\n| one | 5 |\n| two | 7 |\n\nin all",
+            id="rows-that-end-in-a-figure",
+        ),
+        pytest.param(
+            "works badly It ran to the end", f"{TABLE}\n\nIt ran to the end.", id="after-a-table"
+        ),
+        pytest.param(
+            "ran to the end. Dense search works",
+            "It ran to the end.\n\n| Dense search | works |\n|---|---|\n",
+            id="before-a-table",
+        ),
+        *(
+            pytest.param(
+                "ran to the end. Later It stopped",
+                f"It ran to the end.\n{heading}\nIt stopped.",
+                id=f"a-paragraph-and-the-heading-after-it-{name}",
+            )
+            for heading, name in (
+                ("\n## Later\n", "apart"),
+                ("###### Later", "close"),
+                ("\n## Later ##\n", "closed"),
+                ("\n   # **Later**\n", "indented"),
+            )
+        ),
+        pytest.param(
+            "ran to the end. 3. Results of the trial",
+            "It ran to the end.\n\n## 3. Results of the trial",
+            id="a-heading-that-holds-its-number",
+        ),
+        pytest.param(
+            "ran to the end. k-means did not",
+            "- It ran to the end.\n- k-means did not",
+            id="k-means",
+        ),
+        pytest.param(
+            "ran to the end. A store was kept",
+            "- It ran to the end.\n- A store was kept",
+            id="an-article",
+        ),
+        pytest.param(
+            "Results of the trial It ran", "- Results of the trial\n\n# It ran", id="after-an-item"
+        ),
+    ],
+)
+def test_a_quotation_may_run_over_the_marks_that_open_a_block(words: str, source: str) -> None:
+    finding = quoting(words, source)
+
+    assert (finding.outcome, finding.matched_by) == (PASSED, NORMALIZED)
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param(
+            "ran to the end. Then it stopped",
+            "- It ran to the end.\n- Nobody saw it.\n- Then it stopped.",
+            id="two-items",
+        ),
+        pytest.param(
+            "Method Verdict Sparse search works badly", TABLE, id="two-rows-with-one-between"
+        ),
+        pytest.param(
+            "ran to the end. Later on",
+            "It ran to the end.\n\n## Results\n\n## Later on",
+            id="a-paragraph-and-a-heading-further-on",
+        ),
+    ],
+)
+def test_blocks_that_do_not_stand_next_to_each_other_joined_with_no_mark_fail(
+    words: str, source: str
+) -> None:
+    assert quoting(words, source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param("* The run ended so well", "- It began.\n* The *run* ended so well."),
+        pytest.param("+ The run ended so well", "- It began.\n+ The *run* ended so well."),
+        pytest.param(
+            "## Results The model improved then",
+            "It ran.\n\n## Results\n\nThe *model* improved then.",
+        ),
+        pytest.param(
+            "ran to the end. - Then it stopped", "- It ran to *the* end.\n- Then it stopped."
+        ),
+        pytest.param("ran to the end. ## Later on", "It ran to *the* end.\n\n## Later on"),
+        pytest.param(
+            "5 notes were kept - Then it stopped",
+            "Of 42\n- 5 *notes* were kept\n- Then it stopped.",
+        ),
+        pytest.param(
+            "ran to the end. - Then it stopped", "> It ran to *the* end.\n>\n> - Then it stopped."
+        ),
+        pytest.param("well | | Sparse search | works badly", TABLE.replace("works well", "*well*")),
+        pytest.param(
+            "used Adam + weight decay in all", "The run used *Adam*\n+ weight decay in all."
+        ),
+        pytest.param(
+            "the model - unlike the others - learns",
+            "So *the* model\n- unlike the others - learns.",
+        ),
+        pytest.param(
+            "used Adam + weight \u2026 in all", "The run used *Adam*\n+ weight decay in all."
+        ),
+    ],
+)
+def test_a_quotation_may_show_the_marks_its_source_has_at_the_start_of_a_line(
+    words: str, source: str
+) -> None:
+    assert quoting(words, source).outcome is PASSED
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        pytest.param(
+            "used Adam - weight decay in all", "The run used Adam\n+ weight decay in all."
+        ),
+        pytest.param(
+            "used Adam + weight decay in all", "The run used Adam\n- weight decay in all."
+        ),
+        pytest.param("so it is - 5 degrees there", "So it is\n+ 5 degrees there."),
+        pytest.param("+ weight decay in all runs", "It used Adam - weight decay in all runs."),
+        pytest.param("+ weight decay in all runs", "It used Adam\n- weight decay in all runs."),
+        pytest.param("so it is - 5 degrees there", "So it is 5 degrees\n- there."),
+    ],
+)
+def test_a_mark_a_quotation_shows_is_the_one_its_source_has(words: str, source: str) -> None:
+    assert quoting(words, source).outcome is FAILED
+
+
+def test_pieces_that_show_a_mark_and_stand_far_apart_ask_for_a_look() -> None:
+    source = f"The run used *Adam*\n+ weight decay {'x' * 400} in all."
+
+    assert quoting("used Adam + weight decay \u2026 in all", source).outcome is DOUBTFUL
+
+
+def test_accepted_limit_two_numbered_items_need_the_number_that_stands_between_them() -> None:
+    source = "1. It ran to the end.\n2. Then it stopped."
+
+    assert quoting("ran to the end. 2. Then it stopped", source).outcome is PASSED
+    assert quoting("ran to the end. Then it stopped", source).outcome is FAILED
+    assert quoting("ran to the end. 3. Then it stopped", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "figure", ["5 degrees", "$5 a day", "**5** degrees", "~5 degrees", "\u00bd of it"]
+)
+@pytest.mark.parametrize("mark", ["-", "+", "*"])
+def test_a_mark_before_a_figure_at_a_line_start_is_kept_since_it_may_be_its_sign(
+    mark: str, figure: str
+) -> None:
+    source = f"In the night it fell by\n{mark} {figure} in all."
+    typed = figure.replace("*", "")
+
+    assert quoting(f"it fell by {mark} {typed} in all", source).outcome is PASSED
+    assert quoting(f"it fell by {typed} in all", source).outcome is FAILED
+    for other in {"-", "+", "*"} - {mark}:
+        assert quoting(f"it fell by {other} {typed} in all", source).outcome is FAILED
+
+
+@pytest.mark.parametrize("end", ["3", "3%", "$3", "3 "])
+def test_a_range_wrapped_before_its_dash_stays_a_range(end: str) -> None:
+    source = f"It took some {end}\n- 5 weeks in all."
+
+    assert quoting(f"took some {end} - 5 weeks in all", source).outcome is PASSED
+    assert quoting(f"took some {end} 5 weeks in all", source).outcome is FAILED
+    assert quoting("5 weeks in all then", f"{source[:-1]} then.").outcome is PASSED
+
+
+@pytest.mark.parametrize(
+    "term", ["x", "x\u00b2", "x\u2099", "\u03bb|w|", "\\lambda w", "$\\lambda$ w", "f(x)", "b_1"]
+)
+@pytest.mark.parametrize("mark", ["-", "+"])
+def test_the_sign_of_a_formulas_term_at_a_line_start_is_kept(mark: str, term: str) -> None:
+    source = f"The loss is then L\n{mark} {term} for each row."
+
+    assert quoting(f"loss is then L {mark} {term} for each row", source).outcome is PASSED
+    assert quoting(f"loss is then L {term} for each row", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "P(a | b) is the share",
+        "the size |x| is the share",
+        "|x| + |y|",
+        "run a \\| b on it",
+        "it is a - b and a + b",
+        "it is a * b and # c",
+        "it is #1 and C# code",
+        "\u2013 so it was then",
+    ],
+)
+def test_a_sign_that_opens_no_block_is_text(text: str) -> None:
+    source = f"We saw that\n{text}\nin the store of the group."
+    bare = " ".join(text.translate(dict.fromkeys(map(ord, "|-+*#\u2013"), " ")).split())
+
+    assert quoting(f"saw that {text} in the store", source).outcome is PASSED
+    assert quoting(f"saw that {bare} in the store", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    ("code", "mark"),
+    [
+        ("```\n{}\n# {}\n```", "#"),
+        ("~~~ python\n{}\n# {}\n~~~", "#"),
+        ("> ```\n> {}\n> # {}\n> ```", "#"),
+        ("- ```\n  {}\n  # {}\n  ```", "#"),
+        ("```diff\n{}\n- {}\n```", "-"),
+        ("$$\n{}\n+ {}\n$$", "+"),
+    ],
+)
+def test_a_block_of_code_or_a_formula_holds_no_marks_up_to_where_it_closes(
+    code: str, mark: str
+) -> None:
+    block = code.format("keep all the rows", "drop all the rows")
+    source = f"So it is:\n\n{block}\n\n- It ran to the end.\n- Then it stopped.\n"
+
+    assert quoting(f"the rows {mark} drop all the rows", source).outcome is PASSED
+    assert quoting("the rows drop all the rows", source).outcome is FAILED
+    assert quoting("ran to the end. Then it stopped", source).outcome is PASSED
+
+
+@pytest.mark.parametrize(
+    ("row", "apart", "joined"),
+    [
+        ("were kept | 3 | 500", "were kept 3 | 500 notes", "were kept 3 500 notes"),
+        ("were kept | 3 | - | 5", "were kept 3 | - | 5 notes", "were kept 3 - 5 notes"),
+        ("were kept | - | 5", "were kept - | 5 notes", "were kept - 5 notes"),
+        ("were kept | 5 | % |", "were kept 5 | % notes", "were kept 5 % notes"),
+        ("were kept < | 5", "were kept < | 5 notes", "were kept < 5 notes"),
+        ("were non- | linear", "were non- | linear notes", "were nonlinear notes"),
+    ],
+)
+def test_two_cells_that_would_make_one_figure_or_word_keep_the_pipe_between_them(
+    row: str, apart: str, joined: str
+) -> None:
+    source = (
+        f"| Name | Count | Rest | End |\n|--|--|--|--|\n| All {row} |\n| notes in | the store |"
+    )
+
+    assert quoting(f"all {apart} in the store", source).outcome is PASSED
+    assert quoting(f"all {joined} in the store", source).outcome is FAILED
+
+
+@pytest.mark.parametrize(
+    "after", ["## 500 notes were lost", "| 500 notes | lost |\n|---|---|", "- 500 notes were lost"]
+)
+def test_a_figure_and_the_one_that_opens_the_next_block_stay_two(after: str) -> None:
+    source = f"So the store fell to 3\n\n{after}"
+
+    assert quoting("the store fell to 3", source).outcome is PASSED
+    assert quoting("store fell to 3 500 notes", source).outcome is FAILED
+
+
+def test_an_item_right_below_a_table_ends_it() -> None:
+    source = f"{TABLE}\n- We saw that P(a | b) is the share"
+
+    assert quoting("saw that P(a | b) is the share", source).outcome is PASSED
+    assert quoting("saw that P(a b) is the share", source).outcome is FAILED
+
+
+def test_a_link_with_a_pipe_in_a_row_shows_its_text() -> None:
+    source = "| Page | Note |\n|---|---|\n| [[t/key\\|the study]] | so long |\n| [[a/b|it]] | ran |"
+
+    assert quoting("the study so long it ran", source).outcome is PASSED
+
+
+@pytest.mark.parametrize(
+    ("words", "source"),
+    [
+        ("the open store/ It ran on", "- The open `store/`\n- It ran on"),
+        ("after the break<br> It ran on", "After the break<br>\n- It ran on"),
+    ],
+)
+def test_a_slash_or_a_mark_of_html_does_not_go_on_with_the_word_of_the_next_block(
+    words: str, source: str
+) -> None:
+    assert quoting(words, source).outcome is PASSED
+
+
+@pytest.mark.parametrize("mark", ["- ", "## "])
+def test_a_word_or_a_formula_that_the_line_before_leaves_open_keeps_the_mark(mark: str) -> None:
+    assert quoting("the loss is = noise here", f"So the loss is =\n{mark}noise here.").outcome is (
+        FAILED
+    )
+    assert quoting(
+        "noise was in the store", f"So the non-\n{mark}noise was in the store"
+    ).outcome is (PASSED)
+
+
+@pytest.mark.parametrize("sign", ["-", "+", "*"])
+def test_accepted_limit_a_sign_before_a_word_at_a_line_start_may_be_left_out(sign: str) -> None:
+    source = f"The run used Adam\n{sign} weight decay in all."
+
+    assert quoting("run used Adam weight decay in all", source).outcome is PASSED
 
 
 # --- a topic of many passages ---------------------------------------------------------------------
