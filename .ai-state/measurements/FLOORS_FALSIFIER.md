@@ -1,7 +1,7 @@
 # Floors falsifier: measurement record
 
-**Drafted:** 2026-12-26. **Status:** the rule is adopted; its mechanics are fixed before the first reading;
-nothing is counted.
+**Drafted:** 2026-12-26. **Status:** the rule is adopted; its mechanics were written on 2026-12-28, before
+the replay ran on any vault of the owner's; nothing is counted.
 **Step:** 3.1, deterministic floors. **Rule:** adopted by the owner on 2026-12-26, at the step's intake.
 
 This record is committed before any floor exists. The rule and its bounds do not change after the first
@@ -105,12 +105,29 @@ the first audited verdict; the history of this file shows which.
 
 ## Fixed before the first reading
 
-The step's design settles these, and they are written here before the first reading:
+Written on 2026-12-28, when the first part's build ended and before the replay was run on any vault of the
+owner's. Until then it had run only on scratch vaults that tests and reviews built.
 
-- which commits a replay reads, and how a merge commit is read;
-- the id of a replayed verdict;
-- the sampling seed;
-- where the owner's answers are kept.
+- **The commits a replay reads.** For each topic of a vault: the first-parent line of the vault's default
+  branch, read as `refs/heads/<name>`, from its root to its tip. A commit is judged when it has a parent and
+  adds, changes or removes a page of the topic. A merge is one change, read against its first parent. A
+  commit that changes only a stored source, or only files outside the topic, is counted and not judged. The
+  command is `knotica improve floors replay`, run on a scratch clone of the vault and never on the vault, at
+  the commit of this repository that the reading's row names, with the rules' version it prints.
+- **The id of a replayed verdict.** `<topic>.<the first twelve characters of the commit's id>`. It names one
+  verdict within a vault; a row names the vault beside it.
+- **The sampling seed.** `floors-reading-1` for the first reading of every vault's replay, given to the
+  command as `--seed`. The command ranks each verdict's id by the SHA-256 of the seed, a NUL byte and the
+  id, and takes the first 30 failed verdicts and the first 10 passed ones, for each topic. The order drawn
+  is the order of the audit. A later reading uses the seed written into its row before its draw.
+- **Where the owner's answers are kept.** In the table "Audited verdicts" below: one row for each verdict,
+  in the order of the audit, written by the coordinator from the owner's own words and committed in the
+  session of the audit. A row names the verdict by its id; nothing of a vault's text is copied here.
+
+**Left to the owner, before any verdict is audited: what one stream of the replay is.** The command draws
+for each topic. Whether the replay is read for each topic apart, with up to 30 failed verdicts each, or as
+one stream over all vaults, is asked of the owner with the counts of failed verdicts in view and before the
+owner reads a single verdict. The counts are seen before that choice; no answer of the audit is.
 
 ## Audited verdicts
 
