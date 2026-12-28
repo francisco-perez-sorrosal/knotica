@@ -301,8 +301,9 @@ the `temperature` argument, so the samples are not temperature-pinned and the me
 mitigation). `citation_validity` is deterministic with no model — if the golden reference carries
 citations and the candidate cites nothing, that leg is `0.0`, not a vacuous `1.0`. Across the run
 (`lint_violations` counts only findings attributable to the scored topic — its directory plus its
-`sources/<topic>/` — never vault-level findings like `log.md` or the root schema; formula v2, the
-same attribution rule `wiki_status` buckets with):
+`sources/<topic>/` — never vault-level findings like `log.md` or the root schema — by the same
+attribution rule `wiki_status` buckets with; the formula is at version 3, since lint stopped taking a
+word in code, or one that holds no year, for a citation key):
 
 ```text
 lint_cleanliness = max(0, 1 - lint_violations / max(1, n_content_pages))

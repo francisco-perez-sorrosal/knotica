@@ -27,7 +27,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
-from knotica.core.links import Link, iter_page_paths, mask_wikilinks, outbound_links
+from knotica.core.links import (
+    Link,
+    iter_page_paths,
+    mask_code,
+    mask_wikilinks,
+    outbound_links,
+)
 from knotica.core.page import TopicNotFoundError, parse_page, validate_frontmatter
 from knotica.core.schema import (
     ROOT_SCHEMA_PATH,
@@ -64,10 +70,10 @@ __all__ = [
 #: Vault-relative path of the global catalog.
 INDEX_PATH = "index.md"
 
-#: Citation-key shape: author surname(s) + 4-digit year + optional tag/section
-#: suffix (e.g. ``wang2024awm``, ``hu2025memory-s3-forms``) -- distinctive enough
-#: to pick source citations out of prose without matching ordinary words.
-_CITATION_KEY_RE = re.compile(r"[a-z][a-z]+\d{4}[a-z0-9-]*")
+#: Citation-key shape: a whole word of author surname(s) + year + optional tag/section
+#: suffix (e.g. ``wang2024awm``, ``hu2025memory-s3-forms``). The four digits are a year from
+#: 1500 on, which tells a key from the name of a driver, a port or a standard (``pg8000``).
+_CITATION_KEY_RE = re.compile(r"(?<![\w-])[a-z]{2,}(?:1[5-9]|20)\d{2}(?!\d)[a-z0-9-]*(?!\w)")
 
 #: Vault-relative path of the append-only operation log.
 LOG_PATH = "log.md"
@@ -439,7 +445,7 @@ def _check_source_citations(store: VaultStore, content_pages: Iterable[str]) -> 
 def _cited_source_keys(frontmatter: Mapping[str, object], body: str) -> set[str]:
     """Citation keys a page references: declared ``sources`` plus inline tokens.
 
-    Wikilinks are masked out before the inline scan. Page slugs and citation
+    Code is masked out before the inline scan, and so are wikilinks. Page slugs and citation
     keys share a shape -- ``simon1955-behavioral-model-of-rational-choice`` is a
     perfectly ordinary page name and also matches :data:`_CITATION_KEY_RE`
     exactly -- so scanning the raw body read every author-year *page link* as a
@@ -458,7 +464,7 @@ def _cited_source_keys(frontmatter: Mapping[str, object], body: str) -> set[str]
     declared = frontmatter.get("sources")
     if isinstance(declared, list):
         keys.update(str(item).strip() for item in declared if str(item).strip())
-    keys.update(_CITATION_KEY_RE.findall(mask_wikilinks(body)))
+    keys.update(_CITATION_KEY_RE.findall(mask_wikilinks(mask_code(body))))
     return keys
 
 

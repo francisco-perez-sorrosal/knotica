@@ -153,6 +153,11 @@ One row is added per audited verdict, in the order of the audit.
 | 1 | replay | `build-journal.ec3f5f64364f` | `knotica-memory`, `build-journal` | quotations | "No, not as it was" | no |
 | 2 | replay | `memory-core.9f5e336a09cf` | `knotica-memory`, `memory-core` | structure (lint reads `pg8000` as a key, `td-073`) | "Yes, I would have accepted it" | yes |
 
+Both were judged under version 1 of the rules. Version 2 came on 2026-12-28, after the first reading, and fixes
+the cause of row 2 (`td-073`). Row 2 stays in the stream, and stays wrong: a rule mended after an audit does not
+undo what the audit counted. Replayed at version 2 with the same flags on the same vault commits, one verdict of
+the 56 moves, row 2's, from failed to passed. That replay is no reading.
+
 ## Readings
 
 The first reading ran the replay with `--within 10 --seed floors-reading-1` at `2d9f13f7`, rules version 1, on the

@@ -89,19 +89,33 @@ def extract_wikilinks(text: str) -> list[WikiLink]:
     heading self-references) are skipped.
     """
     links: list[WikiLink] = []
-    in_fence = False
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        masked = _INLINE_CODE_RE.sub(lambda match: " " * len(match.group(0)), line)
+    lines = zip(text.splitlines(), _lines_without_code(text), strict=True)
+    for line_number, (line, masked) in enumerate(lines, start=1):
         for match in _WIKILINK_RE.finditer(masked):
             link = _parse_reference(match.group(1), line_number, line.strip())
             if link is not None:
                 links.append(link)
     return links
+
+
+def mask_code(text: str) -> str:
+    """``text`` line for line, with fenced blocks and inline code spans blanked.
+
+    What stands in code is shown as it is typed: a link or a citation in it is an example or a
+    name, never the page's own.
+    """
+    return "\n".join(_lines_without_code(text))
+
+
+def _lines_without_code(text: str) -> Iterator[str]:
+    in_fence = False
+    for line in text.splitlines():
+        is_fence = _FENCE_RE.match(line) is not None
+        if is_fence or in_fence:
+            yield ""
+        else:
+            yield _INLINE_CODE_RE.sub(lambda match: " " * len(match.group(0)), line)
+        in_fence ^= is_fence
 
 
 def mask_wikilinks(text: str) -> str:

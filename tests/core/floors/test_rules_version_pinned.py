@@ -26,12 +26,10 @@ from knotica.core.floors.verdict import RULES_VERSION
 from knotica.core.vcs import VaultVcs
 from knotica.core.vcs_trees import VaultTreeReads
 
-RECORDED_RULES_VERSION = 1
-#: Why this digest stands under that version: no reading has been taken and no release made under
-#: the rules before it. An outcome did move since the first digest recorded here: a quotation that
-#: cites only a source that is not stored fails, wherever else its words stand.
-#: Since then the replay can join commits into one change, and joins none unless it is asked to.
-RECORDED_CODE_DIGEST = "384978da991cafec74456c83dda97416c3f968306f0124609d0571362a05d797"
+RECORDED_RULES_VERSION = 2
+#: What moved since version 1, under which the first reading was taken: lint takes no word in code,
+#: and none whose digits are no year, for a citation key, so a change that names ``pg8000`` passes.
+RECORDED_CODE_DIGEST = "2fc84124d0876e675fcb1bd51aa4b2ffa66c04db310ea5e039e377f85d764304"
 
 _SOURCE = Path(knotica.__file__).parent
 

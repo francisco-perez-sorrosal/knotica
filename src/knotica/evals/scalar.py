@@ -1,17 +1,17 @@
-"""Topic-scalar composition for the eval harness -- the locked v2 formula, pure.
+"""Topic-scalar composition for the eval harness -- the locked v3 formula, pure.
 
 This module owns the *topic-level* composition that turns per-example quality,
 topic lint-cleanliness, and a token-cost signal into one stable scalar in
 ``[0, 1]`` (the version this module declares is
-:data:`SCALAR_FORMULA_VERSION`). v2 changed one *input*, not the expression:
-``lint_violations`` now counts only findings attributable to the scored topic,
-so vault-level findings no longer shade a topic's cleanliness. The per-example
+:data:`SCALAR_FORMULA_VERSION`). v2 and v3 each changed one *input*, not the
+expression: ``lint_violations`` counts only findings attributable to the scored
+topic (v2), and lint takes fewer words for citation keys (v3). The per-example
 quality weights
 (``w_qa`` / ``w_cite``) live in the scorer, not here -- this module blends the
 already-composed mean quality with lint-cleanliness and applies the cost
 discount.
 
-The formula (locked v2 policy)::
+The formula (locked v3 policy)::
 
     lint_cleanliness = max(0, 1 - lint_violations / L_ref)   # L_ref = max(1, n_content_pages)
     Q                = (1 - w_lint) * quality_answers + w_lint * lint_cleanliness
@@ -51,7 +51,12 @@ __all__ = [
 #: expression is unchanged; what changed is the meaning of one input, which is
 #: still an instrument change, so the bump rotates ``harness_version`` and the
 #: gate treats pre-v2 scalars as cross-instrument rather than comparing them.
-SCALAR_FORMULA_VERSION = 2
+#:
+#: v3: lint no longer takes a word in code, or one whose digits are no year, for a
+#: citation of a source nobody stored (``core.lint``). A topic whose pages named
+#: ``pg8000`` counts fewer findings with no page changed, so by the same rule the
+#: version moves: the gain is the instrument's, not the knowledge's.
+SCALAR_FORMULA_VERSION = 3
 
 #: v1 weight of topic lint-cleanliness within the quality composite ``Q``; the
 #: complement ``1 - W_LINT`` weights the mean per-example answer quality.

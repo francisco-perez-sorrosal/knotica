@@ -1,4 +1,4 @@
-"""Behavioral spec for the locked v2 topic-scalar composition.
+"""Behavioral spec for the locked v3 topic-scalar composition.
 
 `scalar.compose` folds four signals into one dimensionless number in ``[0,1]``:
 mean per-example quality, topic lint-cleanliness, and a hinged, budget-relative,
@@ -7,9 +7,10 @@ scalar drift -- every hand-computed constant below encodes the *shape* of the
 formula, so a change to any term (a dropped hinge, a missing clamp, a re-weighted
 blend) turns a test red rather than shipping a quietly different objective.
 
-The locked v2 policy under test (constants versioned by
-``SCALAR_FORMULA_VERSION = 2``; v2 changed the *meaning* of ``lint_violations``
--- topic-attributable findings only -- not the expression below):
+The locked v3 policy under test (constants versioned by
+``SCALAR_FORMULA_VERSION = 3``; v2 changed the *meaning* of ``lint_violations``
+-- topic-attributable findings only -- and v3 what lint takes for a citation key, not
+the expression below):
 
     lint_cleanliness = max(0, 1 - lint_violations / L_ref)   # L_ref = max(1, n_content_pages)
     Q                = (1 - w_lint) * quality_answers + w_lint * lint_cleanliness   # w_lint = 0.15
@@ -387,9 +388,10 @@ def test_scalar_formula_version_is_the_locked_current_value() -> None:
     # shape -- or to what one of its inputs measures -- must bump it so scalars
     # from different formula generations are never silently compared. v2:
     # lint_violations counts topic-attributable findings only
-    # (core.lint.topic_of_violation); the expression itself is unchanged.
-    assert SCALAR_FORMULA_VERSION == 2, (
-        f"the locked policy must expose scalar_formula_version == 2; got {SCALAR_FORMULA_VERSION!r}"
+    # (core.lint.topic_of_violation). v3: lint takes fewer words for citation keys.
+    # The expression itself is unchanged in both.
+    assert SCALAR_FORMULA_VERSION == 3, (
+        f"the locked policy must expose scalar_formula_version == 3; got {SCALAR_FORMULA_VERSION!r}"
     )
 
 

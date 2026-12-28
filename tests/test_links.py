@@ -20,6 +20,7 @@ recorded resolution decision, not from the implementation:
 import pytest
 from knotica.core.links import (
     extract_wikilinks,
+    mask_code,
     inbound_links,
     iter_page_paths,
     outbound_links,
@@ -251,3 +252,15 @@ def test_link_queries_never_commit_or_dirty_the_vault(template_vault):
     inbound_links(store, "agentic-systems/agent-workflow-memory.md")
     assert git_commit_count(template_vault) == 1
     assert git_status_porcelain(template_vault) == ""
+
+
+def test_a_text_that_ends_in_blank_lines_gives_its_links() -> None:
+    assert [link.target for link in extract_wikilinks("See [[a-page]].\n\n\n")] == ["a-page"]
+
+
+def test_masking_code_keeps_every_line_and_blanks_what_is_code() -> None:
+    text = "Before `in a span` after.\n```\nin a block\n```\nThe end.\n\n"
+
+    masked = mask_code(text)
+
+    assert masked.split("\n") == ["Before " + " " * 11 + " after.", "", "", "", "The end.", ""]

@@ -85,9 +85,10 @@ def test_the_judge_instrument_hash_is_unaffected_by_the_budget() -> None:
     from knotica.evals.judge import JUDGE_PROMPT_HASH
 
     # Current-instrument snapshot; rotates only on a deliberate instrument
-    # change (32c207ca: the judge's sample count joined the fingerprint). The
-    # budget must never be a rotation cause -- that is this test.
-    assert harness_version(JUDGE_PROMPT_HASH).startswith("32c207ca7f68aa26")
+    # change (the 7246fa29 rotation was scalar formula v3, the citation-key
+    # fix, and the judge's sample count). The budget must never be a rotation
+    # cause -- that is this test.
+    assert harness_version(JUDGE_PROMPT_HASH).startswith("7246fa29156e652d")
 
 
 # ---------------------------------------------------------------------------
