@@ -129,6 +129,16 @@ owner's. Until then it had run only on scratch vaults that tests and reviews bui
   in the order of the audit, written by the coordinator from the owner's own words and committed in the
   session of the audit. A row names the verdict by its id; nothing of a vault's text is copied here.
 
+**The unit was changed on 2026-12-28, by the owner, with the first counts in view and no verdict audited.**
+The replay ran on scratch copies of the three vaults (`agentic-systems` at `123a633`, `decision-making` at
+`adcb61a`, `knotica-memory` at `a32cdb7`) and judged 283 commits: 43 failed. 37 of those failed only on a
+link to a page written one to five commits later, and each such link resolved within ten minutes. The gate
+judges a finished candidate, not each commit of it. So one verdict of the replay now covers a run: the
+commits that change pages of one topic, each at most ten minutes after the one before, read from the first
+one's parent to the last. This replaces "a replayed commit" as the counted unit above and in the table of
+parameters; the bounds, the audit question and the seed stand. It lowers the count of failures, and it was
+chosen after they were seen: a reader should weigh a first reading with that in mind.
+
 **Left to the owner, before any verdict is audited: what one stream of the replay is.** The command draws
 for each topic. Whether the replay is read for each topic apart, with up to 30 failed verdicts each, or as
 one stream over all vaults, is asked of the owner with the counts of failed verdicts in view and before the
