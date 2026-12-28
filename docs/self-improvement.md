@@ -172,9 +172,10 @@ Drift *after* a legitimate freeze still requires a human rebaseline — lowering
 bar forgives a regression, so it is never automatic. No aspirational-bar override exists (`dec-109`).
 
 An **instrument change** means the harness fingerprint rotated. That fingerprint hashes the judge
-prompt, the judge and worker model snapshots, the scalar formula version, and a runner config hash
-folding the installed `dspy` version and the failure score — so a judge-prompt edit, a model
-rotation, a formula bump, a `dspy` upgrade, or a `failure_score` change all rotate it. Thread count
+prompt, the judge and worker model snapshots, how many samples the judge draws, the scalar formula
+version, and a runner config hash folding the installed `dspy` version and the failure score — so a
+judge-prompt edit, a model rotation, another sample count, a formula bump, a `dspy` upgrade, or a
+`failure_score` change all rotate it. Thread count
 is deliberately excluded; changing `--eval-threads` never invalidates a baseline.
 
 The judge's **output budget** is deliberately outside that hash. A ceiling bounds how long a

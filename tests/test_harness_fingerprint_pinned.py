@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from knotica.core.gate_inputs import current_harness_version
 
-RECORDED_HARNESS_VERSION = "6d9a19b55b55b897f9f95edda5445282ff9b80ed536b13851beb704f8443362d"
+RECORDED_HARNESS_VERSION = "32c207ca7f68aa2645cad37f7df3c90d90f7d4380e30951ad0f00f18b10dcad4"
 
 
 def test_the_shipped_pins_fingerprint_to_the_recorded_digest() -> None:

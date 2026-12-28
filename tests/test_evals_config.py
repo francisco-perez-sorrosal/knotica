@@ -269,6 +269,7 @@ def test_the_fingerprint_is_stable_across_a_fresh_interpreter() -> None:
     [
         {"judge_snapshot": "claude-opus-4-6-OTHER"},
         {"worker_snapshot": "claude-sonnet-4-6-OTHER"},
+        {"n_judge_samples": DEFAULT_CONFIG.n_judge_samples + 2},
         {"failure_score": 0.5},
         {"scalar_formula_version": SCALAR_FORMULA_VERSION + 1},
     ],
@@ -299,9 +300,9 @@ def test_the_fingerprint_ignores_the_thread_count() -> None:
     )
 
 
-def test_the_fingerprint_derives_only_from_its_five_declared_inputs() -> None:
+def test_the_fingerprint_derives_only_from_its_six_declared_inputs() -> None:
     # The load-bearing property behind every deferred refactor of the eval code:
-    # the instrument fingerprint is a pure function of five DECLARED values and
+    # the instrument fingerprint is a pure function of six DECLARED values and
     # nothing else -- no module source, no file content, no import path, no
     # package layout. Restructuring the `evals/harness/` or `evals/golden/`
     # packages therefore cannot rotate `harness_version`, and cannot refreeze any
@@ -309,7 +310,7 @@ def test_the_fingerprint_derives_only_from_its_five_declared_inputs() -> None:
     # this test converts the belief into a checked property.
     #
     # Recomputing the digest here from the declared inputs alone is what makes it
-    # a real check: a sixth input folded into `harness_version` -- a source hash,
+    # a real check: a seventh input folded into `harness_version` -- a source hash,
     # a `__file__`, a module name -- makes the recomputation disagree, and this
     # test fails rather than a topic's history silently breaking.
     expected_runner_config_hash = _sha256_canonical(
@@ -322,6 +323,7 @@ def test_the_fingerprint_derives_only_from_its_five_declared_inputs() -> None:
         {
             "judge_prompt_hash": SAMPLE_JUDGE_PROMPT_HASH,
             "judge_snapshot": DEFAULT_CONFIG.judge_snapshot,
+            "n_judge_samples": DEFAULT_CONFIG.n_judge_samples,
             "runner_config_hash": expected_runner_config_hash,
             "scalar_formula_version": DEFAULT_CONFIG.scalar_formula_version,
             "worker_snapshot": DEFAULT_CONFIG.worker_snapshot,
@@ -330,7 +332,7 @@ def test_the_fingerprint_derives_only_from_its_five_declared_inputs() -> None:
 
     assert harness_version(SAMPLE_JUDGE_PROMPT_HASH) == expected, (
         "the fingerprint must be exactly sha256 over {judge_prompt_hash, judge_snapshot, "
-        "runner_config_hash, scalar_formula_version, worker_snapshot} -- if this fails, an "
+        "n_judge_samples, runner_config_hash, scalar_formula_version, worker_snapshot} -- if this fails, an "
         "undeclared input (source content, file path, or module layout) has been folded in, "
         "and every stored scalar's harness_version is about to rotate for a non-instrument change"
     )

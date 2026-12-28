@@ -375,7 +375,7 @@ returns a preview and a nonce; only a confirmed second call bills. `run_eval` ad
   once per example with `(id, status, error_class, detail)` (`dec-053`).
 - `harness_version(judge_prompt_hash, config=DEFAULT_CONFIG) -> str` — the instrument fingerprint, so
   two scalars from different instruments are never silently compared. Folds the judge prompt hash, judge
-  and worker snapshots, runner config hash, and scalar formula version. `num_threads` is deliberately
+  and worker snapshots, judge sample count, runner config hash, and scalar formula version. `num_threads` is deliberately
   **excluded**: parallelism changes wall-time, not the measurement.
 - `LoopRunner.observe_default(*, auto_baseline=True, force=False) -> LoopCycleResult` — the observe leg;
   `poll_once() -> LoopCycleResult` — the gate leg, at most one pending candidate per call.

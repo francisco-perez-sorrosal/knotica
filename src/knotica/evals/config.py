@@ -65,7 +65,8 @@ here so a future rotation does not silently break them:
   that in mind rather than to a measured requirement.
 
 **The fingerprint.** :func:`harness_version` hashes ``{scalar_formula_version,
-judge_snapshot, worker_snapshot, judge_prompt_hash, runner_config_hash}``, where
+judge_snapshot, n_judge_samples, worker_snapshot, judge_prompt_hash,
+runner_config_hash}``, where
 ``runner_config_hash`` folds in the installed ``dspy`` version and
 ``failure_score`` (never ``num_threads`` — parallelism does not change the
 measurement). ``judge_prompt_hash`` is passed in by
@@ -339,7 +340,7 @@ def _sha256_canonical(payload: Mapping[str, object]) -> str:
 def harness_version(judge_prompt_hash: str, config: HarnessConfig = DEFAULT_CONFIG) -> str:
     """Fingerprint the immutable harness -- the instrument a scalar was produced by.
 
-    Hashes ``{scalar_formula_version, judge_snapshot, worker_snapshot,
+    Hashes ``{scalar_formula_version, judge_snapshot, n_judge_samples, worker_snapshot,
     judge_prompt_hash, runner_config_hash}``, where ``runner_config_hash`` folds in
     the installed ``dspy`` version and ``failure_score`` — never ``num_threads``,
     so scalars stay comparable across thread counts. ``judge_prompt_hash`` is
@@ -374,6 +375,7 @@ def harness_version(judge_prompt_hash: str, config: HarnessConfig = DEFAULT_CONF
         {
             "judge_prompt_hash": judge_prompt_hash,
             "judge_snapshot": config.judge_snapshot,
+            "n_judge_samples": config.n_judge_samples,
             "runner_config_hash": runner_config_hash,
             "scalar_formula_version": config.scalar_formula_version,
             "worker_snapshot": config.worker_snapshot,

@@ -56,7 +56,7 @@ _FIXED_TIMESTAMP = "2026-01-01T00:00:00+00:00"
 #: Stands where the corpus commit's hash stands; a hash is decided by the commit time.
 _CORPUS = "<corpus>"
 #: The fingerprint of the instrument a run over the packaged defaults is stamped with.
-_HARNESS_VERSION = "6d9a19b55b55b897f9f95edda5445282ff9b80ed536b13851beb704f8443362d"
+_HARNESS_VERSION = "32c207ca7f68aa2645cad37f7df3c90d90f7d4380e30951ad0f00f18b10dcad4"
 
 _EXPECTED_METRICS_LINE = (
     '{"schema_version": 1, "topic": "agentic-systems", "timestamp": "2026-01-01T00:00:00+00:00", '
@@ -85,7 +85,7 @@ _EXPECTED_MANIFEST = """\
     "num_threads": 4
   },
   "generation": 1,
-  "harness_version": "6d9a19b55b55b897f9f95edda5445282ff9b80ed536b13851beb704f8443362d",
+  "harness_version": "32c207ca7f68aa2645cad37f7df3c90d90f7d4380e30951ad0f00f18b10dcad4",
   "held_out_delta": null,
   "judge": {
     "cache_hit_rate": 0.5,
