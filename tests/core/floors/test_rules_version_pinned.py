@@ -8,6 +8,9 @@ The digest reads code alone. A comment, a docstring or a change of layout leaves
 rename or a moved line of code does not, and is answered by recording the digest again.
 
 It cannot see what is no code of knotica: git, the interpreter's Unicode tables, ``pydantic``.
+And it is written out alike by every Python from 3.12 on for the code pinned today; Python
+3.12.0 alone writes a format spec nested in an f-string its own way, and no pinned module
+holds one.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ from pathlib import Path
 
 import knotica
 from knotica.core.floors.verdict import RULES_VERSION
+from knotica.core.vcs import VaultVcs
+from knotica.core.vcs_trees import VaultTreeReads
 
 RECORDED_RULES_VERSION = 1
 #: Why this digest stands under that version: it is the first recorded for it, and no reading has
@@ -57,11 +62,16 @@ _PINNED = {
 
 #: A module that is mostly the writing of a vault: only the named definitions are pinned, the
 #: runner every read of a tree goes through and the error that names a damaged object.
+#:
+#: If a pinned module comes to call another method of the vault (a merge base, the default
+#: branch's tip), add that method here by name: the list below follows what a module imports,
+#: not what it calls on the vault it is handed.
 _PINNED_DEFINITIONS = {
     "core/vcs.py": ("GitError", "VaultVcs._run_bytes", "_GIT_COMMAND_TIMEOUT_SECONDS"),
 }
 
-#: The modules of the floors, or imported by a pinned one, whose code can move no outcome.
+#: The modules of the floors, or imported by a pinned one, whose code can move no outcome,
+#: but for the one way its reason names.
 _LEFT_OUT = {
     "core/errors.py": "the words of an error: whatever is raised, the floor reads doubtful",
     "core/floors/__init__.py": "a docstring alone",
@@ -69,7 +79,10 @@ _LEFT_OUT = {
     "core/topics.py": "lint lists a vault's topics only when none is named; a floor names one",
     "okf/index.py": "lint's other profile, which no floor asks for",
     "okf/links.py": "lint's other profile, which no floor asks for",
-    "okf/log_fmt.py": "feeds findings on the vault's log alone, which no topic's count holds",
+    "okf/log_fmt.py": (
+        "feeds findings on the vault's log alone, which no topic's count holds; only an error"
+        " it came to raise could move an outcome, and then to doubtful"
+    ),
     "store/__init__.py": "the store's interface and its error: the tree store inherits no rule",
 }
 
@@ -105,6 +118,17 @@ def test_every_module_of_the_floors_and_of_their_imports_is_pinned_or_left_out()
     )
 
 
+def test_a_pinned_read_of_the_vault_is_answered_by_the_pinned_module_alone() -> None:
+    class Shadowing(VaultVcs):
+        def read_objects(self) -> None:  # type: ignore[override]
+            """Stands for a read another base of the vault came to define."""
+
+    assert _reads_answered_elsewhere(VaultVcs) == set(), (
+        "Another base of the vault answers for a read the pin holds: pin that definition too."
+    )
+    assert _reads_answered_elsewhere(Shadowing) == {"read_objects"}
+
+
 def test_the_digest_reads_code_and_nothing_else() -> None:
     plain = "LIMIT = 300\ndef near(gap):\n    return gap <= LIMIT\n"
     retold = (
@@ -115,6 +139,12 @@ def test_the_digest_reads_code_and_nothing_else() -> None:
 
     assert _code_of(ast.parse(retold)) == _code_of(ast.parse(plain))
     assert _code_of(ast.parse(changed)) != _code_of(ast.parse(plain))
+
+
+def _reads_answered_elsewhere(vault: type) -> set[str]:
+    """The reads of the pinned tree module that ``vault`` takes from another class."""
+    pinned = {name: read for name, read in vars(VaultTreeReads).items() if callable(read)}
+    return {name for name, read in pinned.items() if getattr(vault, name) is not read}
 
 
 def _digest_of_the_rules() -> str:
