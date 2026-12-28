@@ -1,6 +1,6 @@
 # Session protocol falsifier, second reading: measurement record
 
-**Drafted:** 2026-12-25. **Status:** open; 2 entries counted of 10, 1 needing more.
+**Drafted:** 2026-12-25. **Status:** open; 3 entries counted of 10, 1 needing more.
 **Topic:** `build-journal` of `knotica-memory`. **Rule:** adopted by the owner on 2026-12-25, with every
 principal counted.
 
@@ -107,6 +107,7 @@ One row is added per counted entry, in the journal's order, by the session that 
 |---|---|---|---|---|---|---|---|
 | 1 | `2026-12-26T22:44:26Z` | 2026-12-26 | agent/coordinator | none | Needed beyond the bearings: how build lanes are driven (the previous step's lane workflow, found by listing the worktree's ignored folder, and the step-loop procedure in Praxion's skills) | 16,699 | yes |
 | 2 | `2026-12-27T18:51:48Z` | 2026-12-27 | agent/coordinator | none | Needed beyond the bearings: none | 16,291 | no |
+| 3 | `2026-12-28T12:37:40Z` | 2026-12-28 | agent/coordinator | none | Needed beyond the bearings: none | 15,980 | no |
 
 Entries without the line, after the marker: 0.
 
