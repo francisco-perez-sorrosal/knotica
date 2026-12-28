@@ -864,7 +864,7 @@ A page that cannot be read on either side gives a doubtful finding for that page
 
 A quotation is judged when it is new: no page of the topic on the base holds the same folded words citing the same source.
 
-**Folding.** Two texts read the same when their foldings are equal. Folding drops layout: white space, letter case (lower case only), typographic variants of quotes, dashes and hyphens, Markdown marks (emphasis, code spans, links, block-quote marks, comments), and joined-letter ligatures are written out. It keeps digits, signs, accents, raised figures and fractions. A line-break hyphen is joined to the word after it, by the third rule below.
+**Folding.** Two texts read the same when their foldings are equal. Folding drops layout: white space, letter case (lower case only), typographic variants of quotes, dashes and hyphens, Markdown marks (emphasis, code spans, links, block-quote marks, comments, and at the start of a line the bullet of a list item, the hashes of a heading and the pipes of a table that has its row of rules), and joined-letter ligatures are written out. It keeps digits, signs, accents, raised figures and fractions. A line-break hyphen is joined to the word after it, by the third rule below.
 
 **Matching.** The words are sought in the cited stored sources, by four rules in this order; the first that finds them in any cited source gives `matched_by`:
 
