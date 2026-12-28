@@ -970,6 +970,15 @@ Still client-driven. No invariant changes.
   measures; a floor reports before it may refuse. Built in two parts that each land green: the
   floors, the record, the replay and the planted faults; then the gate, the switch, the refusal
   paths and the surfaces.
+- **Part one, built 2026-12-28.** The four floors, the size measure and the judge, as pure functions
+  over two git trees (`src/knotica/core/floors/`); `knotica improve floors replay`, which judges a
+  vault's history, writes nothing and calls no model; the planted faults; the rules at version 1,
+  pinned to their code by a digest; and the reference, with every known limit. No candidate is
+  judged yet: the gate, the verdict's record, the switch and the surfaces are part two.
+- **Between the parts.** The replay on scratch clones of the owner's vaults, after a check that no
+  page links out of its vault (`td-162`); the owner's choice of what one stream of the replay is; the
+  owner's audit, which is the falsifier's first reading; the size ratio's first value; and the
+  shrink threshold confirmed or changed.
 
 #### 3.2 Real arena
 
