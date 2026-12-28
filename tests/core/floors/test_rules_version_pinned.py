@@ -26,10 +26,10 @@ from knotica.core.floors.verdict import RULES_VERSION
 from knotica.core.vcs import VaultVcs
 from knotica.core.vcs_trees import VaultTreeReads
 
-RECORDED_RULES_VERSION = 2
+RECORDED_RULES_VERSION = 3
 #: What moved since version 1, under which the first reading was taken: lint takes no word in code,
 #: and none whose digits are no year, for a citation key, so a change that names ``pg8000`` passes.
-RECORDED_CODE_DIGEST = "2fc84124d0876e675fcb1bd51aa4b2ffa66c04db310ea5e039e377f85d764304"
+RECORDED_CODE_DIGEST = "895ac8eb977eb1bb7b21962a0787d44f197e62e68a01fe97d6f85bd8458146a9"
 
 _SOURCE = Path(knotica.__file__).parent
 

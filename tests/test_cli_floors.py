@@ -150,7 +150,7 @@ def test_the_text_names_each_verdict_to_read_and_each_page_that_lost_text(
     assert text == "\n".join(
         [
             f"Replay of the floors over {VAULT}",
-            f"tip {history['trims'][:12]}, rules 2, "
+            f"tip {history['trims'][:12]}, rules 3, "
             "a page is marked when it loses 20% of its text or more",
             "",
             TOPIC,

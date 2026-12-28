@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from knotica.core.vault_layout import SCORED_FAMILIES, family_of
-from knotica.store import VaultStore
+from knotica.store import PathOutsideVaultError, VaultStore
 
 __all__ = [
     "Link",
@@ -166,10 +166,18 @@ def outbound_links(store: VaultStore, page_path: str) -> list[Link]:
                 alias=wikilink.alias,
                 line=wikilink.line,
                 context=wikilink.context,
-                resolved=store.exists(candidate),
+                resolved=_is_page_of_the_vault(store, candidate),
             )
         )
     return links
+
+
+def _is_page_of_the_vault(store: VaultStore, candidate: str) -> bool:
+    """Whether ``candidate`` exists; a path that leaves the vault is no page of it."""
+    try:
+        return store.exists(candidate)
+    except PathOutsideVaultError:
+        return False
 
 
 def inbound_links(store: VaultStore, page_path: str) -> list[Link]:

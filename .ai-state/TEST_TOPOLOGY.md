@@ -368,6 +368,7 @@ selectors:
       - tests/test_overview_read_flight.py
       - tests/test_links.py
       - tests/test_lint.py
+      - tests/test_lint_stops_for_no_page.py
       - tests/test_lint_citation_keys.py
       - tests/test_lint_citation_wikilinks.py
       - tests/test_lock.py

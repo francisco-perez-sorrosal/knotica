@@ -597,7 +597,7 @@ def _check_date(value: object) -> str | None:
 
 
 def _check_enum(value: object, allowed: frozenset[str]) -> str | None:
-    if value not in allowed:
+    if not isinstance(value, str) or value not in allowed:
         return f"must be one of {'|'.join(sorted(allowed))}, got {value!r}"
     return None
 

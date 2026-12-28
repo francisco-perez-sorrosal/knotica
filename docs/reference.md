@@ -784,7 +784,7 @@ The text form, from a replay of one commit that adds an unsourced claim:
 
 ```text
 Replay of the floors over scratch
-tip 971cbf1751ae, rules 2, a page is marked when it loses 20% of its text or more
+tip 971cbf1751ae, rules 3, a page is marked when it loses 20% of its text or more
 
 agentic-systems
   commits   2 on the line, 1 judged, 1 not judged
@@ -815,7 +815,7 @@ The text has these sections, each left out when empty: `FAILED` (each failed ver
 | `schema_version` | `1`. |
 | `vault` | The configured vault's name, never its path. |
 | `tip` | The full commit id of the default branch's tip. Never `null`. |
-| `rules_version` | `2` (see below). |
+| `rules_version` | `3` (see below). |
 | `shrink_threshold` | `0.2`. |
 | `within_minutes` | The value of `--within`; `0` when it is not given. |
 | `topics` | Each topic replayed, sorted by name. A topic with nothing judged is included. |
@@ -972,8 +972,6 @@ A finding may be doubtful instead, when a file the lint cannot read could accoun
 
 **Limits, structure.**
 
-- One wiki link that leaves the vault (`[[../../x]]`, `[[/x]]`), on any page of any topic or in a private note, makes lint raise, and structure then reads doubtful for every topic and never fails until the link is gone.
-- A list where frontmatter wants a word (`confidence: [high]`) makes lint raise too, with the same effect on its topic.
 - A linked folder or a submodule inside the topic that the change does not touch gives no doubt: what stands behind it is not seen.
 - Lint takes a whole word of small letters followed by a year (1500 to 2099) for a citation key wherever it stands outside code, so a page that newly names `ubuntu2004` in plain text fails. In code (`` `ubuntu2004` ``) it does not, and neither does a word whose digits are no year, as `pg8000`.
 - Names are case-sensitive in this floor. A new link that differs from its file name only in case, or in Unicode form, fails here, while `lint_check` resolves it on a case-insensitive disk such as a Mac's.
@@ -1035,7 +1033,7 @@ A page with no text git can give gets no row, and its side of the topic total is
 
 ### The rules' version
 
-`rules_version` is `2`. It is raised by hand when a floor's rule, the folding, the parser, lint or the threshold changes in a way that can move an outcome. Compare two replays only when their `rules_version` values are equal: at the same version, the same history and the same flags give the same bytes. Across versions an outcome may differ though the verdict's `id` does not change (`id` is the topic and the commit alone), so compare outcomes only within one version. Version 2 (2026-12-28) differs from version 1 in one rule of lint: a word in code, or one whose four digits are no year, is no citation key.
+`rules_version` is `3`. It is raised by hand when a floor's rule, the folding, the parser, lint or the threshold changes in a way that can move an outcome. Compare two replays only when their `rules_version` values are equal: at the same version, the same history and the same flags give the same bytes. Across versions an outcome may differ though the verdict's `id` does not change (`id` is the topic and the commit alone), so compare outcomes only within one version. Version 2 (2026-12-28) differs from version 1 in one rule of lint: a word in code, or one whose four digits are no year, is no citation key. Version 3 (2026-12-28): a wiki link that leaves the vault (`[[../../x]]`, `[[/x]]`), or a list where the frontmatter wants a word (`confidence: [high]`), is one finding on its page; before, either stopped lint, and structure read doubtful.
 
 ### The audit list
 

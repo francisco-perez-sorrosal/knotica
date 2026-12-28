@@ -285,9 +285,8 @@ def test_a_link_the_change_leaves_alone_raises_no_doubt_of_its_own() -> None:
         ("the change", (SOUND, without(SOUND, "SCHEMA.md"))),
         ("the change", (SOUND, SOUND | {f"{TOPIC}/SCHEMA.md": None})),
         ("the change", (SOUND, without(SOUND, A, B) | {TOPIC: EntryKind.LINK})),
-        ("the change", (SOUND, SOUND | {A: page("[[../../outside]]")})),
     ],
-    ids=["no-schema-before", "no-schema-after", "overlay-unread", "topic-a-link", "a-way-out"],
+    ids=["no-schema-before", "no-schema-after", "overlay-unread", "topic-a-link"],
 )
 def test_a_side_lint_cannot_read_is_a_doubt_that_names_it(
     side: str, broken: tuple[dict[str, Held], dict[str, Held]]
@@ -296,6 +295,20 @@ def test_a_side_lint_cannot_read_is_a_doubt_that_names_it(
 
     assert (finding.outcome, finding.page, finding.about) == (Outcome.DOUBTFUL, None, side)
     assert finding.reason.startswith("lint cannot read")
+
+
+def test_a_new_link_that_leaves_the_vault_fails_as_any_link_to_no_page() -> None:
+    finding = the_finding(checked(SOUND, SOUND | {A: page("[[../../outside]]")}))
+
+    assert (finding.outcome, finding.page) == (Outcome.FAILED, A)
+
+
+def test_a_link_that_left_the_vault_already_hides_no_new_broken_link() -> None:
+    base = SOUND | {B: page("[[../../outside]]")}
+
+    finding = the_finding(checked(base, base | {A: page("[[never-written]]")}))
+
+    assert (finding.outcome, finding.page) == (Outcome.FAILED, A)
 
 
 # --- one lint for one tree ------------------------------------------------------------------------

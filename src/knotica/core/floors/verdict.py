@@ -31,7 +31,7 @@ __all__ = [
 
 #: The version of the rules that judge. Raise it by hand whenever an outcome can move: a rule
 #: of a floor, of the folding, of the parser or of lint, or the threshold below.
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 #: The share of its text a page loses, from which it is marked for a person to look at.
 SHRINK_THRESHOLD = Fraction(1, 5)

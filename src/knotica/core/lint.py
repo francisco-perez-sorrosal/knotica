@@ -501,7 +501,9 @@ def _check_page_links(page: str, links: Iterable[Link]) -> list[Violation]:
     in_subdirectory = "/" in page
     violations: list[Violation] = []
     for link in links:
-        if _has_dot_segment(link.target):
+        if not link.resolved and ".." in link.target.split("/"):
+            violations.append(_unresolved_violation(page, link))
+        elif _has_dot_segment(link.target):
             violations.append(_dot_path_violation(page, link))
         elif in_subdirectory and link.raw_target == "SCHEMA":
             violations.append(_bare_schema_violation(page, link))
