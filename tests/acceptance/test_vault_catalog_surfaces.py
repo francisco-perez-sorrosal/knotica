@@ -108,8 +108,12 @@ def test_the_census_grows_from_the_base_by_exactly_five_read_two_write_and_four_
 
 def test_the_values_of_the_operation_trailer_grow_by_exactly_two() -> None:
     known = operations()
+    later = 1  # the merge that brings the wiki into a reopened source's copy
 
-    assert (len(known), len(new_operations())) == (BASE_OPERATIONS + 2, 2), sorted(known)
+    assert (len(known), len(new_operations())) == (
+        BASE_OPERATIONS + 2 + later,
+        2 + later,
+    ), sorted(known)
 
 
 def test_the_merge_guard_grows_by_exactly_one_entry_the_vaults_charter() -> None:
