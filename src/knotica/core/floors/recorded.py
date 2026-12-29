@@ -9,9 +9,10 @@ The outcomes are kept as they were judged, never worked out again from the findi
 version of the rules must not change what an old record says.
 
 The readers take what the default branch's tip holds, never the checkout, in one listing of the
-tree and one batch of files, however many topics are asked for. A file in a record's place that is
-no record is never passed by: a commit's verdict is refused beside one, a list names it, and a
-topic that holds one has no counts. Git's own failure is a ``GitError``, never an empty answer.
+tree and one batch of files, however many topics are asked for. What stands in a record's place, or
+in their folder's, and is none is never passed by: a commit's verdict is refused beside one, a list
+names it, and a topic that holds one has no counts. Git's own failure is a ``GitError``, never an
+empty answer.
 """
 
 from __future__ import annotations
@@ -19,10 +20,10 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, get_args
 
 from pydantic import (
     AwareDatetime,
@@ -38,6 +39,7 @@ from pydantic import (
 
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.floors.verdict import Finding, Floor, Outcome, Verdict, document, replay_id
+from knotica.core.kept_whole import Parsed
 from knotica.core.principal import Principal
 from knotica.core.vault_layout import VERDICT_RECORDS_FOLDER
 
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
     from knotica.core.vcs import VaultVcs
 
 __all__ = [
+    "FATE_FIELDS",
     "ComparedReason",
     "ComparedRefusal",
     "DecidedFrom",
@@ -60,8 +63,9 @@ __all__ = [
     "VerdictRecord",
     "WaitingFate",
     "WorkSubject",
-    "misplaced",
+    "committed_record",
     "new_record",
+    "parsed_record",
     "read_verdicts",
     "record_unreadable",
     "verdict_by_id",
@@ -132,17 +136,28 @@ Subject = WorkSubject | SourceSubject
 # --- what became of the candidate -------------------------------------------------------------------
 
 
-class WaitingFate(_Stored):
+class _Fate(_Stored):
+    @model_validator(mode="before")
+    @classmethod
+    def _holds_nothing_of_another_ending(cls, stored: object) -> object:
+        if isinstance(stored, Mapping):
+            astray = (FATE_FIELDS & stored.keys()) - cls.model_fields.keys()
+            if astray:
+                raise ValueError(f"this ending has no {', '.join(sorted(astray))}")
+        return stored
+
+
+class WaitingFate(_Fate):
     state: Literal["waiting"]
 
 
-class MergedFate(_Stored):
+class MergedFate(_Fate):
     state: Literal["merged"]
     scalar: float
     baseline_scalar: float
 
 
-class ComparedRefusal(_Stored):
+class ComparedRefusal(_Fate):
     state: Literal["refused"]
     refusal_reason: ComparedReason
     kept_at: _Named
@@ -150,7 +165,7 @@ class ComparedRefusal(_Stored):
     baseline_scalar: float
 
 
-class UncomparedRefusal(_Stored):
+class UncomparedRefusal(_Fate):
     state: Literal["refused"]
     refusal_reason: UncomparedReason
     kept_at: _Named
@@ -159,6 +174,9 @@ class UncomparedRefusal(_Stored):
 
 
 Fate = WaitingFate | MergedFate | ComparedRefusal | UncomparedRefusal
+
+#: Every field this build knows of an ending. A stored ending's other fields are a later build's.
+FATE_FIELDS = frozenset(name for ending in get_args(Fate) for name in ending.model_fields)
 
 
 # --- the verdict, in the published shape ------------------------------------------------------------
@@ -309,10 +327,13 @@ def verdict_record_path(topic: str, verdict_id: str) -> str:
 
 @dataclass(frozen=True)
 class UnreadableRecord:
-    """A file in a record's place that this build cannot read as that record."""
+    """What stands in a record's place, or in their folder's, and is no record this build reads.
+
+    ``way_out`` is empty where the vault's history is the way out."""
 
     path: str
     reason: str
+    way_out: str = ""
 
 
 @dataclass(frozen=True)
@@ -338,8 +359,21 @@ def read_verdicts(vcs: VaultVcs, topics: Iterable[str]) -> dict[str, TopicVerdic
 
 def verdict_by_id(vcs: VaultVcs, topic: str, verdict_id: str) -> VerdictRecord | None:
     """The verdict of that id, or ``None``; ``RECORD_UNREADABLE`` when its file is no record."""
-    found = _read_where(vcs, [topic], lambda stored_id: stored_id == verdict_id)[topic]
-    return next(iter(_all_readable(found)), None)
+    kept = committed_record(vcs, topic, verdict_id)
+    return None if kept is None else kept.value
+
+
+def committed_record(vcs: VaultVcs, topic: str, verdict_id: str) -> Parsed[VerdictRecord] | None:
+    """:func:`verdict_by_id` for a writer: with the mapping stored, which alone holds the fields
+    this build does not know."""
+    for held in _held_where(vcs, [topic], lambda stored_id: stored_id == verdict_id):
+        if isinstance(held, UnreadableRecord):
+            raise record_unreadable(held)
+        record = parsed_record(held.path, held.content)
+        if isinstance(record, UnreadableRecord):
+            raise record_unreadable(record)
+        return Parsed(record, json.loads(held.content))
+    return None
 
 
 def verdict_for_commit(vcs: VaultVcs, topic: str, commit: str) -> VerdictRecord | None:
@@ -352,7 +386,7 @@ def verdict_for_commit(vcs: VaultVcs, topic: str, commit: str) -> VerdictRecord 
     return next((one for one in _all_readable(found) if one.verdict.commit == commit), None)
 
 
-def misplaced(record: VerdictRecord, path: str) -> UnreadableRecord | None:
+def _misplaced(record: VerdictRecord, path: str) -> UnreadableRecord | None:
     """What is wrong with ``record`` when it was read at ``path`` and is another verdict's."""
     if verdict_record_path(record.verdict.topic, record.id) == path:
         return None
@@ -362,12 +396,40 @@ def misplaced(record: VerdictRecord, path: str) -> UnreadableRecord | None:
 def record_unreadable(record: UnreadableRecord) -> KnoticaError:
     """The one refusal for a record that cannot be read. It never says to remove the file:
     a verdict that is gone would be given again, and one that failed might be missed."""
+    from_history = (
+        f"Restore {record.path} from the vault's history, commit it on the default branch"
+        " and call again."
+    )
     return KnoticaError(
         ErrorCode.RECORD_UNREADABLE,
         f"The record of a verdict at {record.path} cannot be read: {record.reason}.",
-        fix=f"Restore {record.path} from the vault's history, commit it on the default branch"
-        " and call again.",
+        fix=record.way_out or from_history,
     )
+
+
+def parsed_record(path: str, content: str | bytes) -> VerdictRecord | UnreadableRecord:
+    """The record that ``content``, read at ``path``, is."""
+    try:
+        record = VerdictRecord.model_validate_json(content)
+    except ValidationError as error:
+        return _unreadable(path, error)
+    return _misplaced(record, path) or record
+
+
+def _unreadable(path: str, error: ValidationError) -> UnreadableRecord:
+    fault = error.errors(include_input=False, include_url=False, include_context=False)[0]
+    match fault["loc"]:
+        case ("fate", _, *_):
+            # The stored ending is tried as each form there is, so no one form's fault is the fault.
+            return UnreadableRecord(path, "fate is no ending this build knows")
+        case ("schema_version",) if fault["type"] == "less_than_equal":
+            upgrade = "Upgrade knotica on this machine and call again."
+            return UnreadableRecord(path, "a later build wrote it", upgrade)
+        case loc:
+            where = ".".join(map(str, loc)) or "the file"
+            return UnreadableRecord(
+                path, f"{where} is not as this build reads it ({fault['type']})"
+            )
 
 
 def _all_readable(found: TopicVerdicts) -> tuple[VerdictRecord, ...]:
@@ -380,48 +442,57 @@ def _read_where(
     vcs: VaultVcs, topics: Iterable[str], wanted: Callable[[str], bool]
 ) -> dict[str, TopicVerdicts]:
     """What each topic keeps under the ids that are ``wanted``."""
-    entries = vcs.tree_entries(vcs.ref_sha(vcs.default_ref()))
-    asked = dict.fromkeys(topics)
-    stored = {
-        place: entry
-        for path, entry in entries.items()
-        if (place := _record_place(path)) and place.topic in asked and wanted(place.verdict_id)
-    }
-    contents = vcs.read_objects(
-        entry.object_id for entry in stored.values() if entry.kind == "file"
-    )
-    read = [
-        (place.topic, _parsed(place, contents.get(entry.object_id)))
-        for place, entry in stored.items()
-    ]
-    return {topic: _in_order(one for its, one in read if its == topic) for topic in asked}
+    asked = list(dict.fromkeys(topics))
+    read: dict[str, list[VerdictRecord | UnreadableRecord]] = {topic: [] for topic in asked}
+    for held in _held_where(vcs, asked, wanted):
+        one = held if isinstance(held, UnreadableRecord) else parsed_record(*held)
+        read[_topic_of(held.path)].append(one)
+    return {topic: _in_order(its) for topic, its in read.items()}
 
 
-class _Place(NamedTuple):
-    topic: str
-    verdict_id: str
+class _File(NamedTuple):
+    path: str
+    content: bytes
 
 
-def _record_place(path: str) -> _Place | None:
-    """Which verdict's record belongs at ``path``, or ``None`` when no record does."""
-    topic, _, below = path.partition("/")
-    folder, _, name = below.rpartition("/")
-    if folder != VERDICT_RECORDS_FOLDER or not name.endswith(_RECORD_SUFFIX):
-        return None
-    return _Place(topic, name.removesuffix(_RECORD_SUFFIX))
+def _held_where(
+    vcs: VaultVcs, topics: Iterable[str], wanted: Callable[[str], bool]
+) -> list[_File | UnreadableRecord]:
+    """The file of each ``wanted`` record of ``topics``, and whatever else stands in the place of
+    one, or in the place of a folder they are kept below."""
+    asked = frozenset(topics)
+    files: dict[str, str] = {}
+    faults: dict[str, str] = {}
+    for path, entry in vcs.tree_entries(vcs.ref_sha(vcs.default_ref())).items():
+        topic = _topic_of(path)
+        if topic not in asked:
+            continue
+        folder = f"{topic}/{VERDICT_RECORDS_FOLDER}/"
+        if folder.startswith(f"{path}/"):
+            faults[path] = "it is no folder, and the topic's verdicts are kept below it"
+            continue
+        name, _, inside = path.removeprefix(folder).partition("/")
+        verdict_id = name.removesuffix(_RECORD_SUFFIX)
+        if not path.startswith(folder) or verdict_id == name or not wanted(verdict_id):
+            continue
+        if inside:
+            faults[f"{folder}{name}"] = "it is a folder"
+        elif entry.kind != "file":
+            faults[path] = f"it is a {entry.kind}"
+        else:
+            files[path] = entry.object_id
+    contents = vcs.read_objects(files.values())
+    held: list[_File | UnreadableRecord] = [UnreadableRecord(*fault) for fault in faults.items()]
+    for path, object_id in files.items():
+        content = contents[object_id]
+        held.append(
+            UnreadableRecord(path, "git has lost it") if content is None else _File(path, content)
+        )
+    return held
 
 
-def _parsed(place: _Place, content: bytes | None) -> VerdictRecord | UnreadableRecord:
-    path = verdict_record_path(*place)
-    if content is None:
-        return UnreadableRecord(path, "it is a link, or git has lost it")
-    try:
-        record = VerdictRecord.model_validate_json(content)
-    except ValidationError as error:
-        fault = error.errors(include_input=False, include_url=False, include_context=False)[0]
-        where = ".".join(map(str, fault["loc"])) or "the file"
-        return UnreadableRecord(path, f"{where} is not as this build reads it ({fault['type']})")
-    return misplaced(record, path) or record
+def _topic_of(path: str) -> str:
+    return path.partition("/")[0]
 
 
 def _in_order(found: Iterable[VerdictRecord | UnreadableRecord]) -> TopicVerdicts:

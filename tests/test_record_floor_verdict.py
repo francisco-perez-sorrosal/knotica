@@ -1,9 +1,11 @@
 """The one writer of the verdicts on candidates, on scratch vaults: one commit for each change,
-the fate alone after the first, and nothing written over a record that cannot be read."""
+the fate alone after the first, and nothing written over a record that cannot be read. What is
+kept is what the default branch's tip holds, whatever lies in the work tree."""
 
 from __future__ import annotations
 
 import json
+import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -19,8 +21,10 @@ from knotica.core.floors.recorded import (
     MergedFate,
     UncomparedRefusal,
     VerdictRecord,
+    WaitingFate,
     WorkSubject,
     new_record,
+    read_verdicts,
     verdict_by_id,
     verdict_record_path,
 )
@@ -311,3 +315,274 @@ def test_an_unknown_topic_and_a_held_lock_are_refused(template_vault: Path) -> N
 
     assert (unknown.value.code, busy.value.code) == (ErrorCode.TOPIC_NOT_FOUND, ErrorCode.LOCK_BUSY)
     assert head(template_vault) == before
+
+
+# --- the tip decides, not the work tree -----------------------------------------------------------------
+
+
+def at_the_tip(vault: Path, record: VerdictRecord = RECORD) -> VerdictRecord | None:
+    return verdict_by_id(VaultVcs(vault), record.verdict.topic, record.id)
+
+
+def leave(vault: Path, record: VerdictRecord, *, staged: bool = False) -> None:
+    """The work tree as a writer killed before its commit leaves it."""
+    (vault / PATH).parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(record.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
+    (vault / PATH).write_text(text, encoding="utf-8")
+    if staged:
+        run_git(vault, "add", "--", PATH)
+
+
+@pytest.mark.parametrize("staged", (False, True))
+def test_a_record_a_killed_writer_left_uncommitted_is_committed_by_the_same_call(
+    template_vault: Path, staged: bool
+) -> None:
+    leave(template_vault, RECORD, staged=staged)
+    before = head(template_vault)
+
+    recorded = keep(template_vault)
+
+    assert commits_since(template_vault, before) == 1
+    assert (recorded.commit, recorded.record) == (head(template_vault), RECORD)
+    assert at_the_tip(template_vault) == RECORD
+    assert run_git(template_vault, "status", "--porcelain") == ""
+    assert keep(template_vault).commit is None
+
+
+def test_a_fate_a_killed_writer_left_uncommitted_is_committed_by_the_same_call(
+    template_vault: Path,
+) -> None:
+    keep(template_vault)
+    leave(template_vault, RECORD.model_copy(update={"fate": WORSE}))
+    before = head(template_vault)
+
+    asked_again = keep(template_vault)
+    ended = end(template_vault, WORSE)
+
+    assert (asked_again.commit, asked_again.record) == (None, RECORD)
+    assert commits_since(template_vault, before) == 1
+    assert ended.record == at_the_tip(template_vault) == RECORD.model_copy(update={"fate": WORSE})
+    assert run_git(template_vault, "status", "--porcelain") == ""
+    assert end(template_vault, WORSE).commit is None
+
+
+def test_a_verdict_no_commit_holds_has_no_fate(template_vault: Path) -> None:
+    leave(template_vault, RECORD)
+    before = head(template_vault)
+
+    with pytest.raises(KnoticaError, match="No verdict") as refused:
+        end(template_vault, MERGED)
+
+    assert (refused.value.code, head(template_vault)) == (ErrorCode.INVALID_ARGUMENT, before)
+
+
+def test_an_uncommitted_record_with_other_outcomes_is_not_written_over(
+    template_vault: Path,
+) -> None:
+    leave(template_vault, RECORD)
+    before, left = head(template_vault), (template_vault / PATH).read_bytes()
+
+    with pytest.raises(KnoticaError, match=RECORD.id):
+        keep(template_vault, a_record(replace(VERDICT, traceability=FloorResult(3))))
+
+    assert (head(template_vault), (template_vault / PATH).read_bytes()) == (before, left)
+
+
+def _unlink(record: Path) -> None:
+    record.unlink()
+
+
+def _edit(record: Path) -> None:
+    body = json.loads(record.read_text(encoding="utf-8"))
+    record.write_text(json.dumps(body | {"branch": "elsewhere"}), encoding="utf-8")
+
+
+def _spoil(record: Path) -> None:
+    record.write_bytes(b"half sav")
+
+
+def _link_to_a_copy(record: Path) -> None:
+    (record.parent / "copy").write_bytes(record.read_bytes())
+    record.unlink()
+    record.symlink_to("copy")
+
+
+@EITHER_ACT
+@pytest.mark.parametrize("change", (_unlink, _edit, _spoil, _link_to_a_copy))
+def test_a_kept_record_the_work_tree_does_not_hold_as_committed_is_refused_by_name(
+    template_vault: Path, act: Callable[[Path], object], change: Callable[[Path], None]
+) -> None:
+    keep(template_vault)
+    end(template_vault, WORSE)
+    change(template_vault / PATH)
+    before = head(template_vault)
+    status = run_git(template_vault, "status", "--porcelain")
+
+    with pytest.raises(KnoticaError) as refused:
+        act(template_vault)
+
+    assert refused.value.code is ErrorCode.RECORD_UNREADABLE
+    assert PATH in str(refused.value) and PATH in refused.value.fix
+    assert head(template_vault) == before
+    assert run_git(template_vault, "status", "--porcelain") == status
+    kept = at_the_tip(template_vault)
+    assert kept is not None and kept.fate == WORSE
+
+
+@EITHER_ACT
+def test_a_damaged_record_is_refused_though_its_file_is_gone(
+    template_vault: Path, act: Callable[[Path], object]
+) -> None:
+    keep(template_vault)
+    (template_vault / PATH).write_bytes(b"{}")
+    run_git(template_vault, "commit", "-qam", "test: damaged by hand")
+    (template_vault / PATH).unlink()
+    before = head(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        act(template_vault)
+
+    assert refused.value.code is ErrorCode.RECORD_UNREADABLE
+    assert (head(template_vault), (template_vault / PATH).exists()) == (before, False)
+
+
+# --- something else in the record's place -----------------------------------------------------------------
+
+
+def _folder_for_a_record(vault: Path) -> None:
+    (vault / PATH).mkdir(parents=True)
+    (vault / PATH / "x").write_text("x", encoding="utf-8")
+
+
+def _file_for_the_folder(vault: Path) -> None:
+    (vault / PATH).parent.write_text("x", encoding="utf-8")
+
+
+def _link_for_the_folder(vault: Path) -> None:
+    (vault / PATH).parent.symlink_to("/nowhere", target_is_directory=True)
+
+
+def _link_for_a_record(vault: Path) -> None:
+    keep(vault)
+    _link_to_a_copy(vault / PATH)
+
+
+@EITHER_ACT
+@pytest.mark.parametrize("committed", (True, False))
+@pytest.mark.parametrize(
+    "put", (_folder_for_a_record, _file_for_the_folder, _link_for_the_folder, _link_for_a_record)
+)
+def test_what_stands_in_the_place_of_a_record_is_refused_as_one_that_cannot_be_read(
+    template_vault: Path,
+    act: Callable[[Path], object],
+    put: Callable[[Path], None],
+    committed: bool,
+) -> None:
+    (template_vault / PATH).parent.parent.mkdir(parents=True, exist_ok=True)
+    put(template_vault)
+    if committed:
+        run_git(template_vault, "add", "-A")
+        run_git(template_vault, "commit", "-qm", "test: by hand")
+    before = head(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        act(template_vault)
+
+    assert refused.value.code is ErrorCode.RECORD_UNREADABLE
+    assert ("history" in refused.value.fix) is committed
+    assert str(template_vault) not in f"{refused.value} {refused.value.fix}"
+    assert head(template_vault) == before
+
+
+# --- the topic as the vault spells it ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("topic", (f"{TOPIC}/", f" {TOPIC}", f"{TOPIC} "))
+def test_a_record_whose_topic_is_not_the_vaults_name_of_it_is_refused(
+    template_vault: Path, topic: str
+) -> None:
+    before = head(template_vault)
+
+    with pytest.raises(KnoticaError, match="topic") as refused:
+        keep(template_vault, a_record(replace(VERDICT, topic=topic)))
+
+    assert (refused.value.code, head(template_vault)) == (ErrorCode.INVALID_ARGUMENT, before)
+    assert run_git(template_vault, "status", "--porcelain") == ""
+
+
+def test_a_topic_typed_in_another_unicode_form_takes_no_record_that_nobody_reads(
+    template_vault: Path,
+) -> None:
+    topic = unicodedata.normalize("NFC", "caf\u00e9")
+    (template_vault / topic).mkdir()
+    (template_vault / topic / "a.md").write_text("# A\n", encoding="utf-8")
+    run_git(template_vault, "add", "-A")
+    run_git(template_vault, "commit", "-qm", "test: a topic")
+    before = head(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        keep(
+            template_vault,
+            a_record(replace(VERDICT, topic=unicodedata.normalize("NFD", topic))),
+        )
+
+    assert (refused.value.code, head(template_vault)) == (ErrorCode.TOPIC_NOT_FOUND, before)
+    spelled_alike = a_record(replace(VERDICT, topic=topic))
+    keep(template_vault, spelled_alike)
+    assert read_verdicts(VaultVcs(template_vault), [topic])[topic].records == (spelled_alike,)
+
+
+# --- secrets, and records built past validation ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("quoted", ('api_key="{}"', "password:\n{}"))
+def test_a_secret_is_hidden_in_a_finding_as_it_reads_and_not_as_json_spells_it(
+    template_vault: Path, quoted: str
+) -> None:
+    secret = "a1B2c3D4e5F6g7H8i9J0"
+    fault = replace(FAULT, about=quoted.format(secret))
+    record = a_record(replace(VERDICT, traceability=FloorResult(3, (fault,))))
+
+    recorded = keep(template_vault, record)
+
+    assert secret not in run_git(template_vault, "show", "HEAD")
+    assert recorded.record == at_the_tip(template_vault, record)
+    (warning,) = recorded.warnings
+    assert warning.code is ErrorCode.SECRET_SCRUBBED
+    assert "assigned-secret" in warning.message and secret not in warning.message
+    assert keep(template_vault, record).commit is None
+
+
+def test_a_fate_whose_place_reads_as_a_secret_is_committed_once(template_vault: Path) -> None:
+    fate = NOT_EVALUATED.model_copy(update={"kept_at": "x/ghp_" + "a1B2" * 9})
+    keep(template_vault)
+    end(template_vault, fate)
+
+    assert end(template_vault, fate).commit is None
+
+
+def test_an_ending_built_past_validation_is_refused_for_what_it_is(template_vault: Path) -> None:
+    keep(template_vault)
+    before = head(template_vault)
+
+    with pytest.raises(KnoticaError, match="fate") as refused:
+        end(template_vault, WORSE.model_copy(update={"scalar": None}))
+
+    assert (refused.value.code, head(template_vault)) == (ErrorCode.INVALID_ARGUMENT, before)
+    assert "secret" not in f"{refused.value} {refused.value.fix}"
+
+
+def test_what_a_later_build_stored_of_the_ending_is_kept_when_it_changes(
+    template_vault: Path,
+) -> None:
+    keep(template_vault)
+    body = json.loads((template_vault / PATH).read_text(encoding="utf-8"))
+    body["fate"]["a_later_field"] = [1]
+    (template_vault / PATH).write_text(json.dumps(body), encoding="utf-8")
+    run_git(template_vault, "commit", "-qam", "test: a later build's record")
+
+    end(template_vault, WORSE)
+    end(template_vault, WaitingFate(state="waiting"))
+
+    stored = json.loads((template_vault / PATH).read_text(encoding="utf-8"))
+    assert stored == body

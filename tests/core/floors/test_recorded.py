@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from fractions import Fraction
@@ -265,11 +266,21 @@ REFUSED = {"state": "refused", "kept_at": "loop/x/a/source-1"}
         ),
         pytest.param(REFUSED | {"refusal_reason": "bored"}, id="a-reason-of-no-list"),
         pytest.param({"state": "refused", "refusal_reason": "floors_failed"}, id="kept-nowhere"),
+        pytest.param(
+            {"state": "merged", "scalar": 0.6, "baseline_scalar": 0.5, "refusal_reason": "worse"},
+            id="merged-and-refused",
+        ),
+        pytest.param({"state": "waiting", "kept_at": "work/refused/x"}, id="waiting-and-kept"),
+        pytest.param({"state": "waiting", "scalar": 0.6}, id="waiting-with-a-reading"),
     ),
 )
 def test_no_other_ending_can_be_stored(body: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         fate_of(body)
+
+
+def test_a_later_builds_field_of_an_ending_is_no_fault() -> None:
+    assert fate_of({"state": "waiting", "since": 3}) == WaitingFate(state="waiting")
 
 
 def test_the_two_refusals_share_out_the_whole_list_of_reasons() -> None:
@@ -496,3 +507,77 @@ def test_a_file_that_is_no_record_beside_the_records_is_left_alone(template_vaul
     found = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC]
 
     assert (found.records, found.unreadable) == ((), ())
+
+
+def test_a_record_of_a_later_build_asks_for_an_upgrade_and_not_for_the_history(
+    template_vault: Path,
+) -> None:
+    record = _judged()
+    later = json.dumps(stored(record) | {"schema_version": 2}).encode()
+    _plant(template_vault, {_path(record): later})
+
+    with pytest.raises(KnoticaError) as refused:
+        verdict_by_id(VaultVcs(template_vault), TOPIC, record.id)
+
+    assert refused.value.code is ErrorCode.RECORD_UNREADABLE
+    assert _path(record) in str(refused.value)
+    assert "pgrade knotica" in refused.value.fix and "history" not in refused.value.fix
+
+
+def test_a_bad_ending_is_named_as_the_ending_and_as_no_one_form_of_it(
+    template_vault: Path,
+) -> None:
+    record = _judged()
+    ended = {"state": "refused", "refusal_reason": "bored", "kept_at": "x"}
+    _plant(template_vault, {_path(record): json.dumps(stored(record) | {"fate": ended}).encode()})
+
+    (found,) = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC].unreadable
+
+    assert "fate" in found.reason and "WaitingFate" not in found.reason
+
+
+# --- something else where the records belong ----------------------------------------------------------
+
+LOST = _judged()
+_FOLDER = _path(LOST).rpartition("/")[0]
+
+
+def _a_folder_for_a_record(vault: Path) -> str:
+    _plant(vault, {f"{_path(LOST)}/x": b"x", f"{_path(LOST)}/y.json": b"{}"})
+    return _path(LOST)
+
+
+def _a_file_for_the_folder(vault: Path) -> str:
+    _plant(vault, {_FOLDER: b"x"})
+    return _FOLDER
+
+
+def _a_link_for_the_folder(vault: Path) -> str:
+    (vault / _FOLDER).parent.mkdir(parents=True, exist_ok=True)
+    (vault / _FOLDER).symlink_to("elsewhere", target_is_directory=True)
+    run_git(vault, "add", "-f", "--", _FOLDER)
+    run_git(vault, "commit", "-qm", "test: a link")
+    return _FOLDER
+
+
+@pytest.mark.parametrize(
+    "put", (_a_folder_for_a_record, _a_file_for_the_folder, _a_link_for_the_folder)
+)
+def test_what_stands_where_the_records_belong_is_never_passed_by(
+    template_vault: Path, put: Callable[[Path], str]
+) -> None:
+    place = put(template_vault)
+    vcs = VaultVcs(template_vault)
+
+    found = read_verdicts(vcs, [TOPIC, "new-topic"])
+
+    assert [one.path for one in found[TOPIC].unreadable] == [place]
+    assert found[TOPIC].by_outcome is None
+    assert found["new-topic"].by_outcome == dict.fromkeys(Outcome, 0)
+    for read in (
+        lambda: verdict_by_id(vcs, TOPIC, LOST.id),
+        lambda: verdict_for_commit(vcs, TOPIC, COMMIT),
+    ):
+        with pytest.raises(KnoticaError, match=place) as refused:
+            read()
+        assert refused.value.code is ErrorCode.RECORD_UNREADABLE

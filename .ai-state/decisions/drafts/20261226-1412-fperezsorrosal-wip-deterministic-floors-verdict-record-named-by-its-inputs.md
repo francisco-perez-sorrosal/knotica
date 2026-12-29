@@ -4,7 +4,7 @@ title: "A verdict is one record for each thing judged, named by what decided it,
 status: proposed
 category: behavioral
 date: 2026-12-26
-summary: "Each verdict on a content candidate is one JSON file under <topic>/.knotica/verdicts/, committed on the default branch by the gate before the evaluation. Its id is the topic, the commit and a digest of what decided it: the candidate, the content of the wiki it was judged against, the rules' version and the switch. Only what became of the candidate is written afterwards. No merge and no repair touches it, and nothing prunes it."
+summary: "Each verdict on a content candidate is one JSON file under <topic>/.knotica/verdicts/, committed on the default branch by the gate before the evaluation. Its id is the topic, the commit and a digest of what decided it: the candidate, the content of the wiki it was judged against, the rules' version and the switch. Only what became of the candidate is written afterwards. No merge and no revert changes it, and nothing prunes it; undoing a run of unattended commits takes along the records in that run, and their bundle keeps them."
 tags: [floors, records, gate, audit, merge-guard]
 made_by: agent
 agent_type: systems-architect
@@ -30,13 +30,13 @@ Today a verdict is kept in three unrelated ways: one slot in the loop's state, o
 
 1. **One file for each verdict**, under the topic's machine folder, `schema_version` 1, additive. It holds what REQ-16 lists, and the build that judged. The verdict is stored in the published shape, its outcomes as they were judged, so a later version of the rules changes no old record.
 2. **The id is `<topic>.<12 of the commit>.<8 of a digest>`.** The digest covers the candidate's commit, the wiki digest, the rules' version and the switch. The wiki digest is taken over the default branch's tree without `log.md` and without any path below a dot name: the content the floors read, of every topic. The base, the default branch's commit the candidate was judged against, is a fact in the record and no part of the id: each record moves the tip, and would outdate the last one. The same inputs give the same id, so a pass asks whether the file exists before it judges anything. The replay's id is the first two parts alone.
-3. **Written by one operation**, `floors-verdict`, a record of the gate's. The first write comes before any evaluation. The second fills in what became of the candidate. The writer reads the stored file under the lock and replaces that part only, whole. A verdict already kept stands and makes no commit; one with other outcomes under the same id is refused.
+3. **Written by one operation**, `floors-verdict`, a record of the gate's. The first write comes before any evaluation. The second fills in what became of the candidate. The writer reads under the lock what the default branch's tip holds, as every reader does, and replaces that part only; a field of it that a later build stored stays. A verdict or a fate that a killed writer left uncommitted is no record: the next call commits its own. A kept record whose file is gone from the work tree, or changed there in anything but its fate, is refused by name. A verdict already kept stands and makes no commit; one with other outcomes under the same id is refused.
 4. **What became of it is a sum type:** waiting; merged; refused with a reading and its baseline; refused without either. The reason is one of six: `worse`, `floors_failed`, `evaluation_failed`, `suggestion_not_approved`, `merge_guarded`, `merge_conflicted`. `worse` always has both numbers, `evaluation_failed` never, and the other four may come before or after the comparison. A reading beside a reason that has none cannot be written.
-5. **Guarded:** the merge guard refuses any change to a verdict, and the repair never restores one.
+5. **Guarded:** the merge guard refuses any change to a verdict, and the repair's revert neither restores nor removes one. The repair's undo is the exception: it moves the branch back over a run of unattended, unpushed commits, and a record committed in that run leaves with it. A person applies it, the bundle written first holds the record, and the candidate, if it still waits, is judged again.
 6. **Kept for good.** Nothing prunes a record when its branch goes.
 7. **The format level stays 1**, with a stated line for the new shape.
 8. **Read at the default branch's tip**, never from the checkout, for every topic in one listing and one batch.
-9. **A record that cannot be read is never written over and never passed by.** The answer is `RECORD_UNREADABLE`, with the file, and the way out is the vault's history. A list still shows the others, and the topic's counts read as unknown.
+9. **A record that cannot be read is never written over and never passed by.** The answer is `RECORD_UNREADABLE`, with the file, and the way out is the vault's history, or an upgrade when a later build wrote it. Anything else that stands in a record's place, or where their folder belongs, reads the same way. A list still shows the others, and the topic's counts read as unknown.
 
 ## Considered Options
 
