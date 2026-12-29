@@ -87,8 +87,10 @@ _OPEN_DESCRIPTION = (
     "handle to pass to every `store_source`/`write_page` for this ingest, the "
     "provenance to weave into the "
     "pages, and a resume block listing what is already written (re-open to resume "
-    "a partial ingest -- never restart). Idempotent: opening twice returns the same "
-    "handle and the current state. Does NOT ingest -- you then follow the ingest "
+    "a partial ingest -- never restart). A source refused as `merge_conflicted` re-opens "
+    "on the wiki's newer state: each page in `pages_to_write_again` holds the wiki's text "
+    "alone, so write it again with what the source adds before you submit. Idempotent: "
+    "opening twice returns the same handle and the current state. Does NOT ingest -- you then follow the ingest "
     "protocol writing to `candidate`. Read-adjacent: creates the candidate context "
     "only; no wiki page changes on the default branch. Never call this from "
     "detection alone -- only after the user has explicitly confirmed the "
@@ -186,7 +188,13 @@ def _open_payload(
     store: VaultStore, vault_path: Path, topic: str, suggestion_id: str
 ) -> dict[str, Any]:
     cleaned_topic = _validate_topic(topic)
-    handle = source_ingest.open_ingest(store, vault_path, cleaned_topic, suggestion_id)
+    handle = source_ingest.open_ingest(
+        store,
+        vault_path,
+        cleaned_topic,
+        suggestion_id,
+        refresh_as=resolve_principal("", "", ""),  # the tool takes no declaration
+    )
     record = _find_suggestion(store, cleaned_topic, suggestion_id)
     return {
         "topic": cleaned_topic,
@@ -202,6 +210,9 @@ def _open_payload(
             # "resumed"` does not mean the branch was simply still there.
             "restored_from": handle.resume.restored_from,
         },
+        # Where a source refused for a conflict met the wiki's own change: the wiki's
+        # version stands in the copy, and the source's is still to be written over it.
+        "pages_to_write_again": list(handle.pages_to_write_again),
         "provenance": dict(handle.provenance),
         # Visible so a client re-opening a REFUSED (still-approved, re-workable)
         # suggestion sees its history instead of treating it as freshly queued

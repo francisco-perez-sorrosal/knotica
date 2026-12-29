@@ -29,7 +29,9 @@ from knotica.core.vcs_trees import VaultTreeReads
 RECORDED_RULES_VERSION = 3
 #: What moved since version 1, under which the first reading was taken: lint takes no word in code,
 #: and none whose digits are no year, for a citation key, so a change that names ``pg8000`` passes.
-RECORDED_CODE_DIGEST = "895ac8eb977eb1bb7b21962a0787d44f197e62e68a01fe97d6f85bd8458146a9"
+#: The digest was recorded again under version 3, and no outcome moves, for the merge that brings the
+#: wiki into a reopened source: a trailer may name one more operation, which no earlier commit holds.
+RECORDED_CODE_DIGEST = "bc7c0bfc95a860bbfa31dc4729ed8be4b640a667f9c0ffc363659341a29bbe17"
 
 _SOURCE = Path(knotica.__file__).parent
 

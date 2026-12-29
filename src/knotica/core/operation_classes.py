@@ -117,6 +117,7 @@ class MergeOperation(Enum):
     LOOP_PROMOTE = ("loop-promote", "decision")
     GATE_MERGE = ("gate-merge", "record")
     OBSERVE_MERGE = ("observe-merge", "record")
+    SOURCE_REFRESH = ("source-refresh", "record")
 
 
 class InitOperation(Enum):

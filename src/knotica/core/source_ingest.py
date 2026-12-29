@@ -28,7 +28,10 @@ Lifecycle:
   costing a re-ingest of the entire source, which is exactly the outcome the
   never-restart rule exists to prevent. The quarantine ref is a start point,
   never a target: it is branched from, never moved or consumed, so it survives
-  as the audit trail and a second rework starts from the same place.
+  as the audit trail and a second rework starts from the same place. A source
+  refused because it conflicts with the wiki would conflict again from there, so
+  its session is rebuilt as the wiki's newest commit with the refused work merged
+  into it (see ``refresh_as``).
 * :func:`publish_ingest` -- the readiness boundary. Atomically renames the
   private WIP branch to its public ``loop/c/<topic>/source-<id8>`` name (via
   :meth:`~knotica.core.vcs.VaultVcs.publish_branch`) and removes the
@@ -79,12 +82,15 @@ from knotica.core.branch_namespaces import (
 )
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gapfill import suggestions_path
+from knotica.core.gate_inputs import REFUSAL_REASON_KEY, RefusalReason
 from knotica.core.lint import INDEX_PATH
+from knotica.core.operation_classes import MergeOperation
 from knotica.core.page import topic_relative_page_name
+from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.core.transaction import vault_mutation_span
 from knotica.core.vault_layout import WORKTREES_FOLDER
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
 __all__ = [
@@ -115,6 +121,7 @@ __all__ = [
 _SOURCES_DIR = "sources"
 
 _APPROVED_STATUS = "approved"
+_REFUSED_FOR_A_CONFLICT: RefusalReason = "merge_conflicted"
 
 #: A WIP worktree/branch older than this with no publish/abandon call is
 #: swept by :func:`prune_stale_worktrees` -- crash-recovery hygiene, not a
@@ -160,6 +167,10 @@ class IngestHandle:
     ``publish_ingest``/``abandon_ingest`` are one-argument calls -- it is not
     part of what a client ever sees; the MCP layer re-derives a fresh handle
     per call via :func:`open_ingest`'s idempotent resume, never persists one.
+
+    ``pages_to_write_again`` are the vault paths where the refused source conflicted
+    with the wiki, the wiki's version stands in the copy, and nothing was written
+    over it yet.
     """
 
     candidate: str
@@ -167,6 +178,7 @@ class IngestHandle:
     resume: ResumeState
     provenance: dict[str, object]
     vault_root: Path
+    pages_to_write_again: tuple[str, ...] = ()
 
 
 def worktree_path_for(vault_root: str | Path, topic: str, suggestion_id: str) -> Path:
@@ -184,6 +196,8 @@ def open_ingest(
     root: str | Path,
     topic: str,
     suggestion_id: str,
+    *,
+    refresh_as: Principal | None = None,
 ) -> IngestHandle:
     """Open (or idempotently resume) a source-ingest session.
 
@@ -203,11 +217,17 @@ def open_ingest(
         topic: The suggestion's topic.
         suggestion_id: id of an ``approved`` suggestion (from
             ``suggestions_read``).
+        refresh_as: Who brings the wiki's newer state into the copy of a source refused
+            for a conflict, as long as nothing was committed there since the refusal.
+            ``None`` opens the copy as it was refused, for a caller that cannot tell the
+            client which pages to write again.
 
     Raises:
         KnoticaError: ``SUGGESTION_NOT_FOUND`` / ``SUGGESTION_NOT_APPROVED``
             for the suggestion lookup, raised *before* any worktree is
             touched -- a refused open never leaves partial state behind.
+            ``GIT_ERROR`` when the wiki's newer state could not be brought in: the
+            session is then open as it was refused, and the next call tries again.
 
     Note:
         A resumed session does not re-verify that its worktree registration
@@ -248,12 +268,19 @@ def open_ingest(
             state = "resumed"
             resume = _resume_state(vcs, topic, branch, restored_from=restored)
 
+    if refresh_as is not None and _was_refused_for_a_conflict(record):
+        refused = quarantine_branch_name(topic, suggestion_id)
+        copy = VaultVcs(worktree_path_for(vault_root, topic, suggestion_id))
+        if _bring_in_the_wiki(vcs, copy, branch, refused, principal=refresh_as):
+            resume = _resume_state(vcs, topic, branch, restored_from=refused)
+
     return IngestHandle(
         candidate=branch,
         state=state,
         resume=resume,
         provenance=_provenance(record),
         vault_root=vault_root,
+        pages_to_write_again=_pages_to_write_again(vcs, branch),
     )
 
 
@@ -391,6 +418,86 @@ def _load_approved_suggestion(
             f"{record.status!r}, not {_APPROVED_STATUS!r}.",
         )
     return record
+
+
+def _was_refused_for_a_conflict(record: SuggestionRecord) -> bool:
+    outcome = record.gate_outcome or {}
+    return outcome.get(REFUSAL_REASON_KEY) == _REFUSED_FOR_A_CONFLICT
+
+
+def _bring_in_the_wiki(
+    vcs: VaultVcs, copy: VaultVcs, branch: str, refused: str, *, principal: Principal
+) -> bool:
+    """Rebuild the session as the wiki's newest commit with ``refused`` merged into it.
+
+    The wiki is the side merged into, so the merge guard judges what the source brings and
+    never the records the wiki gained. Where the two conflict the wiki's version stands.
+    ``branch`` moves only once the merge is made: until then it holds the refused commit, so
+    a call that fails or is killed loses nothing and the next one starts over.
+
+    Returns whether it did. It does nothing once anything was committed on ``branch`` since
+    the refusal, or when either side already holds the other or they share no commit.
+    """
+    with vault_mutation_span(vcs.root):
+        if not vcs.branch_exists(refused) or not copy.root.is_dir():
+            return False
+        wiki, source = vcs.ref_sha(vcs.default_ref()), vcs.ref_sha(refused)
+        shared = vcs.merge_bases(wiki, source)
+        if vcs.ref_sha(branch) != source or not shared or wiki in shared or source in shared:
+            return False
+        try:
+            _stand_on(copy, branch)
+            if copy.is_dirty():
+                raise GitError("the session's copy holds changes that are not committed")
+            copy.checkout_branch(wiki)
+            _merge_keeping_the_wiki(vcs.root, copy, refused, principal)
+            copy.point_branch_here(branch)
+        except Exception as fault:
+            _stand_on(copy, branch)
+            raise KnoticaError(
+                ErrorCode.GIT_ERROR,
+                f"open_ingest opened {branch!r} as it was refused, but could not bring the "
+                f"wiki's newer state into it: {fault}",
+                fix="Nothing was lost. Clear the cause and open the source again: the wiki's "
+                "newer state is then brought in.",
+            ) from fault
+    return True
+
+
+def _stand_on(copy: VaultVcs, branch: str) -> None:
+    """Leave ``copy`` on ``branch`` with no merge in progress, whatever a call left there."""
+    if copy.is_merge_in_progress():
+        copy.abort_merge()
+    if copy.current_branch() != branch:
+        copy.checkout_branch(branch)
+
+
+def _merge_keeping_the_wiki(
+    vault_root: Path, copy: VaultVcs, refused: str, principal: Principal
+) -> None:
+    """Merge ``refused`` where ``copy`` stands, on the wiki, whose side settles each conflict."""
+    operation = MergeOperation.SOURCE_REFRESH
+    # Nested in the caller's span, which it reuses: the copy shares the vault's branches.
+    with vault_mutation_span(vault_root):
+        try:
+            copy.merge_branch(refused, principal=principal, operation=operation, no_ff=True)
+        except GitError:
+            if not copy.is_merge_in_progress():
+                raise
+            copy.take_our_side()
+            copy.continue_merge(principal=principal, operation=operation)
+
+
+def _pages_to_write_again(vcs: VaultVcs, branch: str) -> tuple[str, ...]:
+    """Where the wiki's version still stands since the merge that brought it in, sorted.
+
+    Read from that merge each time, so a session resumed by another client names them too.
+    """
+    merge = vcs.newest_own_merge(branch, MergeOperation.SOURCE_REFRESH)
+    if merge is None:
+        return ()
+    written_since = {entry.path for entry in vcs.incoming_entries(merge.sha, branch)}
+    return tuple(sorted(path for path in merge.conflicted if path not in written_since))
 
 
 def _provenance(record: SuggestionRecord) -> dict[str, object]:

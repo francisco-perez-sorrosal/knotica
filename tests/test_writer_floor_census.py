@@ -43,6 +43,7 @@ REF_MOVERS = frozenset(
         "publish_branch",  # a rename
         "delete_branch",
         "fetch_ref_from",
+        "point_branch_here",  # ``checkout -B`` moves the branch it checks out
         "move_branch",  # ``reset --keep`` moves the checked-out branch without a commit
     }
 )
@@ -97,6 +98,7 @@ NOT_REF_MOVERS = frozenset(
         "merge_bases",
         "merged_branches",
         "merge_parents",
+        "newest_own_merge",
         "origin_address",
         "path_commit_shas",
         "predicted_merge_refusals",
@@ -110,6 +112,7 @@ NOT_REF_MOVERS = frozenset(
         "remove_worktree",
         "rollback_paths",
         "staged_entries",
+        "take_our_side",
         "text_at",
         "timed_branch_tips",
         "tip_committer_iso",

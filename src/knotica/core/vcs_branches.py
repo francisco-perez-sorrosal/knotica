@@ -13,10 +13,11 @@ default branch already holds.
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import takewhile
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
-from knotica.core.operation_classes import read_trailer_block
+from knotica.core.operation_classes import MergeOperation, read_trailer_block
 from knotica.core.principal import Principal
 
 if TYPE_CHECKING:
@@ -36,6 +37,10 @@ _COMMIT_FIELD_COUNT = 4
 # tag has the same short name.
 _HEAD_NAME = "%(refname:lstrip=2)"
 _TIMED_TIP_FORMAT = f"{_HEAD_NAME}\t%(objectname)\t%(committerdate:unix)"
+# How git's own merge message opens the list of what conflicted, one path a line after a tab.
+# The character that opens each line is the user's setting, so it is never compared.
+_CONFLICTS_HEADING = "Conflicts:"
+_OUR_STAGE = "2"
 # Pinned so the trailer paragraph never depends on the user's git configuration.
 _TRAILER_SEPARATORS = ("-c", "trailer.separators=:")
 
@@ -71,6 +76,14 @@ class BranchWork:
     commits: int
     first_principal: Principal | None
     newest_at: datetime | None
+
+
+@dataclass(frozen=True)
+class OwnMerge:
+    """A merge made on a branch itself, and the paths it met a conflict in, as git listed them."""
+
+    sha: str
+    conflicted: tuple[str, ...]
 
 
 class VaultBranchOps:
@@ -177,6 +190,34 @@ class VaultBranchOps:
             retry_index_lock=True,
         )
 
+    def point_branch_here(self, name: str) -> None:
+        """Move local branch ``name`` to the checked-out commit and check it out, in one step.
+
+        What ``name`` alone held is lost unless the checked-out commit contains it.
+        """
+        self._run(["checkout", "-B", name], retry_index_lock=True)
+
+    def take_our_side(self) -> None:
+        """Settle each conflict of the merge in progress as the checked-out side has the path.
+
+        A path that side does not have is removed. Git is told to forget the conflicts first:
+        with ``rerere`` on it would remember this settlement, and give it to a later merge that
+        must report the same conflict.
+        """
+        self._run(["rerere", "clear"])
+        result = self._run(["ls-files", "-u", "-z"], optional_locks=False)
+        ours: dict[str, bool] = {}
+        for entry in filter(None, result.stdout.split("\0")):
+            meta, _, path = entry.partition("\t")
+            ours[path] = ours.get(path, False) or meta.split()[-1] == _OUR_STAGE
+        held = [path for path, has_ours in ours.items() if has_ours]
+        gone = [path for path, has_ours in ours.items() if not has_ours]
+        if held:
+            self._run(["checkout", "--ours", "--", *held], retry_index_lock=True)
+            self._run(["add", "--", *held], retry_index_lock=True)
+        if gone:
+            self._run(["rm", "--quiet", "--", *gone], retry_index_lock=True)
+
     # ------------------------------------------------------------------
     # The session protocol's reads. None writes; the first two read the default branch by its
     # name, never the checked-out one.
@@ -252,6 +293,34 @@ class VaultBranchOps:
             optional_locks=False,
         )
         return frozenset(result.stdout.splitlines())
+
+    def newest_own_merge(self, branch: str, operation: MergeOperation) -> OwnMerge | None:
+        """The newest merge recorded as ``operation`` on ``branch``'s own line, or ``None``.
+
+        The line is the branch's first parents down to the default branch, so a merge that came
+        in with what was merged is not one of its own.
+
+        Raises:
+            GitError: ``branch`` does not exist.
+        """
+        result = self._run(
+            [
+                "log",
+                "--first-parent",
+                "--merges",
+                "--format=%x1e%H%n%B",
+                branch,
+                f"^{self.default_ref()}",
+                "--",
+            ],
+            optional_locks=False,
+        )
+        for record in result.stdout.split(_RECORD_SEPARATOR)[1:]:
+            sha, _, message = record.partition("\n")
+            recorded = read_trailer_block(message)
+            if recorded is not None and recorded.operation is operation:
+                return OwnMerge(sha, _conflicts_listed(message))
+        return None
 
     def _commits(self, selection: "Sequence[str]") -> list[TopicCommit]:
         """Run ``git log`` over ``selection`` and read each commit it lists."""
@@ -369,6 +438,15 @@ class VaultBranchOps:
 
 def _head_patterns(prefixes: "Sequence[str]") -> list[str]:
     return [f"refs/heads/{prefix}**" for prefix in prefixes]
+
+
+def _conflicts_listed(message: str) -> tuple[str, ...]:
+    """The paths under the heading git writes in the message of a merge that conflicted."""
+    lines = iter(message.splitlines())
+    if not any(line.endswith(_CONFLICTS_HEADING) for line in lines):
+        return ()
+    listed = takewhile(lambda line: "\t" in line, lines)
+    return tuple(line.partition("\t")[2] for line in listed)
 
 
 def _parse_commit(record: str) -> TopicCommit:

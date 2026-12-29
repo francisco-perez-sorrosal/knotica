@@ -70,6 +70,7 @@ RECORDS = frozenset(
         "seed-train",
         "gate-merge",
         "observe-merge",
+        "source-refresh",
         "migrate",
         "repair",
         "vault-init",
@@ -106,9 +107,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_forty_eight_values():
+def test_the_closed_set_equals_the_frozen_set_of_forty_nine_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 48
+    assert len(OPERATION_BY_TRAILER) == 49
 
 
 def test_the_goals_and_session_operations_carry_their_tables():
@@ -181,12 +182,13 @@ def test_a_trailer_value_shared_by_two_members_fails_at_import():
         operation_classes._index_by_trailer((TransactionOperation.WRITE_PAGE,) * 2)
 
 
-def test_the_merge_operations_are_exactly_the_four_named_ones():
+def test_the_merge_operations_are_exactly_the_five_named_ones():
     assert {member.trailer: member.cls for member in MergeOperation} == {
         "compile-promote": "decision",
         "loop-promote": "decision",
         "gate-merge": "record",
         "observe-merge": "record",
+        "source-refresh": "record",
     }
 
 
