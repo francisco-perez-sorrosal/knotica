@@ -60,6 +60,7 @@ __all__ = [
     "quarantine_branch_name",
     "refused_branch",
     "rework_item_from_leaf",
+    "set_aside_branch_name",
     "suggestion_id_from_branch",
     "wip_branch_name",
     "work_item_from_leaf",
@@ -136,6 +137,15 @@ def quarantine_branch_name(topic: str, suggestion_id: str) -> str:
     gone, and a resume branch a fresh session from it.
     """
     return f"{QUARANTINE_BRANCH_PREFIX}{_branch_leaf(topic, suggestion_id)}"
+
+
+def set_aside_branch_name(kept: str, tip: str) -> str:
+    """Where the older ``tip`` of a refused source's ``kept`` name goes: ``<kept>.<sha12>``.
+
+    No reader takes it for the source's current name: each asks for
+    :func:`quarantine_branch_name` exactly.
+    """
+    return _rework_leaf(kept, tip)
 
 
 def classify_candidate(branch: str) -> Literal["source", "prompt", "work"] | None:

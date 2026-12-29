@@ -340,8 +340,11 @@ class VaultBranchOps:
             entry.setdefault("branch", "")
         return worktrees
 
-    def publish_branch(self, src_ref: str, dest_name: str) -> None:
+    def publish_branch(self, src_ref: str, dest_name: str, *, force: bool = False) -> None:
         """Atomically rename branch ``src_ref`` to ``dest_name``.
+
+        ``force`` renames over a branch that already has ``dest_name``; what that branch alone
+        held is lost unless the caller has seen to it first.
 
         A single ``git branch -m`` -- the branch keeps its history and tip
         SHA; only the ref name changes. Used both to finalize an ingest
@@ -356,10 +359,12 @@ class VaultBranchOps:
         work on every git removes the copy first, as ``end`` does.
 
         Raises:
-            GitError: If ``src_ref`` does not exist or ``dest_name`` already
-                exists, or git refuses to rename a branch checked out elsewhere.
+            GitError: If ``src_ref`` does not exist, ``dest_name`` already exists
+                and ``force`` is not set, or git refuses to rename a branch checked
+                out elsewhere.
         """
-        self._run(["branch", "-m", src_ref, dest_name], retry_index_lock=True)
+        rename = "-M" if force else "-m"
+        self._run(["branch", rename, src_ref, dest_name], retry_index_lock=True)
 
 
 def _head_patterns(prefixes: "Sequence[str]") -> list[str]:

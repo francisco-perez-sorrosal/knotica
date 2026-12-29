@@ -15,7 +15,11 @@ import json
 from typing import TYPE_CHECKING
 
 from knotica.core.best_effort import best_effort
-from knotica.core.branch_namespaces import _SOURCE_INFIX, quarantine_branch_name
+from knotica.core.branch_namespaces import (
+    _SOURCE_INFIX,
+    quarantine_branch_name,
+    set_aside_branch_name,
+)
 from knotica.core.candidate_gate import gate_principal
 from knotica.core.loop_state import LoopDecision, LoopStage, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
@@ -30,15 +34,28 @@ if TYPE_CHECKING:
 #: and suggestions).
 _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
 
-#: Newest quarantine branches kept per topic (mirrors ``_prune_result_branches``).
+#: Quarantine branches kept per topic, the one just refused and the newest others
+#: (mirrors ``_prune_result_branches``).
 _QUARANTINE_KEEP = 5
 
 
 def quarantine_refused_source(runner: "LoopRunner", branch: str, topic: str, id8: str) -> str:
-    """Rename the refused candidate ``branch`` to its kept name, and return that name."""
+    """Rename the refused candidate ``branch`` to its kept name, dropping no commit.
+
+    An earlier refusal of the same source still holds that name. The name moves forward
+    when ``branch`` contains its tip; otherwise that tip is first set aside, so the forced
+    rename leaves every commit on a branch. Returns the kept name.
+    """
     kept = quarantine_branch_name(topic, id8)
+    vcs = runner._vcs
     with runner._mutation_span():
-        runner._vcs.publish_branch(branch, kept)
+        if vcs.branch_exists(kept):
+            older = vcs.ref_sha(kept)
+            aside = set_aside_branch_name(kept, older)
+            # A pass that was killed here already set it aside.
+            if not (vcs.is_ancestor(older, branch) or vcs.is_ancestor(older, aside)):
+                vcs.create_branch(aside, older)
+        vcs.publish_branch(branch, kept, force=True)
     return kept
 
 
@@ -105,15 +122,20 @@ def commit_quarantine_diff(
 def prune_quarantine_branches(
     runner: "LoopRunner", refused: str, *, keep: int = _QUARANTINE_KEEP
 ) -> None:
-    """Drop kept branches beyond the newest ``keep`` of ``refused``'s topic (best-effort)."""
+    """Keep ``refused`` and the ``keep - 1`` newest others of its topic (best-effort).
+
+    A name set aside counts like any other. ``refused`` is never dropped, however old its
+    tip: the diff commit that would date it now is itself best-effort.
+    """
     prefix = f"{refused.rpartition('/')[0]}/"
     with best_effort():
-        tips = [
+        others = [
             (runner._vcs.commit_timestamp(sha), name)
             for name, sha in runner._vcs.list_branch_tips(prefix)
+            if name != refused
         ]
-        tips.sort(reverse=True)
-        for _timestamp, name in tips[keep:]:
+        others.sort(reverse=True)
+        for _timestamp, name in others[keep - 1 :]:
             runner._safe_delete_branch(name)
 
 
