@@ -468,6 +468,7 @@ def test_the_published_surface_and_codes_grow_only_as_the_step_says() -> None:
     assert {m.trailer for m in INSTRUMENT_OPERATIONS} - BASE_INSTRUMENT_OPERATIONS == {
         "goals-approve",
         "vault-charter-approve",
+        "floors-switch",
     }
     assert len(list((REPO / "commands").glob("*.md"))) - 1 == BASE_PLUGIN_COMMANDS + 1 + 2
 
