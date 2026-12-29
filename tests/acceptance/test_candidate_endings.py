@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from drivers import UnboundDriverError
 from drivers.candidate_endings import (
     CONFLICTED,
     EVALUATION_FAILED,
@@ -87,17 +86,6 @@ from drivers.session_world import TOPIC
 from support.vault import run_git
 
 
-def not_yet(
-    today: str, raises: type[Exception] | tuple[type[Exception], ...] = AssertionError
-) -> pytest.MarkDecorator:
-    """Marks a scenario the build does not meet yet; ``today`` says what it does instead.
-
-    The change that brings the behaviour takes the marker away with it: left in place, it would
-    hide the day the behaviour breaks again. A setup that breaks raises another error, which no
-    marker accepts."""
-    return pytest.mark.xfail(raises=raises, strict=False, reason=f"today {today}")
-
-
 THE_WIKIS_WORDS = "The wiki says this of slow writing"
 THE_SOURCES_WORDS = "The source says that of slow writing"
 
@@ -149,7 +137,6 @@ Makes = Callable[[Path, str], Candidate]
         pytest.param(a_source_of_another_history, CONFLICTED, "history", id="no-shared-history"),
     ],
 )
-@not_yet("its submission answers an error and the source stays at its candidate name")
 def test_a_source_that_cannot_be_merged_is_tried_once_and_kept(
     vault: Path, makes: Makes, reason: str, cause: str
 ) -> None:
@@ -172,7 +159,6 @@ def test_a_source_that_cannot_be_merged_is_tried_once_and_kept(
     assert reopen(suggestion)["state"] == "resumed"
 
 
-@not_yet("its submission answers an error and the source cannot be re-opened")
 def test_a_kept_source_is_reopened_and_lands_once_the_conflict_is_gone(vault: Path) -> None:
     (suggestion,) = opened_sources(vault, 1)
     candidate = a_source_in_conflict(vault, suggestion)
@@ -189,7 +175,6 @@ def test_a_kept_source_is_reopened_and_lands_once_the_conflict_is_gone(vault: Pa
     assert is_merged(vault, candidate.tip)
 
 
-@not_yet("work whose history shares no commit with the wiki's stays at its candidate name")
 def test_work_with_no_shared_history_is_refused_and_awaits_rework(vault: Path) -> None:
     candidate = with_no_shared_history(vault, work_candidate(vault, "the-item", adds_prose(SHARED)))
     frozen_baseline()
@@ -206,7 +191,6 @@ def test_work_with_no_shared_history_is_refused_and_awaits_rework(vault: Path) -
 # --- candidates open at the same time -------------------------------------------------------------
 
 
-@not_yet("the second source collides on the files its evaluation wrote and never lands")
 def test_two_sources_open_at_once_both_land(vault: Path) -> None:
     one, other = opened_sources(vault, 2)
     first = written(vault, one, together(stores("ames2024a"), adds_prose(SHARED)))
@@ -251,7 +235,6 @@ def two_sources_that_each_add_a_page(vault: Path) -> list[str]:
         pytest.param(two_sources_that_each_add_a_page, id="source"),
     ],
 )
-@not_yet("the second candidate conflicts on the catalog and does not land")
 def test_two_candidates_that_each_add_a_page_both_land_with_both_catalog_lines(
     vault: Path, makes: Callable[[Path], list[str]]
 ) -> None:
@@ -266,7 +249,6 @@ def test_two_candidates_that_each_add_a_page_both_land_with_both_catalog_lines(
     assert len(catalog_lines(vault, "page-one", "page-two")) == 2
 
 
-@not_yet("its suggestion holds the refusal and no reason of the closed list")
 def test_a_source_that_reads_worse_names_that_reason_on_its_suggestion(vault: Path) -> None:
     (suggestion,) = opened_sources(vault, 1)
     a_sound_source(vault, suggestion)
@@ -297,7 +279,6 @@ def starts_over(vault: Path, first: Candidate, fork: str) -> Candidate:
         pytest.param(starts_over, id="does-not-contain-the-first"),
     ],
 )
-@not_yet("the second refusal meets the name the first one took")
 def test_a_second_refusal_loses_no_commit(
     vault: Path, again: Callable[[Path, Candidate, str], Candidate]
 ) -> None:
@@ -319,7 +300,6 @@ def test_a_second_refusal_loses_no_commit(
 # --- a source nobody approves any more ------------------------------------------------------------
 
 
-@not_yet("it is evaluated all the same")
 def test_a_source_with_a_dismissed_suggestion_is_not_evaluated(vault: Path) -> None:
     frozen_baseline()
     (suggestion,) = opened_sources(vault, 1)
@@ -335,7 +315,6 @@ def test_a_source_with_a_dismissed_suggestion_is_not_evaluated(vault: Path) -> N
     assert not is_merged(vault, candidate.tip)
 
 
-@not_yet("its submission answers an error and the source stays at its candidate name")
 def test_a_source_whose_suggestion_is_dismissed_during_the_evaluation_is_not_merged(
     vault: Path,
 ) -> None:
@@ -357,7 +336,6 @@ def test_a_source_whose_suggestion_is_dismissed_during_the_evaluation_is_not_mer
 # --- an evaluation that failed --------------------------------------------------------------------
 
 
-@not_yet("it stays at its candidate name with no reason stored")
 def test_a_source_whose_evaluation_failed_is_evaluated_again_after_a_reopening(
     vault: Path,
 ) -> None:
@@ -378,7 +356,6 @@ def test_a_source_whose_evaluation_failed_is_evaluated_again_after_a_reopening(
     assert (asked.commits, answered.verdict) == ([candidate.tip], MERGED), answered.text
 
 
-@not_yet("it answers the older refusal")
 def test_a_failed_evaluation_answers_an_error_over_an_older_refusal(vault: Path) -> None:
     (suggestion,) = opened_sources(vault, 1)
     a_sound_source(vault, suggestion)
@@ -413,7 +390,6 @@ def nothing_more(_suggestion: str) -> None:
         pytest.param(a_sound_source, no_longer_approved, False, id="not-approved"),
     ],
 )
-@not_yet("the first candidate keeps its name after its pass")
 def test_the_next_candidate_is_taken_up_after_any_ending(
     vault: Path, makes: Makes, then: Callable[[str], None], fails: bool
 ) -> None:
@@ -434,7 +410,6 @@ def test_the_next_candidate_is_taken_up_after_any_ending(
     assert not is_merged(vault, ahead.tip)
 
 
-@not_yet("a source that conflicts is not kept as a refused one at all")
 def test_a_source_that_just_ended_is_never_the_one_pruned(vault: Path) -> None:
     (suggestion,) = opened_sources(vault, 1)
     candidate = a_source_in_conflict(vault, suggestion)
@@ -489,10 +464,6 @@ def refused_for_a_conflict(vault: Path) -> Candidate:
     return candidate
 
 
-NOT_REOPENED_YET = "a source that conflicts answers an error, so it is never re-opened"
-
-
-@not_yet(NOT_REOPENED_YET)
 def test_reopening_a_conflicted_source_brings_the_wikis_newer_state_and_loses_no_commit(
     vault: Path, refused_for_a_conflict: Candidate
 ) -> None:
@@ -510,7 +481,6 @@ def test_reopening_a_conflicted_source_brings_the_wikis_newer_state_and_loses_no
     assert set(refused_for_a_conflict.commits) <= commits_kept(vault)
 
 
-@not_yet(NOT_REOPENED_YET, (AssertionError, UnboundDriverError))
 def test_reopening_a_conflicted_source_names_the_pages_to_write_again(
     vault: Path, refused_for_a_conflict: Candidate
 ) -> None:
@@ -519,7 +489,6 @@ def test_reopening_a_conflicted_source_names_the_pages_to_write_again(
     assert pages_to_write_again(answered) == {page_path(SLOW)}
 
 
-@not_yet(NOT_REOPENED_YET)
 def test_a_conflicted_source_lands_once_its_page_is_written_again(
     vault: Path, refused_for_a_conflict: Candidate
 ) -> None:
