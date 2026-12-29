@@ -12,7 +12,7 @@ agent_type: coordinator
 branch: docs-memory-core-roadmap
 pipeline_tier: lightweight
 affected_files:
-  - src/knotica/mcp_server/running_build.py
+  - src/knotica/core/running_build.py
   - src/knotica/mcp_server/server.py
   - src/knotica/mcp_server/envelope.py
   - src/knotica/mcp_server/tools_dispatch_vault.py
@@ -36,7 +36,7 @@ Two surfaces were wrong and one was empty:
 
 ## Decision
 
-1. **Taken once, at load.** `mcp_server/running_build.py` holds `RUNNING_BUILD`: the installed version and the time (ISO 8601, UTC, to the second), both read when the module is first imported and never again. Reading the installed version at each call would name what is installed now, which after an upgrade in place is the opposite of what runs.
+1. **Taken once, at load.** `core/running_build.py` holds `RUNNING_BUILD`: the installed version and the time (ISO 8601, UTC, to the second), both read when the module is first imported and never again. Reading the installed version at each call would name what is installed now, which after an upgrade in place is the opposite of what runs.
 2. **The handshake names knotica's version.** `server.py` sets it on the SDK's inner server. That attribute is private and the lean launch resolves the SDK afresh, so the setter does nothing when the attribute is gone and the server still starts.
 3. **`vault action=status` answers `server`** (`version`, `started_at`): the place an agent or a person asks.
 4. **Every tool result carries both in its protocol metadata**, key `knotica/server`, on a success and on a refusal. `envelope.py` builds every result in two constructors, so two lines cover the surface.

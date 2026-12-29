@@ -610,6 +610,7 @@ selectors:
       - tests/test_mcp_schema_grounding.py
       - tests/test_mcp_status.py
       - tests/test_mcp_vault.py
+      - tests/test_mcp_floors.py
       - tests/test_mcp_vault_overview.py
       - tests/test_mcp_write.py
       - tests/test_running_build.py
@@ -678,6 +679,7 @@ selectors:
       - tests/test_cli_eval_canary_line.py
       - tests/test_cli_floors.py
       - tests/test_cli_floors_bytes.py
+      - tests/test_floors_read_surfaces.py
       - tests/test_mode_selection.py
       - tests/test_cli_help_grouping.py
       - tests/test_cli_init.py
@@ -936,10 +938,12 @@ selectors:
       - tests/test_status_band_report.py
       - tests/test_status_canary.py
       - tests/test_status_canary_wiring.py
+      - tests/test_floors_status.py
       - tests/test_canary_main_history.py
       - tests/test_canary_report_contract.py
       - tests/test_metrics_read_band.py
       - tests/test_switch_autonomy.py
+      - tests/test_switch_floors.py
       - tests/test_td011_eval_rearm.py
       - tests/test_unattended_facts.py
       - tests/test_unattended_read.py
@@ -1042,6 +1046,7 @@ selectors:
       - tests/test_source_second_pass.py
       - tests/test_source_submission_endings.py
       - tests/test_trial_merge.py
+      - tests/test_record_floor_verdict.py
       - tests/test_gate_behaviour_before_the_fold.py
       - tests/test_source_ingest.py
       - tests/test_source_ingest_rework.py

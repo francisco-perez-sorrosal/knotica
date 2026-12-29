@@ -31,9 +31,6 @@ RECORDED_RULES_VERSION = 3
 #: and none whose digits are no year, for a citation key, so a change that names ``pg8000`` passes.
 #: The digest was recorded again under version 3, and no outcome moves, for the merge that brings the
 #: wiki into a reopened source: a trailer may name one more operation, which no earlier commit holds.
-#: Recorded again under version 3 for the record of a candidate's verdict. No outcome moves: its
-#: operation is not the guillotine's, so it still names nobody who applied a trial, and its folder
-#: lies below a dot name, where no floor and no lint reads.
 #: Recorded again under version 3 for the record of a candidate's verdict, and for the floors'
 #: switch. No outcome moves: their operations are not the guillotine's, so they still name nobody
 #: who applied a trial, and both lie below a dot name, where no floor and no lint reads.
