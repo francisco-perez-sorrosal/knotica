@@ -108,7 +108,7 @@ def test_the_census_grows_from_the_base_by_exactly_five_read_two_write_and_four_
 
 def test_the_values_of_the_operation_trailer_grow_by_exactly_two() -> None:
     known = operations()
-    later = 2  # a reopened source's merge of the wiki, and the floors' verdict record
+    later = 3  # a reopened source's merge of the wiki, the floors' verdict and their switch
 
     assert (len(known), len(new_operations())) == (
         BASE_OPERATIONS + 2 + later,
@@ -118,7 +118,7 @@ def test_the_values_of_the_operation_trailer_grow_by_exactly_two() -> None:
 
 def test_the_merge_guard_grows_by_exactly_one_entry_the_vaults_charter() -> None:
     entry = vault_charter_guard_entry()
-    later = 1  # the floors' verdict records
+    later = 2  # the floors' verdict records and their switch
 
     added = merge_guard_entries() - BASE_MERGE_GUARD
 

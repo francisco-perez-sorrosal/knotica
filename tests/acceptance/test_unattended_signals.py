@@ -519,7 +519,7 @@ LATER_UNITS = {
     "operate": 2,
     "instrument": 1 + 4,
 }  # + session protocol
-LATER_OPERATIONS = 8
+LATER_OPERATIONS = 9
 AFTER_THIS_STEP = {**BASE_TOTALS, "instrument": 20, "read": 54}
 NOW = {cls: count + LATER_UNITS.get(cls, 0) for cls, count in AFTER_THIS_STEP.items()}
 BASE_COMMAND_NAMES = ("init", "desktop", "mcp", "status", "overview", "prompt", "home", "learn",
