@@ -1,3 +1,5 @@
-# log.md is an append-only journal: concurrent branches add different lines at
-# the same location, so it merges with the union driver (keep both sides).
+# log.md (an append-only journal) and index.md (the page catalog) gain lines at
+# the same place on concurrent branches, so they merge with the union driver
+# (keep both sides).
 log.md merge=union
+index.md merge=union

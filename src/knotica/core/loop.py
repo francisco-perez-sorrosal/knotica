@@ -66,12 +66,14 @@ __all__ = [
 DEFAULT_BRANCH_PREFIX: str = branch_namespaces.DEFAULT_BRANCH_PREFIX
 RESULT_BRANCH_PREFIX: str = branch_namespaces.RESULT_BRANCH_PREFIX
 
-#: ``log.md`` is an append-only journal: concurrent branches legitimately add
-#: different lines at the same location, so it must merge with git's union
-#: driver (keep both sides) instead of conflicting. The loop self-heals this
-#: attribute into any vault before its first merge.
+#: Concurrent branches legitimately add different lines at the same place in
+#: these files (the log grows at its end; a new page adds its catalog line at the
+#: end of its topic's section), so they merge with git's union driver (keep both
+#: sides) instead of conflicting. The loop self-heals the rules into any vault
+#: before its first merge; the vault template declares the same ones.
 _GITATTRIBUTES_PATH = ".gitattributes"
-_LOG_UNION_RULE = "log.md merge=union"
+_UNION_MERGED_FILES = ("log.md", "index.md")
+_UNION_ATTRIBUTE = "merge=union"
 
 
 def _local_now() -> datetime:
@@ -286,23 +288,25 @@ class LoopRunner:
         return loop_observe.cadence_hold(self, state, now)
 
     def _ensure_union_log_merge(self) -> None:
-        """Self-heal the ``log.md merge=union`` attribute into the vault (idempotent)."""
+        """Self-heal the missing union-merge rules into the vault (idempotent)."""
         existing = (
             self._store.read_text(_GITATTRIBUTES_PATH)
             if self._store.exists(_GITATTRIBUTES_PATH)
             else ""
         )
-        for line in existing.splitlines():
-            parts = line.split()
-            if parts and parts[0] == "log.md" and "merge=union" in parts[1:]:
-                return
-        body = (existing.rstrip() + "\n" if existing.strip() else "") + _LOG_UNION_RULE + "\n"
+        rules = (line.split() for line in existing.splitlines())
+        ruled = {parts[0] for parts in rules if _UNION_ATTRIBUTE in parts[1:]}
+        missing = [name for name in _UNION_MERGED_FILES if name not in ruled]
+        if not missing:
+            return
+        kept = existing.rstrip() + "\n" if existing.strip() else ""
+        body = kept + "".join(f"{name} {_UNION_ATTRIBUTE}\n" for name in missing)
         with VaultTransaction(
             self._store,
             self._root,
             TransactionOperation.MERGE_ATTRIBUTE,
             self._topic,
-            "union-merge attribute for log.md",
+            f"union-merge attribute for {missing[0]}",
             principal=self._principal,
         ) as txn:
             txn.write(_GITATTRIBUTES_PATH, body)
