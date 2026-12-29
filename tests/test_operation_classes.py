@@ -49,6 +49,7 @@ HUMAN_DECISIONS = frozenset(
         "goals-approve",
         "hot-write",
         "vault-charter-approve",
+        "floors-switch",
     }
 )
 RECORDS = frozenset(
@@ -108,9 +109,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_forty_nine_values():
+def test_the_closed_set_equals_the_frozen_set_of_fifty_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 49
+    assert len(OPERATION_BY_TRAILER) == 50
 
 
 def test_the_goals_and_session_operations_carry_their_tables():
@@ -143,14 +144,14 @@ def test_the_vault_charter_approval_and_the_catalog_build_carry_their_tables():
     ]
 
 
-def test_a_floors_verdict_is_a_record_and_no_persons_decision():
-    member = TransactionOperation.FLOORS_VERDICT
-
-    assert (member.trailer, member.subject_op, member.cls) == (
-        "floors-verdict",
-        "floors_verdict",
-        "record",
-    )
+def test_a_floors_verdict_is_a_record_and_their_switch_a_persons_decision():
+    assert [
+        (member.trailer, member.subject_op, member.cls)
+        for member in (TransactionOperation.FLOORS_VERDICT, TransactionOperation.FLOORS_SWITCH)
+    ] == [
+        ("floors-verdict", "floors_verdict", "record"),
+        ("floors-switch", "floors_switch", "decision"),
+    ]
 
 
 def test_the_autonomy_and_unattended_revert_operations_carry_their_tables():

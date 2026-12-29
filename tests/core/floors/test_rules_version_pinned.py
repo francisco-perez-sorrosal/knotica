@@ -34,7 +34,10 @@ RECORDED_RULES_VERSION = 3
 #: Recorded again under version 3 for the record of a candidate's verdict. No outcome moves: its
 #: operation is not the guillotine's, so it still names nobody who applied a trial, and its folder
 #: lies below a dot name, where no floor and no lint reads.
-RECORDED_CODE_DIGEST = "6f8e49ac7c0c751cf34b2b39eaa615386422b17e34c3552448d36f4f169b6428"
+#: Recorded again under version 3 for the record of a candidate's verdict, and for the floors'
+#: switch. No outcome moves: their operations are not the guillotine's, so they still name nobody
+#: who applied a trial, and both lie below a dot name, where no floor and no lint reads.
+RECORDED_CODE_DIGEST = "3207f38011ced11eab820c659d844ceada23540c7b387e1000b793f831ed4f0a"
 
 _SOURCE = Path(knotica.__file__).parent
 
@@ -82,6 +85,7 @@ _LEFT_OUT = {
     "core/floors/__init__.py": "a docstring alone",
     "core/floors/audit.py": "draws which verdicts a person reads, and judges none",
     "core/floors/recorded.py": "keeps a verdict already reached, and judges none",
+    "core/floors/switch.py": "whether a failed floor refuses, never whether one fails",
     "core/topics.py": "lint lists a vault's topics only when none is named; a floor names one",
     "okf/index.py": "lint's other profile, which no floor asks for",
     "okf/links.py": "lint's other profile, which no floor asks for",

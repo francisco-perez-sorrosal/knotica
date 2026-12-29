@@ -169,7 +169,8 @@ WORKTREES_FOLDER = f"{_MACHINE_DIR}/worktrees"
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,
 #: one of the two files of its frozen golden set, the golden review's reviewed file, a file
 #: of its canary folder, its autonomy switch, its goals, its charter, the vault's format
-#: record, the vault's charter, or the record of a verdict on one of its candidates.
+#: record, the vault's charter, the record of a verdict on one of its candidates, or its
+#: floors' switch.
 MachineRecord = Literal[
     "loop-state",
     "measurement",
@@ -182,12 +183,14 @@ MachineRecord = Literal[
     "format",
     "vault-charter",
     "verdict",
+    "floors-switch",
 ]
 
 #: The record files of a topic's machine folder, by their case-folded names: one row each.
 _TOPIC_RECORD_FILES: dict[str, MachineRecord] = {
     "loop-state.json": "loop-state",
     "autonomy.json": "autonomy",
+    "floors.json": "floors-switch",
     "goals.json": "goals",
     "charter.json": "charter",
 }
@@ -196,18 +199,18 @@ _TOPIC_RECORD_FILES: dict[str, MachineRecord] = {
 def is_protected_machine_record(rel_path: str) -> bool:
     """Return whether ``rel_path`` is one of the records only knotica writes (:data:`MachineRecord`).
 
-    ``<topic>/.knotica/loop-state.json``, ``autonomy.json``, ``goals.json`` and
-    ``charter.json``, any path under ``<topic>/.knotica/noise/``,
+    ``<topic>/.knotica/loop-state.json``, ``autonomy.json``, ``floors.json``, ``goals.json``
+    and ``charter.json``, any path under ``<topic>/.knotica/noise/``,
     ``<topic>/.knotica/verdicts/`` or ``<topic>/.knotica/canary/``, ``golden.jsonl``,
     ``MANIFEST.json`` and ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``,
     and the vault's own ``.knotica/format.json`` and ``.knotica/charter.json``. No merge may
     bring one in: a branch built outside knotica could otherwise carry a baseline, a band or a
     measurement past every writer's guard, replace the golden set a band in use was measured on
     (which takes that band out of use with no person's act), write the canary or the review a
-    person signed, switch a topic's autonomy on, forge an approval of its goals or a verdict on
-    one, write or remove a verdict on itself, lower the floor a vault's newer writers raised, or
-    forge the approval of the vault's charter. The other files of the datasets folder (the
-    review's staging file, the training set) are not protected.
+    person signed, turn a topic's autonomy or its floors on or off, forge an approval of its
+    goals or a verdict on one, write or remove a verdict on itself, lower the floor a vault's
+    newer writers raised, or forge the approval of the vault's charter. The other files of the
+    datasets folder (the review's staging file, the training set) are not protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -295,6 +298,7 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
     "format": "the vault's format record",
     "vault-charter": "a vault's charter",
     "verdict": "the record of a candidate's verdict",
+    "floors-switch": "a topic's floors switch",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"

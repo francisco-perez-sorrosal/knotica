@@ -79,11 +79,20 @@ _SHA256_HEX_LENGTH = 64
 
 #: The records a revert never writes, each set only by its own act: the loop state by the band's
 #: adoption and the baseline policy, the golden set and its review and the canary by their
-#: freezes, the autonomy by the switch, the format record (which only rises) by the first write
-#: of a newer build, a verdict on a candidate by the gate. Restoring one would make the revert a
-#: second writer of it.
+#: freezes, the autonomy and the floors' switch each by a person's own act, the format record
+#: (which only rises) by the first write of a newer build, a verdict on a candidate by the gate.
+#: Restoring one would make the revert a second writer of it.
 _NEVER_RESTORED = frozenset(
-    {"loop-state", "golden-set", "golden-review", "canary", "autonomy", "format", "verdict"}
+    {
+        "loop-state",
+        "golden-set",
+        "golden-review",
+        "canary",
+        "autonomy",
+        "format",
+        "verdict",
+        "floors-switch",
+    }
 )
 
 

@@ -79,6 +79,7 @@ class TransactionOperation(Enum):
     GOALS_APPROVE = ("goals-approve", "goals_approve", "decision")
     HOT_WRITE = ("hot-write", "hot_write", "decision")
     VAULT_CHARTER_APPROVE = ("vault-charter-approve", "vault_charter_approve", "decision")
+    FLOORS_SWITCH = ("floors-switch", "floors_switch", "decision")
 
     # Records of what a run produced or where it stands, and vault upkeep.
     LOOP_STATE = ("loop-state", "loop", "record")

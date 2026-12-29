@@ -98,6 +98,7 @@ INSTRUMENT_OPERATIONS: frozenset[TransactionOperation] = frozenset(
         TransactionOperation.UNATTENDED_REVERT,
         TransactionOperation.GOALS_APPROVE,
         TransactionOperation.VAULT_CHARTER_APPROVE,
+        TransactionOperation.FLOORS_SWITCH,
     }
 )
 

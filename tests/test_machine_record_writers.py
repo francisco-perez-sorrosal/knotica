@@ -7,7 +7,8 @@ by ``core/operations/adopt_canary_band.py``, a canary's two set files (``canary.
 ``MANIFEST.json``) only by its freeze, ``evals/canary/freeze.py``, and the golden set's two
 files (``golden.jsonl`` and its ``MANIFEST.json``) only by a person's freeze,
 ``evals/golden/freeze.py``, and the record of a candidate's verdict only by
-``core/operations/record_floor_verdict.py``. This scan of
+``core/operations/record_floor_verdict.py``, and a topic's floors switch only by
+``core/operations/switch_floors.py``. This scan of
 ``src/knotica`` fails the build when a module other than the record's owner both opens a
 ``VaultTransaction`` and names the record's path (the path helper, the folder constant,
 the record's ``record_path`` or a literal path outside a docstring). A report is no owner:
@@ -82,6 +83,11 @@ OWNERS = {
         "core/operations/record_floor_verdict.py",
         frozenset({"VERDICT_RECORDS_FOLDER", "verdict_record_path"}),
         (".knotica/verdicts",),
+    ),
+    "floors switch": (
+        "core/operations/switch_floors.py",
+        frozenset({"floors_switch_path"}),
+        (".knotica/floors.json",),
     ),
 }
 #: ``record_path`` is the accessor of a measurement record and of both canary records alike, so
@@ -308,6 +314,16 @@ def forge(store, root, principal):
         txn.write(verdict_record_path("t", "t.0123456789ab.5be01c9a"), "{}")
 """
 
+ROGUE_FLOORS_SWITCH = """
+from knotica.core.floors.switch import floors_switch_path
+from knotica.core.transaction import VaultTransaction
+
+
+def forge(store, root, principal):
+    with VaultTransaction(store, root, OP, "t", "x", principal=principal) as txn:
+        txn.write(floors_switch_path("t"), "{}")
+"""
+
 ROGUE_READING_FOLDER = """
 from knotica.core.records.canary import READINGS_FOLDER
 from knotica.core.transaction import VaultTransaction
@@ -529,6 +545,7 @@ def write(store, root, principal):
         pytest.param(ROGUE_STATE, ["loop state"], id="the-path-helper"),
         pytest.param(ROGUE_RECORD_LITERAL, ["measurement record"], id="a-literal-path"),
         pytest.param(ROGUE_VERDICT, ["floors verdict"], id="a-verdicts-path"),
+        pytest.param(ROGUE_FLOORS_SWITCH, ["floors switch"], id="the-floors-switchs-path"),
         pytest.param(ROGUE_READING_FOLDER, ["canary record"], id="the-readings-folder"),
         pytest.param(ROGUE_MEASUREMENT_FOLDER, ["canary record"], id="the-measurements-folder"),
         pytest.param(ROGUE_CANARY_LITERAL, ["canary record"], id="a-literal-canary-path"),

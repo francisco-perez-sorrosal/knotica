@@ -30,6 +30,7 @@ from knotica.core.autonomy import AutonomyRecord
 from knotica.core.band import CanaryState
 from knotica.core.compile_state import CompileState
 from knotica.core.floors.recorded import VerdictRecord
+from knotica.core.floors.switch import SwitchRecord
 from knotica.core.format_level import Kept
 from knotica.core.goals.record import Charter, GoalsRecord
 from knotica.core.golden_review import _CANDIDATE_KEYS
@@ -67,6 +68,7 @@ RECORDS: Mapping[str, Any] = {
     "charter-record": Charter,
     "vault-charter-record": VaultCharter,
     "verdict-record": VerdictRecord,
+    "floors-switch": SwitchRecord,
 }
 
 #: Which of ``RECORDS`` each kind of record the merge guard protects is, so a kind added to the
@@ -83,9 +85,10 @@ GUARDED_KINDS: Mapping[str, tuple[str, ...]] = {
     "charter": ("charter-record",),
     "vault-charter": ("vault-charter-record",),
     "verdict": ("verdict-record",),
+    "floors-switch": ("floors-switch",),
 }
 
-#: The eight records a writer rewrites whole.
+#: The nine records a writer rewrites whole.
 REWRITTEN_WHOLE = {
     "loop-state",
     "arena-state",
@@ -95,6 +98,7 @@ REWRITTEN_WHOLE = {
     "autonomy",
     "format",
     "verdict-record",
+    "floors-switch",
 }
 
 

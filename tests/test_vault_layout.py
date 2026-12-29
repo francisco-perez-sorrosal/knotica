@@ -461,6 +461,7 @@ def test_a_merge_may_not_change_a_topics_reviewed_golden_candidates(landing: Lan
 
 AUTONOMY_REFUSAL = "a topic's autonomy switch"
 FORMAT_REFUSAL = "the vault's format record"
+FLOORS_REFUSAL = "a topic's floors switch"
 
 
 @pytest.mark.parametrize("landing", ("file", "link", "nothing"))
@@ -473,6 +474,10 @@ FORMAT_REFUSAL = "the vault's format record"
         pytest.param(
             "new-topic/.KNOTICA/Autonomy.JSON", "autonomy", AUTONOMY_REFUSAL, id="case-folded"
         ),
+        pytest.param("a-topic/.knotica/floors.json", "floors-switch", FLOORS_REFUSAL, id="floors"),
+        pytest.param(
+            "a-topic/.Knotica/FLOORS.json", "floors-switch", FLOORS_REFUSAL, id="floors-folded"
+        ),
         pytest.param(".knotica/format.json", "format", FORMAT_REFUSAL, id="the-format-record"),
         pytest.param(".KNOTICA/Format.JSON", "format", FORMAT_REFUSAL, id="case-folded-format"),
         pytest.param(
@@ -480,7 +485,7 @@ FORMAT_REFUSAL = "the vault's format record"
         ),
     ),
 )
-def test_a_merge_may_not_change_an_autonomy_switch_or_the_format_record(
+def test_a_merge_may_not_change_a_topics_switches_or_the_format_record(
     rel_path: str, kind: str, refusal: str, landing: Landing
 ) -> None:
     assert machine_record_kind(rel_path) == kind
@@ -492,6 +497,8 @@ def test_a_merge_may_not_change_an_autonomy_switch_or_the_format_record(
     "rel_path",
     (
         pytest.param(".knotica/autonomy.json", id="a-switch-at-the-root"),
+        pytest.param(".knotica/floors.json", id="a-floors-switch-at-the-root"),
+        pytest.param("agentic-systems/floors.json", id="a-page-named-like-the-floors-switch"),
         pytest.param("agentic-systems/.knotica/format.json", id="a-format-record-in-a-topic"),
         pytest.param("agentic-systems/autonomy.json", id="a-page-named-like-the-switch"),
         pytest.param("agentic-systems/format.json", id="a-page-named-like-the-format-record"),
@@ -506,10 +513,20 @@ def test_what_only_resembles_a_switch_or_the_format_record_is_not_one(rel_path: 
     assert machine_record_kind(rel_path) is None
 
 
-def test_the_switch_a_writer_stores_is_the_one_a_merge_may_not_change() -> None:
+def test_the_switches_a_writer_stores_are_the_ones_no_merge_changes_and_no_repair_restores() -> (
+    None
+):
     from knotica.core.autonomy import autonomy_path
+    from knotica.core.floors.switch import floors_switch_path
+    from knotica.core.operations.unattended_repair_read import is_never_restored
 
-    assert machine_record_kind(autonomy_path("agentic-systems")) == "autonomy"
+    stored = {
+        autonomy_path("agentic-systems"): "autonomy",
+        floors_switch_path("agentic-systems"): "floors-switch",
+    }
+
+    assert {path: machine_record_kind(path) for path in stored} == stored
+    assert all(map(is_never_restored, stored))
 
 
 # ---------------------------------------------------------------------------

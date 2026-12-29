@@ -282,7 +282,7 @@ def test_census_name_spells_each_variant_as_the_reference_reader_does(unit: Unit
 # --- the instrument operations --------------------------------------------------
 
 
-def test_the_instrument_operations_are_exactly_the_twelve_hand_set_commits():
+def test_the_instrument_operations_are_exactly_the_thirteen_hand_set_commits():
     assert INSTRUMENT_OPERATIONS == frozenset(
         {
             TransactionOperation.REBASELINE,
@@ -297,6 +297,7 @@ def test_the_instrument_operations_are_exactly_the_twelve_hand_set_commits():
             TransactionOperation.UNATTENDED_REVERT,
             TransactionOperation.GOALS_APPROVE,
             TransactionOperation.VAULT_CHARTER_APPROVE,
+            TransactionOperation.FLOORS_SWITCH,
         }
     )
 

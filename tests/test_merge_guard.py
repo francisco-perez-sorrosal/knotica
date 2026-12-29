@@ -29,6 +29,7 @@ import pytest
 
 from knotica.core.compile_promote import compile_promote
 from knotica.core.autonomy import autonomy_path
+from knotica.core.floors.switch import floors_switch_path
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.goals.record import charter_path, goals_path
 from knotica.core.loop import LoopRunner, wrap_harness_result
@@ -52,6 +53,10 @@ NOISE_RECORD = f"{TOPIC}/.knotica/noise/20261208T101500Z-0a1b2c3d.json"
 VERDICT_RECORD = f"{TOPIC}/.knotica/verdicts/{TOPIC}.0123456789ab.5be01c9a.json"
 AUTONOMY = autonomy_path(TOPIC)
 AUTONOMY_REFUSAL = "a topic's autonomy switch"
+SWITCHES = (
+    pytest.param(AUTONOMY, AUTONOMY_REFUSAL, id="autonomy"),
+    pytest.param(floors_switch_path(TOPIC), "a topic's floors switch", id="floors"),
+)
 GOALS_RECORDS = (
     pytest.param(goals_path(TOPIC), "a topic's goals record", id="goals"),
     pytest.param(charter_path(TOPIC), "a topic's charter", id="charter"),
@@ -160,42 +165,44 @@ def test_a_branch_that_rewrites_or_removes_a_verdict_the_gate_recorded_is_refuse
     assert refused.value.refused == ((VERDICT_RECORD, "the record of a candidate's verdict"),)
 
 
-def test_merging_a_branch_that_switches_a_topics_autonomy_on_is_refused_naming_it_and_its_kind(
-    template_vault: Path,
+@pytest.mark.parametrize(("switch", "refusal"), SWITCHES)
+def test_merging_a_branch_that_turns_a_topics_switch_on_is_refused_naming_it_and_its_kind(
+    template_vault: Path, switch: str, refusal: str
 ) -> None:
-    _branch_carrying(template_vault, SIDE, AUTONOMY, SWITCHED_ON)
+    _branch_carrying(template_vault, SIDE, switch, SWITCHED_ON)
     vcs = VaultVcs(template_vault)
     before = vcs.head_sha()
 
-    with pytest.raises(MachineRecordMergeError, match=AUTONOMY) as refused:
+    with pytest.raises(MachineRecordMergeError, match=switch) as refused:
         vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
 
-    assert refused.value.refused == ((AUTONOMY, AUTONOMY_REFUSAL),)
-    assert _head_and_file(template_vault, AUTONOMY) == (before, False)
+    assert refused.value.refused == ((switch, refusal),)
+    assert _head_and_file(template_vault, switch) == (before, False)
     assert not vcs.is_merge_in_progress()
 
 
-def _rewrite_the_switch(root: Path) -> None:
-    _stage(root, AUTONOMY, SWITCHED_OFF)
+def _rewrite_the_switch(root: Path, switch: str) -> None:
+    _stage(root, switch, SWITCHED_OFF)
 
 
-def _delete_the_switch(root: Path) -> None:
-    run_git(root, "rm", "-q", "--", AUTONOMY)
+def _delete_the_switch(root: Path, switch: str) -> None:
+    run_git(root, "rm", "-q", "--", switch)
 
 
+@pytest.mark.parametrize(("switch", "refusal"), SWITCHES)
 @pytest.mark.parametrize("change", (_rewrite_the_switch, _delete_the_switch))
 def test_a_branch_that_rewrites_or_deletes_a_switch_a_person_made_is_refused(
-    template_vault: Path, change: Callable[[Path], None]
+    template_vault: Path, change: Callable[[Path, str], None], switch: str, refusal: str
 ) -> None:
-    _commit_file(template_vault, AUTONOMY, SWITCHED_ON, "test: a person switched it on")
-    _branch_doing(template_vault, SIDE, change)
+    _commit_file(template_vault, switch, SWITCHED_ON, "test: a person switched it on")
+    _branch_doing(template_vault, SIDE, lambda root: change(root, switch))
     vcs = VaultVcs(template_vault)
 
     with pytest.raises(MachineRecordMergeError) as refused:
         vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE)
 
-    assert refused.value.refused == ((AUTONOMY, AUTONOMY_REFUSAL),)
-    assert (template_vault / AUTONOMY).read_text(encoding="utf-8") == SWITCHED_ON
+    assert refused.value.refused == ((switch, refusal),)
+    assert (template_vault / switch).read_text(encoding="utf-8") == SWITCHED_ON
 
 
 @pytest.mark.parametrize(("record", "refusal"), GOALS_RECORDS)

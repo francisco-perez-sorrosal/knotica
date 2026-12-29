@@ -52,6 +52,7 @@ RECORD_SHAPES: Mapping[str, str] = MappingProxyType(
         "canary-state": "0b14900411c98635e6d7c809e1dbaf35bfd3662728f201411e33d9bd2a7ba7ac",
         "charter-record": "d81055ecaaa681890195ca9cc66b3cd0d9e5d81f48b401371d8ea90970e291de",
         "compile-state": "db00d84b79878e4789e2b6062814ed25b4cbe779990b5d81fb3e212ea89febfd",
+        "floors-switch": "e61c07ccfa87f080294c9bdec918ff154c40a3f33f5565f875863080e582cc89",
         "format": "060bebf5c5157d7c595cbf85d67f5c7dc9942fd459274c95f7d8eb7ae87e2afb",
         "gap-record": "4d17431df38bfd99a1620c842b4617066cd4195982429c5299368a5a4beee914",
         "goals-record": "1f31f3c7a4ec4145a4ab046c4ccdfcdb885acb2948aad48b4097b1c142588d41",
@@ -81,6 +82,11 @@ KEPT: tuple[Kept, ...] = (
     Kept(
         "vault-charter-record",
         "016a2099827f6845cfaf2441319e309ff0f731c98ab0a0f11ff9200f4ac534e1",
+        "a new record family no build below this one writes, so no older writer can drop its fields",
+    ),
+    Kept(
+        "floors-switch",
+        "e61c07ccfa87f080294c9bdec918ff154c40a3f33f5565f875863080e582cc89",
         "a new record family no build below this one writes, so no older writer can drop its fields",
     ),
     Kept(
