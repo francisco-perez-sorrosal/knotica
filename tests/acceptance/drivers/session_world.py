@@ -268,13 +268,13 @@ def checkout_elsewhere(vault: Path) -> None:
 
 
 def merge_in_progress(vault: Path) -> None:
-    """A merge stopped on a conflict in the vault's own ``index.md``, not a file of the topic."""
+    """A merge stopped on a conflict in the vault's own ``SCHEMA.md``, not a file of the topic."""
     default = run_git(vault, "symbolic-ref", "--short", "HEAD").strip()
     run_git(vault, "checkout", "-q", "-b", "theirs")
-    (vault / "index.md").write_text("Theirs.\n", encoding="utf-8")
+    (vault / "SCHEMA.md").write_text("Theirs.\n", encoding="utf-8")
     commit_all(vault, "theirs")
     run_git(vault, "checkout", "-q", default)
-    (vault / "index.md").write_text("Ours.\n", encoding="utf-8")
+    (vault / "SCHEMA.md").write_text("Ours.\n", encoding="utf-8")
     commit_all(vault, "ours")
     stopped = subprocess.run(
         ["git", "-C", str(vault), "merge", "-q", "theirs"], capture_output=True, check=False
