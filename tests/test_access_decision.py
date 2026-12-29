@@ -35,6 +35,7 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations import vault_charter_approve
 from knotica.core.operations.goals_record import approve_goals
 from knotica.core.operations.switch_autonomy import switch_autonomy
+from knotica.core.operations.switch_floors import switch_floors, switch_request
 from knotica.core.operations.unattended_repair import revert
 from knotica.core.principal import Principal, PrincipalKind
 from knotica.core.records import MetricsComponents, MetricsRecord
@@ -466,6 +467,12 @@ def _switch_autonomy(vault: Path) -> None:
     switch_autonomy(LocalFSStore(vault), vault, topic=TOPIC, state="on", principal=OWNER)
 
 
+def _switch_the_floors(vault: Path) -> None:
+    # The act's own writer: the one commit it makes is what the class stands for.
+    request = switch_request(state="on", mode="apply")
+    switch_floors(LocalFSStore(vault), vault, topic=TOPIC, request=request, principal=OWNER)
+
+
 def _approve_the_goals(vault: Path) -> None:
     # The act's own writer: the one commit it makes is what the class stands for.
     approval = {
@@ -525,6 +532,7 @@ def _mark_observed(vault: Path) -> None:
 
 INSTRUMENT_DRIVERS: dict[McpUnit, Callable[[Path], None]] = {
     McpUnit("datasets", "freeze"): _freeze_golden,
+    McpUnit("floors", "switch"): _switch_the_floors,
     McpUnit("goals", "charter"): _approve_the_goals,
     McpUnit("golden", "save"): _review_golden,
     McpUnit("loop", "set_baseline"): _set_baseline,

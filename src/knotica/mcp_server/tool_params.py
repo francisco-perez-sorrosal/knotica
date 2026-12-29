@@ -61,6 +61,7 @@ from knotica.core.goals.read import WHICH_VALUES as GOALS_WHICH_VALUES
 from knotica.core.hot_layer import HARD_LIMIT_BYTES as HOT_LIMIT_BYTES
 from knotica.core.operations.adopt_band import OUT_OF_USE
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
+from knotica.core.operations.switch_floors import STATES as SWITCH_STATES
 from knotica.core.progress_journal import BODY_MAX_BYTES, TITLE_MAX_CHARS, WORK_ITEM_MAX_CHARS
 from knotica.core.session.work_item import Outcome
 
@@ -69,6 +70,7 @@ __all__ = [
     "VERDICT_VALUES",
     "AlarmMultiple",
     "Answer",
+    "AuditedFailures",
     "BaselineFrom",
     "BetterMultiple",
     "Branch",
@@ -101,12 +103,14 @@ __all__ = [
     "RetireIds",
     "RunId",
     "SuggestionId",
+    "SwitchedState",
     "Title",
     "Topic",
     "Vault",
     "Verdict",
     "WorkItem",
     "WorseMultiple",
+    "WrongFailures",
     "grounded",
 ]
 
@@ -332,6 +336,36 @@ _PRINCIPAL_SURFACE = (
 )
 
 PrincipalSurface = Annotated[str, grounded(_PRINCIPAL_SURFACE)]
+
+# ---------------------------------------------------------------------------
+# The parameters of a topic's two switches, and of what the floors' one takes besides.
+# ---------------------------------------------------------------------------
+
+SwitchedState = Annotated[
+    str,
+    grounded(
+        "The state to switch the topic to, 'on' or 'off'. Required by loop_action=autonomy, "
+        "where it says whether the loop daemon may work on the topic unattended, and by "
+        "floors_action=switch, where it says whether a failed floor refuses a candidate.",
+        SWITCH_STATES,
+    ),
+]
+
+AuditedFailures = Annotated[
+    int | None,
+    grounded(
+        "For floors_action=switch: how many of the topic's failed verdicts the person audited, "
+        "in the person's own count. Given together with wrong; omit both to state neither."
+    ),
+]
+
+WrongFailures = Annotated[
+    int | None,
+    grounded(
+        "For floors_action=switch: how many of the audited failed verdicts were wrong, that is, "
+        "changes the person would have accepted. Given together with audited."
+    ),
+]
 
 # ---------------------------------------------------------------------------
 # The parameters of ``loop action=adopt_band``; no other verb declares one of these names.

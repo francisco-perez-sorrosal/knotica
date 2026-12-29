@@ -68,6 +68,7 @@ LANE_ADVANCING_VERBS: frozenset[str] = frozenset(
         "create_topic",
         "curate_example",
         "datasets",
+        "floors",
         "gap_report",
         "gapfill_discover",
         "goals",
@@ -108,13 +109,14 @@ LANE_READ_VERBS: frozenset[str] = frozenset(
     }
 )
 
-#: The ``(verb, action)`` pairs of an advancing verb that read and still carry no block.
+#: The ``(verb, action)`` pairs of an advancing verb that carry no block all the same.
 #: :func:`next_stage` knows only the verb, so the lane's wrapper consults this before it
 #: attaches one. ``session``'s ``begin`` answers its own recommendation, and a second "what
 #: next" beside it would compete with it; the verb's ``claim`` and ``end`` write and keep
-#: the verb's block. The reads of ``hot``, ``progress`` and ``goals`` are not listed: they
+#: the verb's block. ``floors``'s ``switch`` moves no rail, and the stage after its own is a
+#: billed compile. The reads of ``hot``, ``progress`` and ``goals`` are not listed: they
 #: answer the block today and keep it.
-READ_ACTIONS: frozenset[tuple[str, str]] = frozenset({("session", "begin")})
+READ_ACTIONS: frozenset[tuple[str, str]] = frozenset({("session", "begin"), ("floors", "switch")})
 
 
 def next_stage(lane: str, verb: str) -> dict[str, Any] | None:

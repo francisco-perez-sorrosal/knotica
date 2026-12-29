@@ -23,6 +23,7 @@ from knotica.core.capabilities import (
     CANARY_UNITS,
     CLASSES,
     CLASSIFICATION,
+    FLOORS_SWITCH_UNITS,
     CapabilityClass,
     Unit,
     census_name,
@@ -82,6 +83,10 @@ _AUTONOMY_FIX = (
     "Switching a topic's autonomy is a person's to make: it lets the loop act on the topic"
     " unattended, and its passes may bill; ask the person to make this call."
 )
+_FLOORS_SWITCH_FIX = (
+    "The floors' switch is a person's to turn: on, it lets a failed floor refuse a candidate;"
+    " ask the person to make this call."
+)
 _UNCLASSIFIED_FIX = (
     "A unit with no capability class is refused to every principal;"
     " give it a class in knotica.core.capabilities."
@@ -127,6 +132,8 @@ def _instrument_fix(name: str) -> str:
         return _CANARY_FIX
     if name in AUTONOMY_UNITS:
         return _AUTONOMY_FIX
+    if name in FLOORS_SWITCH_UNITS:
+        return _FLOORS_SWITCH_FIX
     return _INSTRUMENT_FIX
 
 

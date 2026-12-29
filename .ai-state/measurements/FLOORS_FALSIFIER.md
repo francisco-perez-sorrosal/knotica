@@ -98,6 +98,31 @@ pass on the installed build; every failed verdict of the topic under the current
 those was wrong. Few or no failures make this weak evidence, so the switch's preview says how many were
 audited, and the owner decides.
 
+**The rule as the switch's preview shows it** (written on 2026-12-29, with the switch). A topic's switch may
+go on when the falsifier's reading supports it. While that reading is "cannot tell yet", it may go on when
+all four of these hold. The first two rows are the three conditions above, the second row holding two of
+them. The third was already stated. The fourth is the owner's answer of 2026-12-26: the preview warns of
+older builds and the vault's format level stays.
+
+| Condition | What the preview shows |
+|---|---|
+| The planted faults pass on the installed build | The build and the version of its rules, and how to run the suite. Always "not checked": the suite is not part of the installation |
+| Every failed verdict of the topic under the current rules is audited, and none was wrong | How many candidates have a failed recorded verdict under these rules, by knotica's own count; how many failed verdicts were audited and how many were wrong, as the person states them in the call. "Met", "not met", "not stated" when the person gives no numbers, or "unreadable" when the records are. The replay's failures count too: the preview names the command that lists them, because knotica does not count them |
+| No stream of the falsifier reads fired | Always "not checked": the readings are here, not in a vault |
+| Every install that writes the vault knows the floors | Always "not checked". An older build ignores the switch, and its merge can bring in a forged switch or record that a newer build then obeys |
+
+No condition blocks the switch: the person decides. The numbers the person states are kept in the title of
+the commit that turns it.
+
+**How a candidate is counted.** The gate may keep more than one verdict on a candidate, because it is judged
+again when the wiki, the rules or the switch change. A candidate counts once, however many records it has. It
+counts as failed when any of its records under the current rules failed, because the switch would have
+refused it there.
+
+**Which record of a candidate is audited.** The draw of the first stream reads the records of the current
+rules and takes each candidate once: by its newest failed record when it has one, otherwise by its newest
+record. The bounds, the sample of 30 and the audit's question are those above.
+
 ## Parameters
 
 | Parameter | Value |

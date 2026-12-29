@@ -23,7 +23,6 @@ from knotica.core.band import MultipleName
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.operations.adopt_band import BaselineFrom as BaselineFromType
 from knotica.core.operations.adopt_band import adopt_band
-from knotica.core.operations.switch_autonomy import STATES as AUTONOMY_STATES
 from knotica.core.operations.switch_autonomy import switch_autonomy
 from knotica.core.principal import Principal
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
@@ -84,15 +83,6 @@ _Policy = Annotated[
     tool_params.grounded(
         "Which run loop_action=baseline_policy pins the gate to: 'latest' or 'best'.",
         _BASELINE_POLICIES,
-    ),
-]
-
-_AutonomyState = Annotated[
-    str,
-    tool_params.grounded(
-        "Whether the loop daemon may work on the topic unattended: 'on' or 'off'. "
-        "Required by loop_action=autonomy.",
-        AUTONOMY_STATES,
     ),
 ]
 
@@ -212,7 +202,7 @@ def register_dispatch_loop_tools(mcp: FastMCP) -> None:
         eval_window: _EvalWindow = None,
         eval_num_threads: _EvalNumThreads = None,
         arena_scorer: _ArenaScorer = None,
-        state: _AutonomyState = "",
+        state: tool_params.SwitchedState = "",
         confirm: tool_params.Confirm = "",
         num_threads: _NumThreads = None,
         vault: tool_params.Vault = "",

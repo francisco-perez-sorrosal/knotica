@@ -10,12 +10,12 @@ on the surface or the lane it came through.
 Every unit has exactly one class, that of its strongest effect, from the weakest to the
 strongest: ``read`` (no change, no spending), ``write`` (any other change), ``operate``
 (spending money or running a loop pass), ``admin`` (which vaults knotica knows, how it
-is set up on the machine) and ``instrument`` (what knowledge is measured against, and
-whether the loop may act on it unattended: a baseline set by hand, the golden set, a
-topic's autonomy switch). A dry run shares its apply's class and both phases of a
-two-phase call share the second's, with one exception: the plan form of the unattended
-revert is a read, because it only reports what the apply would undo, while its apply is
-``instrument``.
+is set up on the machine) and ``instrument`` (what knowledge is measured against, whether
+the loop may act on it unattended, and whether a failed floor refuses a candidate: a
+baseline set by hand, the golden set, a topic's autonomy switch or its floors' switch). A
+dry run shares its apply's class and both phases of a two-phase call share the second's,
+with one exception: the plan form of the unattended revert is a read, because it only
+reports what the apply would undo, while its apply is ``instrument``.
 
 The module is standard library plus ``core.operation_classes``; nothing in it reads a
 file, a clock or a vault. A test compares the keys of ``CLASSIFICATION`` with the live
@@ -175,6 +175,8 @@ _ACTIONS: Mapping[CapabilityClass, Mapping[str, tuple[str, ...]]] = {
     "admin": {"vault": ("use", "add", "create")},
     "instrument": {
         "datasets": ("freeze",),
+        # Turned on, a failed floor refuses a candidate, so a person alone turns it either way.
+        "floors": ("switch",),
         "goals": ("charter",),
         "golden": ("save",),
         "loop": ("set_baseline", "rebaseline", "baseline_policy", "adopt_band", "autonomy"),
@@ -245,7 +247,12 @@ _COMMANDS: Mapping[CapabilityClass, tuple[str, ...]] = {
         "fill discover",
     ),
     "admin": ("init", "desktop install", "service install", "service uninstall"),
-    "instrument": ("improve freeze", "vault charter approve", "vault catalog create"),
+    "instrument": (
+        "improve floors switch",
+        "improve freeze",
+        "vault charter approve",
+        "vault catalog create",
+    ),
 }
 
 # One entry per mode of ``improve loop``; each is a different act, so each has its own class.
@@ -316,6 +323,15 @@ AUTONOMY_UNITS: frozenset[str] = frozenset(
     {
         census_name(McpUnit("loop", "autonomy")),
         census_name(CommandUnit("improve loop", "--autonomy")),
+    }
+)
+
+#: The census names of the units that turn a topic's floors' switch. A refusal of one of them says
+#: what the switch does and whose it is (see ``core.access.Refusal.fix``).
+FLOORS_SWITCH_UNITS: frozenset[str] = frozenset(
+    {
+        census_name(McpUnit("floors", "switch")),
+        census_name(CommandUnit("improve floors switch")),
     }
 )
 

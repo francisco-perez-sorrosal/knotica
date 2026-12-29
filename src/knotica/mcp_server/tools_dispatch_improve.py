@@ -61,7 +61,10 @@ _PURPOSE_DESCRIPTION = (
     "goals_action=check` asks the wiki one goal's question and records the verdict "
     "(two-phase, above); `improve action=goals "
     "goals_action=charter` is the owner's act: it drafts, and with mode=apply commits, the "
-    "topic's charter and goals, and is refused to anything but a person.\n"
+    "topic's charter and goals, and is refused to anything but a person. "
+    "`improve action=floors floors_action=switch` turns the switch that lets a failed floor "
+    "refuse one of the topic's candidates: a preview unless mode=apply, never billed, and "
+    "refused to anything but a person.\n"
     "Returns: each action's own payload, unchanged from calling that verb "
     "directly."
 )

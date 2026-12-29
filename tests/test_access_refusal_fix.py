@@ -1,6 +1,6 @@
-"""What a refusal tells the caller to do: one sentence per class and kind, and the canary's and the switch's own.
+"""What a refusal tells the caller to do: one sentence per class and kind, and the canary's and the two switches' own.
 
-The sentences of every unit but the canary's four and the autonomy switch's are pinned word for
+The sentences of every unit but the canary's four and the two switches' are pinned word for
 word over the whole census, so that giving those a sentence of their own cannot move another
 unit's.
 """
@@ -16,6 +16,7 @@ from knotica.core.capabilities import (
     AUTONOMY_UNITS,
     CANARY_UNITS,
     CLASSIFICATION,
+    FLOORS_SWITCH_UNITS,
     CapabilityClass,
     CommandUnit,
     Unit,
@@ -41,6 +42,11 @@ AUTONOMY_SENTENCE = (
     "Switching a topic's autonomy is a person's to make: it lets the loop act on the topic"
     " unattended, and its passes may bill; ask the person to make this call."
 )
+FLOORS_NAMES = ("floors.switch", "cli: improve floors switch")
+FLOORS_SENTENCE = (
+    "The floors' switch is a person's to turn: on, it lets a failed floor refuse a candidate;"
+    " ask the person to make this call."
+)
 INSTRUMENT_SENTENCE = (
     "The instrument is what knowledge is measured against, and setting it is a person's to do;"
     " ask the person to make this call."
@@ -50,10 +56,11 @@ UNCLASSIFIED_SENTENCE = (
     " give it a class in knotica.core.capabilities."
 )
 
-OWN_SENTENCE_NAMES = CANARY_NAMES + AUTONOMY_NAMES
+OWN_SENTENCE_NAMES = CANARY_NAMES + AUTONOMY_NAMES + FLOORS_NAMES
 OTHER_UNITS = [unit for unit in CLASSIFICATION if census_name(unit) not in OWN_SENTENCE_NAMES]
 CANARY = [unit for unit in CLASSIFICATION if census_name(unit) in CANARY_NAMES]
 AUTONOMY = [unit for unit in CLASSIFICATION if census_name(unit) in AUTONOMY_NAMES]
+FLOORS = [unit for unit in CLASSIFICATION if census_name(unit) in FLOORS_NAMES]
 PAIRS = [(unit, kind) for unit in OTHER_UNITS for kind in KINDS]
 
 
@@ -165,5 +172,35 @@ def test_an_autonomy_unit_asked_of_a_person_takes_the_generic_branch(unit: Unit)
 
 def test_the_autonomy_sentence_never_says_how_to_claim_to_be_a_person() -> None:
     lowered = AUTONOMY_SENTENCE.lower()
+
+    assert not any(word in lowered for word in ("principal", "config", "declare", "flag", "env"))
+
+
+def test_the_floors_switch_units_are_declared_as_their_census_names() -> None:
+    assert FLOORS_SWITCH_UNITS == frozenset(FLOORS_NAMES)
+    assert len(FLOORS) == len(FLOORS_NAMES)
+
+
+@pytest.mark.parametrize("unit", FLOORS, ids=census_name)
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "human"])
+def test_the_floors_switch_refused_to_a_principal_that_is_not_a_person_says_what_it_does(
+    unit: Unit, kind: PrincipalKind
+) -> None:
+    refusal = Refusal(unit, CLASSIFICATION[unit], kind)
+
+    assert refusal.fix == FLOORS_SENTENCE
+    assert refusal.command_line() == (
+        f"knotica: {census_name(unit)} is of class instrument, which a principal of kind {kind}"
+        f" is not granted. {FLOORS_SENTENCE}"
+    )
+
+
+@pytest.mark.parametrize("unit", FLOORS, ids=census_name)
+def test_the_floors_switch_asked_of_a_person_takes_the_generic_branch(unit: Unit) -> None:
+    assert Refusal(unit, "instrument", "human").fix == generic_sentence("instrument")
+
+
+def test_the_floors_sentence_never_says_how_to_claim_to_be_a_person() -> None:
+    lowered = FLOORS_SENTENCE.lower()
 
     assert not any(word in lowered for word in ("principal", "config", "declare", "flag", "env"))

@@ -1,7 +1,7 @@
-"""``knotica improve floors replay``: the replay as a person and a program read it.
+"""``knotica improve floors``: the replay and the switch as a person and a program read them.
 
 Every case builds a real repository and runs the command through the command line's entry
-function. Two floors are stood in by ones that read a word of the lines a change adds, so the
+function. For the replay, two floors are stood in by ones that read a word of the lines a change adds, so the
 text and the document are told apart from what a floor finds.
 """
 
@@ -17,8 +17,14 @@ from knotica.cli import main
 from knotica.cli.common import UNCONFIGURED_MESSAGE
 from knotica.core.floors import judge as judging
 from knotica.core.floors.change import Change, Text
-from knotica.core.floors.verdict import Finding, Floor, FloorResult, Outcome
-from knotica.core.operation_classes import TransactionOperation, render_trailer_block
+from knotica.core.floors.switch import floors_switch_path
+from knotica.core.floors.verdict import RULES_VERSION, Finding, Floor, FloorResult, Outcome
+from knotica.core.lock import vault_lock
+from knotica.core.operation_classes import (
+    TransactionOperation,
+    read_trailer_block,
+    render_trailer_block,
+)
 from knotica.core.principal import Principal
 from support.vault import git_head_sha, run_git
 
@@ -26,6 +32,7 @@ TOPIC, VAULT = "memory-core", "scratch"
 PAGE, LONG, SHORT = f"{TOPIC}/page.md", f"{TOPIC}/long.md", f"{TOPIC}/short.md"
 NIGHT_RUN = Principal("agent", "night-run", "mcp")
 PROG = "knotica improve floors replay"
+SWITCH = "knotica improve floors switch"
 
 PAGE_AT_FIRST = "# Page\n\nA line that stays.\n"
 WITH_A_CLAIM = PAGE_AT_FIRST + "BAD nobody measured this\n"
@@ -462,7 +469,7 @@ def test_the_bare_group_only_says_how_it_is_used(
 
     said = capsys.readouterr()
     assert said.out == "" and "usage: knotica improve floors" in said.err
-    assert "replay" in said.err
+    assert "replay" in said.err and "switch" in said.err
 
 
 @pytest.mark.parametrize("argv", [(), ("--json",)], ids=["text", "json"])
@@ -521,3 +528,157 @@ def test_an_empty_seed_is_a_misuse(vault: Path, capsys: pytest.CaptureFixture[st
     said = capsys.readouterr()
     assert refused.value.code == 2
     assert said.out == "" and "--seed" in said.err
+
+
+# --- the switch -----------------------------------------------------------------------------------
+
+
+def switch_cli(*argv: str, topic: str = TOPIC, state: str = "on") -> int:
+    return main(["improve", "floors", "switch", "--topic", topic, "--state", state, *argv])
+
+
+def test_a_switch_is_a_preview_that_says_what_it_would_do_and_what_is_not_checked(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = git_head_sha(vault)
+
+    assert switch_cli() == 0
+
+    said = capsys.readouterr()
+    assert git_head_sha(vault) == before and not (vault / floors_switch_path(TOPIC)).exists()
+    assert said.err == ""
+    first, *rest = said.out.splitlines()
+    assert first == (
+        f"The floors' switch of {TOPIC} reads off. Turned on, a candidate that fails a floor"
+        " is refused."
+    )
+    assert "  not checked  planted faults" in rest
+    assert "  not stated  audits" in rest
+    assert "  not checked  installs" in rest
+    assert any("0 failed" in line for line in rest)
+    assert rest[-1] == "Nothing was written. Pass --apply to make this change."
+
+
+def test_the_document_is_the_tools_answer(vault: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert switch_cli("--json", "--audited", "2", "--wrong", "0") == 0
+
+    said = capsys.readouterr()
+    answer = json.loads(said.out)
+    assert said.err == ""
+    assert (answer["topic"], answer["mode"], answer["asked"]) == (TOPIC, "dry-run", "on")
+    audits = next(one for one in answer["conditions"] if one["name"] == "audits")
+    assert (audits["state"], audits["audited"], audits["wrong"]) == ("met", 2, 0)
+
+
+def test_an_apply_makes_one_commit_with_the_numbers_stated_and_says_so(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = git_head_sha(vault)
+
+    assert switch_cli("--apply", "--audited", "2", "--wrong", "0") == 0
+
+    said = capsys.readouterr()
+    assert said.out.splitlines()[-1] == f"Committed {git_head_sha(vault)}."
+    assert run_git(vault, "rev-parse", "HEAD~1").strip() == before
+    message = run_git(vault, "log", "-1", "--format=%B")
+    commit = read_trailer_block(message)
+    assert f"floors switched on: 2 audited, 0 wrong, rules {RULES_VERSION}" in message
+    assert commit is not None and commit.principal.surface == "cli"
+
+    assert switch_cli("--apply") == 0
+    assert "Nothing to commit." in capsys.readouterr().out
+
+
+def test_the_topic_may_stand_before_the_group_as_the_lane_takes_it(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["improve", "--topic", TOPIC, "floors", "switch", "--state", "off", "--json"]
+
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["topic"] == TOPIC
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--topic", TOPIC),
+        ("--state", "on"),
+        ("--topic", TOPIC, "--state", "maybe"),
+        ("--topic", TOPIC, "--state", "on", "--audited", "two", "--wrong", "0"),
+    ],
+    ids=["no state", "no topic", "another state", "no number"],
+)
+def test_a_switch_the_parser_cannot_read_is_a_misuse(
+    vault: Path, capsys: pytest.CaptureFixture[str], argv: tuple[str, ...]
+) -> None:
+    with pytest.raises(SystemExit) as refused:
+        main(["improve", "floors", "switch", *argv])
+
+    said = capsys.readouterr()
+    assert refused.value.code == 2 and said.out == ""
+    assert f"usage: {SWITCH}" in said.err
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [("--audited", "2"), ("--wrong", "0"), ("--audited", "1", "--wrong", "2")],
+    ids=" ".join,
+)
+def test_numbers_that_do_not_fit_are_a_misuse_even_with_nothing_configured(
+    unconfigured_env: Path, capsys: pytest.CaptureFixture[str], stated: tuple[str, ...]
+) -> None:
+    assert switch_cli(*stated) == 2
+
+    said = capsys.readouterr()
+    refusal, fix = said.err.splitlines()
+    assert said.out == ""
+    assert refusal.startswith(f"{SWITCH}: INVALID_ARGUMENT: ") and fix.startswith("To fix: ")
+
+
+def test_a_switch_with_nothing_configured_names_its_own_command(
+    unconfigured_env: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert switch_cli() == 3
+    assert capsys.readouterr().err == f"{UNCONFIGURED_MESSAGE}\n{SWITCH}: NOT_CONFIGURED\n"
+
+
+def test_a_switch_of_an_unknown_topic_is_refused_as_the_replay_refuses_one(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert switch_cli(topic="x") == 1
+    assert capsys.readouterr().err == (
+        f"{SWITCH}: TOPIC_NOT_FOUND: vault '{VAULT}' holds no topic 'x'.\n"
+        "To fix: pass a topic the vault holds; knotica status lists them.\n"
+    )
+
+
+def test_a_switch_refused_by_the_vault_prints_its_code_and_what_to_do(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with vault_lock(vault):
+        assert switch_cli("--apply", "--json") == 1
+
+    said = capsys.readouterr()
+    refusal, fix = said.err.splitlines()
+    assert said.out == ""
+    assert refusal.startswith(f"{SWITCH}: LOCK_BUSY: ") and fix.startswith("To fix: ")
+
+
+def test_a_switch_on_a_history_git_cannot_read_is_refused_by_a_code(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_git(vault, "update-ref", "-d", "HEAD")
+
+    assert switch_cli() == 1
+
+    said = capsys.readouterr()
+    assert said.err.startswith(f"{SWITCH}: GIT_ERROR: ") and str(vault) not in said.err
+
+
+def test_a_switch_is_a_persons_on_the_command_line_too(
+    vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert switch_cli("--principal-kind", "agent", "--principal-id", "night-run") == 6
+
+    said = capsys.readouterr()
+    assert said.out == "" and "ask the person to make this call" in said.err

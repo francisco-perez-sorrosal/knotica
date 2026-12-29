@@ -9,7 +9,8 @@ Twelve commands land here, from nine modules -- ``compile`` contributes both
 and ``freeze``, ``session_layer`` contributes ``hot`` and ``progress``,
 ``goals`` contributes ``goals`` (with its ``check`` beneath it),
 ``work_session`` contributes ``session`` (with its ``claim`` and ``end``), and
-``floors`` contributes ``floors`` (with its ``replay`` beneath it).
+``floors`` contributes ``floors`` (with its ``replay`` and ``switch``
+beneath it).
 The modules that bring two leaves drop their own group level on the way in:
 once the lane is named, ``datasets`` and ``compile`` add nothing a reader
 could not already infer, and the verbs are unique within the lane.

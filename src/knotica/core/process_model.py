@@ -405,6 +405,16 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
                     ("fill", "gate", "the same cycle, measuring your approved source (billed)"),
                 }
             ),
+            ("floors", None): frozenset(
+                {
+                    (
+                        "improve",
+                        "gate",
+                        "turn the switch that lets a failed floor refuse a candidate: a person's "
+                        "act, and a preview unless mode=apply (switch)",
+                    )
+                }
+            ),
             ("arena", None): frozenset(
                 {("improve", "heal", "race prompt variants when the gate refuses")}
             ),

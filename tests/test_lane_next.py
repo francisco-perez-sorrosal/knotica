@@ -189,3 +189,16 @@ def test_a_claim_through_the_lane_carries_the_block_of_its_verb(vault_config: Pa
     assert "error" not in payload, payload
     assert payload["next_stage"] == lane_next.next_stage("improve", "session")
     assert payload["next_stage"]["kind"] == "always"
+
+
+@pytest.mark.parametrize("mode", ["dry-run", "apply"])
+def test_turning_the_floors_switch_carries_no_block(vault_config: Path, mode: str) -> None:
+    """A switch moves no rail, and the stage after the gate is a billed compile."""
+    del vault_config
+    arguments = {"action": "floors", "floors_action": "switch", "topic": "agentic-systems"}
+    payload = payload_of(
+        call_tool(build_full_server(), "improve", {**arguments, "state": "on", "mode": mode})
+    )
+
+    assert payload["committed"] is (mode == "apply")
+    assert "next_stage" not in payload
