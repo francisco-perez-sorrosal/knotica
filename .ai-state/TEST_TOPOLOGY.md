@@ -888,6 +888,7 @@ selectors:
       - tests/test_loop_merge_conflict_recovery.py
       - tests/test_merge_incoming_paths_characterization.py
       - tests/test_merge_guard.py
+      - tests/test_union_rules.py
       - tests/test_merge_guard_control_files.py
       - tests/test_merge_guard_golden_set.py
       - tests/test_merge_guard_canary.py
@@ -1034,7 +1035,13 @@ selectors:
       - tests/test_retrieval_diagnostics_agreement.py
       - tests/test_records_suggestion.py
       - tests/test_source_gate.py
+      - tests/test_source_endings.py
       - tests/test_source_gate_baseline_moved.py
+      - tests/test_source_ingest_refresh.py
+      - tests/test_source_quarantine.py
+      - tests/test_source_second_pass.py
+      - tests/test_source_submission_endings.py
+      - tests/test_trial_merge.py
       - tests/test_gate_behaviour_before_the_fold.py
       - tests/test_source_ingest.py
       - tests/test_source_ingest_rework.py
@@ -1049,6 +1056,8 @@ file_dependencies:
   - "src/knotica/core/gate_inputs.py"
   - "src/knotica/core/source_gate.py"
   - "src/knotica/core/source_ingest.py"
+  - "src/knotica/core/source_quarantine.py"
+  - "src/knotica/core/trial_merge.py"
   - "src/knotica/core/operations/candidate_scope.py"
   - "src/knotica/mcp_server/tools_suggestions.py"
   - "src/knotica/mcp_server/tools_source_ingest.py"
