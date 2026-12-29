@@ -60,7 +60,6 @@ from knotica.core.gapfill.review import (
     apply_decision,
     apply_gate_outcome,
     plan_decision,
-    require_gate_mergeable,
 )
 from knotica.core.gapfill.synthetic import ReportedGapResult, file_retracted_gap, report_gap
 
@@ -81,6 +80,5 @@ __all__ = [
     "plan_decision",
     "refresh_suggestions_for_gaps",
     "report_gap",
-    "require_gate_mergeable",
     "suggestions_path",
 ]

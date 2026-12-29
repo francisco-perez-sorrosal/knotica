@@ -2,9 +2,9 @@
 
 One state machine, one home. The human half (:func:`plan_decision` /
 :func:`apply_decision`) mediates approve / reject / defer / mark-ingested /
-withdraw over the D2 lifecycle; the machine half (:func:`apply_gate_outcome` /
-:func:`require_gate_mergeable`) stamps the source-candidate gate's verdict and
-mirrors ``mark_ingested``'s legality when that verdict is ``merged``. They live
+withdraw over the D2 lifecycle; the machine half (:func:`apply_gate_outcome`)
+stamps the source-candidate gate's verdict and mirrors ``mark_ingested``'s
+legality when that verdict is ``merged``. They live
 together because the second is defined by the first: a gate merge is exactly the
 ``approved -> ingested`` move a human would otherwise claim, and splitting the two
 legality checks apart is how they drift.
@@ -327,26 +327,8 @@ def _stamp_gate_outcome(
     return replace(record, gate_outcome=gate_outcome)
 
 
-def require_gate_mergeable(store: VaultStore, topic: str, suggestion_id: str) -> None:
-    """Raise unless ``suggestion_id`` is still ``approved`` -- the pre-merge check.
-
-    :func:`apply_gate_outcome` refuses a ``merged`` verdict on a non-``approved``
-    record, but it runs *after* the branch has been fast-forwarded onto the
-    default branch, so that refusal alone leaves the source merged and the
-    record unstamped. The gate calls this before the merge, where the same
-    refusal costs nothing. Raises ``ValueError`` when no record has
-    ``suggestion_id`` (the same signal :func:`apply_gate_outcome` gives).
-    """
-    records = _read_suggestions(store, topic)
-    index = _index_of(records, suggestion_id)
-    if index is None:
-        raise ValueError(f"no suggestion {suggestion_id!r} in topic {topic!r}")
-    if records[index].status != "approved":
-        raise _not_mergeable(suggestion_id, records[index].status)
-
-
 def _not_mergeable(suggestion_id: str, status: str) -> KnoticaError:
-    """The refusal both gate checkpoints raise, worded once."""
+    """The refusal of a ``merged`` verdict on a record that is not approved."""
     return _invalid(
         f"suggestion {suggestion_id!r} is {status!r}; the gate can only "
         "merge (auto-ingest) an approved source candidate",
