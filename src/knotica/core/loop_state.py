@@ -40,6 +40,8 @@ from knotica.store import VaultStore
 
 if TYPE_CHECKING:
     from knotica.core.records import MetricsRecord
+    from knotica.core.vcs import VaultVcs
+    from knotica.core.vcs_branches import TopicCommit
 
 __all__ = [
     "LOOP_STATE_FILENAME",
@@ -54,6 +56,7 @@ __all__ = [
     "compute_gate",
     "decide_gate",
     "eval_records",
+    "loop_records",
     "loop_state_path",
     "newest_eval_scalar",
     "read_loop_state",
@@ -230,6 +233,11 @@ def loop_state_path(topic: str) -> str:
     if not cleaned or "/" in cleaned or cleaned in {".", ".."}:
         raise ValueError(f"topic must be a single path segment, got {topic!r}")
     return f"{cleaned}/{_KNOTICA_DIR}/{LOOP_STATE_FILENAME}"
+
+
+def loop_records(vcs: "VaultVcs", topic: str, limit: int) -> "list[TopicCommit]":
+    """The ``limit`` newest commits that wrote the loop state of ``topic``, newest first."""
+    return vcs.topic_log([loop_state_path(topic)], limit)
 
 
 def read_loop_state(store: VaultStore, topic: str) -> LoopState | None:

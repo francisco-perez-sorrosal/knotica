@@ -26,7 +26,7 @@ from knotica.core.branch_namespaces import (
     set_aside_branch_name,
 )
 from knotica.core.candidate_gate import gate_principal
-from knotica.core.loop_state import LoopDecision, LoopStage, loop_state_path, write_loop_state
+from knotica.core.loop_state import LoopDecision, LoopStage, loop_records, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.transaction import VaultTransaction
 
@@ -204,7 +204,7 @@ def _last_refusals(runner: "LoopRunner") -> dict[str, tuple[int, int]]:
     The time is in seconds, so the record's place in the history follows it: two refusals of
     one second still have an order.
     """
-    records = runner._vcs.topic_log([loop_state_path(runner._topic)], _LOOP_RECORDS_READ)
+    records = loop_records(runner._vcs, runner._topic, _LOOP_RECORDS_READ)
     refusals: dict[str, tuple[int, int]] = {}
     for order, record in enumerate(reversed(records)):
         refused = _REFUSED_CANDIDATE.search(record.subject)
