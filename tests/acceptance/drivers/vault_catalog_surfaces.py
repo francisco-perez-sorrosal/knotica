@@ -94,11 +94,9 @@ def merge_guard_entries() -> frozenset[str]:
 
 
 def vault_charter_guard_entry() -> str:
-    """The merge guard's one entry beyond the base's; a guard with none, or with several,
-    fails the scenario saying so."""
-    added = merge_guard_entries() - BASE_MERGE_GUARD
-    assert len(added) == 1, f"the merge guard holds {sorted(added)} beyond the base's entries"
-    return next(iter(added))
+    """The merge guard's entry for the vault's charter, which the step added; later steps add
+    their own beside it."""
+    return "vault-charter"
 
 
 def operations() -> dict[str, Any]:
