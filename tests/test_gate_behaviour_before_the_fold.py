@@ -28,6 +28,7 @@ from support.source_candidate import (
 from support.vault import run_git
 
 from knotica.core.branch_namespaces import published_branch, refused_branch
+from knotica.core.content_gate import end_evaluated
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_state import read_loop_state
 from knotica.core.operation_classes import TransactionOperation
@@ -36,7 +37,7 @@ from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.core.transaction import log_with_entry
 from knotica.core.vcs import discarded_clone
-from knotica.core.work_gate import gate_work_candidate
+from knotica.core.work_gate import WorkCandidate
 from knotica.store import LocalFSStore
 
 BASELINE = 0.50
@@ -227,7 +228,7 @@ def test_a_work_verdict_is_refused_when_the_candidates_own_topic_is_switched_off
     before = VaultVcs(template_vault).head_sha()
 
     with discarded_clone(outcome.clone_root), pytest.raises(KnoticaError) as refused:
-        gate_work_candidate(runner, state, branch, tip, outcome)
+        end_evaluated(runner, state, WorkCandidate(runner, branch, tip), outcome)
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).head_sha() == before

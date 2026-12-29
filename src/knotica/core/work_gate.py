@@ -33,23 +33,22 @@ from knotica.core.branch_namespaces import (
     refused_branch,
     work_item_from_leaf,
 )
-from knotica.core.candidate_gate import CannotMerge, merge_or_abort
 from knotica.core.content_gate import (
+    CannotMerge,
     Kept,
     Landed,
     Refusal,
-    end_evaluated,
-    end_failed,
+    merge_not_made,
+    merge_or_abort,
     record_verdict,
 )
 from knotica.core.loop_state import LoopDecision, LoopStage, LoopState
-from knotica.core.source_gate import merge_not_made
 from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
-    from knotica.core.loop import EvalOutcome, LoopCycleResult, LoopRunner
+    from knotica.core.loop import EvalOutcome, LoopRunner
 
-__all__ = ["WorkCandidate", "gate_work_candidate", "handle_work_eval_failure"]
+__all__ = ["WorkCandidate"]
 
 
 @dataclass(frozen=True)
@@ -70,8 +69,17 @@ class WorkCandidate:
         topic, _, leaf = self.branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")
         return topic, work_item_from_leaf(leaf)[0]
 
+    def ended_elsewhere(self) -> None:
+        """Nothing: this kind does not look, so a pass that comes second still goes on."""
+
+    def state_if_none_is_stored(self, begun: LoopState) -> LoopState:
+        return begun
+
     def refused_before(self) -> None:
         """Nothing: no approval stands behind work, so none can be missing."""
+
+    def failed(self, exc: BaseException) -> Refusal:
+        return Refusal("evaluation_failed", str(exc))
 
     def land(self, state: LoopState, outcome: EvalOutcome) -> Landed | Refusal:
         """Merge the evaluated tip, drop its candidate name, and record the one verdict."""
@@ -122,17 +130,3 @@ class WorkCandidate:
 
     def after(self, _landed: Landed) -> None:
         """Nothing: no training set grows from work."""
-
-
-def gate_work_candidate(
-    runner: LoopRunner, state: LoopState, branch: str, sha: str, outcome: EvalOutcome
-) -> LoopCycleResult:
-    """Judge one already-evaluated work candidate."""
-    return end_evaluated(runner, state, WorkCandidate(runner, branch, sha), outcome)
-
-
-def handle_work_eval_failure(
-    runner: LoopRunner, state: LoopState, branch: str, sha: str, exc: BaseException
-) -> LoopCycleResult:
-    """End a publication whose evaluation raised."""
-    return end_failed(runner, state, WorkCandidate(runner, branch, sha), exc)

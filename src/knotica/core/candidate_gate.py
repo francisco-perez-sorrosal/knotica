@@ -1,17 +1,15 @@
 """Candidate-gate path -- poll, classify, evaluate, gate one ``loop/*`` tip.
 
-Extracted from :mod:`knotica.core.loop`'s ``LoopRunner`` methods
-(``poll_once``/``_next_candidate``/``_process_candidate``/``_keep``/``_discard``)
-to keep the already-large ``loop.py`` (td-008) from growing further. Free
-functions taking the driving :class:`~knotica.core.loop.LoopRunner` as an
-explicit first parameter, mirroring the precedent set by
-:mod:`knotica.core.source_gate`.
+Free functions over the driving :class:`~knotica.core.loop.LoopRunner`, kept out of the
+already-large ``loop.py`` (td-008).
 
 ``poll_once`` and ``keep`` stay reachable from ``LoopRunner`` through thin
 delegator methods on the class itself: ``poll_once`` is the runner's public
-API. ``keep`` lands a prompt candidate. A source lands by the same two steps around
-its own merge (:func:`bring_result_home`, :func:`record_kept`), because a source
-that cannot be merged is refused where a prompt candidate raises.
+API. ``keep`` lands a prompt candidate. Published work and sources go through
+:func:`knotica.core.content_gate.judge_candidate` instead: they never race in the arena, which
+could surface a prompt that hides what their content did, and one that cannot be merged is
+refused where a prompt candidate raises. A source shares ``keep``'s two steps around its merge
+(:func:`bring_result_home`, :func:`record_kept`).
 
 A verdict's own commit -- the merge of a kept candidate, the record of a
 rejected one -- names the gate (:func:`gate_principal`), never whoever started
@@ -50,17 +48,15 @@ from knotica.core.loop_state import (
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.principal import Principal
 from knotica.core.topics import is_topic
-from knotica.core.vcs import GitError, MachineRecordMergeError, discarded_clone
+from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 
 if TYPE_CHECKING:
-    from knotica.core.gate_inputs import RefusalReason
     from knotica.core.loop import EvalOutcome, LoopRunner
 
 # ``merge_or_refuse`` is public but not listed: the writer-floor census reads a helper's name in
 # a string as a reference to it, and a listing is not a call that holds the span.
 __all__ = [
     "GATE_ID",
-    "CannotMerge",
     "GuardRefused",
     "MergeOutcome",
     "Merged",
@@ -69,11 +65,9 @@ __all__ = [
     "discard",
     "gate_principal",
     "keep",
-    "merge_or_abort",
     "next_candidate",
     "poll_once",
     "process_candidate",
-    "record_evaluating",
     "record_kept",
 ]
 
@@ -94,28 +88,18 @@ def poll_once(runner: "LoopRunner") -> LoopCycleResult:
         return off_default
     state = read_loop_state(runner._store, runner._topic) or empty_loop_state(runner._topic)
     if state.baseline_scalar is None:
-        return LoopCycleResult(
-            acted=False,
-            branch=None,
-            sha=None,
-            decision=LoopDecision.none,
-            scalar=None,
-            message="no baseline frozen; call set_baseline first",
-        )
+        return _idle("no baseline frozen; call set_baseline first")
 
     pending = next_candidate(runner, state)
     if pending is None:
-        return LoopCycleResult(
-            acted=False,
-            branch=None,
-            sha=None,
-            decision=LoopDecision.none,
-            scalar=None,
-            message=_idle_reason(runner, state),
-        )
+        return _idle(_idle_reason(runner, state))
 
     branch, sha = pending
     return process_candidate(runner, state, branch, sha)
+
+
+def _idle(message: str) -> LoopCycleResult:
+    return LoopCycleResult(False, None, None, LoopDecision.none, scalar=None, message=message)
 
 
 @dataclass(frozen=True)
@@ -165,47 +149,6 @@ def merge_or_refuse(
     return Merged(commit)
 
 
-@dataclass(frozen=True)
-class CannotMerge:
-    """The candidate can never be merged as it stands, and no merge is in progress.
-
-    ``paths`` are what conflicts or what the guard refuses, empty when the two histories share
-    no commit; ``detail`` says the cause in words.
-    """
-
-    reason: RefusalReason
-    paths: tuple[str, ...]
-    detail: str
-
-
-def merge_or_abort(runner: "LoopRunner", ref: str, *, no_ff: bool) -> Merged | CannotMerge:
-    """Merge ``ref`` onto the checked-out default branch as the gate, or answer why it cannot be.
-
-    A conflict is aborted, so no pass leaves the vault in the middle of a merge. ``GitError``
-    is left for a merge git failed for any other cause: that says nothing about the candidate.
-    """
-    vcs = runner._vcs
-    # Nested in the gate's span, which it reuses; the merge and its abort stand inside one.
-    with runner._mutation_span():
-        try:
-            outcome = merge_or_refuse(runner, ref, no_ff=no_ff, principal=runner.principal)
-        except GitError:
-            if vcs.is_merge_in_progress():
-                conflicted = tuple(vcs.unmerged_paths())
-                vcs.abort_merge()
-                if conflicted:
-                    detail = f"conflicts with the default branch in {', '.join(conflicted)}"
-                    return CannotMerge("merge_conflicted", conflicted, detail)
-            elif not vcs.merge_bases("HEAD", ref):
-                return CannotMerge(
-                    "merge_conflicted", (), "shares no history with the default branch"
-                )
-            raise
-    if isinstance(outcome, GuardRefused):
-        return CannotMerge("merge_guarded", outcome.paths, outcome.message)
-    return outcome
-
-
 def _refused_text(refusal: MachineRecordMergeError) -> str:
     return "; ".join(f"{path} ({what})" for path, what in refusal.refused)
 
@@ -220,25 +163,10 @@ def _merge_or_leave_clean(
 ) -> None:
     """Merge the eval tip onto the default branch, or leave no wreckage behind.
 
-    ``git merge`` on a conflict exits non-zero **and leaves the working tree
-    mid-merge** -- ``MERGE_HEAD`` set, conflict markers written into tracked
-    files. Before this, that state simply propagated: the exception unwound out
-    of the cycle and the live vault sat conflicted until some later span called
-    :meth:`~knotica.core.vcs.VaultVcs.heal_git_mutation_state`. For an
-    unattended watcher that is the wrong shape of failure -- the next thing to
-    touch the vault (Obsidian, an MCP tool, a human) sees a broken tree, and
-    nothing says why.
-
-    Observed on a real ingest: a candidate branched before the default branch
-    gained a metrics generation evaluates to a **colliding** generation number,
-    so ``metrics.jsonl`` and ``eval-runs/gen-N/manifest.json`` both conflict on
-    merge. The candidate's *content* merged cleanly; only the loop's own
-    bookkeeping collided.
-
-    So the merge failure is caught, the merge aborted, the cycle recorded as
-    failed, and a typed error raised naming the cause and the way out. The
-    candidate branch is left intact and unhandled, so nothing is lost -- a
-    refreshed candidate can be re-submitted.
+    ``git merge`` on a conflict exits non-zero **and leaves the working tree mid-merge**, and an
+    unattended watcher must not hand that tree to the next thing that touches the vault. So the
+    merge is aborted, the cycle recorded as failed, and a typed error raised that names the cause
+    and the way out. The candidate branch is left, so a refreshed candidate can be re-submitted.
 
     The merge is the gate's verdict and names the gate; the failure record names
     ``principal``, the run's.
@@ -341,17 +269,10 @@ def _abort_and_report(runner: "LoopRunner") -> str:
 def _idle_reason(runner: "LoopRunner", state: LoopState) -> str:
     """Say *why* there is nothing to gate, not merely that there is nothing.
 
-    "no pending loop branches" covered four different situations, and the
-    operator-facing ones are the situations where work exists and the loop
-    cannot see it. An unsubmitted ingest and a refused candidate awaiting
-    rework both read, to that message, exactly like an idle topic -- so the
-    reported session showed ``refused_awaiting_rework: 1`` beside a loop
-    reporting nothing pending, with no surface explaining the difference.
-
-    The invisibility itself is correct and is not changed here: ``loop/wip/`` is
-    private until :func:`~knotica.core.source_ingest.publish_ingest` renames it,
-    which is what guarantees the gate never evaluates a half-written candidate.
-    Only the silence about it was wrong.
+    An unsubmitted ingest and a refused candidate awaiting rework are work the loop cannot see,
+    and must not read like an idle topic. That they are invisible is correct: ``loop/wip/`` is
+    private until :func:`~knotica.core.source_ingest.publish_ingest` renames it, so the gate
+    never evaluates a half-written candidate.
     """
     with best_effort():
         if any(True for _ in runner._vcs.list_branch_tips(WIP_BRANCH_PREFIX)):
@@ -409,39 +330,25 @@ def process_candidate(
     runner: "LoopRunner", state: LoopState, branch: str, sha: str
 ) -> LoopCycleResult:
     """Evaluate → gate → merge or revert one candidate tip."""
-    # The gates import this module (for the merge, the principal), so they are imported where
-    # they are used.
-    from knotica.core import content_gate, source_gate, work_gate
+    # The gates import this module, so they are imported where they are used.
+    from knotica.core.content_gate import judge_candidate, record_evaluating
+    from knotica.core.source_gate import SourceCandidate
+    from knotica.core.work_gate import WorkCandidate
 
     kind = classify_candidate(branch)
     runner._ensure_union_log_merge()
     if kind == "work":
-        work = work_gate.WorkCandidate(runner, branch, sha)
-        return content_gate.judge_candidate(runner, state, work)
+        return judge_candidate(runner, state, WorkCandidate(runner, branch, sha))
     if kind == "source":
-        refused = source_gate.refuse_unapproved_source(runner, branch, sha)
-        if refused is not None:
-            return refused
+        return judge_candidate(runner, state, SourceCandidate(runner, branch, sha))
     state = record_evaluating(runner, state, branch, sha)
 
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
-        # Content is kept under a root of its own, never left at ``loop/c/`` to be picked
-        # first on every pass.
-        if kind == "source":
-            return source_gate.handle_source_eval_failure(runner, branch, sha, exc)
         return _record_eval_failure(runner, state, branch, sha, exc)
 
     with discarded_clone(outcome.clone_root):
-        # A source candidate (an ingested gap-fill source, named
-        # ``loop/c/<topic>/source-<id8>``) is gated separately and is NEVER raced
-        # through the arena: content dilution is not prompt-fixable, and racing
-        # could surface a prompt that masks it. The orchestration lives in
-        # ``source_gate`` to keep it out of this file.
-        if kind == "source":
-            return source_gate.gate_source_candidate(runner, branch, sha, outcome)
-
         # Decide against the baseline stored now, under the lock, not the one read before
         # the evaluation: a person may have set one meanwhile. The refusal, the keep and
         # the discard record inside this span; a race holds no lock for minutes, so it runs
@@ -460,24 +367,6 @@ def process_candidate(
             if not (runner._arena_enabled and runner._arena_score is not None):
                 return discard(runner, stored_now, branch, sha, outcome)
         return runner._race_then_resolve(stored_now, branch, sha, outcome)
-
-
-def record_evaluating(runner: "LoopRunner", state: LoopState, branch: str, sha: str) -> LoopState:
-    """Record that ``branch`` is being evaluated at ``sha``; return the state as recorded."""
-    return write_loop_state(
-        runner._store,
-        runner._root,
-        state.model_copy(
-            update={
-                "stage": LoopStage.evaluating,
-                "candidate_branch": branch,
-                "candidate_sha": sha,
-                "last_error": None,
-            }
-        ),
-        title=f"evaluating {branch}",
-        principal=runner.principal,
-    )
 
 
 def _holds_the_baseline(runner: "LoopRunner", stored: LoopState, outcome: "EvalOutcome") -> bool:
@@ -526,13 +415,8 @@ def _record_eval_failure(
 def _stale_baseline_instrument(state: LoopState, outcome: "EvalOutcome") -> str | None:
     """The frozen baseline's instrument when it no longer matches, else ``None``.
 
-    A scalar is only comparable under the instrument that produced it. Three
-    other consumers of ``baseline_scalar`` already treat a mismatch as
-    inadmissible -- ``loop_state.compute_gate`` returns ``unknown``,
-    ``status._baseline_unreachable`` bails, and ``observe_default`` re-freezes.
-    This is the fourth, and the only one that merges or reverts branches: a
-    formula bump that merely rescaled the ruler must not be read as the
-    candidate having got better or worse.
+    A scalar is only comparable under the instrument that produced it: a formula bump that
+    merely rescaled the ruler must not be read as the candidate having got better or worse.
     """
     frozen = state.baseline_harness_version
     if not frozen or not outcome.harness_version or frozen == outcome.harness_version:
@@ -550,11 +434,8 @@ def _refuse_stale_baseline(
 ) -> LoopCycleResult:
     """Neither merge nor revert: record the measurement, name the way out.
 
-    Deliberately *not* an exception -- this is a steady-state condition that
-    persists until a human re-freezes, and raising it every tick would kill an
-    unattended watcher. The candidate is marked processed so the refusal costs
-    exactly one eval rather than one per tick; re-submitting it after the
-    rebaseline re-gates it.
+    Not an exception: this persists until a person re-freezes, and raising it every tick would
+    kill an unattended watcher. Marked processed, the candidate costs one eval, not one per tick.
     """
     message = (
         f"gate refused: baseline {float(state.baseline_scalar or 0.0):.4f} was frozen under "
@@ -565,18 +446,7 @@ def _refuse_stale_baseline(
     write_loop_state(
         runner._store,
         runner._root,
-        state.model_copy(
-            update={
-                "stage": LoopStage.failed,
-                "last_scalar": float(outcome.scalar),
-                "last_generation": int(outcome.generation),
-                "last_harness_version": outcome.harness_version,
-                "last_decision": LoopDecision.none,
-                "candidate_branch": None,
-                "candidate_sha": None,
-                "last_error": message,
-            }
-        ).mark_processed(branch, sha),
+        _ended(state, branch, sha, outcome, LoopStage.failed, LoopDecision.none, error=message),
         title=f"gate refused {branch}: stale baseline instrument",
         # The only record of a gate refusal is the gate's verdict, as in ``discard``.
         principal=gate_principal(runner.principal),
@@ -593,6 +463,31 @@ def _refuse_stale_baseline(
             "the candidate."
         ),
     )
+
+
+def _ended(
+    state: LoopState,
+    branch: str,
+    sha: str,
+    outcome: "EvalOutcome",
+    stage: LoopStage,
+    decision: LoopDecision,
+    *,
+    error: str | None = None,
+) -> LoopState:
+    """``state`` once the evaluated candidate has its verdict: its reading held, its tip handled."""
+    return state.model_copy(
+        update={
+            "stage": stage,
+            "last_scalar": float(outcome.scalar),
+            "last_generation": int(outcome.generation),
+            "last_harness_version": outcome.harness_version,
+            "last_decision": decision,
+            "candidate_branch": None,
+            "candidate_sha": None,
+            "last_error": error,
+        }
+    ).mark_processed(branch, sha)
 
 
 def keep(
@@ -654,18 +549,7 @@ def record_kept(
         write_loop_state(
             runner._store,
             runner._root,
-            state.model_copy(
-                update={
-                    "stage": LoopStage.passed,
-                    "last_scalar": float(outcome.scalar),
-                    "last_generation": int(outcome.generation),
-                    "last_harness_version": outcome.harness_version,
-                    "last_decision": LoopDecision.pass_,
-                    "candidate_branch": None,
-                    "candidate_sha": None,
-                    "last_error": None,
-                }
-            ).mark_processed(branch, sha),
+            _ended(state, branch, sha, outcome, LoopStage.passed, LoopDecision.pass_),
             title=f"kept {branch} scalar={outcome.scalar:.4f}",
             principal=runner.principal,
         )
@@ -701,18 +585,7 @@ def discard(
         write_loop_state(
             runner._store,
             runner._root,
-            state.model_copy(
-                update={
-                    "stage": LoopStage.failed,
-                    "last_scalar": float(outcome.scalar),
-                    "last_generation": int(outcome.generation),
-                    "last_harness_version": outcome.harness_version,
-                    "last_decision": LoopDecision.fail,
-                    "candidate_branch": None,
-                    "candidate_sha": None,
-                    "last_error": None,
-                }
-            ).mark_processed(branch, sha),
+            _ended(state, branch, sha, outcome, LoopStage.failed, LoopDecision.fail),
             title=f"reverted {branch} scalar={outcome.scalar:.4f}",
             # The record of a rejected candidate is the gate's verdict, not the run's.
             principal=gate_principal(runner.principal),

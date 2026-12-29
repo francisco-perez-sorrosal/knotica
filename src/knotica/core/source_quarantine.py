@@ -1,9 +1,9 @@
-"""What the source gate leaves of a refused source: its diff, its branch, its record.
+"""What the source gate leaves of a refused source: its diff, its branch, its stamp.
 
 A refused source candidate is kept on ``loop/x/<topic>/source-<id8>``. The gate
-(:mod:`knotica.core.source_gate`) decides; this module does the keeping: the rename
-to the kept name, the per-question dilution diff on that branch, the prune of older
-kept branches, and the failed cycle in loop-state.
+(:mod:`knotica.core.source_gate`) decides; this module does the keeping, in the one order
+:func:`keep_refused_source` holds: the rename to the kept name, the per-question dilution
+diff on that branch, the stamp on the suggestion, and the prune of older kept branches.
 
 Loop-side, like the gate: it reaches into the :class:`~knotica.core.loop.LoopRunner`
 that drives the cycle, and each function expects the caller's mutation span.
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from knotica.core.best_effort import best_effort
@@ -21,16 +21,22 @@ from knotica.core.branch_namespaces import (
     _SOURCE_INFIX,
     CANDIDATE_BRANCH_PREFIX,
     QUARANTINE_BRANCH_PREFIX,
+    RESULT_BRANCH_PREFIX,
+    _parse_candidate_branch,
     quarantine_branch_name,
     rework_item_from_leaf,
     set_aside_branch_name,
 )
 from knotica.core.candidate_gate import gate_principal
-from knotica.core.loop_state import LoopDecision, LoopStage, loop_records, write_loop_state
+from knotica.core.content_gate import Kept, Refusal, require_default_checkout
+from knotica.core.gate_inputs import INPUTS_KEY, REFUSAL_REASON_KEY
+from knotica.core.gate_inputs import capture as capture_gate_inputs
+from knotica.core.loop_state import loop_records
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.transaction import VaultTransaction
 
 if TYPE_CHECKING:
+    from knotica.core.gate_inputs import GateInputs
     from knotica.core.loop import EvalOutcome, LoopRunner
     from knotica.core.loop_state import LoopState
 
@@ -63,6 +69,115 @@ class KeptSource:
     name: str
     set_aside: str | None = None
     older: str | None = None
+
+
+def keep_refused_source(
+    runner: "LoopRunner",
+    state: "LoopState",
+    branch: str,
+    sha: str,
+    refusal: Refusal,
+    outcome: "EvalOutcome | None",
+    *,
+    suggestion_id: str | None,
+    regressed: tuple[dict[str, object], ...] = (),
+) -> Kept:
+    """Keep the refused source on its quarantine branch and stamp why, in one span.
+
+    Renames ``loop/c/<topic>/source-<id8>`` -> ``loop/x/<topic>/source-<id8>``
+    (kept, invisible to the ``loop/c/`` scan), stamps a ``refused``
+    ``gate_outcome`` on its suggestion when there is one, and prunes older quarantine
+    branches. ``outcome`` is ``None`` when no evaluation gave a reading; ``regressed`` are the
+    questions a worse one lost.
+
+    When the stamp cannot be committed the rename is undone: the source waits at its candidate
+    name, and the next pass takes it up again.
+    """
+    topic, id8 = _parse_candidate_branch(branch)
+    worse = refusal.reason == "worse"
+    detail = on_one_line(refusal.detail)
+    # One atomic span brackets the whole refusal git sequence (rename ->
+    # quarantine-diff commit -> gate-outcome commit -> prune) so a concurrent pass
+    # cannot interleave its checkout/merge and misroute the load-bearing commits.
+    # Called by the gate, it nests in the gate's span.
+    with runner._mutation_span():
+        _drop_unmerged_result(runner, sha)
+        kept = quarantine_refused_source(runner, branch, topic, id8)
+        if worse:
+            commit_quarantine_diff(runner, kept.name, topic, id8, regressed)
+        # The diff commit above briefly checked out the quarantine branch; verify
+        # the checkout is back on default before the load-bearing record commit so
+        # a failed restore fails loud rather than misrouting the commit onto loop/x.
+        require_default_checkout(runner)
+        if suggestion_id is not None:
+            stamp = _refused_outcome(
+                runner, state, topic, kept.name, replace(refusal, detail=detail), outcome, regressed
+            )
+            try:
+                _stamp_refused(runner, topic, suggestion_id, stamp)
+            except BaseException:
+                put_back_source(runner, kept, branch, sha)
+                raise
+        prune_quarantine_branches(runner, kept)
+    error = None if worse else f"{refusal.reason}: {detail}"
+    why = "" if error is None else f" ({error})"
+    return Kept(
+        name=kept.name,
+        title=f"{_REFUSED_TITLE} {branch}",
+        error=error,
+        message=f"source refused{why}; quarantined at {kept.name}",
+    )
+
+
+def _refused_outcome(
+    runner: "LoopRunner",
+    state: "LoopState",
+    topic: str,
+    quarantine: str,
+    refusal: Refusal,
+    outcome: "EvalOutcome | None",
+    regressed: tuple[dict[str, object], ...],
+) -> dict[str, object]:
+    """The ``gate_outcome`` a refusal stamps on the source's suggestion.
+
+    Only a refusal by reading is stamped with the comparison's inputs, for which it can be
+    replayed. They do not hold what decided any other, so after one of those a new submission
+    always runs the gate.
+    """
+    from knotica.core.gapfill import GATE_VERDICT_REFUSED
+
+    worse = refusal.reason == "worse"
+    named = refusal.reason.replace("_", " ")
+    stamp: dict[str, object] = {
+        "verdict": GATE_VERDICT_REFUSED,
+        REFUSAL_REASON_KEY: refusal.reason,
+        "scalar": None if outcome is None else float(outcome.scalar),
+        "baseline_scalar": None if outcome is None else float(state.baseline_scalar or 0.0),
+        "ref": quarantine,
+        "reason": refusal.detail if worse else f"{named}: {refusal.detail}",
+        "regressed_questions": list(regressed),
+    }
+    if worse:
+        # The quarantine ref, not the evaluated tip: the diff commit already
+        # landed there, and that ref is what a rework resumes from.
+        stamp[INPUTS_KEY] = verdict_inputs(runner, topic, quarantine, state).to_dict()
+    return stamp
+
+
+def _stamp_refused(
+    runner: "LoopRunner", topic: str, suggestion_id: str, gate_outcome: dict[str, object]
+) -> None:
+    from knotica.core.gapfill import GATE_VERDICT_REFUSED, apply_gate_outcome
+
+    apply_gate_outcome(
+        runner._store,
+        runner._root,
+        topic,
+        suggestion_id,
+        verdict=GATE_VERDICT_REFUSED,
+        gate_outcome=gate_outcome,
+        principal=gate_principal(runner.principal),
+    )
 
 
 def quarantine_refused_source(
@@ -222,50 +337,56 @@ def _source_of(name: str) -> str:
         return name
 
 
-def record_refusal_state(
-    runner: "LoopRunner",
-    state: "LoopState",
-    branch: str,
-    outcome: "EvalOutcome | None",
-    *,
-    error: str | None = None,
-) -> None:
-    """Record the refused cycle in loop-state; ``error`` is why, when its reading is not.
-
-    The candidate's cursor goes with its name, so the same commit published again under that
-    name is judged again. ``outcome`` is ``None`` when no evaluation gave a reading, and the
-    last reading then stays as it was.
-    """
-    reading: dict[str, object] = {}
-    note = ""
-    if outcome is not None:
-        reading = {
-            "last_scalar": float(outcome.scalar),
-            "last_generation": int(outcome.generation),
-            "last_harness_version": outcome.harness_version,
-        }
-        note = f" scalar={outcome.scalar:.4f}"
-    cursors = {name: tip for name, tip in state.cursors.items() if name != branch}
-    write_loop_state(
-        runner._store,
-        runner._root,
-        state.model_copy(
-            update={
-                "stage": LoopStage.failed,
-                **reading,
-                "last_decision": LoopDecision.fail,
-                "candidate_branch": None,
-                "candidate_sha": None,
-                "last_error": error,
-                "cursors": cursors,
-            }
-        ),
-        title=f"{_REFUSED_TITLE} {branch}{note}",
-        # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
-        principal=gate_principal(runner.principal),
-    )
-
-
 def _quarantine_diff_path(topic: str, id8: str) -> str:
     """Vault-relative path of a refused candidate's diff artifact on its branch."""
     return f"{topic}/{_QUARANTINE_DIFF_DIR}/{_SOURCE_INFIX}{id8}.json"
+
+
+def on_one_line(text: str) -> str:
+    """``text`` as one line that can be stored: an evaluation's words and a path hold anything.
+
+    A suggestion is one line of its file, which its readers split at every line break Unicode
+    has; and a lone surrogate cannot be written as UTF-8 at all.
+    """
+    return " ".join(text.split()).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _drop_unmerged_result(runner: "LoopRunner", sha: str) -> None:
+    """Delete the refused candidate's result branch, unless the default branch holds it."""
+    result_branch = f"{RESULT_BRANCH_PREFIX}{sha[:12]}"
+    with runner._mutation_span():
+        if not runner._vcs.is_ancestor(result_branch, "HEAD"):
+            runner._safe_delete_branch(result_branch)
+
+
+def verdict_inputs(
+    runner: "LoopRunner", topic: str, tree_ref: str, state: "LoopState"
+) -> "GateInputs":
+    """Fingerprint what this verdict was computed from, for the replay check.
+
+    Stamped into the ``gate_outcome`` alongside the verdict so a later submit
+    can tell "the same question, already answered" from "a different question
+    wearing the same suggestion id" -- see :mod:`knotica.core.gate_inputs`.
+
+    ``tree_ref`` is **the ref where this candidate's work comes to rest**, not
+    necessarily the tip that was evaluated, because the comparison it has to
+    survive is against whatever a later submit will find. On a refusal those
+    two differ: :func:`commit_quarantine_diff` adds the dilution artifact to
+    the quarantine branch after the rename, so
+    stamping the evaluated tip would guarantee a mismatch against the very ref a
+    resume branches from -- an untouched candidate would re-evaluate on every
+    submit and the idempotency guard would be gone. Resolved to a git *tree* so a
+    rewrite landing identical bytes still compares equal.
+
+    Best-effort: a component that cannot be read becomes ``None``, which
+    :meth:`GateInputs.diff` treats as grounds to re-evaluate, never as sameness.
+    """
+    tree: str | None = None
+    with best_effort():
+        tree = runner._vcs.ref_sha(f"{tree_ref}^{{tree}}")
+    return capture_gate_inputs(
+        runner._store,
+        topic,
+        candidate_tree_sha=tree,
+        baseline_scalar=state.baseline_scalar,
+    )

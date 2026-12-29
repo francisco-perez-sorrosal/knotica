@@ -31,13 +31,13 @@ from test_work_gate import (
 from knotica.core.goals.record import goals_path
 from knotica.core.branch_namespaces import failed_branch, published_branch, refused_branch
 from knotica.core.candidate_gate import belongs_to_another_topic, next_candidate, poll_once
-from knotica.core.content_gate import Kept, Landed, Refusal, judge_candidate
+from knotica.core.content_gate import Kept, Landed, Refusal, end_failed, judge_candidate
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.lock import span_is_active
 from knotica.core.loop import LoopDecision
 from knotica.core.operations.create_topic import create_topic
-from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
-from knotica.core.work_gate import handle_work_eval_failure
+from knotica.core.loop_state import LoopStage, LoopState, read_loop_state, write_loop_state
+from knotica.core.work_gate import WorkCandidate
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
 from support.bound import LoopRunner, VaultVcs
@@ -179,7 +179,7 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
     state = read_loop_state(LocalFSStore(template_vault), TOPIC)
 
     with pytest.raises(KnoticaError) as refused:
-        handle_work_eval_failure(runner, state, branch, tip, RuntimeError("it failed"))
+        end_failed(runner, state, WorkCandidate(runner, branch, tip), RuntimeError("it failed"))
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).branch_exists(branch)
@@ -269,15 +269,29 @@ class _Kind:
     refused: Refusal | None = None
     lands: Landed | Refusal = Landed("landed")
     while_landing: Callable[[], object] = lambda: None
+    elsewhere: list[str | None] = field(default_factory=list)
     asked: list[tuple[str, bool]] = field(default_factory=list)
     topic: str = TOPIC
 
     def _note(self, what: str) -> None:
         self.asked.append((what, span_is_active(self.vault)))
 
+    def ended_elsewhere(self) -> str | None:
+        """Noted only where a test says what to answer, one answer for each time it is asked."""
+        if not self.elsewhere:
+            return None
+        self._note("ended elsewhere?")
+        return self.elsewhere.pop(0)
+
+    def state_if_none_is_stored(self, begun: LoopState) -> LoopState:
+        return begun
+
     def refused_before(self) -> Refusal | None:
         self._note("refused before?")
         return self.refused
+
+    def failed(self, exc: BaseException) -> Refusal:
+        return Refusal("evaluation_failed", str(exc))
 
     def land(self, _state: object, _outcome: object) -> Landed | Refusal:
         self._note("land")

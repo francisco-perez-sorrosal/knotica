@@ -16,9 +16,9 @@ import pytest
 from support.principal import TEST_PRINCIPAL
 from support.vault import git_head_sha, run_git
 
-from knotica.core.candidate_gate import CannotMerge as GateCannotMerge
 from knotica.core.candidate_gate import Merged as GateMerged
-from knotica.core.candidate_gate import merge_or_abort
+from knotica.core.content_gate import CannotMerge as GateCannotMerge
+from knotica.core.content_gate import merge_or_abort
 from knotica.core.loop import LoopRunner
 from knotica.core.trial_merge import (
     AlreadyIn,

@@ -31,6 +31,7 @@ from knotica.core.candidate_gate import (
     next_candidate,
     process_candidate,
 )
+from knotica.core.content_gate import end_evaluated
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.goals.record import goals_path
 from knotica.core.loop import LoopDecision, wrap_harness_result
@@ -39,7 +40,7 @@ from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import MachineRecordMergeError, discarded_clone
 from knotica.core.session.flight import read_flight
-from knotica.core.work_gate import gate_work_candidate
+from knotica.core.work_gate import WorkCandidate
 from knotica.evals.harness import EvalRunResult
 from knotica.mcp_server.tools_vault import _execute_run_once
 from knotica.store import LocalFSStore
@@ -236,7 +237,7 @@ def _judge(runner: LoopRunner, vault: Path, branch: str):
     state = read_loop_state(LocalFSStore(vault), TOPIC)
     outcome = runner._evaluate(TOPIC, vault, sha)
     with discarded_clone(outcome.clone_root):
-        return gate_work_candidate(runner, state, branch, sha, outcome)
+        return end_evaluated(runner, state, WorkCandidate(runner, branch, sha), outcome)
 
 
 def _is_a_page_or_source(path: str) -> bool:

@@ -16,13 +16,13 @@ from pathlib import Path
 import pytest
 
 from knotica.core import source_ingest
-from knotica.core.loop_state import empty_loop_state, read_loop_state
+from knotica.core.content_gate import record_verdict
+from knotica.core.loop_state import LoopDecision, LoopStage, empty_loop_state, read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
 from knotica.core.source_quarantine import (
     KeptSource,
     prune_quarantine_branches,
     quarantine_refused_source,
-    record_refusal_state,
 )
 from knotica.core.vcs import GitError
 from knotica.evals.harness import EvalRunResult
@@ -214,7 +214,16 @@ def _end_refused(vault: Path, name: str, tip: str) -> None:
     run_git(vault, "branch", candidate, tip)
     prune_quarantine_branches(runner, quarantine_refused_source(runner, candidate, TOPIC, name))
     state = read_loop_state(LocalFSStore(vault), TOPIC) or empty_loop_state(TOPIC)
-    record_refusal_state(runner, state, candidate, None, error="evaluation_failed: no answer")
+    record_verdict(
+        runner,
+        state,
+        candidate,
+        None,
+        stage=LoopStage.failed,
+        decision=LoopDecision.fail,
+        title=f"source refused {candidate}",
+        error="evaluation_failed: no answer",
+    )
 
 
 def test_the_source_refused_longest_ago_is_dropped_first_however_new_its_tip_is(
