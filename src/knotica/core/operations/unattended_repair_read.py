@@ -80,9 +80,10 @@ _SHA256_HEX_LENGTH = 64
 #: The records a revert never writes, each set only by its own act: the loop state by the band's
 #: adoption and the baseline policy, the golden set and its review and the canary by their
 #: freezes, the autonomy by the switch, the format record (which only rises) by the first write
-#: of a newer build. Restoring one would make the revert a second writer of it.
+#: of a newer build, a verdict on a candidate by the gate. Restoring one would make the revert a
+#: second writer of it.
 _NEVER_RESTORED = frozenset(
-    {"loop-state", "golden-set", "golden-review", "canary", "autonomy", "format"}
+    {"loop-state", "golden-set", "golden-review", "canary", "autonomy", "format", "verdict"}
 )
 
 
@@ -328,7 +329,7 @@ def _paths_of(row: HistoryRow) -> list[str]:
 
 
 def is_never_restored(path: str) -> bool:
-    """Whether ``path`` is the log or a record only a person's own act sets."""
+    """Whether ``path`` is the log or a record that only its own act sets."""
     if path == LOG_PATH:
         return True
     try:

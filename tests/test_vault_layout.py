@@ -215,6 +215,7 @@ KELVIN_SIGN = "\N{KELVIN SIGN}"
             id="a-topics-noise-record",
         ),
         pytest.param("agentic-systems/.knotica/noise/nested/stray.json", id="deeper-under-noise"),
+        pytest.param("agentic-systems/.knotica/Verdicts/v1.JSON", id="a-verdict-case-folded"),
     ),
 )
 def test_a_topics_loop_state_and_anything_under_its_noise_folder_are_protected(
@@ -228,6 +229,8 @@ def test_a_topics_loop_state_and_anything_under_its_noise_folder_are_protected(
     (
         pytest.param(".knotica/loop-state.json", id="vault-root-machine-folder"),
         pytest.param("agentic-systems/.knotica/noise", id="the-noise-folder-itself"),
+        pytest.param("agentic-systems/.knotica/verdicts", id="the-verdicts-folder-itself"),
+        pytest.param("agentic-systems/verdicts/page.md", id="a-page-folder-named-verdicts"),
         pytest.param("agentic-systems/.knotica/metrics.jsonl", id="the-evaluations-record"),
         pytest.param("agentic-systems/.knotica/eval-runs/gen-1/manifest.json", id="a-run-manifest"),
         pytest.param("agentic-systems/.knotica/compiled/query_v1.json", id="a-compiled-artifact"),
@@ -564,6 +567,27 @@ def test_the_paths_the_goals_writer_stores_are_the_ones_a_merge_may_not_change()
 
     assert machine_record_kind(goals_path("agentic-systems")) == "goals"
     assert machine_record_kind(charter_path("agentic-systems")) == "charter"
+
+
+@pytest.mark.parametrize("landing", ("file", "link", "nothing"))
+def test_a_merge_may_not_change_a_candidates_verdict_and_no_repair_restores_one(
+    landing: Landing,
+) -> None:
+    from knotica.core.floors.recorded import verdict_record_path
+    from knotica.core.operations.unattended_repair_read import is_never_restored
+
+    stored = verdict_record_path("agentic-systems", "agentic-systems.0123456789ab.5be01c9a")
+
+    assert machine_record_kind(stored) == "verdict"
+    assert merge_refusal(stored, landing) == "the record of a candidate's verdict"
+    assert is_never_restored(stored)
+
+
+@pytest.mark.parametrize("landing", ("file", "link"))
+def test_nothing_but_a_folder_may_stand_where_a_topics_verdicts_belong(landing: Landing) -> None:
+    assert merge_refusal("agentic-systems/.knotica/verdicts", landing) == (
+        f"a {landing} where a topic's verdicts folder belongs"
+    )
 
 
 VAULT_CHARTER_REFUSAL = "a vault's charter"

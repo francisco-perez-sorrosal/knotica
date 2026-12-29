@@ -61,6 +61,7 @@ RECORD_SHAPES: Mapping[str, str] = MappingProxyType(
         "loop-state": "dcb68573aadca1918fadc40be034a4d79bc48fb2ab4757a041256127bf1383f8",
         "noise-measurement": "11fd59be273a5bb673e52616d3d291d4a64f769e0383853f21f96edf0c82ec00",
         "vault-charter-record": "016a2099827f6845cfaf2441319e309ff0f731c98ab0a0f11ff9200f4ac534e1",
+        "verdict-record": "da4bc18a51a3d68ba40f1e92b890623c5b0adc42e76179bd723bd13598813538",
     }
 )
 
@@ -80,6 +81,11 @@ KEPT: tuple[Kept, ...] = (
     Kept(
         "vault-charter-record",
         "016a2099827f6845cfaf2441319e309ff0f731c98ab0a0f11ff9200f4ac534e1",
+        "a new record family no build below this one writes, so no older writer can drop its fields",
+    ),
+    Kept(
+        "verdict-record",
+        "da4bc18a51a3d68ba40f1e92b890623c5b0adc42e76179bd723bd13598813538",
         "a new record family no build below this one writes, so no older writer can drop its fields",
     ),
 )

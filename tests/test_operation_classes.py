@@ -77,6 +77,7 @@ RECORDS = frozenset(
         "goal-verdict",
         "progress-append",
         "catalog-build",
+        "floors-verdict",
     }
 )
 ALL_OPERATIONS: tuple[CommitOperation, ...] = (
@@ -140,6 +141,16 @@ def test_the_vault_charter_approval_and_the_catalog_build_carry_their_tables():
         ("vault-charter-approve", "vault_charter_approve", "decision"),
         ("catalog-build", "catalog_build", "record"),
     ]
+
+
+def test_a_floors_verdict_is_a_record_and_no_persons_decision():
+    member = TransactionOperation.FLOORS_VERDICT
+
+    assert (member.trailer, member.subject_op, member.cls) == (
+        "floors-verdict",
+        "floors_verdict",
+        "record",
+    )
 
 
 def test_the_autonomy_and_unattended_revert_operations_carry_their_tables():

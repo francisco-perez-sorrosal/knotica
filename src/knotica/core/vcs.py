@@ -395,8 +395,9 @@ class VaultVcs(
         merge makes no commit and needs none. A conflict raises :class:`GitError`
         and leaves the merge in progress for :meth:`continue_merge`.
 
-        No merge may change a topic's loop state, a measurement record, its frozen golden
-        set or one of git's control files, nor leave a link at the vault's top level or at
+        No merge may change a topic's loop state, a measurement record, the record of a
+        candidate's verdict, its frozen golden set or any other record only knotica writes,
+        nor one of git's control files, nor leave a link at the vault's top level or at
         or under a machine folder, or a file where one of a topic's folders belongs
         (``vault_layout.merge_refusal``). The complete check judges the merge's own result:
         what is staged for the merge commit, conflicted entries included, against ``HEAD``;

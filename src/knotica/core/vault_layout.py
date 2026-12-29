@@ -45,6 +45,7 @@ __all__ = [
     "SCORED_FAMILIES",
     "SOURCES_DIR",
     "TOP_LEVEL_FAMILY_DIRS",
+    "VERDICT_RECORDS_FOLDER",
     "WORKTREES_FOLDER",
     "Family",
     "Landing",
@@ -139,6 +140,7 @@ _VAULT_CHARTER_FILENAME = "charter.json"
 #: build exempts it from its delete rule). Its writers name it by ``writer_floor.FLOOR_PATH``.
 FORMAT_RECORD_PATH = f"{_MACHINE_DIR}/{_FORMAT_FILENAME}"
 _NOISE_DIR = "noise"
+_VERDICTS_DIR = "verdicts"
 #: The name of a topic's canary folder, below its machine folder: the one name every
 #: reader of the canary imports.
 CANARY_DIR = "canary"
@@ -155,6 +157,9 @@ _GOLDEN_REVIEWED_FILENAME = "golden.staging.reviewed.jsonl"
 #: Where a topic's measurement records live, relative to the topic's folder.
 NOISE_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_NOISE_DIR}"
 
+#: Where the records of the verdicts on a topic's candidates live, relative to the topic's folder.
+VERDICT_RECORDS_FOLDER = f"{_MACHINE_DIR}/{_VERDICTS_DIR}"
+
 #: Where every copy of the vault that a session or an ingest works in lies, relative to the
 #: vault's root: inside the vault and gitignored, so a copy shows no new file in the vault's own
 #: checkout. A copy is ``<topic>/<folder>`` below it.
@@ -164,7 +169,7 @@ WORKTREES_FOLDER = f"{_MACHINE_DIR}/worktrees"
 #: Which record only knotica writes a path is: a topic's loop state, a measurement record,
 #: one of the two files of its frozen golden set, the golden review's reviewed file, a file
 #: of its canary folder, its autonomy switch, its goals, its charter, the vault's format
-#: record, or the vault's charter.
+#: record, the vault's charter, or the record of a verdict on one of its candidates.
 MachineRecord = Literal[
     "loop-state",
     "measurement",
@@ -176,6 +181,7 @@ MachineRecord = Literal[
     "charter",
     "format",
     "vault-charter",
+    "verdict",
 ]
 
 #: The record files of a topic's machine folder, by their case-folded names: one row each.
@@ -191,16 +197,17 @@ def is_protected_machine_record(rel_path: str) -> bool:
     """Return whether ``rel_path`` is one of the records only knotica writes (:data:`MachineRecord`).
 
     ``<topic>/.knotica/loop-state.json``, ``autonomy.json``, ``goals.json`` and
-    ``charter.json``, any path under ``<topic>/.knotica/noise/`` or
-    ``<topic>/.knotica/canary/``, ``golden.jsonl``, ``MANIFEST.json`` and
-    ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``, and the vault's own
-    ``.knotica/format.json`` and ``.knotica/charter.json``. No merge may bring one in: a branch
-    built outside knotica could otherwise carry a baseline, a band or a measurement past every
-    writer's guard, replace the golden set a band in use was measured on (which takes that band
-    out of use with no person's act), write the canary or the review a person signed, switch a
-    topic's autonomy on, forge an approval of its goals or a verdict on one, lower the floor a
-    vault's newer writers raised, or forge the approval of the vault's charter. The other files
-    of the datasets folder (the review's staging file, the training set) are not protected.
+    ``charter.json``, any path under ``<topic>/.knotica/noise/``,
+    ``<topic>/.knotica/verdicts/`` or ``<topic>/.knotica/canary/``, ``golden.jsonl``,
+    ``MANIFEST.json`` and ``golden.staging.reviewed.jsonl`` in ``<topic>/.knotica/datasets/``,
+    and the vault's own ``.knotica/format.json`` and ``.knotica/charter.json``. No merge may
+    bring one in: a branch built outside knotica could otherwise carry a baseline, a band or a
+    measurement past every writer's guard, replace the golden set a band in use was measured on
+    (which takes that band out of use with no person's act), write the canary or the review a
+    person signed, switch a topic's autonomy on, forge an approval of its goals or a verdict on
+    one, write or remove a verdict on itself, lower the floor a vault's newer writers raised, or
+    forge the approval of the vault's charter. The other files of the datasets folder (the
+    review's staging file, the training set) are not protected.
 
     Names compare case-folded: on a case-insensitive filesystem (the macOS default)
     ``.KNOTICA/LOOP-STATE.JSON`` is written onto the real record.
@@ -225,6 +232,8 @@ def machine_record_kind(rel_path: str) -> MachineRecord | None:
             return _TOPIC_RECORD_FILES[name]
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _NOISE_DIR:
             return "measurement"
+        case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == _VERDICTS_DIR:
+            return "verdict"
         case (_, folder, subfolder, _, *_) if folder == _MACHINE_DIR and subfolder == CANARY_DIR:
             return "canary"
         case (_, folder, subfolder, name) if folder == _MACHINE_DIR and subfolder == _DATASETS_DIR:
@@ -285,6 +294,7 @@ _RECORD_NAMES: dict[MachineRecord, str] = {
     "charter": "a topic's charter",
     "format": "the vault's format record",
     "vault-charter": "a vault's charter",
+    "verdict": "the record of a candidate's verdict",
 }
 _TOP_LEVEL_LINK = "a link at the vault's top level, where a topic's folder belongs"
 _LINK_IN_MACHINE_FOLDER = "a link inside a topic's machine folder"
@@ -302,6 +312,7 @@ _GIT_CONTROL_FILE = (
 _FOLDERS_READ_THROUGH = {
     (): "machine folder",
     (_NOISE_DIR,): "records folder",
+    (_VERDICTS_DIR,): "verdicts folder",
     (_DATASETS_DIR,): "datasets folder",
     (CANARY_DIR,): "canary folder",
 }
@@ -314,11 +325,11 @@ def merge_refusal(rel_path: str, landing: Landing) -> str | None:
     there, a deletion included), a merge may leave no stand-in for a folder they are read
     through: a link at the vault's top level (where a topic's folder belongs), at a
     topic's machine folder or anywhere in it, or a file where the machine folder, its
-    records folder, its datasets folder or its canary folder belongs. Nor a link anywhere under the vault
-    root's own machine folder: the ingest journal, the loop's markers and the nonces are
-    written there directly, not through the store, and such a write follows a link. Through a link the store reads a
-    forged state or record kept under a name no guard protects; a file there leaves the
-    writers nowhere to write. A link elsewhere in a topic's pages still merges, though it
+    records folder, its verdicts folder, its datasets folder or its canary folder belongs.
+    Nor a link anywhere under the vault root's own machine folder: the ingest journal, the
+    loop's markers and the nonces are written there directly, not through the store, and such
+    a write follows a link. Through a link the store reads a forged state or record kept
+    under a name no guard protects; a file there leaves the writers nowhere to write. A link elsewhere in a topic's pages still merges, though it
     may point at a record: what keeps that safe is that the store never writes or deletes
     through a link (``store.local.LocalFSStore``), so writing the page cannot reach the
     record. Nor may a merge add, change or delete one of git's own control files

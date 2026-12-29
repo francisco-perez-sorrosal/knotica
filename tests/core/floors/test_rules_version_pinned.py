@@ -31,7 +31,10 @@ RECORDED_RULES_VERSION = 3
 #: and none whose digits are no year, for a citation key, so a change that names ``pg8000`` passes.
 #: The digest was recorded again under version 3, and no outcome moves, for the merge that brings the
 #: wiki into a reopened source: a trailer may name one more operation, which no earlier commit holds.
-RECORDED_CODE_DIGEST = "bc7c0bfc95a860bbfa31dc4729ed8be4b640a667f9c0ffc363659341a29bbe17"
+#: Recorded again under version 3 for the record of a candidate's verdict. No outcome moves: its
+#: operation is not the guillotine's, so it still names nobody who applied a trial, and its folder
+#: lies below a dot name, where no floor and no lint reads.
+RECORDED_CODE_DIGEST = "6f8e49ac7c0c751cf34b2b39eaa615386422b17e34c3552448d36f4f169b6428"
 
 _SOURCE = Path(knotica.__file__).parent
 
@@ -78,6 +81,7 @@ _LEFT_OUT = {
     "core/errors.py": "the words of an error: whatever is raised, the floor reads doubtful",
     "core/floors/__init__.py": "a docstring alone",
     "core/floors/audit.py": "draws which verdicts a person reads, and judges none",
+    "core/floors/recorded.py": "keeps a verdict already reached, and judges none",
     "core/topics.py": "lint lists a vault's topics only when none is named; a floor names one",
     "okf/index.py": "lint's other profile, which no floor asks for",
     "okf/links.py": "lint's other profile, which no floor asks for",

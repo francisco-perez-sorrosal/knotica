@@ -1396,7 +1396,7 @@ or of vault upkeep:
   `suggestion-review`, `autonomy`, `unattended-revert`, `goals-approve`, `hot-write`, `vault-charter-approve`, and the merges `compile-promote` and `loop-promote`.
 - **Records**: `loop-state`, `quarantine-record`, `gate-outcome`, `merge-attribute`,
   `arena-state`, `compile-state`, `eval-record`, `metrics-record`, `baseline-probe`,
-  `noise-record`, `canary-record`, `canary-noise-record`, `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, `goal-verdict`, `progress-append`, `catalog-build`, the merges `gate-merge`,
+  `noise-record`, `canary-record`, `canary-noise-record`, `gap-record`, `suggestion-propose`, `seed-train`, `migrate`, `repair`, `goal-verdict`, `progress-append`, `catalog-build`, `floors-verdict`, the merges `gate-merge`,
   `observe-merge` and `source-refresh`, and the vault's first commit, `vault-init`.
 
 A commit without a complete, valid block (every pre-existing commit, or one made by hand) reads as
@@ -1559,7 +1559,7 @@ The actions:
 - `switch_off`: a person's `autonomy` commit that switches the topic off.
 - `bundle`: writes a git bundle of the tip run into the vault's git directory, reads it back with git, and stops with nothing moved when it does not verify.
 - `move_branch`: moves the default branch back to the base of the tip run. It makes no commit and pushes nothing, and it runs only when every commit of the range is unattended and unpushed. It is the one write that makes no commit; fetching the bundle restores the old head.
-- `revert`: makes one `unattended-revert` commit. Each path the flagged commits changed goes back to its content at the parent of the oldest flagged commit that changed that path (each path has its own base), and is removed when it did not exist there. A path that an attended commit, or a commit another machine pushed, also changed, and that the restored content's history does not hold (a later commit, or one a merge brought in), is kept as it stands and listed in `left` under `paths`. A path whose text cannot be written back byte for byte (it is not UTF-8 text, it has CRLF line endings, or a secret scrub would change it) stays as the flagged commit left it, under `unrestorable_paths`. The log and six kinds of record are never restored: the loop state, the golden set, the golden review, the canary, the autonomy record and the format record. A revert never touches an attended commit.
+- `revert`: makes one `unattended-revert` commit. Each path the flagged commits changed goes back to its content at the parent of the oldest flagged commit that changed that path (each path has its own base), and is removed when it did not exist there. A path that an attended commit, or a commit another machine pushed, also changed, and that the restored content's history does not hold (a later commit, or one a merge brought in), is kept as it stands and listed in `left` under `paths`. A path whose text cannot be written back byte for byte (it is not UTF-8 text, it has CRLF line endings, or a secret scrub would change it) stays as the flagged commit left it, under `unrestorable_paths`. The log and seven kinds of record are never restored: the loop state, the golden set, the golden review, the canary, the autonomy record, the format record and the records of candidates' verdicts. A revert never touches an attended commit.
 - `restore_band`: puts the topic's band back from its own records, as the person's `band-adopt` does.
 - `restore_policy`: puts back the baseline policy the reference state records, as the person's `baseline-policy` does.
 
@@ -2336,6 +2336,7 @@ Not shipped in the template — populated by tool usage:
 | `canary/measurements/<measurement_id>.json` | `improve eval --canary --repeats` | One immutable record per measurement that made a request, kept repeats or not: the runs (`look`, `outcome`, cost, and the scalar of a scored one), each question's scores in each kept repeat with the SHA-256 of its answer, and the pooled numbers from two kept repeats on. Written once, by `record_canary` alone, in one commit with the operation `canary-noise-record`. |
 | `goals.json` | the goals writer | The topic's goals and where each one stands: its approval by the owner and each recorded check. Written only on the default branch, one commit per change, by that writer; no merge may add, change or delete it (see [Merges knotica refuses](#merges-knotica-refuses)). |
 | `charter.json` | the goals writer | What the topic covers and leaves out, in the owner's words, written in the same commit as the goals it frames. Written and protected as `goals.json` is. |
+| `verdicts/<id>.json` | the content gate | One record for each verdict of the floors on a candidate, committed with the operation `floors-verdict`. Only what became of the candidate changes after it is written, and nothing prunes it. No merge may add, change or delete one. **Reserved in this release: nothing writes one yet.** |
 | `canary/canary.staging.jsonl`, `canary/canary.review.md` | `improve eval --canary --bootstrap` | Local files: the candidates and the review sheet. Git ignores them, knotica never commits them, and the freeze removes them. |
 
 ### Symbolic links inside a vault
@@ -2425,16 +2426,18 @@ the loop's own gate and the loop's merge of an observation's result) is refused 
   only by their own writer. The refusal names each path and its kind (`a topic's goals record`,
   `a topic's charter`), and so refuses a link standing in for either, as it does every link under a topic's
   `.knotica` folder.
+- **Add, change or delete the record of a candidate's verdict**: anything under `<topic>/.knotica/verdicts/`, so no
+  candidate can write a verdict on itself. Only the gate writes there, on the default branch.
 - **Add, change or delete the vault's charter**: `.knotica/charter.json` at the vault's root, whatever the branch's history.
   Only the charter act writes it, on the default branch. The refusal names it as `a vault's charter`, and refuses a link standing in for it.
 - **Leave a link** (a symbolic link or a git submodule) at the vault's top level, or at or under a topic's
   `.knotica` folder, or at or under the vault's own `.knotica` folder.
 - **Leave a file where one of the guarded folders belongs**: at `<topic>/.knotica`, `<topic>/.knotica/noise`,
-  `<topic>/.knotica/datasets` or `<topic>/.knotica/canary`.
+  `<topic>/.knotica/verdicts`, `<topic>/.knotica/datasets` or `<topic>/.knotica/canary`.
 - **Add, change or delete `.gitattributes`, `.gitignore` or `.gitmodules`**, at any depth. A merged attribute
   could re-encode a loop state and leave it unreadable.
 
-A merge that only removes such a link or such a file is not refused, unless it stands at the path of one of the records named first or of a topic's goals or charter: any change there is refused, a removal included.
+A merge that only removes such a link or such a file is not refused, unless it stands at the path of one of the records named first, of a topic's goals or charter or of a candidate's verdict: any change there is refused, a removal included.
 
 Names compare without regard to case. The refusal names each path and what it is, for example
 `refusing to merge 'compile/<topic>/<sha>': it brings in <topic>/.knotica/loop-state.json (a topic's loop state)`,

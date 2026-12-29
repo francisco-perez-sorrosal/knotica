@@ -49,6 +49,7 @@ HARNESS = "fake-merge-guard"
 BASELINE = 0.50
 LOOP_STATE = loop_state_path(TOPIC)
 NOISE_RECORD = f"{TOPIC}/.knotica/noise/20261208T101500Z-0a1b2c3d.json"
+VERDICT_RECORD = f"{TOPIC}/.knotica/verdicts/{TOPIC}.0123456789ab.5be01c9a.json"
 AUTONOMY = autonomy_path(TOPIC)
 AUTONOMY_REFUSAL = "a topic's autonomy switch"
 GOALS_RECORDS = (
@@ -124,17 +125,39 @@ def test_merging_a_branch_that_forges_a_topics_loop_state_is_refused_naming_the_
     assert (vcs.head_sha(), vcs.is_merge_in_progress()) == (before, False)
 
 
-def test_merging_a_branch_that_carries_a_noise_record_is_refused_naming_the_file(
-    template_vault: Path,
+@pytest.mark.parametrize("record", (NOISE_RECORD, VERDICT_RECORD), ids=("noise", "verdict"))
+def test_merging_a_branch_that_carries_a_runs_record_is_refused_naming_the_file(
+    template_vault: Path, record: str
 ) -> None:
-    _branch_carrying(template_vault, SIDE, NOISE_RECORD, "{}\n")
+    _branch_carrying(template_vault, SIDE, record, "{}\n")
     vcs = VaultVcs(template_vault)
     before = vcs.head_sha()
 
-    with pytest.raises(MachineRecordMergeError, match=NOISE_RECORD):
+    with pytest.raises(MachineRecordMergeError, match=record):
         vcs.merge_branch(SIDE, principal=AN_AGENT, operation=MergeOperation.LOOP_PROMOTE)
 
-    assert _head_and_file(template_vault, NOISE_RECORD) == (before, False)
+    assert _head_and_file(template_vault, record) == (before, False)
+
+
+@pytest.mark.parametrize(
+    "change",
+    (
+        pytest.param(lambda root: _stage(root, VERDICT_RECORD, "{ }\n"), id="rewritten"),
+        pytest.param(lambda root: run_git(root, "rm", "-q", "--", VERDICT_RECORD), id="removed"),
+    ),
+)
+def test_a_branch_that_rewrites_or_removes_a_verdict_the_gate_recorded_is_refused(
+    template_vault: Path, change: Callable[[Path], None]
+) -> None:
+    _commit_file(template_vault, VERDICT_RECORD, "{}\n", "test: the gate's verdict")
+    _branch_doing(template_vault, SIDE, change)
+
+    with pytest.raises(MachineRecordMergeError) as refused:
+        VaultVcs(template_vault).merge_branch(
+            SIDE, principal=AN_AGENT, operation=MergeOperation.GATE_MERGE
+        )
+
+    assert refused.value.refused == ((VERDICT_RECORD, "the record of a candidate's verdict"),)
 
 
 def test_merging_a_branch_that_switches_a_topics_autonomy_on_is_refused_naming_it_and_its_kind(

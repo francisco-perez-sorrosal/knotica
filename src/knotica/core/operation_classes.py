@@ -101,6 +101,7 @@ class TransactionOperation(Enum):
     GOAL_VERDICT = ("goal-verdict", "goal_verdict", "record")
     PROGRESS_APPEND = ("progress-append", "progress_append", "record")
     CATALOG_BUILD = ("catalog-build", "catalog_build", "record")
+    FLOORS_VERDICT = ("floors-verdict", "floors_verdict", "record")
 
 
 class MergeOperation(Enum):
