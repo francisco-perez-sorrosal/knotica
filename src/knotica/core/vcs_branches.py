@@ -22,7 +22,7 @@ from knotica.core.principal import Principal
 
 if TYPE_CHECKING:
     import subprocess
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
     from knotica.core.vcs import VaultVcs
 
@@ -37,10 +37,10 @@ _COMMIT_FIELD_COUNT = 4
 # tag has the same short name.
 _HEAD_NAME = "%(refname:lstrip=2)"
 _TIMED_TIP_FORMAT = f"{_HEAD_NAME}\t%(objectname)\t%(committerdate:unix)"
-# How git's own merge message opens the list of what conflicted, one path a line after a tab.
-# The character that opens each line is the user's setting, so it is never compared.
+# What opens the list of what conflicted in a merge's message, one path a line after a tab.
 _CONFLICTS_HEADING = "Conflicts:"
-_OUR_STAGE = "2"
+# The stages of a path in conflict: what both sides started from, ours and theirs.
+_BASE_STAGE, _OUR_STAGE, _THEIR_STAGE = "1", "2", "3"
 # Pinned so the trailer paragraph never depends on the user's git configuration.
 _TRAILER_SEPARATORS = ("-c", "trailer.separators=:")
 
@@ -80,7 +80,7 @@ class BranchWork:
 
 @dataclass(frozen=True)
 class OwnMerge:
-    """A merge made on a branch itself, and the paths it met a conflict in, as git listed them."""
+    """A merge a branch holds, and the paths it met a conflict in, as its message lists them."""
 
     sha: str
     conflicted: tuple[str, ...]
@@ -91,6 +91,9 @@ class VaultBranchOps:
 
     if TYPE_CHECKING:
         # The members the mixin depends on, declared for the type checker only.
+        @property
+        def root(self) -> Path: ...
+
         def default_ref(self) -> str: ...
 
         def _run(
@@ -200,23 +203,73 @@ class VaultBranchOps:
     def take_our_side(self) -> None:
         """Settle each conflict of the merge in progress as the checked-out side has the path.
 
-        A path that side does not have is removed. Git is told to forget the conflicts first:
-        with ``rerere`` on it would remember this settlement, and give it to a later merge that
-        must report the same conflict.
+        A path that side does not have is removed, and the merge's message names each path
+        settled, for :meth:`own_merges` to read back. ``rerere`` has no part in it, whatever
+        the user's setting: a conflict git settled from a resolution it had recorded is opened
+        again, and git is told to forget the conflicts, or it would give this settlement to a
+        later merge that must report the same one.
+
+        Raises:
+            GitError: git moved a file of that side to another name to make room for the
+                other side's; nothing is settled.
         """
         self._run(["rerere", "clear"])
-        result = self._run(["ls-files", "-u", "-z"], optional_locks=False)
-        ours: dict[str, bool] = {}
-        for entry in filter(None, result.stdout.split("\0")):
-            meta, _, path = entry.partition("\t")
-            ours[path] = ours.get(path, False) or meta.split()[-1] == _OUR_STAGE
-        held = [path for path, has_ours in ours.items() if has_ours]
-        gone = [path for path, has_ours in ours.items() if not has_ours]
+        settled_by_git = self._stages_by_path("--resolve-undo")
+        if settled_by_git:
+            self._run(["update-index", "--unresolve", "--", *settled_by_git], retry_index_lock=True)
+        stages = self._stages_by_path("--unmerged")
+        self._refuse_a_file_moved_aside(stages)
+        held = [path for path, present in stages.items() if _OUR_STAGE in present]
+        gone = [path for path, present in stages.items() if _OUR_STAGE not in present]
         if held:
             self._run(["checkout", "--ours", "--", *held], retry_index_lock=True)
             self._run(["add", "--", *held], retry_index_lock=True)
         if gone:
             self._run(["rm", "--quiet", "--", *gone], retry_index_lock=True)
+        # The old name of a page both sides renamed is on neither: nothing was settled there.
+        self._list_conflicts(path for path in stages if stages[path] != {_BASE_STAGE})
+
+    def _stages_by_path(self, which: str) -> dict[str, set[str]]:
+        """The stages the index holds of each path in conflict, or held before it was settled."""
+        result = self._run(["ls-files", which, "-z"], optional_locks=False)
+        stages: dict[str, set[str]] = {}
+        for entry in filter(None, result.stdout.split("\0")):
+            meta, _, path = entry.partition("\t")
+            stages.setdefault(path, set()).add(meta.split()[-1])
+        return stages
+
+    def _refuse_a_file_moved_aside(self, stages: dict[str, set[str]]) -> None:
+        """Raise when a path only our side has in the conflict is no path of our commit."""
+        ours_alone = [
+            path
+            for path, present in stages.items()
+            if _OUR_STAGE in present and _THEIR_STAGE not in present
+        ]
+        if not ours_alone:
+            return
+        listed = self._run(
+            ["ls-tree", "-z", "--name-only", "HEAD", "--", *ours_alone], optional_locks=False
+        )
+        moved = set(ours_alone) - set(listed.stdout.split("\0"))
+        if moved:
+            from knotica.core.vcs import GitError  # here: ``core.vcs`` imports this module
+
+            raise GitError(
+                "the merge moves a file aside, to a name it did not have, to make room for "
+                f"what is merged in: {', '.join(sorted(moved))}"
+            )
+
+    def _list_conflicts(self, paths: "Iterable[str]") -> None:
+        """Name ``paths`` in the prepared message of the merge in progress, under its subject.
+
+        Git's own list is dropped: its lines are comments, which the user's ``commit.cleanup``
+        may remove, with all that follows them.
+        """
+        location = self._run(["rev-parse", "--git-path", "MERGE_MSG"], optional_locks=False)
+        message = self.root / location.stdout.strip()
+        subject = message.read_text(encoding="utf-8").partition("\n")[0]
+        listed = "".join(f"\t{path}\n" for path in paths)
+        message.write_text(f"{subject}\n\n{_CONFLICTS_HEADING}\n{listed}", encoding="utf-8")
 
     # ------------------------------------------------------------------
     # The session protocol's reads. None writes; the first two read the default branch by its
@@ -294,33 +347,42 @@ class VaultBranchOps:
         )
         return frozenset(result.stdout.splitlines())
 
-    def newest_own_merge(self, branch: str, operation: MergeOperation) -> OwnMerge | None:
-        """The newest merge recorded as ``operation`` on ``branch``'s own line, or ``None``.
+    def own_merges(self, branch: str, operation: MergeOperation) -> list[OwnMerge]:
+        """Every merge recorded as ``operation`` that ``branch`` holds past the default branch.
 
-        The line is the branch's first parents down to the default branch, so a merge that came
-        in with what was merged is not one of its own.
+        Those that came in with what a later one merged are among them.
 
         Raises:
             GitError: ``branch`` does not exist.
         """
+        past_the_default = [branch, f"^{self.default_ref()}", "--"]
         result = self._run(
-            [
-                "log",
-                "--first-parent",
-                "--merges",
-                "--format=%x1e%H%n%B",
-                branch,
-                f"^{self.default_ref()}",
-                "--",
-            ],
+            ["log", "--merges", "--format=%x1e%H%n%B", *past_the_default],
             optional_locks=False,
         )
+        merges: list[OwnMerge] = []
         for record in result.stdout.split(_RECORD_SEPARATOR)[1:]:
             sha, _, message = record.partition("\n")
             recorded = read_trailer_block(message)
             if recorded is not None and recorded.operation is operation:
-                return OwnMerge(sha, _conflicts_listed(message))
-        return None
+                merges.append(OwnMerge(sha, _conflicts_listed(message)))
+        return merges
+
+    def paths_written_since(self, commit: str, branch: str) -> frozenset[str]:
+        """Each path a commit ``branch`` alone holds changed after ``commit``.
+
+        The default branch's own commits do not count, nor does what a merge took from one of
+        its sides: a merge counts for the paths it leaves unlike all of them.
+
+        Raises:
+            GitError: ``commit`` or ``branch`` does not exist.
+        """
+        past_both = [branch, f"^{commit}", f"^{self.default_ref()}", "--"]
+        result = self._run(
+            ["log", "-c", "--no-renames", "--name-only", "--format=", "-z", *past_both],
+            optional_locks=False,
+        )
+        return frozenset(filter(None, result.stdout.split("\0")))
 
     def _commits(self, selection: "Sequence[str]") -> list[TopicCommit]:
         """Run ``git log`` over ``selection`` and read each commit it lists."""
@@ -409,6 +471,22 @@ class VaultBranchOps:
             entry.setdefault("branch", "")
         return worktrees
 
+    def has_worktree_at(self, path: str | PurePath) -> bool:
+        """Whether ``path`` is the top folder of a working tree registered here (read-only).
+
+        Git run in any other folder inside the vault answers for the vault itself.
+        """
+        place = Path(path).resolve()
+        registered = {Path(entry["path"]).resolve() for entry in self.list_worktrees()}
+        if place not in registered or not place.is_dir():
+            return False
+        from knotica.core.vcs import VaultVcs  # here: ``core.vcs`` imports this module
+
+        top = VaultVcs(place)._run(
+            ["rev-parse", "--show-toplevel"], check=False, optional_locks=False
+        )
+        return top.returncode == 0 and Path(top.stdout.strip()).resolve() == place
+
     def publish_branch(self, src_ref: str, dest_name: str, *, force: bool = False) -> None:
         """Atomically rename branch ``src_ref`` to ``dest_name``.
 
@@ -441,12 +519,11 @@ def _head_patterns(prefixes: "Sequence[str]") -> list[str]:
 
 
 def _conflicts_listed(message: str) -> tuple[str, ...]:
-    """The paths under the heading git writes in the message of a merge that conflicted."""
+    """The paths :meth:`VaultBranchOps.take_our_side` listed in a merge's message."""
     lines = iter(message.splitlines())
-    if not any(line.endswith(_CONFLICTS_HEADING) for line in lines):
+    if _CONFLICTS_HEADING not in lines:  # when it is there, the first path is read next
         return ()
-    listed = takewhile(lambda line: "\t" in line, lines)
-    return tuple(line.partition("\t")[2] for line in listed)
+    return tuple(line[1:] for line in takewhile(lambda line: line.startswith("\t"), lines))
 
 
 def _parse_commit(record: str) -> TopicCommit:

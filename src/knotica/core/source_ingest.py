@@ -66,6 +66,7 @@ importing its public ``suggestions_path`` here carries no such weight.
 """
 
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -226,8 +227,10 @@ def open_ingest(
         KnoticaError: ``SUGGESTION_NOT_FOUND`` / ``SUGGESTION_NOT_APPROVED``
             for the suggestion lookup, raised *before* any worktree is
             touched -- a refused open never leaves partial state behind.
-            ``GIT_ERROR`` when the wiki's newer state could not be brought in: the
-            session is then open as it was refused, and the next call tries again.
+            ``GIT_ERROR`` when a folder that is no copy of this session stands at the
+            copy's path (nothing is opened), or when the wiki's newer state could not be
+            brought in: the session is then open as it was refused, and the next call
+            tries again.
 
     Note:
         A resumed session does not re-verify that its worktree registration
@@ -241,8 +244,11 @@ def open_ingest(
     vault_root = Path(root)
     vcs = VaultVcs(vault_root)
     branch = wip_branch_name(topic, suggestion_id)
+    quarantine = quarantine_branch_name(topic, suggestion_id)
+    copy_path = worktree_path_for(vault_root, topic, suggestion_id)
 
     if vcs.branch_exists(branch):
+        _put_back_a_killed_copy(vcs, copy_path, branch, quarantine)
         state: Literal["created", "resumed"] = "resumed"
         resume = _resume_state(vcs, topic, branch)
     else:
@@ -250,14 +256,10 @@ def open_ingest(
         # name is absent even though the work is not gone. Start from the
         # quarantine tip when one exists -- otherwise this is a genuine first
         # open and ``HEAD`` is right.
-        quarantine = quarantine_branch_name(topic, suggestion_id)
         restored = quarantine if vcs.branch_exists(quarantine) else None
+        _refuse_a_taken_place(copy_path)
         with vault_mutation_span(vault_root):
-            vcs.add_worktree(
-                worktree_path_for(vault_root, topic, suggestion_id),
-                branch=branch,
-                start_ref=restored or "HEAD",
-            )
+            vcs.add_worktree(copy_path, branch=branch, start_ref=restored or "HEAD")
         if restored is None:
             state = "created"
             resume = ResumeState(source_present=False, pages_present=(), index_synced=False)
@@ -269,10 +271,8 @@ def open_ingest(
             resume = _resume_state(vcs, topic, branch, restored_from=restored)
 
     if refresh_as is not None and _was_refused_for_a_conflict(record):
-        refused = quarantine_branch_name(topic, suggestion_id)
-        copy = VaultVcs(worktree_path_for(vault_root, topic, suggestion_id))
-        if _bring_in_the_wiki(vcs, copy, branch, refused, principal=refresh_as):
-            resume = _resume_state(vcs, topic, branch, restored_from=refused)
+        if _bring_in_the_wiki(vcs, copy_path, branch, quarantine, principal=refresh_as):
+            resume = _resume_state(vcs, topic, branch, restored_from=quarantine)
 
     return IngestHandle(
         candidate=branch,
@@ -280,7 +280,8 @@ def open_ingest(
         resume=resume,
         provenance=_provenance(record),
         vault_root=vault_root,
-        pages_to_write_again=_pages_to_write_again(vcs, branch),
+        # A session just begun holds no merge, and its vault may have no default branch to name.
+        pages_to_write_again=() if state == "created" else _pages_to_write_again(vcs, branch),
     )
 
 
@@ -425,8 +426,36 @@ def _was_refused_for_a_conflict(record: SuggestionRecord) -> bool:
     return outcome.get(REFUSAL_REASON_KEY) == _REFUSED_FOR_A_CONFLICT
 
 
+def _refuse_a_taken_place(copy_path: Path) -> None:
+    """Raise when something stands where git would make the session's copy.
+
+    Git refuses it too, but only after it made the session's branch.
+    """
+    if not copy_path.exists() or (copy_path.is_dir() and not any(copy_path.iterdir())):
+        return
+    raise KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"open_ingest failed because what stands at {copy_path} is not the session's copy.",
+        fix="Nothing was changed. Move it away and open the source again.",
+    )
+
+
+def _put_back_a_killed_copy(vcs: VaultVcs, copy_path: Path, branch: str, refused: str) -> None:
+    """Stand the copy on ``branch`` again when an opening was killed while it merged there.
+
+    A submission finds the copy by its branch, and would otherwise leave it behind. A copy that
+    holds anything a person did not commit stays as it is.
+    """
+    if _find_worktree(vcs, branch) is not None or not vcs.branch_exists(refused):
+        return
+    if not vcs.has_worktree_at(copy_path):
+        return
+    with vault_mutation_span(vcs.root), suppress(GitError):
+        _make_ready(VaultVcs(copy_path), branch, vcs.ref_sha(refused))
+
+
 def _bring_in_the_wiki(
-    vcs: VaultVcs, copy: VaultVcs, branch: str, refused: str, *, principal: Principal
+    vcs: VaultVcs, copy_path: Path, branch: str, refused: str, *, principal: Principal
 ) -> bool:
     """Rebuild the session as the wiki's newest commit with ``refused`` merged into it.
 
@@ -438,22 +467,21 @@ def _bring_in_the_wiki(
     Returns whether it did. It does nothing once anything was committed on ``branch`` since
     the refusal, or when either side already holds the other or they share no commit.
     """
+    # Asked before the span too: entering one aborts a merge in progress in the vault.
+    if not copy_path.is_dir() or _wiki_and_source(vcs, branch, refused) is None:
+        return False
     with vault_mutation_span(vcs.root):
-        if not vcs.branch_exists(refused) or not copy.root.is_dir():
+        sides = _wiki_and_source(vcs, branch, refused)
+        if sides is None:
             return False
-        wiki, source = vcs.ref_sha(vcs.default_ref()), vcs.ref_sha(refused)
-        shared = vcs.merge_bases(wiki, source)
-        if vcs.ref_sha(branch) != source or not shared or wiki in shared or source in shared:
-            return False
+        wiki, source = sides
         try:
-            _stand_on(copy, branch)
-            if copy.is_dirty():
-                raise GitError("the session's copy holds changes that are not committed")
-            copy.checkout_branch(wiki)
-            _merge_keeping_the_wiki(vcs.root, copy, refused, principal)
-            copy.point_branch_here(branch)
+            if not vcs.has_worktree_at(copy_path):
+                raise GitError(f"the folder at {copy_path} is not the session's copy")
+            copy = VaultVcs(copy_path)
+            _make_ready(copy, branch, source)
+            _rebuild(vcs.root, copy, branch, wiki, refused, principal)
         except Exception as fault:
-            _stand_on(copy, branch)
             raise KnoticaError(
                 ErrorCode.GIT_ERROR,
                 f"open_ingest opened {branch!r} as it was refused, but could not bring the "
@@ -464,12 +492,56 @@ def _bring_in_the_wiki(
     return True
 
 
-def _stand_on(copy: VaultVcs, branch: str) -> None:
-    """Leave ``copy`` on ``branch`` with no merge in progress, whatever a call left there."""
+def _wiki_and_source(vcs: VaultVcs, branch: str, refused: str) -> tuple[str, str] | None:
+    """The wiki's newest commit and the refused one, or ``None`` when there is nothing to merge."""
+    if not vcs.branch_exists(refused):
+        return None
+    wiki, source = vcs.ref_sha(vcs.default_ref()), vcs.ref_sha(refused)
+    shared = vcs.merge_bases(wiki, source)
+    if vcs.ref_sha(branch) != source or not shared or wiki in shared or source in shared:
+        return None
+    return wiki, source
+
+
+def _make_ready(copy: VaultVcs, branch: str, source: str) -> None:
+    """Stand ``copy`` on ``branch`` with nothing uncommitted, or raise and touch no one's work."""
+    _abort_our_merge(copy, source)
     if copy.is_merge_in_progress():
+        raise GitError("a merge is in progress in the session's copy")
+    if copy.is_dirty():
+        raise GitError("the session's copy holds changes that are not committed")
+    _stand_on(copy, branch)
+
+
+def _abort_our_merge(copy: VaultVcs, source: str) -> None:
+    """Abort the merge of ``source`` on a detached head, which only an opening makes."""
+    if (
+        copy.is_merge_in_progress()
+        and copy.current_branch() is None
+        and copy.ref_sha("MERGE_HEAD") == source
+    ):
         copy.abort_merge()
+
+
+def _stand_on(copy: VaultVcs, branch: str) -> None:
     if copy.current_branch() != branch:
         copy.checkout_branch(branch)
+
+
+def _rebuild(
+    vault_root: Path, copy: VaultVcs, branch: str, wiki: str, refused: str, principal: Principal
+) -> None:
+    """Point ``branch`` at ``wiki`` with ``refused`` merged in, or leave ``copy`` as it stood."""
+    # Nested in the caller's span, which it reuses: the copy shares the vault's branches.
+    with vault_mutation_span(vault_root):
+        try:
+            copy.checkout_branch(wiki)
+            _merge_keeping_the_wiki(vault_root, copy, refused, principal)
+            copy.point_branch_here(branch)
+        except Exception:
+            _abort_our_merge(copy, copy.ref_sha(refused))
+            _stand_on(copy, branch)
+            raise
 
 
 def _merge_keeping_the_wiki(
@@ -477,7 +549,6 @@ def _merge_keeping_the_wiki(
 ) -> None:
     """Merge ``refused`` where ``copy`` stands, on the wiki, whose side settles each conflict."""
     operation = MergeOperation.SOURCE_REFRESH
-    # Nested in the caller's span, which it reuses: the copy shares the vault's branches.
     with vault_mutation_span(vault_root):
         try:
             copy.merge_branch(refused, principal=principal, operation=operation, no_ff=True)
@@ -489,15 +560,15 @@ def _merge_keeping_the_wiki(
 
 
 def _pages_to_write_again(vcs: VaultVcs, branch: str) -> tuple[str, ...]:
-    """Where the wiki's version still stands since the merge that brought it in, sorted.
+    """Where the wiki's version still stands since a merge that brought it in, sorted.
 
-    Read from that merge each time, so a session resumed by another client names them too.
+    Read from those merges each time, so a session resumed by another client names them too.
+    A source refused twice holds one of each round, and a page may be owed since the first.
     """
-    merge = vcs.newest_own_merge(branch, MergeOperation.SOURCE_REFRESH)
-    if merge is None:
-        return ()
-    written_since = {entry.path for entry in vcs.incoming_entries(merge.sha, branch)}
-    return tuple(sorted(path for path in merge.conflicted if path not in written_since))
+    owed: set[str] = set()
+    for merge in vcs.own_merges(branch, MergeOperation.SOURCE_REFRESH):
+        owed.update(set(merge.conflicted) - vcs.paths_written_since(merge.sha, branch))
+    return tuple(sorted(owed))
 
 
 def _provenance(record: SuggestionRecord) -> dict[str, object]:

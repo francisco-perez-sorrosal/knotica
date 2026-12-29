@@ -1290,10 +1290,16 @@ written has none, and reads `null`.
   `merge_conflicted`: the session's copy becomes the default branch's newest commit with the source merged into it, in
   one `source-refresh` commit. Where the two conflict in a page, the wiki's version of that page stands and the
   answer lists it in `pages_to_write_again`. Write those pages again before you submit: the source would otherwise land
-  without what it said there. Opening again lists the ones still to write. The refused version stays under `loop/x/`.
+  without what it said there. Opening again lists the ones still to write, those owed since an earlier conflict
+  included. The refused version stays under `loop/x/`.
+  - A listed path under `sources/` is a stored source the wiki already holds under that key. A stored source is never
+    replaced, so store yours under another key; the path stays listed.
   - Nothing is brought in once something was committed in the copy since the refusal, when the source shares no history
     with the wiki, or after any other refusal: the source then starts from where it was.
-  - If the merge fails, the answer is a `GIT_ERROR`, the copy stands as it was refused, and opening again retries.
+  - If the merge fails, the answer is a `GIT_ERROR`, the copy stands as it was refused, and opening again retries. The
+    same is answered when git would have to move one of the wiki's own files aside for the source's.
+  - A merge in progress or an uncommitted change of yours in the copy is a `GIT_ERROR` too, and is left as it is. So is
+    another folder where the copy belongs: move it away and open again.
   - A `source_ingest_submit` without an opening first submits the source as it was refused, so it conflicts again.
 - **When a source waits instead.** It stays at `loop/c/`, unchanged, only while the vault cannot be written: the
   topic was switched off for an unattended pass, another writer holds the lock, the build is below the vault's writer
