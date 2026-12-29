@@ -79,6 +79,18 @@ def test_the_pages_are_named_however_git_cleans_a_message(
     assert recorded is not None and recorded.operation is MergeOperation.SOURCE_REFRESH
 
 
+@pytest.mark.parametrize("character", ["\u2028", "\u0085", "\x0c"])
+def test_a_page_is_named_whole_whatever_its_name_holds(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, character: str
+) -> None:
+    page = f"{TOPIC}/a{character}b.md"
+    monkeypatch.setattr("test_source_ingest_rework.CONTESTED", page)
+
+    suggestion_id = _refused_for_a_conflict(template_vault)
+
+    assert _reopened(template_vault, suggestion_id).pages_to_write_again == (page,)
+
+
 def test_a_resolution_git_remembers_does_not_stand_in_for_the_wikis_version(
     template_vault: Path,
 ) -> None:
@@ -136,6 +148,56 @@ def test_a_copy_that_lost_its_link_to_git_never_moves_the_persons_checkout(
         _reopened(template_vault, suggestion_id)
 
     assert _where_the_vault_stands(template_vault) == before
+
+
+def test_a_vault_named_in_another_letter_case_is_still_the_same_vault(
+    template_vault: Path,
+) -> None:
+    same = template_vault.with_name(template_vault.name.swapcase())
+    if not same.exists():
+        pytest.skip("this disk tells letter cases apart")
+    suggestion_id = _refused_for_a_conflict(template_vault)
+
+    assert _reopened(same, suggestion_id).pages_to_write_again == (CONTESTED,)
+
+
+def test_a_preview_leaves_a_killed_copy_and_the_vaults_own_merge_alone(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = _refused_for_a_conflict(template_vault)
+    with monkeypatch.context() as patched:
+        patched.setattr("knotica.core.vcs.VaultVcs.continue_merge", _raising(_Killed()))
+        with pytest.raises(_Killed):
+            _reopened(template_vault, suggestion_id)
+    with pytest.raises(RuntimeError, match="merge"):
+        run_git(template_vault, "merge", "-q", quarantine_branch_name(TOPIC, suggestion_id))
+
+    source_ingest.open_ingest(LocalFSStore(template_vault), template_vault, TOPIC, suggestion_id)
+
+    assert VaultVcs(template_vault).is_merge_in_progress()
+
+
+def test_a_hook_that_rewrites_a_file_and_refuses_leaves_the_copy_as_it_was_refused(
+    template_vault: Path,
+) -> None:
+    suggestion_id = _refused_for_a_conflict(template_vault)
+    hook = template_vault / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "git diff --cached --name-only --diff-filter=d | while read -r name; do\n"
+        '  echo "tidied" >> "$name"\n'
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    with pytest.raises(KnoticaError):
+        _reopened(template_vault, suggestion_id)
+    hook.unlink()
+
+    assert _stands_as_refused(template_vault, suggestion_id)
+    assert _reopened(template_vault, suggestion_id).pages_to_write_again == (CONTESTED,)
 
 
 def test_a_merge_a_person_has_in_progress_in_the_copy_is_left_to_them(

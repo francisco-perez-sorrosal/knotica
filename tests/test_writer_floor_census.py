@@ -74,6 +74,7 @@ NOT_REF_MOVERS = frozenset(
         "default_ref",
         "default_tip",
         "diff_between",
+        "discard_merge",  # ``reset --hard`` to where ``HEAD`` stands
         "entry_names_under",
         "file_exists_at",
         "find_merge_commit_for_branch",

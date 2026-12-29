@@ -248,7 +248,6 @@ def open_ingest(
     copy_path = worktree_path_for(vault_root, topic, suggestion_id)
 
     if vcs.branch_exists(branch):
-        _put_back_a_killed_copy(vcs, copy_path, branch, quarantine)
         state: Literal["created", "resumed"] = "resumed"
         resume = _resume_state(vcs, topic, branch)
     else:
@@ -331,6 +330,8 @@ def publish_ingest(handle: IngestHandle) -> str:
     topic, id8 = _parse_wip_branch(handle.candidate)
     vcs = VaultVcs(handle.vault_root)
     dest = candidate_branch_name(topic, id8)
+    copy_path = worktree_path_for(handle.vault_root, topic, id8)
+    _put_back_a_killed_copy(vcs, copy_path, handle.candidate, quarantine_branch_name(topic, id8))
     worktree = _find_worktree(vcs, handle.candidate)
     with vault_mutation_span(handle.vault_root):
         vcs.publish_branch(handle.candidate, dest)
@@ -514,13 +515,17 @@ def _make_ready(copy: VaultVcs, branch: str, source: str) -> None:
 
 
 def _abort_our_merge(copy: VaultVcs, source: str) -> None:
-    """Abort the merge of ``source`` on a detached head, which only an opening makes."""
-    if (
+    if _holds_our_merge(copy, source):
+        copy.abort_merge()
+
+
+def _holds_our_merge(copy: VaultVcs, source: str) -> bool:
+    """Whether a merge of ``source`` is in progress on a detached head: only an opening makes one."""
+    return (
         copy.is_merge_in_progress()
         and copy.current_branch() is None
         and copy.ref_sha("MERGE_HEAD") == source
-    ):
-        copy.abort_merge()
+    )
 
 
 def _stand_on(copy: VaultVcs, branch: str) -> None:
@@ -539,7 +544,9 @@ def _rebuild(
             _merge_keeping_the_wiki(vault_root, copy, refused, principal)
             copy.point_branch_here(branch)
         except Exception:
-            _abort_our_merge(copy, copy.ref_sha(refused))
+            # The copy was clean before the merge, so what it holds now is the merge's alone.
+            if _holds_our_merge(copy, copy.ref_sha(refused)):
+                copy.discard_merge()
             _stand_on(copy, branch)
             raise
 

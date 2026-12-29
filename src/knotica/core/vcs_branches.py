@@ -476,16 +476,23 @@ class VaultBranchOps:
 
         Git run in any other folder inside the vault answers for the vault itself.
         """
-        place = Path(path).resolve()
-        registered = {Path(entry["path"]).resolve() for entry in self.list_worktrees()}
-        if place not in registered or not place.is_dir():
+        place = Path(path)
+        if not any(_same_folder(place, entry["path"]) for entry in self.list_worktrees()):
             return False
         from knotica.core.vcs import VaultVcs  # here: ``core.vcs`` imports this module
 
         top = VaultVcs(place)._run(
             ["rev-parse", "--show-toplevel"], check=False, optional_locks=False
         )
-        return top.returncode == 0 and Path(top.stdout.strip()).resolve() == place
+        return top.returncode == 0 and _same_folder(place, top.stdout.removesuffix("\n"))
+
+    def discard_merge(self) -> None:
+        """End the merge in progress here and every change of a tracked file with it.
+
+        For a working tree whose only changes are the merge's own: ``git merge --abort`` refuses
+        when a hook changed a file the merge had staged.
+        """
+        self._run(["reset", "--hard"], retry_index_lock=True)
 
     def publish_branch(self, src_ref: str, dest_name: str, *, force: bool = False) -> None:
         """Atomically rename branch ``src_ref`` to ``dest_name``.
@@ -518,9 +525,21 @@ def _head_patterns(prefixes: "Sequence[str]") -> list[str]:
     return [f"refs/heads/{prefix}**" for prefix in prefixes]
 
 
+def _same_folder(one: Path, other: str) -> bool:
+    """Whether both name one folder on disk, however each is spelled.
+
+    Git and the caller may spell one path in two letter cases or two Unicode forms.
+    """
+    try:
+        return one.is_dir() and one.samefile(other)
+    except OSError:  # ``other`` is a working tree whose folder is gone
+        return False
+
+
 def _conflicts_listed(message: str) -> tuple[str, ...]:
     """The paths :meth:`VaultBranchOps.take_our_side` listed in a merge's message."""
-    lines = iter(message.splitlines())
+    # At line feeds alone: a page's name may hold any other line break Unicode has.
+    lines = iter(message.split("\n"))
     if _CONFLICTS_HEADING not in lines:  # when it is there, the first path is read next
         return ()
     return tuple(line[1:] for line in takewhile(lambda line: line.startswith("\t"), lines))
