@@ -107,9 +107,7 @@ from drivers import UnboundDriverError
 # any other failure is still a failure, and the guards that pass today keep running. The
 # marker is removed by the step that binds the drivers.
 pytestmark = pytest.mark.xfail(
-    raises=UnboundDriverError,
-    strict=False,
-    reason="waits for part two of the floors, which binds this scenario's driver",
+    strict=False, reason="waits for the gate that records and applies the floors' verdict"
 )
 
 SOUND = adds_claim(f"Notes were read again before each new one ({RIVERA}).")

@@ -109,9 +109,9 @@ def _id(operation: CommitOperation) -> str:
 # --- the closed set -----------------------------------------------------------
 
 
-def test_the_closed_set_equals_the_frozen_set_of_fifty_values():
+def test_the_closed_set_equals_the_frozen_set_of_fifty_one_values():
     assert set(OPERATION_BY_TRAILER) == HUMAN_DECISIONS | RECORDS
-    assert len(OPERATION_BY_TRAILER) == 50
+    assert len(OPERATION_BY_TRAILER) == 51
 
 
 def test_the_goals_and_session_operations_carry_their_tables():

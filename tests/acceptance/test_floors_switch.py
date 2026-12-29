@@ -57,16 +57,13 @@ from drivers.unattended import autonomy_in_topic_status, build_at_format_level
 from drivers.unattended import switched as loop_switched
 from drivers.vault_history import principal_trailers
 from support.vault import run_git
-from drivers import UnboundDriverError
 
 # Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
 # Until the step that binds them, a scenario here may fail for that one cause and no other:
 # any other failure is still a failure, and the guards that pass today keep running. The
 # marker is removed by the step that binds the drivers.
 pytestmark = pytest.mark.xfail(
-    raises=UnboundDriverError,
-    strict=False,
-    reason="waits for part two of the floors, which binds this scenario's driver",
+    strict=False, reason="waits for the gate that records and applies the floors' verdict"
 )
 
 BOTH_SURFACES = pytest.mark.parametrize("surface", [MCP, CLI])

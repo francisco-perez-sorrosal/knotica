@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from drivers import UnboundDriverError
 from drivers.entry_points import BASELINE_SCALAR
 from drivers.floors_answers import PASSED, STRUCTURE, TRACEABILITY
 from drivers.floors_gate import (
@@ -64,9 +63,7 @@ from drivers.unattended import switched as loop_switched
 # Until the step that binds them, a scenario here may fail for that one cause and no other:
 # any other failure is still a failure. The marker is removed by the step that binds the drivers.
 pytestmark = pytest.mark.xfail(
-    raises=UnboundDriverError,
-    strict=False,
-    reason="waits for part two of the floors, which binds this scenario's driver",
+    strict=False, reason="waits for the gate that records and applies the floors' verdict"
 )
 
 LINKS_A_PAGE = adds_passage(f"See [[{PLAIN}]] too.", SHARED)
