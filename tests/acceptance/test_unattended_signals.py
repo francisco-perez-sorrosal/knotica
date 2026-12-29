@@ -514,7 +514,7 @@ BASE_TOTALS = {"admin": 8, "instrument": 16, "operate": 16, "read": 52, "write":
 #: vault's charter and the catalog's build; then the floors' replay and its group, both read; then
 #: the floors' content gate, whose first operation is the merge into a reopened source's copy.
 LATER_UNITS = {
-    "read": 6 + 2 + 5 + 2,
+    "read": 6 + 2 + 5 + 3,
     "write": 3 + 4 + 2,
     "operate": 2,
     "instrument": 1 + 4 + 2,
