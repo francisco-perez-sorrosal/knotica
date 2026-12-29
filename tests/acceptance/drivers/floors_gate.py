@@ -9,9 +9,10 @@ What the gate records and answers about the floors is read by ``drivers.floors_s
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -19,11 +20,12 @@ from unittest.mock import patch
 
 from drivers.entry_points import (
     McpClient,
+    McpResult,
     _data,
     _open_source_ingest,
     _seed_approved_suggestion,
 )
-from drivers.evaluations import CliRun, run_knotica
+from drivers.evaluations import EVAL_RUNS_FOLDER, METRICS_FILE, CliRun, run_knotica
 from drivers.floors_world import Edit, head, plant
 from drivers.scripted_models import ScriptedModels
 from drivers.session_protocol import (
@@ -129,17 +131,29 @@ class Asked:
 
     commits: list[str] = field(default_factory=list)
     default_tip_then: dict[str, str] = field(default_factory=dict)
+    generations: list[int] = field(default_factory=list)  # filled when it leaves its files
 
     def times(self, commit: str) -> int:
         return self.commits.count(commit)
 
 
 @contextmanager
-def evaluations(vault: Path, scalar: float, *, failing_on: str | None = None) -> Iterator[Asked]:
+def evaluations(
+    vault: Path,
+    scalar: float,
+    *,
+    failing_on: str | None = None,
+    meanwhile: Callable[[], object] | None = None,
+    leaves_files: bool = False,
+) -> Iterator[Asked]:
     """While active, every evaluation is the stand-in: a candidate reads ``scalar`` and the
-    default branch the frozen baseline; asked about ``failing_on``, it raises."""
+    default branch the frozen baseline; asked about ``failing_on``, it raises.
+
+    ``meanwhile`` is what happens to the vault during the first evaluation of a candidate. With
+    ``leaves_files`` each evaluation commits, on its own clone, the files a real one writes."""
     asked = Asked()
     answer = _stand_in(scalar)
+    still_to_happen = [meanwhile] if meanwhile is not None else []
 
     def evaluate(topic: str, source_root: Path, ref: str | None, **_options: Any) -> Any:
         commit = run_git(source_root, "rev-parse", ref or "HEAD").strip()
@@ -147,7 +161,14 @@ def evaluations(vault: Path, scalar: float, *, failing_on: str | None = None) ->
         asked.default_tip_then.setdefault(commit, head(vault))
         if commit == failing_on:
             raise RuntimeError("the evaluation of the candidate failed")
-        return answer(topic, source_root, ref)
+        of_a_candidate = commit != head(vault)
+        outcome = answer(topic, source_root, ref)
+        if leaves_files:
+            asked.generations.append(_leave_the_evaluations_files(outcome.clone_root))
+            outcome = replace(outcome, generation=asked.generations[-1])
+        if of_a_candidate and still_to_happen:
+            still_to_happen.pop()()
+        return outcome
 
     modules = [import_module(name) for name in _BINDS_THE_EVALUATION]
     with ExitStack() as stack:
@@ -160,13 +181,35 @@ def evaluations(vault: Path, scalar: float, *, failing_on: str | None = None) ->
         yield asked
 
 
-def loop_run() -> dict[str, Any]:
-    """One person's loop run (``loop action=run_once``, confirmed); the pass's answer."""
+def _leave_the_evaluations_files(clone: Path) -> int:
+    """One commit of a line of the metrics file and a manifest of its own folder, numbered as
+    the documented layout numbers them: one more than the newest line; that number."""
+    metrics = clone / METRICS_FILE
+    lines = metrics.read_text(encoding="utf-8").splitlines() if metrics.is_file() else []
+    generation = 1 + max((json.loads(line)["generation"] for line in lines), default=-1)
+    judged = head(clone)
+    manifest = clone / EVAL_RUNS_FOLDER / f"gen-{generation}" / "manifest.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({"corpus_ref": f"git:{judged}"}) + "\n", encoding="utf-8")
+    line = json.dumps({"generation": generation, "corpus_ref": f"git:{judged}"})
+    metrics.write_text("\n".join([*lines, line]) + "\n", encoding="utf-8")
+    run_git(clone, "add", "-A", "-f", "--", METRICS_FILE, EVAL_RUNS_FOLDER)
+    run_git(clone, "commit", "-q", "-m", f"an evaluation, generation {generation}")
+    return generation
+
+
+def loop_run_answered() -> McpResult:
+    """One person's loop run (``loop action=run_once``, confirmed), whatever it answers."""
     client = McpClient()
     request = {"action": "loop", "loop_action": "run_once", "topic": TOPIC}
     preview = client.call("improve", request)
     assert not preview.is_error, preview.payload
-    ran = client.call("improve", {**request, "confirm": _data(preview.payload)["confirm_nonce"]})
+    return client.call("improve", {**request, "confirm": _data(preview.payload)["confirm_nonce"]})
+
+
+def loop_run() -> dict[str, Any]:
+    """One person's loop run, which must answer a result; the pass's answer."""
+    ran = loop_run_answered()
     assert not ran.is_error, f"the pass answered an error, not a result: {ran.payload}"
     return dict(_data(ran.payload))
 
@@ -238,7 +281,7 @@ def arena_state(vault: Path) -> bytes | None:
 def in_another_checkout(vault: Path, act: Callable[[], Any]) -> Any:
     """``act`` while the vault's checkout is on another branch, then back on the default."""
     default = run_git(vault, "symbolic-ref", "--short", "HEAD").strip()
-    run_git(vault, "checkout", "-q", "-b", "elsewhere")
+    run_git(vault, "checkout", "-q", "-B", "elsewhere")
     try:
         return act()
     finally:

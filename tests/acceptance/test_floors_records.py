@@ -9,10 +9,12 @@ wiki's knowledge ever sees one.
 from __future__ import annotations
 
 from datetime import datetime
+from importlib.metadata import version as installed_version
 from pathlib import Path
 
 import pytest
 
+from drivers.candidate_endings import newer_refused_sources
 from drivers.entry_points import BASELINE_SCALAR, McpClient, _data
 from drivers.floors_answers import FLOORS, QUOTATIONS, TRACEABILITY
 from drivers.floors_gate import (
@@ -22,6 +24,7 @@ from drivers.floors_gate import (
     is_merged,
     kept_under,
     loop_run,
+    loop_run_answered,
     source_candidate,
     submit,
     work_candidate,
@@ -52,6 +55,7 @@ from drivers.floors_world import (
     deletes,
     lint_pages,
     page_path,
+    plant,
     quotes,
     sound_vault,
     source_path,
@@ -89,20 +93,27 @@ def vault(vault_config: Path, template_vault: Path) -> Path:
 # --- what a record holds --------------------------------------------------------------------------
 
 
+def tip_before_the_record_was_written(vault: Path, verdict_id: str) -> str:
+    """The default branch's newest commit when the verdict was judged: nothing of the gate's
+    stands between judging and writing the record."""
+    path = verdict_record_path(verdict_id)
+    return run_git(vault, "log", "--diff-filter=A", "--format=%P", "--", path).strip()
+
+
 def test_a_record_holds_what_was_judged_against_what_and_by_whom(vault: Path) -> None:
-    fork = run_git(vault, "rev-parse", "HEAD").strip()
     candidate = work_candidate(vault, "the-item", TWO_FAULTS)
+    gained_after_the_fork = plant(vault, adds_prose(SHARED))
     frozen_baseline()
-    tip_then = run_git(vault, "rev-parse", "HEAD").strip()
 
     with evaluations(vault, WORSE):
         gate_only_run(vault)
 
     found = the_record_of(candidate)
     verdict = found.verdict
-    assert (verdict.commit, verdict.base) == (candidate.tip, fork)
+    assert verdict.commit == candidate.tip
+    assert verdict.base == tip_before_the_record_was_written(vault, verdict.verdict_id)
+    assert gained_after_the_fork in run_git(vault, "rev-list", verdict.base).split()
     assert (found.kind, found.branch, found.named) == ("work", candidate.branch, "the-item")
-    assert tip_then in run_git(vault, "rev-list", found.default_tip).split()
     assert TOPIC in verdict.verdict_id and candidate.tip[:7] in verdict.verdict_id
     assert (verdict.rules_version != "", verdict.threshold) == (True, pytest.approx(0.2))
     assert (found.switch, found.principal[0]) == (OFF, "human")
@@ -127,6 +138,15 @@ def test_a_record_holds_every_finding_the_sizes_and_what_became_of_the_candidate
     assert (fate.state, fate.reason) == (REFUSED, WORSE_THAN_BASELINE)
     assert (fate.reading, fate.baseline) == (WORSE, BASELINE_SCALAR)
     assert kept_under(vault, "work/refused/") == {fate.kept_at: candidate.tip}
+
+
+def test_a_record_names_the_build_that_judged(vault: Path) -> None:
+    candidate = work_candidate(vault, "the-item", TWO_FAULTS)
+
+    with evaluations(vault, NOT_WORSE):
+        gate_only_run(vault)
+
+    assert the_record_of(candidate).build == installed_version("knotica")
 
 
 def test_a_record_of_a_source_names_its_suggestion(vault: Path) -> None:
@@ -161,6 +181,46 @@ def test_a_record_is_still_readable_after_its_branch_is_gone_and_after_six_later
 
     assert len(rows()) == 7
     assert record(first.verdict.verdict_id) == first
+
+
+def test_the_source_just_refused_is_never_the_one_pruned(vault: Path) -> None:
+    source = source_candidate(vault, NEW_SOURCE, TWO_FAULTS)
+    newer_refused_sources(vault, 5)
+    frozen_baseline()
+    switched(ON)
+
+    with evaluations(vault, NOT_WORSE):
+        submit(source.named)
+
+    kept = kept_under(vault, "loop/x/")
+    assert (source.tip in kept.values(), len(kept)) == (True, 5)
+
+
+# --- a record that cannot be read ------------------------------------------------------------------
+
+
+def test_a_record_that_cannot_be_read_stops_its_candidate_and_names_the_file(vault: Path) -> None:
+    candidate = work_candidate(vault, "the-item", adds_prose(SHARED))
+    with evaluations(vault, NOT_WORSE) as asked:
+        gate_only_run(vault)
+        frozen_baseline()
+        path = verdict_record_path(the_record_of(candidate).verdict.verdict_id)
+        sound, damaged = (vault / path).read_bytes(), b"\xff\xfe { no record"
+        plant(vault, writes(path, damaged))
+
+        stopped = loop_run_answered()
+
+        assert stopped.is_error, stopped.payload
+        assert stopped.payload["error"]["code"] == "RECORD_UNREADABLE"
+        assert path in str(stopped.payload["error"])
+        assert (vault / path).read_bytes() == damaged
+        assert kept_under(vault, "loop/c/") == {candidate.branch: candidate.tip}
+        assert asked.times(candidate.tip) == 0
+
+        plant(vault, writes(path, sound))
+        loop_run()
+
+    assert is_merged(vault, candidate.tip)
 
 
 # --- no merge brings one in -----------------------------------------------------------------------

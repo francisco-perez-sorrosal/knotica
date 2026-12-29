@@ -6,7 +6,8 @@ the vault read as it stood at a commit, the census of units and git.
 
 The words are the scenarios': the switch is ``ON`` or ``OFF``; what became of a candidate is
 ``WAITING``, ``MERGED`` or ``REFUSED``; a refusal's reason is ``FLOORS_FAILED`` or one of the
-four existing ones, spelled as they are today.
+other five of the closed list, spelled as the interface spells them; a condition of the written
+rule is ``MET``, ``NOT_MET``, ``NOT_STATED`` or ``NOT_CHECKED``.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 from drivers import UnboundDriverError
 from drivers.control_center import Configured, topic_row, wiki_status, write_config
 from drivers.entry_points import Declaration, _data
+from drivers.evaluations import CliRun
 from drivers.floors_answers import Audit, Verdict
 from drivers.floors_gate import Candidate, _candidate
 from drivers.floors_world import Edit, plant
@@ -32,6 +34,13 @@ ON, OFF = "on", "off"
 WAITING, MERGED, REFUSED = "waiting", "merged", "refused"
 FLOORS_FAILED = "floors failed"
 WORSE_THAN_BASELINE, MERGE_GUARDED = "worse", "merge_guarded"
+MERGE_CONFLICTED, EVALUATION_FAILED = "merge_conflicted", "evaluation_failed"
+
+#: The conditions of the written rule for turning the switch on, and how each one reads.
+PLANTED_FAULTS, AUDITS = "planted faults", "audits"
+FALSIFIER, INSTALLS = "falsifier", "installs"
+MET, NOT_MET = "met", "not met"
+NOT_STATED, NOT_CHECKED = "not stated", "not checked"
 
 PERSON = Declaration("human", "owner")
 
@@ -42,13 +51,27 @@ PERSON = Declaration("human", "owner")
 
 
 @dataclass(frozen=True)
+class Condition:
+    """One condition of the written rule, as the preview shows it."""
+
+    state: str
+    says: str
+    failed: int | None = None  # of the audits: candidates with a failed verdict, knotica's count
+    audited: int | None = None  # and the two numbers the caller stated
+    wrong: int | None = None
+
+
+@dataclass(frozen=True)
 class SwitchAnswer:
     now: str
     asked: str
     failed_in_all: int  # how many of the topic's recorded verdicts failed
     failed_by_floor: dict[str, int]
-    condition: str  # the falsifier's condition, in the answer's words
+    condition: str  # the whole written rule, in the answer's words
     committed: bool
+    rules_version: str
+    build: str
+    conditions: dict[str, Condition]  # by its name, one of the four above
 
 
 def switch(
@@ -57,13 +80,15 @@ def switch(
     mode: str = DRY_RUN,
     topic: str = TOPIC,
     vault: str = VAULT,
+    audited: int | None = None,
+    wrong: int | None = None,
     declaration: Declaration | None = None,
     surface: str = MCP,
 ) -> Reply:
     raise UnboundDriverError(
         "the floors' switch: an act of class instrument, on the tool surface and on the command "
-        "line, that takes a topic, a vault, the state asked for, and the mode (a dry run by "
-        "default)"
+        "line, that takes a topic, a vault, the state asked for, the mode (a dry run by "
+        "default), and how many failed verdicts were audited and how many of those were wrong"
     )
 
 
@@ -74,7 +99,8 @@ def switch_with_no_mode_given(state: str, *, surface: str = MCP) -> Reply:
 def read_switch(reply: Reply) -> SwitchAnswer:
     raise UnboundDriverError(
         "the switch's answer: the state now, the state asked for, how many recorded verdicts "
-        "failed in all and for each floor, the falsifier's condition, and whether it committed"
+        "failed in all and for each floor, the written rule whole and condition by condition, "
+        "the build and its rules' version, and whether it committed"
     )
 
 
@@ -119,17 +145,29 @@ class Row:
     failed_floors: frozenset[str]
     switch: str
     fate: str
+    superseded_by: str | None = None  # the next later verdict on the same commit
+
+
+@dataclass(frozen=True)
+class Page:
+    """One page of the list."""
+
+    rows: tuple[Row, ...]
+    total: int
+    has_more: bool
+    next_cursor: str | None
 
 
 @dataclass(frozen=True)
 class Record:
-    """One recorded verdict in full."""
+    """One recorded verdict in full. Its verdict's commit is the candidate's own, and its base
+    the default branch's commit it was judged against."""
 
     verdict: Verdict
     kind: str
     branch: str
     named: str
-    default_tip: str
+    build: str  # the version that judged
     switch: str
     at: str
     principal: tuple[str, str]  # (kind, id) of the run's principal
@@ -138,22 +176,35 @@ class Record:
 
 def verdicts_read(
     *,
-    failing: bool = False,
+    outcome: str | None = None,
     verdict_id: str | None = None,
     seed: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
     vault: str = VAULT,
     declaration: Declaration | None = None,
     surface: str = MCP,
 ) -> Reply:
     raise UnboundDriverError(
         "the verdicts' read: a read-only unit on the tool surface and on the command line that "
-        "lists a topic's recorded verdicts, the failing ones alone when asked, gives one in full "
-        "by its id, and draws an audit list with a seed"
+        "lists a topic's recorded verdicts page by page, those of one outcome alone when asked, "
+        "gives one in full by its id, and draws an audit list with a seed"
     )
 
 
 def read_rows(reply: Reply) -> list[Row]:
     raise UnboundDriverError("the list the verdicts' read answers, in its own order")
+
+
+def read_page(reply: Reply) -> Page:
+    raise UnboundDriverError(
+        "one page of the verdicts' list: its rows, how many the filter keeps in all, whether "
+        "more follow, and the cursor of the next page"
+    )
+
+
+def verdicts_printed() -> CliRun:
+    raise UnboundDriverError("the verdicts' read on the command line, printed for a person")
 
 
 def read_record(reply: Reply) -> Record:
@@ -164,8 +215,8 @@ def read_verdicts_audit(reply: Reply) -> Audit:
     raise UnboundDriverError("the audit list the verdicts' read answers when it is given a seed")
 
 
-def rows(*, failing: bool = False, vault: str = VAULT) -> list[Row]:
-    reply = verdicts_read(failing=failing, vault=vault)
+def rows(*, outcome: str | None = None, vault: str = VAULT) -> list[Row]:
+    reply = verdicts_read(outcome=outcome, vault=vault)
     assert not reply.refused, reply.text
     return read_rows(reply)
 
@@ -186,6 +237,8 @@ def records_of(candidate: Candidate, *, vault: str = VAULT) -> list[Record]:
 
 
 def the_record_of(candidate: Candidate, *, vault: str = VAULT) -> Record:
+    """The one record of a candidate that was judged once. A candidate judged again just
+    before its merge, or after the switch was turned, has two: read ``records_of``."""
     found = records_of(candidate, vault=vault)
     assert len(found) == 1, f"the candidate has {len(found)} verdict records, not one"
     return found[0]

@@ -345,11 +345,14 @@ def lose_the_text_of(vault: Path, sha: str, relative: str) -> None:
     assert gone.returncode != 0, "the commit was meant to be unreadable"
 
 
-def large_topic(vault: Path, pages: int, sources: int) -> None:
-    """``pages`` more pages, each with a claim, and ``sources`` more stored sources."""
+def large_topic(vault: Path, pages: int, sources: int, *, source_bytes: int = 0) -> None:
+    """``pages`` more pages, each with a claim, and ``sources`` more stored sources, each of
+    ``source_bytes`` at least."""
     for n in range(sources):
         key = f"bulk{2000 + n}x"
         body = f"# Bulk {n}\n\nRow {n} of the bulk store says that nothing else happened.\n"
+        line = f"\nLine of row {n} that repeats what the row says about its own store.\n"
+        body += line * (source_bytes // len(line) + 1 if source_bytes else 0)
         writes(source_path(key), stored_source(key, body))(vault)
     for n in range(pages):
         key = f"bulk{2000 + n % sources}x"

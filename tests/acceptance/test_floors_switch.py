@@ -18,12 +18,21 @@ from drivers.entry_points import WIKI_STATUS_SUMMARY, Declaration, read_surface
 from drivers.floors_answers import QUOTATIONS, TRACEABILITY
 from drivers.floors_gate import evaluations, gate_only_run, work_candidate
 from drivers.floors_shown import (
+    AUDITS,
+    FALSIFIER,
+    INSTALLS,
+    MET,
+    NOT_CHECKED,
+    NOT_MET,
+    NOT_STATED,
     OFF,
     ON,
     PERSON,
+    PLANTED_FAULTS,
     a_state_no_build_knows,
     floors_on_status,
     read_switch,
+    records_of,
     switch,
     switch_path,
     switch_with_no_mode_given,
@@ -124,6 +133,74 @@ def test_the_preview_says_every_install_must_know_the_floors_before_a_switch_is_
     assert "install" in condition, condition
 
 
+@BOTH_SURFACES
+def test_the_preview_shows_each_condition_and_whether_it_is_met(vault: Path, surface: str) -> None:
+    answered = read_switch(switch(ON, surface=surface))
+
+    assert {name: found.state for name, found in answered.conditions.items()} == {
+        PLANTED_FAULTS: NOT_CHECKED,
+        AUDITS: NOT_STATED,
+        FALSIFIER: NOT_CHECKED,
+        INSTALLS: NOT_CHECKED,
+    }
+    assert all(found.says for found in answered.conditions.values())
+    assert "improve floors replay" in answered.conditions[AUDITS].says
+    assert (answered.rules_version != "", answered.build != "") == (True, True)
+
+
+@pytest.fixture
+def two_failed_candidates(vault: Path) -> None:
+    """Three judged candidates, two of which failed; the switch is still off."""
+    for item, edit in {"a": TWO_FAULTS, "b": UNCITED, "c": adds_prose(SHARED)}.items():
+        work_candidate(vault, item, edit)
+    with evaluations(vault, NOT_WORSE):
+        for _ in range(3):
+            gate_only_run(vault)
+
+
+@BOTH_SURFACES
+@pytest.mark.parametrize(
+    ("audited", "wrong", "state"),
+    [
+        pytest.param(2, 0, MET, id="all-audited-none-wrong"),
+        pytest.param(1, 0, NOT_MET, id="one-not-audited"),
+        pytest.param(2, 1, NOT_MET, id="one-wrong"),
+    ],
+)
+def test_the_preview_shows_how_many_failed_verdicts_were_audited(
+    vault: Path, two_failed_candidates: None, audited: int, wrong: int, state: str, surface: str
+) -> None:
+    before = written_state(vault)
+
+    answered = read_switch(switch(ON, audited=audited, wrong=wrong, surface=surface))
+
+    audits = answered.conditions[AUDITS]
+    assert (audits.failed, audits.audited, audits.wrong) == (2, audited, wrong)
+    assert audits.state == state
+    assert written_state(vault) == before
+
+
+def test_a_candidate_judged_twice_counts_once_among_the_failed(vault: Path) -> None:
+    candidate = work_candidate(vault, "the-item", TWO_FAULTS)
+    with evaluations(vault, NOT_WORSE):
+        gate_only_run(vault)
+        switched(ON)
+        gate_only_run(vault)
+    assert len(records_of(candidate)) == 2
+
+    answered = read_switch(switch(OFF, audited=1, wrong=0))
+
+    audits = answered.conditions[AUDITS]
+    assert (audits.failed, audits.state) == (1, MET)
+
+
+@pytest.mark.parametrize("stated", [{"audited": 2}, {"wrong": 0}], ids=str)
+def test_one_number_of_the_audits_without_the_other_is_refused(
+    vault: Path, stated: dict[str, int]
+) -> None:
+    assert switch(ON, declaration=PERSON, **stated).code == "INVALID_ARGUMENT"
+
+
 # --- the apply ------------------------------------------------------------------------------------
 
 
@@ -140,6 +217,31 @@ def test_an_apply_makes_one_commit_of_the_persons_that_changes_the_switch_and_th
     assert dict(principal_trailers(vault, made[0]))["Knotica-Principal-Kind"] == "human"
     assert changed_by(vault, made[0]) - {"log.md"} == {switch_path()}
     assert floors_on_status().switch == ON
+
+
+def test_an_unmet_condition_does_not_block_a_person(
+    vault: Path, two_failed_candidates: None
+) -> None:
+    answered = read_switch(switch(ON, mode=APPLY, audited=1, wrong=1, declaration=PERSON))
+
+    assert (answered.conditions[AUDITS].state, answered.committed) == (NOT_MET, True)
+    assert floors_on_status().switch == ON
+
+
+@pytest.mark.parametrize(
+    ("stated", "kept"),
+    [
+        pytest.param({"audited": 2, "wrong": 0}, "2 audited, 0 wrong, rules ", id="stated"),
+        pytest.param({}, "audits not stated", id="not-stated"),
+    ],
+)
+def test_the_apply_keeps_the_stated_audits_in_its_commit(
+    vault: Path, stated: dict[str, int], kept: str
+) -> None:
+    switch(ON, mode=APPLY, declaration=PERSON, **stated)
+
+    title = run_git(vault, "log", "-1", "--format=%s")
+    assert "floors switched on: " + kept in title
 
 
 @pytest.mark.parametrize("state", [ON, OFF])

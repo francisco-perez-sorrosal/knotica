@@ -929,6 +929,7 @@ selectors:
       - tests/test_repair_plan.py
       - tests/test_work_gate.py
       - tests/test_work_gate_guards.py
+      - tests/test_gate_behaviour_before_the_fold.py
       - tests/test_loop_tick_guards.py
       - tests/test_status_baseline_unreachable.py
       - tests/test_status_band_report.py
@@ -1034,6 +1035,7 @@ selectors:
       - tests/test_records_suggestion.py
       - tests/test_source_gate.py
       - tests/test_source_gate_baseline_moved.py
+      - tests/test_gate_behaviour_before_the_fold.py
       - tests/test_source_ingest.py
       - tests/test_source_ingest_rework.py
       - tests/test_source_inventory.py
@@ -1393,10 +1395,12 @@ file in neither a group's selectors nor this table fails `make verify`.
 | `test_floors_size.py` | 9 | `tests/acceptance/` — the size measure: each changed page's bytes before and after, the topic's pages over sources, and the mark on a page that shrinks sharply | Outer-loop acceptance tests, same reason: they read sizes from the replay's verdicts over a throwaway vault. |
 | `test_floors_replay.py` | 28 | `tests/acceptance/` — the replay: which commits it judges, what it prints, its audit list drawn from a seed, and that it writes nothing | Outer-loop acceptance tests, same reason: they run the command line in a child process and compare the vault's refs and files before and after. |
 | `test_floors_planted_faults.py` | 18 | `tests/acceptance/` — the planted faults: each change that must fail a floor and each that must fail none | Outer-loop acceptance tests, same reason: they plant one change at a time on a sound throwaway vault and read its verdict through the replay. |
-| `test_floors_gate.py` | 35 | `tests/acceptance/` — the gate and the floors: a verdict recorded before any evaluation, a failed floor that only reports with the switch off and refuses with it on, and where a refused candidate is kept | Outer-loop acceptance tests, same reason: they span a session's published work, a source's submission, a loop pass with a model stand-in, and the vault's refs. |
-| `test_floors_switch.py` | 33 | `tests/acceptance/` — the floors' switch: a person's act with a preview and an apply, every other principal refused, and a topic reading off unless its record says on | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI under each principal kind and read the vault's commits from outside. |
-| `test_floors_records.py` | 11 | `tests/acceptance/` — the verdict record: what it holds, that it is never pruned, and that no merge may add, change or remove one or a switch | Outer-loop acceptance tests, same reason: they read the record's file and the merge guard's refusal on a throwaway vault. |
-| `test_floors_shown.py` | 23 | `tests/acceptance/` — what is shown of the floors: `begin` to a candidate's author, the source units, the verdicts' read, `wiki_status`, the overview and the census | Outer-loop acceptance tests, same reason: they read the same facts on the tool surface and on the command line. |
+| `test_floors_gate.py` | 62 | `tests/acceptance/` — the gate and the floors: a verdict recorded before any evaluation, a failed floor that only reports with the switch off and refuses with it on, and where a refused candidate is kept | Outer-loop acceptance tests, same reason: they span a session's published work, a source's submission, a loop pass with a model stand-in, and the vault's refs. |
+| `test_floors_switch.py` | 47 | `tests/acceptance/` — the floors' switch: a person's act with a preview and an apply, every other principal refused, and a topic reading off unless its record says on | Outer-loop acceptance tests, same reason: they cross the MCP server and the CLI under each principal kind and read the vault's commits from outside. |
+| `test_floors_records.py` | 14 | `tests/acceptance/` — the verdict record: what it holds, that it is never pruned, and that no merge may add, change or remove one or a switch | Outer-loop acceptance tests, same reason: they read the record's file and the merge guard's refusal on a throwaway vault. |
+| `test_floors_shown.py` | 37 | `tests/acceptance/` — what is shown of the floors: `begin` to a candidate's author, the source units, the verdicts' read, `wiki_status`, the overview and the census | Outer-loop acceptance tests, same reason: they read the same facts on the tool surface and on the command line. |
+| `test_floors_second_judgement.py` | 9 | `tests/acceptance/` — the floors judged again just before the merge: what changed during the evaluation adds a record and can refuse, what the loop itself wrote does not | Outer-loop acceptance tests, same reason: they change the wiki or the switch from inside a stand-in evaluation and read the records and refs left. |
+| `test_candidate_endings.py` | 25 | `tests/acceptance/` — how a candidate ends once its evaluation did: merged, or refused with a reason and kept whole, sources open at the same time, a second refusal, a withdrawn approval, and re-opening after a conflict | Outer-loop acceptance tests, same reason: they span the source units, the loop pass with a stand-in evaluation, the catalog and the vault's refs. |
 
 All four files fall through to **pipeline tier (full suite)** — never skipped, only absent from the
 scoped inner loop. The three `scripts/`-covering files are the live illustration of Note 1's closing

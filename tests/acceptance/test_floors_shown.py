@@ -23,6 +23,7 @@ from drivers.floors_gate import (
     evaluations,
     gate_only_run,
     is_merged,
+    loop_run,
     reopen,
     source_candidate,
     submit,
@@ -41,6 +42,7 @@ from drivers.floors_shown import (
     floors_on_overview,
     floors_on_status,
     part_two_units,
+    read_page,
     read_record,
     read_rows,
     read_verdicts_audit,
@@ -53,6 +55,7 @@ from drivers.floors_shown import (
     the_record_of,
     topic_status,
     verdict_record_path,
+    verdicts_printed,
     verdicts_read,
 )
 from drivers.floors_world import (
@@ -62,6 +65,7 @@ from drivers.floors_world import (
     Edit,
     adds_claim,
     adds_passage,
+    adds_prose,
     large_topic,
     page_path,
     plant,
@@ -91,6 +95,7 @@ SOUND = adds_claim(f"Notes were read again before each new one ({RIVERA}).")
 UNCITED = adds_claim("Nobody ever measured this at all.")
 TWO_FAULTS = together(UNCITED, quotes('"The agent kept 24 notes in its store"'))
 IN_ANOTHER_SOURCE = quotes('"A memory that never answers is indistinguishable"')
+CITES_WHAT_IS_NOT_STORED = adds_claim("The flow is steady (wang2024flow).")
 SEVEN_FAULTS = together(*(adds_claim(f"Row {n} was never measured.") for n in range(7)))
 NEW_SOURCE = writes(source_path("wang2024flow"), stored_source("wang2024flow", "# Flow\n\nA.\n"))
 BOUND_SECONDS = 60.0
@@ -203,7 +208,88 @@ def test_the_verdicts_are_listed_newest_first_with_what_each_is(
 
 
 def test_the_failing_verdicts_are_listed_alone_when_asked(three_judged: list[Candidate]) -> None:
-    assert [row.named for row in rows(failing=True)] == ["faulty"]
+    assert [row.named for row in rows(outcome=FAILED)] == ["faulty"]
+
+
+@pytest.mark.parametrize(("outcome", "named"), [(PASSED, "sound"), (LOOK, "doubtful")])
+def test_the_list_keeps_one_outcome_when_asked(
+    three_judged: list[Candidate], outcome: str, named: str
+) -> None:
+    assert [row.named for row in rows(outcome=outcome)] == [named]
+
+
+def test_the_list_pages_with_a_limit_and_a_cursor(three_judged: list[Candidate]) -> None:
+    first = read_page(verdicts_read(limit=2))
+    last = read_page(verdicts_read(limit=2, cursor=first.next_cursor))
+
+    assert [row.named for row in first.rows] == ["doubtful", "sound"]
+    assert [row.named for row in last.rows] == ["faulty"]
+    assert [(page.total, page.has_more) for page in (first, last)] == [(3, True), (3, False)]
+    assert last.next_cursor is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        pytest.param({"seed": "7", "outcome": FAILED}, id="two-forms-at-once"),
+        pytest.param({"verdict_id": "agentic-systems.000000000000.00000000"}, id="an-unknown-id"),
+    ],
+)
+def test_the_read_refuses_two_forms_at_once_and_an_unknown_id(
+    three_judged: list[Candidate], asked: dict[str, str]
+) -> None:
+    assert verdicts_read(**asked).code == "INVALID_ARGUMENT"
+
+
+@pytest.fixture
+def judged_twice(vault: Path) -> Candidate:
+    """Work that failed and waited, then failed again with the switch on and was refused."""
+    candidate = work_candidate(vault, "the-item", TWO_FAULTS)
+    gated(vault)
+    switched(ON)
+    gated(vault)
+    return candidate
+
+
+def test_a_replaced_verdict_names_the_one_that_replaced_it(judged_twice: Candidate) -> None:
+    newest, replaced = rows()
+
+    assert (replaced.superseded_by, newest.superseded_by) == (newest.verdict_id, None)
+    assert (replaced.fate, newest.fate) == (WAITING, REFUSED)
+
+
+def test_the_audit_draw_takes_a_candidate_once(judged_twice: Candidate) -> None:
+    newest, _replaced = rows()
+
+    drawn = read_verdicts_audit(verdicts_read(seed="7"))
+
+    assert (drawn.failing, drawn.passing) == ((newest.verdict_id,), ())
+
+
+def test_the_audit_draw_takes_a_candidates_failed_verdict_over_a_later_sound_one(
+    vault: Path,
+) -> None:
+    work_candidate(vault, "the-item", CITES_WHAT_IS_NOT_STORED)
+    gated(vault)
+    plant(vault, NEW_SOURCE)
+    frozen_baseline()
+    gated(vault)
+    newest, first = rows()
+    assert (first.outcome, newest.outcome) == (FAILED, PASSED)
+
+    drawn = read_verdicts_audit(verdicts_read(seed="7"))
+
+    assert (drawn.failing, drawn.passing) == ((first.verdict_id,), ())
+
+
+def test_the_command_line_prints_the_floors_in_words(three_judged: list[Candidate]) -> None:
+    printed = verdicts_printed()
+
+    counts = "3 verdicts: 1 failed, 1 doubtful, 1 passed, 0 not applicable"
+    assert printed.exit_code == 0, printed.stderr
+    assert "switch is off, so a failed floor only reports" in printed.stdout
+    assert counts in printed.stdout
+    assert [row.verdict_id for row in rows() if row.verdict_id not in printed.stdout] == []
 
 
 def test_the_verdicts_read_gives_one_verdict_in_full_by_its_id(
@@ -254,6 +340,64 @@ def test_any_principal_may_read_the_verdicts_and_the_read_writes_nothing(
 
     assert len(read_rows(reply)) == 3, reply.text
     assert (written_state(vault), footprint(vault)) == before
+
+
+# --- what a pass says ------------------------------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    raises=AssertionError,
+    strict=False,
+    reason="today a pass over a topic with no frozen baseline says nothing of the candidate",
+)
+def test_a_pass_answers_waiting_for_a_candidate_without_a_baseline(vault: Path) -> None:
+    work_candidate(vault, "the-item", UNCITED)
+
+    with evaluations(vault, NOT_WORSE) as asked:
+        said = gate_only_run(vault)
+
+    assert "traceability" in said.stdout and "waits for a frozen baseline" in said.stdout
+    assert (said.exit_code, asked.commits) == (0, [])
+
+
+def nothing_waits(_vault: Path) -> None:
+    """No candidate is published and the wiki did not change."""
+
+
+def the_wiki_changes(vault: Path) -> None:
+    plant(vault, adds_prose(SHARED))
+
+
+def sound_work_waits(vault: Path) -> None:
+    work_candidate(vault, "the-item", SOUND)
+
+
+def work_waits_that_a_floor_refuses(vault: Path) -> None:
+    switched(ON)
+    work_candidate(vault, "the-item", TWO_FAULTS)
+
+
+@pytest.mark.parametrize(
+    ("happens", "billed"),
+    [
+        pytest.param(nothing_waits, False, id="nothing-to-do"),
+        pytest.param(the_wiki_changes, True, id="the-default-branch-is-observed"),
+        pytest.param(sound_work_waits, True, id="a-candidate-is-evaluated"),
+        pytest.param(work_waits_that_a_floor_refuses, False, id="a-floor-refuses"),
+    ],
+)
+def test_billed_follows_the_evaluation_in_either_leg(
+    vault: Path, happens: Callable[[Path], None], billed: bool
+) -> None:
+    frozen_baseline()
+    with evaluations(vault, NOT_WORSE):
+        loop_run()  # the default branch is observed once, so the next pass finds nothing new
+    happens(vault)
+
+    with evaluations(vault, NOT_WORSE) as asked:
+        answered = loop_run()
+
+    assert (answered["billed"], asked.commits != []) == (billed, billed)
 
 
 # --- the status and the overview ------------------------------------------------------------------
@@ -328,7 +472,7 @@ def _seconds(act: Callable[[], object]) -> float:
 def test_the_floors_and_each_read_answer_within_a_minute_on_a_thousand_pages_and_sources(
     vault: Path,
 ) -> None:
-    large_topic(vault, pages=1000, sources=1000)
+    large_topic(vault, pages=1000, sources=1000, source_bytes=30_000)
     candidate = work_candidate(vault, "the-item", TWO_FAULTS)
 
     took = {
