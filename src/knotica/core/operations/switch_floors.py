@@ -41,7 +41,7 @@ from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
 from knotica.core.running_build import RUNNING_BUILD
 from knotica.core.topics import require_topic
-from knotica.core.transaction import VaultTransaction
+from knotica.core.transaction import MergeRefusal, VaultTransaction
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import VaultStore
 
@@ -185,6 +185,7 @@ def _apply(
         topic,
         _title(request),
         principal=principal,
+        refuse_a_merge=MergeRefusal(f"Switching {topic}'s floors", PurePath(vault_root).name),
     ) as txn:
         refuse_off_default_branch(vault_root)
         stored = _stored(store, vault_root, topic)

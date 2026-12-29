@@ -14,6 +14,12 @@ from typing import Any
 
 import pytest
 from support.vault import run_git
+from test_transaction_merge_refusal import (
+    CONTESTED,
+    begin_a_merge,
+    merging,
+    what_a_person_sees,
+)
 
 from knotica.core import format_level
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -490,3 +496,20 @@ def test_only_an_apply_waits_for_the_lock(template_vault: Path) -> None:
     with vault_lock(template_vault):
         assert ask(template_vault, "on")["would_commit"] is True
         refused_as(ErrorCode.LOCK_BUSY, template_vault, "apply")
+
+
+@pytest.mark.parametrize("asked", ["on", "off"])
+def test_a_merge_a_person_has_in_progress_is_refused_and_left_as_it_stands(
+    template_vault: Path, asked: str
+) -> None:
+    begin_a_merge(template_vault)
+    (template_vault / CONTESTED).write_text("resolved by hand\n", encoding="utf-8")
+    before = what_a_person_sees(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        ask(template_vault, asked, "apply")
+
+    assert refused.value.code == ErrorCode.GIT_ERROR
+    assert "a merge is in progress" in refused.value.message
+    assert merging(template_vault)
+    assert what_a_person_sees(template_vault) == before
