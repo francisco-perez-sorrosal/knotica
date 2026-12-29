@@ -14,11 +14,13 @@ import tempfile
 from pathlib import Path
 
 from knotica.core import source_ingest
+from knotica.core.loop_state import empty_loop_state, read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
 from knotica.core.source_quarantine import (
     KeptSource,
     prune_quarantine_branches,
     quarantine_refused_source,
+    record_refusal_state,
 )
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
@@ -82,7 +84,7 @@ def test_a_tip_that_contains_the_kept_one_moves_the_name_forward(template_vault:
     second = _commit(template_vault, first, "reworked")
     _refuse(template_vault, first)
 
-    assert _refuse(template_vault, second) == KeptSource(KEPT)
+    assert _refuse(template_vault, second).set_aside is None
 
     assert _kept_branches(template_vault) == {KEPT: second}
     assert not VaultVcs(template_vault).branch_exists(CANDIDATE)
@@ -187,6 +189,44 @@ def test_a_name_an_interrupted_pass_set_aside_is_kept_by_the_refusal_that_ends_i
     prune_quarantine_branches(_runner(template_vault), _refuse(template_vault, second))
 
     assert set(_kept_branches(template_vault)) == {KEPT, _set_aside(first), *others[2:]}
+
+
+def _end_refused(vault: Path, name: str, tip: str) -> None:
+    """One whole refusal of the source ``name`` at ``tip``: kept, pruned after, recorded."""
+    runner = _runner(vault)
+    candidate = f"loop/c/{TOPIC}/source-{name}"
+    run_git(vault, "branch", candidate, tip)
+    prune_quarantine_branches(runner, quarantine_refused_source(runner, candidate, TOPIC, name))
+    state = read_loop_state(LocalFSStore(vault), TOPIC) or empty_loop_state(TOPIC)
+    record_refusal_state(runner, state, candidate, None, error="evaluation_failed: no answer")
+
+
+def test_the_source_refused_longest_ago_is_dropped_first_however_new_its_tip_is(
+    template_vault: Path,
+) -> None:
+    """A re-opened source submitted unchanged is refused at the old tip it had before."""
+    for day, name in enumerate(["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd"], start=2):
+        tip = _commit(template_vault, "HEAD", name, day=day)
+        _end_refused(template_vault, name, tip)
+    _end_refused(template_vault, ID8, _commit(template_vault, "HEAD", "old tip", day=1))
+
+    _end_refused(template_vault, "eeeeeeee", _commit(template_vault, "HEAD", "e", day=9))
+
+    left = {name.rpartition("-")[2] for name in _kept_branches(template_vault)}
+    assert left == {"bbbbbbbb", "cccccccc", "dddddddd", ID8, "eeeeeeee"}
+
+
+def test_a_name_set_aside_counts_from_the_refusal_of_its_source(template_vault: Path) -> None:
+    first = _commit(template_vault, "HEAD", "first try", day=1)
+    _end_refused(template_vault, ID8, first)
+    for day, name in enumerate(["aaaaaaaa", "bbbbbbbb", "cccccccc"], start=3):
+        _end_refused(template_vault, name, _commit(template_vault, "HEAD", name, day=day))
+    _end_refused(template_vault, ID8, _commit(template_vault, "HEAD", "started over", day=2))
+
+    _end_refused(template_vault, "eeeeeeee", _commit(template_vault, "HEAD", "e", day=9))
+
+    left = {name.rpartition("-")[2] for name in _kept_branches(template_vault)}
+    assert left == {"bbbbbbbb", "cccccccc", ID8, f"{ID8}.{first[:12]}", "eeeeeeee"}
 
 
 # --- through the gate -----------------------------------------------------------------------------

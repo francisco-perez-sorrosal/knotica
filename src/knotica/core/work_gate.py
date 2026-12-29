@@ -46,7 +46,12 @@ from knotica.core.loop_state import (
     read_loop_state,
     write_loop_state,
 )
-from knotica.core.source_gate import holds_the_baseline, require_default_checkout
+from knotica.core.source_gate import (
+    holds_the_baseline,
+    merge_not_made,
+    require_default_checkout,
+)
+from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
     from knotica.core.gate_inputs import RefusalReason
@@ -113,7 +118,10 @@ def _pass(
         # The merge lands on the checked-out branch, and so does the record after it: a vault
         # a person has moved off the default branch merges nothing.
         require_default_checkout(runner)
-        merged = merge_or_abort(runner, sha, no_ff=True)
+        try:
+            merged = merge_or_abort(runner, sha, no_ff=True)
+        except GitError as exc:
+            raise merge_not_made(runner, state, branch, exc) from exc
         if isinstance(merged, CannotMerge):
             return _keep_refused(runner, state, branch, sha, outcome, merged.reason, merged.detail)
         runner._safe_delete_branch(branch)

@@ -33,7 +33,6 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopDecision
 from knotica.core.operations.create_topic import create_topic
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
-from knotica.core.vcs import GitError
 from knotica.core.work_gate import handle_work_eval_failure
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
@@ -110,9 +109,13 @@ def test_a_merge_commit_git_will_not_make_is_no_conflict_and_the_work_waits(
     hook.chmod(0o755)
     run_git(template_vault, "config", "core.hooksPath", str(hook.parent))
 
-    with pytest.raises(GitError):
+    with pytest.raises(KnoticaError) as waits:
         _judge(runner, template_vault, branch)
 
+    assert waits.value.code is ErrorCode.GIT_ERROR
+    assert "still pending" in waits.value.message
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert recorded.last_error is not None and "was not made" in recorded.last_error
     vcs = VaultVcs(template_vault)
     assert vcs.branch_exists(branch)
     assert vcs.list_branch_tips("work/refused/") == []

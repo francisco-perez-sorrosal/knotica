@@ -27,13 +27,23 @@ from support.principal import TEST_PRINCIPAL
 from support.source_candidate import (
     INGESTED_PAGE,
     approved_suggestion,
+    candidate_source,
+    gap_record,
     publish_source_candidate,
+    seed_suggestions,
     stub_headless_trainset_grower,
 )
 from support.vault import run_git
 
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.loop_state import LoopStage, LoopState, loop_state_path, read_loop_state
+from knotica.core.loop_state import (
+    LoopStage,
+    LoopState,
+    loop_state_path,
+    read_loop_state,
+    write_loop_state,
+)
+from knotica.core.operations.create_topic import create_topic
 from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.store import LocalFSStore
@@ -102,8 +112,8 @@ def _leaving_the_evaluations_files(scalar: float) -> Callable[..., object]:
 
     def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
         outcome = plain(topic, source_root, ref)
-        _commit(outcome.clone_root, METRICS, '{"generation": 1, "of": "the source"}\n')
-        _commit(outcome.clone_root, MANIFEST, '{"of": "the source"}\n')
+        _commit(outcome.clone_root, METRICS, f'{{"generation": 1, "of": "{ref}"}}\n')
+        _commit(outcome.clone_root, MANIFEST, f'{{"of": "{ref}"}}\n')
         return outcome
 
     return _evaluate
@@ -207,6 +217,23 @@ def test_a_source_that_cannot_be_merged_is_kept_whole_with_its_reason_and_readin
     assert cause in str(outcome["reason"])
     assert _suggestion(template_vault, suggestion_id).status == "approved"
     _assert_clean(template_vault)
+
+
+def test_a_conflicting_page_is_named_as_it_is_spelled_and_on_one_line(
+    template_vault: Path,
+) -> None:
+    store = LocalFSStore(template_vault)
+    page = f"{TOPIC}/café\u2028notes.md"
+    suggestion_id = approved_suggestion(template_vault, store, qa_id="golden-end", gap_id="gap-end")
+    publish_source_candidate(template_vault, store, suggestion_id, page=page)
+    set_by_hand(template_vault, BASELINE)
+    _commit(template_vault, page, "the wiki's own words\n")
+
+    _runner(template_vault).poll_once()
+
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert outcome["refusal_reason"] == "merge_conflicted"
+    assert f"{TOPIC}/café notes.md" in str(outcome["reason"])
 
 
 @pytest.mark.parametrize(("spoil", "reason", "cause"), CANNOT_BE_MERGED)
@@ -325,6 +352,43 @@ def test_a_page_in_conflict_beside_the_evaluations_files_refuses_and_is_the_one_
     _assert_clean(template_vault)
 
 
+def test_two_sources_of_a_topic_with_a_non_ascii_name_both_land(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    topic = "récherche"
+    for shared in ("support.source_candidate", "support.baseline_moved", "support.bands"):
+        monkeypatch.setattr(f"{shared}.TOPIC", topic)
+    # In this order: the paths are renamed by the topic's old name, then the topic itself.
+    for name in ("METRICS", "MANIFEST", "TOPIC"):
+        monkeypatch.setitem(globals(), name, globals()[name].replace(TOPIC, topic))
+    store = LocalFSStore(template_vault)
+    create_topic(store, template_vault, topic, principal=TEST_PRINCIPAL)
+    records = [
+        record
+        for gap in ("one", "two")
+        for record in gapfill.build_suggestion_records(
+            gap_record(gap_id=f"gap-{gap}", qa_id=f"golden-{gap}"),
+            [candidate_source()],
+            proposer_version=1,
+        )
+    ]
+    seed_suggestions(store, template_vault, records)
+    for record in records:
+        gapfill.apply_decision(
+            store, template_vault, topic, record.suggestion_id, decision="approve"
+        )
+        page = f"{topic}/{record.qa_id}.md"
+        publish_source_candidate(template_vault, store, record.suggestion_id, page=page)
+    set_by_hand(template_vault, BASELINE)
+    runner = _runner(template_vault, _leaving_the_evaluations_files(NOT_WORSE))
+
+    endings = [runner.poll_once().decision, runner.poll_once().decision]
+
+    assert endings == [LoopDecision.pass_, LoopDecision.pass_]
+    assert (template_vault / topic / "golden-one.md").is_file()
+    assert (template_vault / topic / "golden-two.md").is_file()
+
+
 # --- a pass that was killed, and a failure of git -------------------------------------------------
 
 
@@ -375,6 +439,60 @@ def test_a_merge_git_fails_for_another_cause_leaves_the_source_waiting_and_the_v
 
     in_the_way.unlink()
     assert _runner(template_vault).poll_once().decision is LoopDecision.pass_
+
+
+def _refusing_the_stamp(vault: Path, hooks: Path) -> None:
+    """Have git refuse the one commit that records what the gate decided on a suggestion."""
+    hook = hooks / "commit-msg"
+    hook.parent.mkdir()
+    hook.write_text('#!/bin/sh\n! grep -q "gate refused suggestion" "$1"\n', encoding="utf-8")
+    hook.chmod(0o755)
+    run_git(vault, "config", "core.hooksPath", str(hooks))
+
+
+def _spoils_nothing(_vault: Path, _branch: str) -> None:
+    pass
+
+
+@pytest.mark.parametrize("refused_before", [False, True], ids=["first refusal", "refused before"])
+@pytest.mark.parametrize(
+    ("evaluate", "spoil"),
+    [
+        pytest.param(evaluating(WORSE), _spoils_nothing, id="worse"),
+        pytest.param(_failing, _spoils_nothing, id="failed"),
+        pytest.param(evaluating(NOT_WORSE), _conflicts, id="conflict"),
+    ],
+)
+def test_a_source_waits_unchanged_when_git_refuses_the_commit_that_records_its_refusal(
+    template_vault: Path,
+    tmp_path: Path,
+    evaluate: Callable[..., object],
+    spoil: Callable[[Path, str], None],
+    refused_before: bool,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    spoil(template_vault, branch)
+    if refused_before:
+        _keep_an_older_tip(template_vault, _kept_name(suggestion_id))
+    before = _heads(template_vault, "loop/")
+    _refusing_the_stamp(template_vault, tmp_path / "hooks")
+
+    with pytest.raises(KnoticaError):
+        _runner(template_vault, evaluate).poll_once()
+
+    assert _heads(template_vault, "loop/") == before
+    assert _suggestion(template_vault, suggestion_id).gate_outcome is None
+    _assert_clean(template_vault)
+
+    run_git(template_vault, "config", "--unset", "core.hooksPath")
+    assert _runner(template_vault, evaluate).poll_once().branch == branch
+    assert _heads(template_vault, "loop/c/") == {}
+
+
+def _keep_an_older_tip(vault: Path, kept: str) -> None:
+    """An earlier refusal of the source, on a history its present tip does not contain."""
+    older = run_git(vault, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "an earlier try")
+    run_git(vault, "branch", kept, older.strip())
 
 
 # --- an evaluation that failed --------------------------------------------------------------------
@@ -439,6 +557,51 @@ def test_an_evaluation_that_failed_without_words_is_named_by_its_error(
 
     reason = _gate_outcome(template_vault, suggestion_id)["reason"]
     assert reason == "evaluation failed: TimeoutError"
+
+
+@pytest.mark.parametrize(
+    ("words", "told"),
+    [
+        pytest.param("the judge\u2028gave no answer", "the judge gave no answer", id="U+2028"),
+        pytest.param("the judge\u2029gave no answer", "the judge gave no answer", id="U+2029"),
+        pytest.param("the judge\x85gave no answer", "the judge gave no answer", id="U+0085"),
+        pytest.param("the judge\ngave no answer", "the judge gave no answer", id="line feed"),
+        pytest.param("no answer: \udcff", "no answer: \\udcff", id="lone surrogate"),
+        pytest.param("\u2028", "RuntimeError", id="a line break alone"),
+    ],
+)
+def test_the_words_of_a_failed_evaluation_never_break_the_suggestions_file(
+    template_vault: Path, words: str, told: str
+) -> None:
+    suggestion_id, _branch = _published_source(template_vault)
+
+    def _fails_saying(_topic: str, _source_root: Path, _ref: str | None) -> object:
+        raise RuntimeError(words)
+
+    runner = _runner(template_vault, _fails_saying)
+    result = runner.poll_once()
+
+    assert f"evaluation_failed: {told}" in result.message
+    assert _gate_outcome(template_vault, suggestion_id)["reason"] == f"evaluation failed: {told}"
+    assert _state(template_vault).last_error == f"evaluation_failed: {told}"
+    assert runner.poll_once().acted is False
+
+
+def test_a_refusal_drops_the_cursor_an_earlier_pass_left_on_the_source(
+    template_vault: Path,
+) -> None:
+    _suggestion_id, branch = _published_source(template_vault)
+    cursors = {branch: "0" * 40, "loop/c/another": "1" * 40}
+    write_loop_state(
+        LocalFSStore(template_vault),
+        template_vault,
+        _state(template_vault).model_copy(update={"cursors": cursors}),
+        principal=TEST_PRINCIPAL,
+    )
+
+    _runner(template_vault, _failing).poll_once()
+
+    assert _state(template_vault).cursors == {"loop/c/another": "1" * 40}
 
 
 # --- a source nobody approves any more ------------------------------------------------------------

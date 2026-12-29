@@ -468,16 +468,13 @@ class VaultVcs(
         """Return vault-relative paths with unresolved merge conflicts.
 
         Read with ``diff-files``: the porcelain ``git diff`` refreshes a stale index file even
-        when told to take no optional lock, and a read must leave the index as it was.
+        when told to take no optional lock, and a read must leave the index as it was. Every
+        path is as git stored it, never quoted for a non-ASCII byte (``-z``); bytes that are not
+        UTF-8 are written as escapes. Raises :class:`GitError` when git cannot answer.
         """
-        result = self._run(
-            ["diff-files", "--name-only", "--diff-filter=U"],
-            check=False,
-            optional_locks=False,
-        )
-        return list(
-            dict.fromkeys(line.strip() for line in result.stdout.splitlines() if line.strip())
-        )
+        listed = self._run_bytes(["diff-files", "--name-only", "--diff-filter=U", "-z"])
+        names = listed.decode("utf-8", errors="backslashreplace").split("\0")
+        return list(dict.fromkeys(filter(None, names)))
 
     def checkout_merge_side(self, path: str, side: str) -> None:
         """Check out ``ours`` or ``theirs`` for one conflicted path during a merge."""

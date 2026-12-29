@@ -12,17 +12,21 @@ that drives the cycle, and each function expects the caller's mutation span.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from knotica.core.best_effort import best_effort
 from knotica.core.branch_namespaces import (
     _SOURCE_INFIX,
+    CANDIDATE_BRANCH_PREFIX,
+    QUARANTINE_BRANCH_PREFIX,
     quarantine_branch_name,
+    rework_item_from_leaf,
     set_aside_branch_name,
 )
 from knotica.core.candidate_gate import gate_principal
-from knotica.core.loop_state import LoopDecision, LoopStage, write_loop_state
+from knotica.core.loop_state import LoopDecision, LoopStage, loop_state_path, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.transaction import VaultTransaction
 
@@ -39,16 +43,26 @@ _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
 #: others (mirrors ``_prune_result_branches``).
 _QUARANTINE_KEEP = 5
 
+#: How the loop's record of a refusal begins, and how the prune reads its candidate back.
+_REFUSED_TITLE = "source refused"
+_REFUSED_CANDIDATE = re.compile(rf"{_REFUSED_TITLE} {CANDIDATE_BRANCH_PREFIX}(\S+)")
+
+#: The newest records of the loop's state the prune looks for refusals in. A pass writes a few,
+#: so five kept sources lie well within it; one refused earlier still counts by its tip's date.
+_LOOP_RECORDS_READ = 1000
+
 
 @dataclass(frozen=True)
 class KeptSource:
     """The branches one refusal leaves a source on.
 
     ``name`` holds what was refused; ``set_aside`` the older tip it does not contain, if any.
+    ``older`` is the tip ``name`` held before this refusal, contained or not.
     """
 
     name: str
     set_aside: str | None = None
+    older: str | None = None
 
 
 def quarantine_refused_source(
@@ -61,6 +75,7 @@ def quarantine_refused_source(
     rename leaves every commit on a branch.
     """
     kept = quarantine_branch_name(topic, id8)
+    older: str | None = None
     set_aside: str | None = None
     vcs = runner._vcs
     with runner._mutation_span():
@@ -72,7 +87,23 @@ def quarantine_refused_source(
                 if not vcs.is_ancestor(older, set_aside):
                     vcs.create_branch(set_aside, older)
         vcs.publish_branch(branch, kept, force=True)
-    return KeptSource(kept, set_aside)
+    return KeptSource(kept, set_aside, older)
+
+
+def put_back_source(runner: "LoopRunner", kept: KeptSource, branch: str, sha: str) -> None:
+    """Undo :func:`quarantine_refused_source`: ``branch`` waits at ``sha`` as before the refusal.
+
+    For a refusal git would not record. A dilution diff already committed on the kept name goes
+    with it; the next refusal writes it again.
+    """
+    # The candidate's name first, and the older tip's own name last: no commit is ever on none.
+    with runner._mutation_span():
+        runner._vcs.create_branch(branch, sha)
+        runner._safe_delete_branch(kept.name)
+        if kept.older is not None:
+            runner._vcs.create_branch(kept.name, kept.older)
+        if kept.set_aside is not None:
+            runner._safe_delete_branch(kept.set_aside)
 
 
 def commit_quarantine_diff(
@@ -138,23 +169,51 @@ def commit_quarantine_diff(
 def prune_quarantine_branches(
     runner: "LoopRunner", refused: KeptSource, *, keep: int = _QUARANTINE_KEEP
 ) -> None:
-    """Keep the branches of ``refused`` and the newest others of its topic, ``keep`` in all.
+    """Keep the branches of ``refused`` and the last refused others of its topic, ``keep`` in all.
 
-    Best-effort. Neither branch of ``refused`` is dropped, however old its tip: the refusal
-    that made them would lose the commits it has just kept. A name an earlier refusal set
-    aside counts by its date like any other.
+    Best-effort. Neither branch of ``refused`` is dropped: the refusal that made them would
+    lose the commits it has just kept. The others count by when their source was last refused,
+    a name set aside with its source, and not by their tip: a source re-opened and submitted
+    unchanged is refused at an old one. Between names of one refusal, and for a source whose
+    refusal is not found in the loop's records, the tip's date decides.
     """
     spared = {name for name in (refused.name, refused.set_aside) if name is not None}
     prefix = f"{refused.name.rpartition('/')[0]}/"
     with best_effort():
-        others = [
-            (runner._vcs.commit_timestamp(sha), name)
-            for name, sha in runner._vcs.list_branch_tips(prefix)
-            if name not in spared
-        ]
+        refusals = _last_refusals(runner)
+        others = []
+        for name, sha in runner._vcs.list_branch_tips(prefix):
+            if name not in spared:
+                tip_date = runner._vcs.commit_timestamp(sha)
+                refused_at, order = refusals.get(_source_of(name), (tip_date, -1))
+                others.append((refused_at, order, tip_date, name))
         others.sort(reverse=True)
-        for _timestamp, name in others[keep - len(spared) :]:
+        for *_when, name in others[keep - len(spared) :]:
             runner._safe_delete_branch(name)
+
+
+def _last_refusals(runner: "LoopRunner") -> dict[str, tuple[int, int]]:
+    """When each source was last refused, by its kept name, from the loop's own records.
+
+    The time is in seconds, so the record's place in the history follows it: two refusals of
+    one second still have an order.
+    """
+    records = runner._vcs.topic_log([loop_state_path(runner._topic)], _LOOP_RECORDS_READ)
+    refusals: dict[str, tuple[int, int]] = {}
+    for order, record in enumerate(reversed(records)):
+        refused = _REFUSED_CANDIDATE.search(record.subject)
+        if refused is not None:
+            kept = f"{QUARANTINE_BRANCH_PREFIX}{refused.group(1)}"
+            refusals[kept] = (int(record.committed_at.timestamp()), order)
+    return refusals
+
+
+def _source_of(name: str) -> str:
+    """The kept name of the source ``name`` holds a tip of: its own, or the one it was set aside from."""
+    try:
+        return rework_item_from_leaf(name)[0]
+    except ValueError:
+        return name
 
 
 def record_refusal_state(
@@ -195,7 +254,7 @@ def record_refusal_state(
                 "cursors": cursors,
             }
         ),
-        title=f"source refused {branch}{note}",
+        title=f"{_REFUSED_TITLE} {branch}{note}",
         # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
         principal=gate_principal(runner.principal),
     )

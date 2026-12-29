@@ -80,6 +80,7 @@ from knotica.core.metrics import metrics_path
 from knotica.core.source_quarantine import (
     commit_quarantine_diff,
     prune_quarantine_branches,
+    put_back_source,
     quarantine_refused_source,
     record_refusal_state,
 )
@@ -101,6 +102,7 @@ __all__ = [
     "handle_source_pass",
     "handle_source_refuse",
     "holds_the_baseline",
+    "merge_not_made",
     "refuse_unapproved_source",
     "require_default_checkout",
     "suggestion_id_from_branch",
@@ -179,7 +181,7 @@ def handle_source_eval_failure(
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
         stored_now = _state_to_end_on(runner, topic)
-        detail = str(exc) or type(exc).__name__
+        detail = str(exc).strip() or type(exc).__name__
         return _keep_refused(runner, stored_now, branch, sha, None, "evaluation_failed", detail)
 
 
@@ -287,7 +289,7 @@ def _land(
         try:
             merged = _merge_result_or_own_tip(runner, result_branch, sha)
         except GitError as exc:
-            raise _merge_not_made(runner, state, branch, exc) from exc
+            raise merge_not_made(runner, state, branch, exc) from exc
         if isinstance(merged, CannotMerge):
             return merged
         return record_kept(runner, state, branch, sha, outcome, result_branch)
@@ -317,7 +319,7 @@ def _names_an_evaluation_file(topic: str, refused: CannotMerge) -> bool:
     return any(path == metrics or path.startswith(runs) for path in refused.paths)
 
 
-def _merge_not_made(
+def merge_not_made(
     runner: "LoopRunner", state: "LoopState", branch: str, cause: GitError
 ) -> KnoticaError:
     """Record a merge git failed for its own cause; return the error that names it."""
@@ -383,11 +385,15 @@ def _keep_refused(
 
     Only a refusal by reading is stamped with the comparison's inputs. They do not hold what
     decided any other, so after one of those a new submission always runs the gate.
+
+    When the stamp cannot be committed the rename is undone: the source waits at its candidate
+    name, and the next pass takes it up again.
     """
     from knotica.core.gapfill import GATE_VERDICT_REFUSED, apply_gate_outcome
 
     topic, id8 = _parse_candidate_branch(branch)
     worse = reason == "worse"
+    detail = _on_one_line(detail)
     scalar = None if outcome is None else float(outcome.scalar)
 
     # One atomic span brackets the whole refusal git sequence (rename ->
@@ -420,15 +426,19 @@ def _keep_refused(
             # landed there, and that ref is what a rework resumes from.
             gate_outcome[INPUTS_KEY] = _gate_inputs(runner, topic, quarantine, state).to_dict()
         if suggestion is not None:
-            apply_gate_outcome(
-                runner._store,
-                runner._root,
-                topic,
-                suggestion.suggestion_id,
-                verdict=GATE_VERDICT_REFUSED,
-                gate_outcome=gate_outcome,
-                principal=gate_principal(runner.principal),
-            )
+            try:
+                apply_gate_outcome(
+                    runner._store,
+                    runner._root,
+                    topic,
+                    suggestion.suggestion_id,
+                    verdict=GATE_VERDICT_REFUSED,
+                    gate_outcome=gate_outcome,
+                    principal=gate_principal(runner.principal),
+                )
+            except BaseException:
+                put_back_source(runner, kept, branch, sha)
+                raise
         prune_quarantine_branches(runner, kept)
         record_refusal_state(
             runner, state, branch, outcome, error=None if worse else f"{reason}: {detail}"
@@ -442,6 +452,15 @@ def _keep_refused(
         scalar=scalar,
         message=f"source refused{why}; quarantined at {quarantine}",
     )
+
+
+def _on_one_line(text: str) -> str:
+    """``text`` as one line that can be stored: an evaluation's words and a path hold anything.
+
+    A suggestion is one line of its file, which its readers split at every line break Unicode
+    has; and a lone surrogate cannot be written as UTF-8 at all.
+    """
+    return " ".join(text.split()).encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _drop_unmerged_result(runner: "LoopRunner", sha: str) -> None:
