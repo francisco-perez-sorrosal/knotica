@@ -19,6 +19,7 @@ from knotica.core.autonomy import read_switches
 from knotica.core.compiled import load_compiled
 from knotica.core.compile_state import empty_compile_state, read_compile_state
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.floors.recorded import floors_shown, verdict_rows
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.goals.project import summary_dict
 from knotica.core.goals.read import goals_summary, read_goals_files
@@ -30,7 +31,7 @@ from knotica.core.loop_state import LoopState, decide_gate, read_loop_state
 from knotica.core.metrics import last_eval_summary, read_last_metrics
 from knotica.core.notes.store import ResolvedNote, list_notes
 from knotica.core.notes_config import resolve_notes_config
-from knotica.core.overview_read import autonomy_of
+from knotica.core.overview_read import autonomy_of, floors_at_the_tip
 from knotica.core.page import TopicNotFoundError
 from knotica.core import process_model, status_canary
 from knotica.core.status_attention import LINT_STALE_AFTER_DAYS, attention_status, last_lint
@@ -52,6 +53,7 @@ from knotica.core.status_noise import (
 from knotica.core.topics import is_topic, topic_directories
 from knotica.core.touch_metric import read_touch_metric, touch_metric_payload
 from knotica.core.trainset import count_query_train_examples
+from knotica.core.trial_merge import wiki_digest
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.evals.golden import EVAL_MIN_GOLDEN
 from knotica.store import VaultStore
@@ -152,7 +154,8 @@ def gather_wiki_status(
     multi-vault switcher (entries from :func:`knotica.core.config.list_vaults`).
 
     ``view="summary"`` (default) is today's full payload; scoped to one ``topic`` it also
-    answers that topic's ``autonomy`` (``on`` or ``off``) beside the rows.
+    answers that topic's ``autonomy`` (``on`` or ``off``) and ``floors`` (the switch and the
+    recorded verdicts by outcome, with the newest) beside the rows.
     ``view="scope"`` is the cheapest view -- topic enumeration only, no
     per-topic stats -- for the client-side conversational routing check.
     ``view="process_model"`` serves the live process-model declaration
@@ -223,6 +226,7 @@ def gather_wiki_status(
     }
     if scope:
         answer["autonomy"] = _topic_autonomy(vcs, scope)
+        answer["floors"] = _topic_floors(vcs, name, scope)
     return answer
 
 
@@ -235,6 +239,21 @@ def _topic_autonomy(vcs: VaultVcs, topic: str) -> str:
         return autonomy_of(read_switches(vcs, vcs.default_ref(), [topic])[topic])
     except (GitError, ValueError):
         return "off"
+
+
+def _topic_floors(vcs: VaultVcs, vault_name: str, topic: str) -> dict[str, Any]:
+    """The topic's floors as its overview row has them, with the newest verdict's row."""
+    switch, found = floors_at_the_tip(vcs, vault_name, [topic])[topic]
+    shown = floors_shown(switch, found)
+    if found is None or shown["verdicts"]["state"] != "counted":
+        return shown
+    try:
+        wiki = wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
+    except (GitError, ValueError):
+        return floors_shown(switch, None)
+    rows = verdict_rows(found.records, switch, wiki)
+    shown["verdicts"]["newest"] = rows[0] if rows else None
+    return shown
 
 
 def _process_model_status() -> dict[str, Any]:

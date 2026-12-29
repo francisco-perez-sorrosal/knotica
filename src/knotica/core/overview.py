@@ -158,8 +158,9 @@ class FlightUnavailable:
 
 @dataclass(frozen=True)
 class TopicRead:
-    """A topic that was read. ``band`` is the rendered mapping ``metrics_read`` answers, kept as
-    it is so the two cannot differ."""
+    """A topic that was read. ``band`` is the rendered mapping ``metrics_read`` answers and
+    ``floors`` the one ``wiki_status`` answers without its newest verdict, each kept as it is so
+    the two cannot differ."""
 
     name: str
     score: Score | None
@@ -170,6 +171,7 @@ class TopicRead:
     autonomy: Autonomy
     goals: GoalsSummary
     work_in_flight: WorkInFlight | FlightUnavailable
+    floors: Mapping[str, object]
 
 
 @dataclass(frozen=True)
@@ -331,6 +333,7 @@ def _render_topic(topic: TopicEntry) -> dict[str, object]:
         "last_activity": _render_activity(topic.last_activity),
         "signals": render_signals(topic.signals),
         "autonomy": topic.autonomy,
+        "floors": dict(topic.floors),
         "goals": summary_dict(topic.goals),
         "work_in_flight": _render_flight(topic.work_in_flight),
     }

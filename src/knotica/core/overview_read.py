@@ -9,7 +9,9 @@ hole). A vault that cannot be read hides no other.
 
 A vault's history is read once for all its topics: one log gives their times and the two
 unattended kinds, and one batch of blobs gives their autonomy, so the git processes a vault
-costs do not grow with its topics. A topic reads ``on`` only when the default branch's record
+costs do not grow with its topics. The floors' switches and recorded verdicts are read for all
+topics at once too, each guarded alone, so neither costs a topic anything else. A topic reads
+``on`` only when the default branch's record
 says so; a vault whose history cannot be read has every topic ``off``. The work in flight of
 every topic is read once beside the history, from the vault's branches: when they cannot be
 read, the three numbers are not known and nothing else about a topic changes.
@@ -37,8 +39,8 @@ import json
 import logging
 import os
 import subprocess
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from knotica.core.attention_signals import Signal
@@ -61,6 +63,8 @@ from knotica.core.config import (
     VaultProblem,
     configured_vaults,
 )
+from knotica.core.floors import switch as floors_switch
+from knotica.core.floors.recorded import SwitchState, TopicVerdicts, floors_shown, read_verdicts
 from knotica.core.gate_inputs import read_golden_manifest_sha
 from knotica.core.goals.project import GoalsSummary
 from knotica.core.goals.read import goals_summary, read_goals_files
@@ -102,7 +106,14 @@ from knotica.core.vcs_content import TextAbsent, TextUnreadable
 from knotica.core.vcs_history import ActivityRow, HistoryRow
 from knotica.store import LocalFSStore, VaultStore
 
-__all__ = ["READ_FAILURES", "VaultReads", "autonomy_of", "read_overview", "read_topic"]
+__all__ = [
+    "READ_FAILURES",
+    "VaultReads",
+    "autonomy_of",
+    "floors_at_the_tip",
+    "read_overview",
+    "read_topic",
+]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -203,19 +214,57 @@ def autonomy_of(reading: AutonomyReading) -> Autonomy:
     return "on" if isinstance(reading, On) else "off"
 
 
+def floors_at_the_tip(
+    vcs: VaultVcs, vault_name: str, topic_names: list[str]
+) -> dict[str, tuple[SwitchState, TopicVerdicts | None]]:
+    """Each topic's floors' switch and recorded verdicts, read once however many the topics.
+
+    A switch that cannot be read is off, and verdicts that cannot are ``None``: unknown, never
+    none. Each is guarded alone, so the one does not hide the other.
+    """
+    switches = _or_nothing(
+        lambda: floors_switch.read_switches(vcs, topic_names), vault_name, "floors' switches"
+    )
+    found = _or_nothing(lambda: read_verdicts(vcs, topic_names), vault_name, "floors' verdicts")
+    return {
+        name: (
+            floors_switch.state_of(switches[name]) if name in switches else "off",
+            found.get(name),
+        )
+        for name in topic_names
+    }
+
+
+def _or_nothing[Found](
+    read: Callable[[], Mapping[str, Found]], vault_name: str, what: str
+) -> Mapping[str, Found]:
+    try:
+        return read()
+    except READ_FAILURES as failure:
+        _LOGGER.warning(
+            "overview: %s of vault %r could not be read: %r",
+            what,
+            vault_name,
+            failure,
+            exc_info=failure,
+        )
+        return {}
+
+
 @dataclass(frozen=True)
 class VaultReads:
     """What a vault's git gives for all its topics, read once: their times, the two unattended
-    kinds' facts, each topic's autonomy at the default branch's tip, and each topic's work in
-    flight, which is not known for any topic when the vault's branches could not be read. Its
-    connection to the catalog is one more fact of the same git: a vault whose git cannot be read
-    has a charter nothing can rely on."""
+    kinds' facts, each topic's autonomy and floors at the default branch's tip, and each topic's
+    work in flight, which is not known for any topic when the vault's branches could not be read.
+    Its connection to the catalog is one more fact of the same git: a vault whose git cannot be
+    read has a charter nothing can rely on."""
 
     activity: ActivityRead | ActivityUnavailable
     history: VaultHistoryFacts | HistoryUnavailable
     switches: Mapping[str, AutonomyReading]
     work_in_flight: Mapping[str, WorkInFlight] | FlightUnavailable = FlightUnavailable()
     connection: Connection = Standalone(StandaloneReason.CHARTER_UNREADABLE)
+    floors: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
 
 
 def _read_vault_history(
@@ -259,6 +308,10 @@ def _read_vault_history(
         switches,
         _read_work_in_flight(vcs, vault_name, topic_names),
         _connection_in(vcs, vault_name, catalog),
+        {
+            name: floors_shown(*shown)
+            for name, shown in floors_at_the_tip(vcs, vault_name, topic_names).items()
+        },
     )
 
 
@@ -369,6 +422,7 @@ def read_topic(
         _activity_of(topic, reads.activity),
         autonomy_of(reads.switches[topic]),
         _flight_of(topic, reads.work_in_flight),
+        reads.floors.get(topic) or floors_shown("off", None),
     )
 
 
@@ -431,6 +485,7 @@ def _topic_read(
     activity: Activity,
     autonomy: Autonomy,
     work_in_flight: WorkInFlight | FlightUnavailable,
+    floors: Mapping[str, object],
 ) -> TopicRead:
     band = band_status_of(gathered.loop_state, gathered.golden_in_force)
     trend = decide_trend(
@@ -452,6 +507,7 @@ def _topic_read(
         autonomy=autonomy,
         goals=gathered.goals,
         work_in_flight=work_in_flight,
+        floors=floors,
     )
 
 

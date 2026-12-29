@@ -72,7 +72,9 @@ TOPIC_KEYS = {
     "autonomy",
     "goals",
     "work_in_flight",
+    "floors",
 }
+FLOORS_KEYS = {"switch", "verdicts", "state"}
 TOPIC_HOLE_KEYS = {"name", "status", "reason"}
 ACTIVITY_KEYS = {"status", "human", "agent", "gate", "policy", "unattributed"}
 SCORE_KEYS = {"scalar", "generation", "timestamp", "harness_version"}
@@ -122,6 +124,7 @@ def _topic(name: str = "notes", **overrides: Any) -> TopicRead:
         "autonomy": "off",
         "goals": Counted(1, 3),
         "work_in_flight": WorkInFlight(0, 0, 0),
+        "floors": {"switch": "off", "verdicts": {"state": "counted"}},
     }
     return TopicRead(**{**fields, **overrides})
 
@@ -267,6 +270,7 @@ def test_a_walk_over_a_full_answer_finds_no_key_outside_the_specification() -> N
         | ATTENTION_KEYS
         | GOALS_KEYS
         | FLIGHT_KEYS
+        | FLOORS_KEYS
     )
     assert set(_keys_in(answer)) <= allowed
 

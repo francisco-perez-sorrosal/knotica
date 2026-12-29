@@ -42,6 +42,18 @@ from knotica.store import LocalFSStore
 TOPIC = "agentic-systems"
 SECOND = "second"
 #: The keys of a read topic's row before the field was added, in the order they are rendered.
+#: A topic the floors never judged, as its row has it.
+NOTHING_JUDGED = {
+    "switch": "off",
+    "verdicts": {
+        "state": "counted",
+        "total": 0,
+        "failed": 0,
+        "doubtful": 0,
+        "passed": 0,
+        "not_applicable": 0,
+    },
+}
 ROW_KEYS_BEFORE = [
     "name",
     "status",
@@ -51,6 +63,7 @@ ROW_KEYS_BEFORE = [
     "last_activity",
     "signals",
     "autonomy",
+    "floors",
     "goals",
 ]
 THREE_COUNTS = ["open_claims", "awaiting_gate", "awaiting_rework"]
@@ -313,6 +326,7 @@ def test_a_vault_is_its_topics_read_by_the_topic_reader_with_its_own_reads_inclu
         read_vault_history(vcs, [TOPIC]),
         {TOPIC: Off("absent")},
         {TOPIC: WorkInFlight(2, 1, 1)},
+        floors={TOPIC: NOTHING_JUDGED},
     )
 
     (vault,) = _overview(config).vaults

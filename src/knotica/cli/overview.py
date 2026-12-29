@@ -236,6 +236,7 @@ def _topic_lines(topics: Sequence[Mapping[str, Any]]) -> list[str]:
             _goals_words(topic["goals"]),
         )
         lines += _in_flight_lines(topic.get("work_in_flight"))
+        lines += _floors_lines(topic.get("floors"))
         if topic["signals"]:
             lines += _needs_lines([signal["kind"] for signal in topic["signals"]])
     return lines
@@ -293,6 +294,28 @@ def _in_flight_lines(counts: Mapping[str, int] | None) -> list[str]:
         f"{' ' * NEEDS_INDENT}in flight: {counts['open_claims']} claimed, "
         f"{counts['awaiting_gate']} at the gate, {counts['awaiting_rework']} refused"
     ]
+
+
+def _floors_lines(floors: Mapping[str, Any] | None) -> list[str]:
+    """The topic's floors: the switch and what was judged; no line while off with nothing judged.
+
+    ``None`` is an answer from a server before the field, of which the table claims nothing.
+    """
+    if floors is None:
+        return []
+    switch, verdicts = floors["switch"], floors["verdicts"]
+    if verdicts["state"] != "counted":
+        judged = "verdicts unreadable"
+    elif verdicts["total"]:
+        judged = (
+            f"{verdicts['total']} judged, {verdicts['failed']} failed, "
+            f"{verdicts['doubtful']} doubtful"
+        )
+    elif switch == "on":
+        judged = "no verdict yet"
+    else:
+        return []
+    return _wrapped(f"floors: {switch}, {judged}", NEEDS_INDENT)
 
 
 def _needs_lines(kinds: Sequence[str]) -> list[str]:
