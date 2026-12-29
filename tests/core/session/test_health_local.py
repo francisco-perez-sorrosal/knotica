@@ -72,7 +72,7 @@ def keep_refused_work(vault: Path, item: str, *, root: Callable[..., str]) -> st
     return kept
 
 
-def stop_a_merge_on_the_index(vault: Path) -> None:
+def stop_a_merge_on_the_schema(vault: Path) -> None:
     """A merge that stops on a conflict in the vault's own ``SCHEMA.md``, not a file of the topic."""
     default = run_git(vault, "symbolic-ref", "--short", "HEAD").strip()
     run_git(vault, "switch", "-q", "-c", "theirs")
@@ -142,7 +142,7 @@ def test_a_detached_checkout_fails_check_one_and_names_no_branch(vault: Path) ->
 
 
 def test_a_merge_stopped_on_a_conflict_fails_only_check_two(vault: Path) -> None:
-    stop_a_merge_on_the_index(vault)
+    stop_a_merge_on_the_schema(vault)
 
     failure = only_failure(vault)
 
