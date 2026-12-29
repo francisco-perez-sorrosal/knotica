@@ -34,7 +34,7 @@ from knotica.core.errors import (
     transport_safe,
 )
 from knotica.core.page import PageNotFoundError, TopicNotFoundError
-from knotica.mcp_server.running_build import RUNNING_BUILD
+from knotica.core.running_build import RUNNING_BUILD
 from knotica.search import InvalidCursorError
 
 

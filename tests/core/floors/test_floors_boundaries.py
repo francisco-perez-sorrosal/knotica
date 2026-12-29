@@ -2,7 +2,8 @@
 
 A floor receives a change as a value, so the replay and the gate cannot disagree and judging
 twice gives one answer. That holds only while no module of the package can tell the time, ask a
-model, write, or reach the network, and while only the reader and the replay read git.
+model, write, or reach the network, and while only the reader, the replay and the reader of the
+stored verdicts read git.
 """
 
 from __future__ import annotations
@@ -20,7 +21,12 @@ _MODULES = sorted(Path(floors.__file__).parent.glob("*.py"))
 
 #: The prefix of every module that reads git: ``vcs`` itself and its mixins.
 _GIT_READS = "knotica.core.vcs"
-_MAY_READ_GIT = frozenset({"read", "replay"})
+_MAY_READ_GIT = frozenset({"read", "replay", "recorded"})
+#: The modules that read what is stored of the floors' work. No module that judges may import one:
+#: a verdict follows from the change alone, never from an earlier verdict.
+_READS_WHAT_IS_STORED = frozenset({"recorded"})
+
+_STORED = frozenset(f"{_PACKAGE}.{module}" for module in _READS_WHAT_IS_STORED)
 
 _BARRED = {
     "a clock": ("time",),
@@ -76,6 +82,8 @@ def violations(module: str, source: str) -> list[str]:
         for name in _imported(node):
             if name.startswith(_GIT_READS) and module not in _MAY_READ_GIT:
                 found.append(f"git reads: {name}")
+            if module not in _READS_WHAT_IS_STORED and name in _STORED:
+                found.append(f"what is stored: {name}")
             found += [
                 f"{what}: {name}"
                 for what, barred in _BARRED.items()
@@ -109,6 +117,8 @@ def test_no_module_of_the_floors_reaches_past_its_boundary(path: Path) -> None:
         "from knotica.store import LocalFSStore",
         "import subprocess",
         "from urllib.request import urlopen",
+        "from knotica.core.floors import recorded",
+        "from .recorded import verdict_for_commit",
     ],
 )
 def test_the_fitness_check_fails_on_a_planted_bad_import(planted: str) -> None:
@@ -120,6 +130,7 @@ def test_the_fitness_check_fails_on_a_planted_bad_import(planted: str) -> None:
     [
         ("read", "from knotica.core.vcs import VaultVcs"),
         ("replay", "from knotica.core.vcs_trees import TreeEntry"),
+        ("recorded", "from knotica.core.vcs import VaultVcs"),
         ("structure", "from knotica.store import VaultStore\nfrom knotica.store.tree import x"),
         ("passages", "from urllib.parse import unquote\nfrom datetime import datetime"),
     ],

@@ -1,4 +1,4 @@
-"""The record of a verdict: what one may hold, and what its id stands for."""
+"""The record of a verdict: what one may hold, what its id stands for, and how it is read."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from fractions import Fraction
+from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 from pydantic import ValidationError
+from support.vault import run_git
 
+from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.floors.recorded import (
     ComparedRefusal,
     ComparedReason,
@@ -20,10 +23,15 @@ from knotica.core.floors.recorded import (
     Subject,
     UncomparedReason,
     UncomparedRefusal,
+    UnreadableRecord,
     VerdictRecord,
     WaitingFate,
     WorkSubject,
     new_record,
+    read_verdicts,
+    verdict_by_id,
+    verdict_for_commit,
+    verdict_record_path,
 )
 from knotica.core.floors.verdict import (
     Finding,
@@ -39,6 +47,7 @@ from knotica.core.floors.verdict import (
 )
 from knotica.core.gate_inputs import RefusalReason
 from knotica.core.principal import Principal
+from knotica.core.vcs import VaultVcs
 
 TOPIC = "agentic-systems"
 COMMIT = "3f2a9c1b7d04" + "a" * 28
@@ -310,3 +319,180 @@ def test_a_field_of_a_later_build_is_no_fault() -> None:
     body = _set(stored(a_record()), {"seconds": 2}, "verdict", "took")
 
     assert read_back(body | {"a_later_field": [1]}) == a_record()
+
+
+# --- read at the default branch's tip ----------------------------------------------------------------
+
+PASSED = replace(VERDICT, traceability=FloorResult(3))
+
+
+def _path(record: VerdictRecord) -> str:
+    return verdict_record_path(record.verdict.topic, record.id)
+
+
+def _plant(vault: Path, files: dict[str, bytes]) -> None:
+    for relative, content in files.items():
+        (vault / relative).parent.mkdir(parents=True, exist_ok=True)
+        (vault / relative).write_bytes(content)
+    run_git(vault, "add", "-f", "--", *files)
+    run_git(vault, "commit", "-qm", "test: verdicts")
+
+
+def _keep(vault: Path, *records: VerdictRecord) -> None:
+    _plant(vault, {_path(record): record.model_dump_json().encode() for record in records})
+
+
+def _judged(verdict: Verdict = VERDICT, *, later: int = 0, wiki: str = WIKI) -> VerdictRecord:
+    """A record made ``later`` microseconds after the first, against another state of the wiki."""
+    return new_record(
+        verdict,
+        WorkSubject(kind="work", work_item="g-002"),
+        branch="loop/c/agentic-systems/work-1",
+        wiki_digest=wiki,
+        switch="off",
+        build="0.8.0",
+        judged_at=WHEN + timedelta(microseconds=later),
+        judged_by=PERSON,
+    )
+
+
+def test_a_topic_nobody_judged_reads_as_none_and_not_as_unknown(template_vault: Path) -> None:
+    found = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC]
+
+    assert (found.records, found.unreadable) == ((), ())
+    assert found.by_outcome == dict.fromkeys(Outcome, 0)
+
+
+def test_the_verdicts_of_each_topic_are_listed_newest_first_and_counted(
+    template_vault: Path,
+) -> None:
+    first, second = _judged(), _judged(PASSED, later=1, wiki="d" * 64)
+    at_once = _judged(PASSED, later=1, wiki="e" * 64)
+    elsewhere = _judged(replace(VERDICT, topic="new-topic"))
+    _keep(template_vault, first, second, at_once, elsewhere)
+
+    found = read_verdicts(VaultVcs(template_vault), [TOPIC, "new-topic"])
+
+    tied = sorted((second, at_once), key=lambda record: record.id, reverse=True)
+    assert found[TOPIC].records == (*tied, first)
+    assert found["new-topic"].records == (elsewhere,)
+    assert found[TOPIC].by_outcome == {
+        Outcome.FAILED: 1,
+        Outcome.DOUBTFUL: 2,
+        Outcome.PASSED: 0,
+        Outcome.NOT_APPLICABLE: 0,
+    }
+
+
+def test_the_whole_vault_costs_one_listing_and_one_batch(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep(template_vault, *(_judged(later=n, wiki=f"{n:064x}") for n in range(5)))
+    vcs = VaultVcs(template_vault)
+    asked: list[str] = []
+    run = vcs._run_bytes
+
+    def counted(arguments: list[str], input_bytes: bytes = b"") -> bytes:
+        asked.append(arguments[0])
+        return run(arguments, input_bytes)
+
+    monkeypatch.setattr(vcs, "_run_bytes", counted)
+
+    assert len(read_verdicts(vcs, [TOPIC, "new-topic"])[TOPIC].records) == 5
+    assert asked == ["ls-tree", "cat-file"]
+
+
+def test_only_what_the_default_branch_holds_is_read(template_vault: Path) -> None:
+    kept, forged = _judged(), _judged(later=1, wiki="d" * 64)
+    _keep(template_vault, kept)
+    run_git(template_vault, "checkout", "-qb", "loop/c/other")
+    _keep(template_vault, forged)
+    (template_vault / _path(kept)).write_text("half saved")
+    vcs = VaultVcs(template_vault)
+
+    assert read_verdicts(vcs, [TOPIC])[TOPIC].records == (kept,)
+    assert verdict_by_id(vcs, TOPIC, forged.id) is None
+    assert verdict_for_commit(vcs, TOPIC, COMMIT) == kept
+
+
+def test_a_commits_verdict_is_its_newest_and_never_that_of_a_like_named_commit(
+    template_vault: Path,
+) -> None:
+    older, newer = _judged(), _judged(PASSED, later=1, wiki="d" * 64)
+    twin = _judged(replace(VERDICT, commit=COMMIT[:12] + "f" * 28), later=2)
+    _keep(template_vault, older, newer, twin)
+    vcs = VaultVcs(template_vault)
+
+    assert verdict_for_commit(vcs, TOPIC, COMMIT) == newer
+    assert verdict_for_commit(vcs, TOPIC, "9" * 40) is None
+    assert verdict_by_id(vcs, TOPIC, older.id) == older
+
+
+# --- a record that cannot be read --------------------------------------------------------------------
+
+DAMAGE = (
+    pytest.param(b"\xff\xfe { no record", id="no-text"),
+    pytest.param(b"{}", id="another-form"),
+    pytest.param(b"", id="empty"),
+    pytest.param(_judged(wiki="d" * 64).model_dump_json().encode(), id="another-verdicts-record"),
+)
+
+
+@pytest.mark.parametrize("damage", DAMAGE)
+def test_a_record_that_cannot_be_read_stops_its_commit_and_names_the_file_and_the_way_out(
+    template_vault: Path, damage: bytes
+) -> None:
+    lost, sound = _judged(), _judged(replace(VERDICT, commit="9" * 40), later=1)
+    newer_of_the_same = _judged(later=2, wiki="e" * 64)
+    _keep(template_vault, sound, newer_of_the_same)
+    _plant(template_vault, {_path(lost): damage})
+    vcs = VaultVcs(template_vault)
+
+    for read in (
+        lambda: verdict_for_commit(vcs, TOPIC, COMMIT),
+        lambda: verdict_by_id(vcs, TOPIC, lost.id),
+    ):
+        with pytest.raises(KnoticaError) as refused:
+            read()
+        assert refused.value.code is ErrorCode.RECORD_UNREADABLE
+        assert _path(lost) in str(refused.value)
+        assert _path(lost) in refused.value.fix and "history" in refused.value.fix
+        assert str(template_vault) not in f"{refused.value} {refused.value.fix}"
+    assert verdict_for_commit(vcs, TOPIC, "9" * 40) == sound
+
+
+@pytest.mark.parametrize("damage", DAMAGE)
+def test_a_list_keeps_the_sound_records_and_gives_no_count_beside_a_damaged_one(
+    template_vault: Path, damage: bytes
+) -> None:
+    lost, sound = _judged(), _judged(later=1, wiki="e" * 64)
+    _keep(template_vault, sound)
+    _plant(template_vault, {_path(lost): damage})
+
+    found = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC]
+
+    assert found.records == (sound,)
+    assert [one.path for one in found.unreadable] == [_path(lost)]
+    assert found.by_outcome is None
+
+
+def test_a_link_in_a_records_place_is_not_followed(template_vault: Path) -> None:
+    sound, lost = _judged(), _judged(later=1, wiki="d" * 64)
+    _keep(template_vault, sound)
+    (template_vault / _path(lost)).symlink_to(f"{sound.id}.json")
+    run_git(template_vault, "add", "-f", "--", _path(lost))
+    run_git(template_vault, "commit", "-qm", "test: a link")
+
+    (found,) = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC].unreadable
+
+    assert isinstance(found, UnreadableRecord)
+    assert found.path == _path(lost)
+
+
+def test_a_file_that_is_no_record_beside_the_records_is_left_alone(template_vault: Path) -> None:
+    folder = verdict_record_path(TOPIC, "x").rpartition("/")[0]
+    _plant(template_vault, {f"{folder}/README.md": b"notes", f"{folder}/old/x.json": b"{}"})
+
+    found = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC]
+
+    assert (found.records, found.unreadable) == ((), ())

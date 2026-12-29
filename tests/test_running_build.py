@@ -16,11 +16,11 @@ from typing import Any
 import anyio
 import pytest
 
-from knotica.mcp_server import running_build
+from knotica.core import running_build
+from knotica.core.running_build import RUNNING_BUILD, UNKNOWN_VERSION
 from knotica.mcp_server import server as server_mod
 from knotica.mcp_server import tools_dispatch_vault as vd
 from knotica.mcp_server.envelope import SERVER_BUILD_META_KEY
-from knotica.mcp_server.running_build import RUNNING_BUILD, UNKNOWN_VERSION
 
 _UTC_TO_THE_SECOND = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 

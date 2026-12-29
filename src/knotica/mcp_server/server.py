@@ -33,7 +33,7 @@ from knotica.mcp_server.app_ui import register_dashboard_app
 from knotica.mcp_server.prompts import register_prompts
 from knotica.mcp_server.recording_server import RecordingServer
 from knotica.mcp_server.resources import register_resources
-from knotica.mcp_server.running_build import RUNNING_BUILD
+from knotica.core.running_build import RUNNING_BUILD
 from knotica.mcp_server.tools_dispatch_answer import register_dispatch_answer_tools
 from knotica.mcp_server.tools_dispatch_fill import register_dispatch_fill_tools
 from knotica.mcp_server.tools_dispatch_home import register_dispatch_home_tools

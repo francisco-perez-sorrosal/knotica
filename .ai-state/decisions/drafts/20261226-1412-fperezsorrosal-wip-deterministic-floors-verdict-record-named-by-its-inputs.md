@@ -4,16 +4,16 @@ title: "A verdict is one record for each thing judged, named by what decided it,
 status: proposed
 category: behavioral
 date: 2026-12-26
-summary: "Each verdict on a content candidate is one JSON file under <topic>/.knotica/verdicts/, committed on the default branch by the gate before the evaluation. Its id is the topic, the commit and a digest of what decided it: the candidate, its base, the topic's trials, the rules' version and the switch. Only what became of the candidate is written afterwards. No merge and no repair touches it, and nothing prunes it."
+summary: "Each verdict on a content candidate is one JSON file under <topic>/.knotica/verdicts/, committed on the default branch by the gate before the evaluation. Its id is the topic, the commit and a digest of what decided it: the candidate, the content of the wiki it was judged against, the rules' version and the switch. Only what became of the candidate is written afterwards. No merge and no repair touches it, and nothing prunes it."
 tags: [floors, records, gate, audit, merge-guard]
 made_by: agent
 agent_type: systems-architect
 branch: wip-deterministic-floors
 pipeline_tier: full
 affected_files:
-  - src/knotica/core/records/floor_verdict.py
   - src/knotica/core/operations/record_floor_verdict.py
   - src/knotica/core/floors/recorded.py
+  - src/knotica/core/running_build.py
   - src/knotica/core/vault_layout.py
   - src/knotica/core/operation_classes.py
   - src/knotica/core/format_level.py
@@ -28,13 +28,15 @@ Today a verdict is kept in three unrelated ways: one slot in the loop's state, o
 
 ## Decision
 
-1. **One file for each verdict**, under the topic's machine folder, `schema_version` 1, additive. It holds what REQ-16 lists.
-2. **The id is `<topic>.<12 of the commit>.<8 of a digest>`.** The digest covers the candidate's commit, its base, the object id of the topic's folder of trials at the default branch's tip, the rules' version and the switch. The same inputs give the same id, so a pass asks whether the file exists before it judges anything. The replay's id is the first two parts alone.
-3. **Written by one operation**, `floors-verdict`, a record of the gate's. The first write comes before any evaluation. The second fills in what became of the candidate. The writer reads the stored file under the lock and replaces that part only.
-4. **What became of it is a sum type:** waiting; merged; refused with a reading; refused without one. A reading beside a reason that has none cannot be written.
+1. **One file for each verdict**, under the topic's machine folder, `schema_version` 1, additive. It holds what REQ-16 lists, and the build that judged. The verdict is stored in the published shape, its outcomes as they were judged, so a later version of the rules changes no old record.
+2. **The id is `<topic>.<12 of the commit>.<8 of a digest>`.** The digest covers the candidate's commit, the wiki digest, the rules' version and the switch. The wiki digest is taken over the default branch's tree without `log.md` and without any path below a dot name: the content the floors read, of every topic. The base, the default branch's commit the candidate was judged against, is a fact in the record and no part of the id: each record moves the tip, and would outdate the last one. The same inputs give the same id, so a pass asks whether the file exists before it judges anything. The replay's id is the first two parts alone.
+3. **Written by one operation**, `floors-verdict`, a record of the gate's. The first write comes before any evaluation. The second fills in what became of the candidate. The writer reads the stored file under the lock and replaces that part only, whole. A verdict already kept stands and makes no commit; one with other outcomes under the same id is refused.
+4. **What became of it is a sum type:** waiting; merged; refused with a reading and its baseline; refused without either. The reason is one of six: `worse`, `floors_failed`, `evaluation_failed`, `suggestion_not_approved`, `merge_guarded`, `merge_conflicted`. `worse` always has both numbers, `evaluation_failed` never, and the other four may come before or after the comparison. A reading beside a reason that has none cannot be written.
 5. **Guarded:** the merge guard refuses any change to a verdict, and the repair never restores one.
 6. **Kept for good.** Nothing prunes a record when its branch goes.
 7. **The format level stays 1**, with a stated line for the new shape.
+8. **Read at the default branch's tip**, never from the checkout, for every topic in one listing and one batch.
+9. **A record that cannot be read is never written over and never passed by.** The answer is `RECORD_UNREADABLE`, with the file, and the way out is the vault's history. A list still shows the others, and the topic's counts read as unknown.
 
 ## Considered Options
 
@@ -53,7 +55,7 @@ Pros: short. Cons: says nothing about what was judged, and a pass must read ever
 ## Consequences
 
 - Positive: a refusal stays readable after its branch is pruned.
-- Negative: any new trial of a topic changes the id of its waiting candidates, so each is judged and recorded once more. It costs no model call. The alternative would have to judge first to learn which trials matter.
+- Negative: any change to the wiki's content, in any topic, changes the id of each waiting candidate, so each is judged and recorded once more. It costs no model call. The topic's files alone would not do: a link to or from another topic can move an outcome.
 - Negative: the text of a refused candidate's faulty passages stands in the default branch, secret-scrubbed as every write is.
 - An older build writes no such record and does not guard it.
 
