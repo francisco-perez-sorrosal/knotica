@@ -5,8 +5,7 @@ Scenarios speak the specification's words: a floor's outcome is ``passed``, ``fa
 and ``source preservation``; a match is named by one of four rules. The interface spells each
 of them, and every field, its own way. ``read_verdict``, ``read_replays`` and ``read_audit`` are
 the one place that turns its spelling into these words; a value outside a closed set raises, so
-no scenario passes on an answer that was not understood. ``read_audit`` is unbound until the
-verdicts' read is built: it raises with the words of what it stands for.
+no scenario passes on an answer that was not understood.
 
 A verdict is one shape wherever it is shown: in a replay's ``--json``, and in full by its id in
 the verdicts' read. ``read_verdict`` reads both.
@@ -16,8 +15,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
-
-from drivers import UnboundDriverError
 
 PASSED, FAILED, LOOK, NOT_APPLICABLE = "passed", "failed", "look", "not applicable"
 OUTCOMES = (PASSED, FAILED, LOOK, NOT_APPLICABLE)
@@ -211,10 +208,8 @@ def read_replays(answered: dict[str, Any]) -> dict[str, Replay]:
 
 
 def read_audit(answered: dict[str, Any]) -> Audit:
-    raise UnboundDriverError(
-        "an audit list: the seed it was drawn with and the ids drawn, in order, failing and "
-        "passing told apart"
-    )
+    """The audit list the verdicts' read answers when it is given a seed."""
+    return _audit_of(answered["audit"])
 
 
 def _in_words(words: dict[str, str], answered: dict[str, Any]) -> dict[str, Any]:
