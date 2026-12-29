@@ -4,20 +4,18 @@ Bound at the base: suggestions are approved, opened, submitted, re-opened and wi
 the existing units; a candidate's odd shapes (no shared history, a commit by hand) are made with
 git; branches are read by their documented names. A refusal's reason is read where the interface
 puts it, ``refusal_reason`` inside the ``gate_outcome`` that the suggestions' read answers.
-
-One thing is unbound: the field in which a re-opening lists the pages to write again.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from drivers import UnboundDriverError
 from drivers.access_calls import vault_lock_held
 from drivers.entry_points import McpClient, _data, _open_source_ingest, page_content
 from drivers.floors_gate import (
@@ -125,14 +123,20 @@ def published(vault: Path, candidate: Candidate) -> Candidate:
 
 
 def no_longer_approved(suggestion: str) -> None:
-    """A person takes the approval back, after which no approved suggestion stands behind it."""
-    _fill(
-        "suggestions_review",
-        suggestion_id=suggestion,
-        action="withdraw",
-        reason="not wanted any more",
-        mode="apply",
-    )
+    """A person takes the approval back, after which no approved suggestion stands behind it.
+
+    In a thread of its own: a stand-in evaluation calls this inside the submission's event loop,
+    and a second loop cannot run in that thread.
+    """
+    with ThreadPoolExecutor(max_workers=1) as person:
+        person.submit(
+            _fill,
+            "suggestions_review",
+            suggestion_id=suggestion,
+            action="withdraw",
+            reason="not wanted any more",
+            mode="apply",
+        ).result()
 
 
 # ---------------------------------------------------------------------------
@@ -228,10 +232,8 @@ def reopened(vault: Path, suggestion: str) -> tuple[dict[str, Any], Path]:
 
 
 def pages_to_write_again(answered: dict[str, Any]) -> set[str]:
-    raise UnboundDriverError(
-        "the field in which the re-opening of a source refused for a conflict lists the pages "
-        "that both sides changed, which stand in the copy as the wiki has them"
-    )
+    """The pages both sides changed, which stand in the copy as the wiki has them."""
+    return set(answered["pages_to_write_again"])
 
 
 def writes_a_catalogued_page(branch: str, page: str) -> None:
