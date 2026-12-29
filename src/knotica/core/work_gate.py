@@ -1,236 +1,138 @@
-"""Work-candidate gate -- judge a session's published work once, at its tip.
+"""How a session's published work lands on the wiki, and how it is kept when refused.
 
 A ``work`` candidate is the work of one session, published by ``end`` at
-``loop/c/<topic>/work-<item>.<sha12>``. :func:`gate_work_candidate` judges it as the loop
-judges any candidate, on the evaluation of its tip, and then differs from the other kinds:
+``loop/c/<topic>/work-<item>.<sha12>``. The one order of the content gate
+(:mod:`knotica.core.content_gate`) judges it on the evaluation of its tip;
+:class:`WorkCandidate` is what this kind does its own way:
 
 * **one merge commit.** A pass merges the published tip with ``--no-ff``, so the first-parent
   line gains one commit that holds every commit of the work, whether or not a fast-forward was
   possible. The gate's own loop-state records are the only other commits it adds, and they
   change no page or source of the topic.
-* **never the arena, never a prune.** Content is not prompt-fixable, as for a source
-  candidate, and the work's branches live outside every prefix a prune lists.
+* **never a prune.** The work's branches live outside every prefix a prune lists.
 * **a refusal keeps the work.** Worse work, work the merge guard refuses and work that conflicts
   with the default branch or shares no history with it are renamed to ``work/refused/<topic>/<item>.<sha12>`` with
-  every commit, and answer a result, never an error.
-* **only its own topic's, only on the default branch.** The candidate scan passes over another
-  topic's work (:func:`~knotica.core.candidate_gate.belongs_to_another_topic`) and a tick off the
-  default branch declines before it; the guards here are the second line when the gate is
-  called directly.
-* **no suggestion and no training set.** A work item is no gap's source: nothing is stamped
-  and nothing grows.
+  every commit, and work whose evaluation failed to ``work/failed/...``. Either awaits rework,
+  or republication unchanged to be judged again.
+* **only its own topic's.** The candidate scan passes over another topic's work
+  (:func:`~knotica.core.candidate_gate.belongs_to_another_topic`).
+* **no suggestion and no training set.** A work item is no gap's source: nothing is looked up
+  before it is evaluated, nothing is stamped and nothing grows.
 * **always compared.** The reading is judged under the source gate's comparison member through
   :func:`~knotica.core.source_gate.holds_the_baseline`: no instrument exemption, no re-freeze.
-
-Every final verdict removes the candidate's cursor entry in the one loop-state commit that
-records it, so a republication of an unchanged tip, which has the same name, is judged again.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.branch_namespaces import (
     CANDIDATE_BRANCH_PREFIX,
     failed_branch,
     refused_branch,
     work_item_from_leaf,
 )
-from knotica.core.candidate_gate import CannotMerge, gate_principal, merge_or_abort
-from knotica.core.loop import LoopCycleResult
-from knotica.core.loop_state import (
-    LoopDecision,
-    LoopStage,
-    LoopState,
-    read_loop_state,
-    write_loop_state,
+from knotica.core.candidate_gate import CannotMerge, merge_or_abort
+from knotica.core.content_gate import (
+    Kept,
+    Landed,
+    Refusal,
+    end_evaluated,
+    end_failed,
+    record_verdict,
 )
-from knotica.core.source_gate import (
-    holds_the_baseline,
-    merge_not_made,
-    require_default_checkout,
-)
+from knotica.core.loop_state import LoopDecision, LoopStage, LoopState
+from knotica.core.source_gate import merge_not_made
 from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
-    from knotica.core.gate_inputs import RefusalReason
-    from knotica.core.loop import EvalOutcome, LoopRunner
+    from knotica.core.loop import EvalOutcome, LoopCycleResult, LoopRunner
 
-__all__ = ["gate_work_candidate", "handle_work_eval_failure"]
+__all__ = ["WorkCandidate", "gate_work_candidate", "handle_work_eval_failure"]
+
+
+@dataclass(frozen=True)
+class WorkCandidate:
+    """Published work waiting at ``branch``, judged at its tip ``sha``."""
+
+    runner: LoopRunner
+    branch: str
+    sha: str
+
+    @property
+    def topic(self) -> str:
+        return self._named[0]
+
+    @property
+    def _named(self) -> tuple[str, str]:
+        """The topic and the work item the branch's name carries."""
+        topic, _, leaf = self.branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")
+        return topic, work_item_from_leaf(leaf)[0]
+
+    def refused_before(self) -> None:
+        """Nothing: no approval stands behind work, so none can be missing."""
+
+    def land(self, state: LoopState, outcome: EvalOutcome) -> Landed | Refusal:
+        """Merge the evaluated tip, drop its candidate name, and record the one verdict."""
+        runner, branch = self.runner, self.branch
+        # Nested in the gate's span, which it reuses; each ref move stands inside one of its own.
+        with runner._mutation_span():
+            try:
+                merged = merge_or_abort(runner, self.sha, no_ff=True)
+            except GitError as exc:
+                raise merge_not_made(runner, state, branch, exc) from exc
+            if isinstance(merged, CannotMerge):
+                return Refusal(merged.reason, merged.detail)
+            runner._safe_delete_branch(branch)
+            record_verdict(
+                runner,
+                state,
+                branch,
+                outcome,
+                stage=LoopStage.passed,
+                decision=LoopDecision.pass_,
+                title=f"kept {branch}",
+            )
+            default = runner._vcs.default_branch()
+            # The default branch alone: this kind has no result branch.
+            if runner._push_remote:
+                runner._vcs.push(runner._push_remote, default)
+        return Landed(f"passed gate; merged {branch} into {default}")
+
+    def keep(self, _state: LoopState, refusal: Refusal, _outcome: EvalOutcome | None) -> Kept:
+        """Rename the work to its refused or failed name, every commit kept."""
+        runner, branch = self.runner, self.branch
+        root = failed_branch if refusal.reason == "evaluation_failed" else refused_branch
+        kept = root(*self._named, self.sha)
+        # Nested in the gate's span, which it reuses; the rename stands inside one of its own.
+        with runner._mutation_span():
+            if runner._vcs.branch_exists(kept):
+                # The same tip was refused before and published again: it is already kept there.
+                runner._safe_delete_branch(branch)
+            else:
+                runner._vcs.publish_branch(branch, kept)
+        error = f"{refusal.reason}: {refusal.detail}"
+        return Kept(
+            name=kept,
+            title=f"work refused ({refusal.reason}) {branch}",
+            error=error,
+            message=f"work refused ({error}); kept at {kept}",
+        )
+
+    def after(self, _landed: Landed) -> None:
+        """Nothing: no training set grows from work."""
 
 
 def gate_work_candidate(
-    runner: "LoopRunner",
-    state: LoopState,
-    branch: str,
-    sha: str,
-    outcome: "EvalOutcome",
+    runner: LoopRunner, state: LoopState, branch: str, sha: str, outcome: EvalOutcome
 ) -> LoopCycleResult:
-    """Judge one already-evaluated work candidate: merge it as one commit when not worse.
-
-    A person may set the baseline by hand while the candidate evaluates, so the gate decides
-    against the state stored now, under the lock; ``state`` is the fallback when none is
-    stored. The merge and the record that follows share one span.
-    """
-    topic = _topic_of(branch)
-    with runner._mutation_span():
-        # The span acted for the runner's topic; the merge and the record that follow change
-        # the candidate's, whose switch is its own.
-        refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
-        stored_now = read_loop_state(runner._store, runner._topic) or state
-        if not holds_the_baseline(runner, stored_now, outcome):
-            detail = f"scalar {outcome.scalar:.4f} is worse than the baseline"
-            return _keep_refused(runner, stored_now, branch, sha, outcome, "worse", detail)
-        return _pass(runner, stored_now, branch, sha, outcome)
+    """Judge one already-evaluated work candidate."""
+    return end_evaluated(runner, state, WorkCandidate(runner, branch, sha), outcome)
 
 
 def handle_work_eval_failure(
-    runner: "LoopRunner", state: LoopState, branch: str, sha: str, exc: BaseException
+    runner: LoopRunner, state: LoopState, branch: str, sha: str, exc: BaseException
 ) -> LoopCycleResult:
-    """End a publication whose evaluation raised: keep the work under the failed root.
-
-    Left at ``loop/c/`` the branch would be picked first by name on every pass and starve
-    the queue. Kept at ``work/failed/``, it awaits rework, or republication unchanged to be
-    judged again.
-    """
-    with runner._mutation_span():
-        refuse_if_switched_off(runner._vcs, Acting(runner.principal, _topic_of(branch)))
-        stored_now = read_loop_state(runner._store, runner._topic) or state
-        return _keep_refused(runner, stored_now, branch, sha, None, "evaluation_failed", str(exc))
-
-
-def _topic_of(branch: str) -> str:
-    return branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")[0]
-
-
-def _item_of(branch: str) -> str:
-    leaf = branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")[2]
-    return work_item_from_leaf(leaf)[0]
-
-
-def _pass(
-    runner: "LoopRunner", state: LoopState, branch: str, sha: str, outcome: "EvalOutcome"
-) -> LoopCycleResult:
-    """Merge the evaluated tip, drop its candidate name, and record the one verdict."""
-    # Nested in the gate's span, which it reuses; each ref move stands inside one of its own.
-    with runner._mutation_span():
-        # The merge lands on the checked-out branch, and so does the record after it: a vault
-        # a person has moved off the default branch merges nothing.
-        require_default_checkout(runner)
-        try:
-            merged = merge_or_abort(runner, sha, no_ff=True)
-        except GitError as exc:
-            raise merge_not_made(runner, state, branch, exc) from exc
-        if isinstance(merged, CannotMerge):
-            return _keep_refused(runner, state, branch, sha, outcome, merged.reason, merged.detail)
-        runner._safe_delete_branch(branch)
-        _record_verdict(
-            runner,
-            state,
-            branch,
-            outcome,
-            stage=LoopStage.passed,
-            decision=LoopDecision.pass_,
-            title=f"kept {branch} scalar={outcome.scalar:.4f}",
-        )
-        # The default branch alone: this kind has no result branch.
-        if runner._push_remote:
-            runner._vcs.push(runner._push_remote, runner._vcs.default_branch())
-    return LoopCycleResult(
-        acted=True,
-        branch=branch,
-        sha=sha,
-        decision=LoopDecision.pass_,
-        scalar=float(outcome.scalar),
-        message=f"passed gate; merged {branch} into {runner._vcs.default_branch()}",
-    )
-
-
-def _keep_refused(
-    runner: "LoopRunner",
-    state: LoopState,
-    branch: str,
-    sha: str,
-    outcome: "EvalOutcome | None",
-    reason: RefusalReason,
-    detail: str,
-) -> LoopCycleResult:
-    """Rename the work to its refused or failed name, every commit kept, and record the verdict.
-
-    ``outcome`` is ``None`` when the evaluation produced none.
-    """
-    root = failed_branch if reason == "evaluation_failed" else refused_branch
-    kept = root(_topic_of(branch), _item_of(branch), sha)
-    # Nested in the gate's span, which it reuses; the rename stands inside one of its own.
-    with runner._mutation_span():
-        require_default_checkout(runner)
-        if runner._vcs.branch_exists(kept):
-            # The same tip was refused before and published again: it is already kept there.
-            runner._safe_delete_branch(branch)
-        else:
-            runner._vcs.publish_branch(branch, kept)
-        _record_verdict(
-            runner,
-            state,
-            branch,
-            outcome,
-            stage=LoopStage.failed,
-            decision=LoopDecision.fail,
-            title=f"work refused ({reason}) {branch}{_reading_note(outcome)}",
-            error=f"{reason}: {detail}",
-        )
-    return LoopCycleResult(
-        acted=True,
-        branch=branch,
-        sha=sha,
-        decision=LoopDecision.fail,
-        scalar=None if outcome is None else float(outcome.scalar),
-        message=f"work refused ({reason}: {detail}); kept at {kept}",
-    )
-
-
-def _reading_note(outcome: "EvalOutcome | None") -> str:
-    return "" if outcome is None else f" scalar={outcome.scalar:.4f}"
-
-
-def _record_verdict(
-    runner: "LoopRunner",
-    state: LoopState,
-    branch: str,
-    outcome: "EvalOutcome | None",
-    *,
-    stage: LoopStage,
-    decision: LoopDecision,
-    title: str,
-    error: str | None = None,
-) -> None:
-    """The one loop-state commit of a final verdict: the gate's, with the cursor entry removed."""
-    cursors = {name: tip for name, tip in state.cursors.items() if name != branch}
-    # An evaluation that raised leaves the last reading as it was.
-    reading = (
-        {}
-        if outcome is None
-        else {
-            "last_scalar": float(outcome.scalar),
-            "last_generation": int(outcome.generation),
-            "last_harness_version": outcome.harness_version,
-        }
-    )
-    write_loop_state(
-        runner._store,
-        runner._root,
-        state.model_copy(
-            update={
-                "stage": stage,
-                **reading,
-                "last_decision": decision,
-                "candidate_branch": None,
-                "candidate_sha": None,
-                "last_error": error,
-                "cursors": cursors,
-            }
-        ),
-        title=title,
-        principal=gate_principal(runner.principal),
-    )
+    """End a publication whose evaluation raised."""
+    return end_failed(runner, state, WorkCandidate(runner, branch, sha), exc)

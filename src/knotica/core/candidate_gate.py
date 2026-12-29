@@ -73,6 +73,7 @@ __all__ = [
     "next_candidate",
     "poll_once",
     "process_candidate",
+    "record_evaluating",
     "record_kept",
 ]
 
@@ -408,38 +409,26 @@ def process_candidate(
     runner: "LoopRunner", state: LoopState, branch: str, sha: str
 ) -> LoopCycleResult:
     """Evaluate → gate → merge or revert one candidate tip."""
-    # Both gates import this module (for the merge, the principal), so they are imported where
+    # The gates import this module (for the merge, the principal), so they are imported where
     # they are used.
-    from knotica.core import source_gate, work_gate
+    from knotica.core import content_gate, source_gate, work_gate
 
     kind = classify_candidate(branch)
     runner._ensure_union_log_merge()
+    if kind == "work":
+        work = work_gate.WorkCandidate(runner, branch, sha)
+        return content_gate.judge_candidate(runner, state, work)
     if kind == "source":
         refused = source_gate.refuse_unapproved_source(runner, branch, sha)
         if refused is not None:
             return refused
-    state = write_loop_state(
-        runner._store,
-        runner._root,
-        state.model_copy(
-            update={
-                "stage": LoopStage.evaluating,
-                "candidate_branch": branch,
-                "candidate_sha": sha,
-                "last_error": None,
-            }
-        ),
-        title=f"evaluating {branch}",
-        principal=runner.principal,
-    )
+    state = record_evaluating(runner, state, branch, sha)
 
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
         # Content is kept under a root of its own, never left at ``loop/c/`` to be picked
         # first on every pass.
-        if kind == "work":
-            return work_gate.handle_work_eval_failure(runner, state, branch, sha, exc)
         if kind == "source":
             return source_gate.handle_source_eval_failure(runner, branch, sha, exc)
         return _record_eval_failure(runner, state, branch, sha, exc)
@@ -452,11 +441,6 @@ def process_candidate(
         # ``source_gate`` to keep it out of this file.
         if kind == "source":
             return source_gate.gate_source_candidate(runner, branch, sha, outcome)
-
-        # Published work is judged as one change and kept when refused, never raced or
-        # deleted; it returns before the prompt path's span below, which is prompt-only.
-        if kind == "work":
-            return work_gate.gate_work_candidate(runner, state, branch, sha, outcome)
 
         # Decide against the baseline stored now, under the lock, not the one read before
         # the evaluation: a person may have set one meanwhile. The refusal, the keep and
@@ -476,6 +460,24 @@ def process_candidate(
             if not (runner._arena_enabled and runner._arena_score is not None):
                 return discard(runner, stored_now, branch, sha, outcome)
         return runner._race_then_resolve(stored_now, branch, sha, outcome)
+
+
+def record_evaluating(runner: "LoopRunner", state: LoopState, branch: str, sha: str) -> LoopState:
+    """Record that ``branch`` is being evaluated at ``sha``; return the state as recorded."""
+    return write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": LoopStage.evaluating,
+                "candidate_branch": branch,
+                "candidate_sha": sha,
+                "last_error": None,
+            }
+        ),
+        title=f"evaluating {branch}",
+        principal=runner.principal,
+    )
 
 
 def _holds_the_baseline(runner: "LoopRunner", stored: LoopState, outcome: "EvalOutcome") -> bool:

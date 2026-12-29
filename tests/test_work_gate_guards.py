@@ -4,6 +4,8 @@ its default branch, a switched-off topic. Each answers without wreckage and with
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -27,9 +29,11 @@ from test_work_gate import (
 )
 
 from knotica.core.goals.record import goals_path
-from knotica.core.branch_namespaces import published_branch, refused_branch
+from knotica.core.branch_namespaces import failed_branch, published_branch, refused_branch
 from knotica.core.candidate_gate import belongs_to_another_topic, next_candidate, poll_once
+from knotica.core.content_gate import Kept, Landed, Refusal, judge_candidate
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.lock import span_is_active
 from knotica.core.loop import LoopDecision
 from knotica.core.operations.create_topic import create_topic
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
@@ -179,6 +183,199 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).branch_exists(branch)
+
+
+# --- the words an ending leaves ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("scalar", "evaluate", "also", "title", "error", "message"),
+    [
+        (
+            NOT_WORSE,
+            None,
+            None,
+            "kept {branch} scalar=0.9500",
+            None,
+            "passed gate; merged {branch} into {default}",
+        ),
+        (
+            WORSE,
+            None,
+            None,
+            "work refused (worse) {branch} scalar=0.4000",
+            "worse: scalar 0.4000 is worse than the baseline",
+            "work refused (worse: scalar 0.4000 is worse than the baseline); kept at {refused}",
+        ),
+        (
+            NOT_WORSE,
+            None,
+            goals_path(TOPIC),
+            "work refused (merge_guarded) {branch} scalar=0.9500",
+            "merge_guarded: {guarded}",
+            "work refused (merge_guarded: {guarded}); kept at {refused}",
+        ),
+        (
+            NOT_WORSE,
+            _fails,
+            None,
+            "work refused (evaluation_failed) {branch}",
+            "evaluation_failed: the evaluation of the published work failed",
+            "work refused (evaluation_failed: the evaluation of the published work failed); "
+            "kept at {failed}",
+        ),
+    ],
+    ids=["merged", "worse", "guarded", "not evaluated"],
+)
+def test_an_ending_of_published_work_keeps_its_words(
+    template_vault: Path,
+    scalar: float,
+    evaluate: Callable[..., object] | None,
+    also: str | None,
+    title: str,
+    error: str | None,
+    message: str,
+) -> None:
+    runner, _ = _gate(template_vault, scalar, evaluate=evaluate)
+    branch, _ = _publish(template_vault, "three-pages", also=also)
+    tip = _tip(template_vault, branch)
+    named = {
+        "branch": branch,
+        "default": VaultVcs(template_vault).default_branch(),
+        "refused": refused_branch(TOPIC, "three-pages", tip),
+        "failed": failed_branch(TOPIC, "three-pages", tip),
+        "guarded": f"{goals_path(TOPIC)} (a topic's goals record)",
+    }
+
+    result = _loop_pass(runner, template_vault, branch)
+
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    subject = run_git(template_vault, "log", "-1", "--format=%s").strip()
+    assert subject == f"knotica(loop): {TOPIC} — {title.format(**named)}"
+    assert recorded.last_error == (None if error is None else error.format(**named))
+    assert result.message == message.format(**named)
+
+
+# --- the one order, over a kind that only says what it was asked ----------------------------------
+
+
+@dataclass
+class _Kind:
+    """A kind of content that notes each thing the order asks of it, and whether under the lock."""
+
+    vault: Path
+    branch: str
+    sha: str
+    refused: Refusal | None = None
+    lands: Landed | Refusal = Landed("landed")
+    while_landing: Callable[[], object] = lambda: None
+    asked: list[tuple[str, bool]] = field(default_factory=list)
+    topic: str = TOPIC
+
+    def _note(self, what: str) -> None:
+        self.asked.append((what, span_is_active(self.vault)))
+
+    def refused_before(self) -> Refusal | None:
+        self._note("refused before?")
+        return self.refused
+
+    def land(self, _state: object, _outcome: object) -> Landed | Refusal:
+        self._note("land")
+        self.while_landing()
+        return self.lands
+
+    def keep(self, _state: object, refusal: Refusal, _outcome: object) -> Kept:
+        self._note(f"keep, {refusal.reason}")
+        return Kept("kept/here", f"refused {self.branch}", refusal.detail, "refused and kept")
+
+    def after(self, _landed: Landed) -> None:
+        self._note("after")
+
+
+def _in_the_order(runner: LoopRunner, vault: Path, kind: _Kind):
+    return judge_candidate(runner, read_loop_state(LocalFSStore(vault), TOPIC), kind)
+
+
+def _a_kind(vault: Path, **answers: object) -> _Kind:
+    branch, _ = _publish(vault, "three-pages")
+    return _Kind(vault, branch, _tip(vault, branch), **answers)  # type: ignore[arg-type]
+
+
+def test_a_landed_candidate_is_followed_up_only_once_the_lock_is_released(
+    template_vault: Path,
+) -> None:
+    runner, asked = _gate(template_vault, NOT_WORSE)
+    kind = _a_kind(template_vault)
+
+    result = _in_the_order(runner, template_vault, kind)
+
+    assert kind.asked == [("refused before?", True), ("land", True), ("after", False)]
+    assert (result.decision, result.scalar) == (LoopDecision.pass_, NOT_WORSE)
+    assert result.message == "landed"
+    assert asked == [kind.sha]
+
+
+def test_a_candidate_refused_before_its_evaluation_is_kept_and_never_evaluated(
+    template_vault: Path,
+) -> None:
+    runner, asked = _gate(template_vault, NOT_WORSE)
+    unapproved = Refusal("suggestion_not_approved", "it was dismissed")
+    kind = _a_kind(template_vault, refused=unapproved)
+
+    result = _in_the_order(runner, template_vault, kind)
+
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert kind.asked == [("refused before?", True), ("keep, suggestion_not_approved", True)]
+    assert asked == []
+    assert (result.decision, result.scalar) == (LoopDecision.fail, None)
+    assert (recorded.stage, recorded.last_error) == (LoopStage.failed, "it was dismissed")
+    assert recorded.last_scalar != NOT_WORSE
+
+
+@pytest.mark.parametrize(
+    ("scalar", "evaluate", "lands", "reason"),
+    [
+        (WORSE, None, Landed("never asked"), "worse"),
+        (NOT_WORSE, _fails, Landed("never asked"), "evaluation_failed"),
+        (NOT_WORSE, None, Refusal("merge_conflicted", "in a page"), "merge_conflicted"),
+    ],
+    ids=["worse", "not evaluated", "cannot be merged"],
+)
+def test_a_refused_candidate_is_kept_under_the_lock_and_not_followed_up(
+    template_vault: Path,
+    scalar: float,
+    evaluate: Callable[..., object] | None,
+    lands: Landed | Refusal,
+    reason: str,
+) -> None:
+    runner, _ = _gate(template_vault, scalar, evaluate=evaluate)
+    kind = _a_kind(template_vault, lands=lands)
+
+    result = _in_the_order(runner, template_vault, kind)
+
+    assert kind.asked[-1] == (f"keep, {reason}", True)
+    assert ("after", False) not in kind.asked
+    assert (result.decision, result.message) == (LoopDecision.fail, "refused and kept")
+
+
+def test_a_checkout_moved_while_the_merge_was_tried_keeps_nothing_and_records_nothing(
+    template_vault: Path,
+) -> None:
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    conflicted = Refusal("merge_conflicted", "in a page")
+
+    def _a_person_moves_the_checkout() -> None:
+        run_git(template_vault, "checkout", "-q", "-b", PERSON_BRANCH)
+
+    kind = _a_kind(template_vault, lands=conflicted, while_landing=_a_person_moves_the_checkout)
+
+    with pytest.raises(KnoticaError) as waits:
+        _in_the_order(runner, template_vault, kind)
+
+    assert waits.value.code is ErrorCode.GIT_ERROR
+    assert kind.asked[-1] == ("land", True)
+    default = VaultVcs(template_vault).default_branch()
+    assert _tip(template_vault, PERSON_BRANCH) == _tip(template_vault, default)
 
 
 # --- whose published work a runner judges, and when ----------------------------------------------
