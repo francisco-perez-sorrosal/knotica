@@ -14,12 +14,14 @@ Two outcomes, and one hard rule between them:
   regressing other answers: merge it onto the default branch and auto-advance
   the linked suggestion ``approved -> ingested`` with a ``merged``
   ``gate_outcome``.
-* **refuse** -- the scalar regressed (the source diluted the wiki), or the source
-  cannot be merged: it conflicts with the default branch, shares no history with
-  it, or changes what the merge guard protects. The candidate branch is *renamed*
-  (never deleted) to ``loop/x/<topic>/source-<id8>``; the suggestion stays
-  ``approved`` (re-workable) and gains a ``refused`` ``gate_outcome`` that names
-  the reason. A regressed source also keeps a bounded per-question dilution diff.
+* **refuse** -- the scalar regressed (the source diluted the wiki); the source
+  cannot be merged, because it conflicts with the default branch, shares no
+  history with it, or changes what the merge guard protects; its evaluation
+  failed; or no approved suggestion stands behind it any more, which is looked up
+  before the evaluation and again before the merge. The candidate branch is
+  *renamed* (never deleted) to ``loop/x/<topic>/source-<id8>``; the suggestion
+  keeps its status and gains a ``refused`` ``gate_outcome`` that names the
+  reason. A regressed source also keeps a bounded per-question dilution diff.
   ``loop/x/*`` is pruned to the newest five per topic.
 * **never the arena.** A content-dilution regression is not prompt-fixable, and
   racing prompt variants against it risks a variant that *masks* the dilution --
@@ -37,6 +39,7 @@ functions that need it, mirroring ``loop.py``'s own discipline.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 # Branch-name literals + classify/parse helpers come from the single source of
@@ -86,6 +89,7 @@ if TYPE_CHECKING:
     from knotica.core.gate_inputs import GateInputs, RefusalReason
     from knotica.core.loop import EvalOutcome, LoopRunner
     from knotica.core.loop_state import LoopState
+    from knotica.core.records import SuggestionRecord
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,9 +97,11 @@ __all__ = [
     "QUARANTINE_BRANCH_PREFIX",
     "classify_candidate",
     "gate_source_candidate",
+    "handle_source_eval_failure",
     "handle_source_pass",
     "handle_source_refuse",
     "holds_the_baseline",
+    "refuse_unapproved_source",
     "require_default_checkout",
     "suggestion_id_from_branch",
 ]
@@ -134,12 +140,7 @@ def gate_source_candidate(
     """
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
-        # The span acted for the runner's topic; the merge or the quarantine and the stamp
-        # that follow change the candidate's, whose switch is its own.
-        refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
-        stored_now = read_loop_state(runner._store, runner._topic) or empty_loop_state(
-            runner._topic
-        )
+        stored_now = _state_to_end_on(runner, topic)
         if not holds_the_baseline(runner, stored_now, outcome):
             return handle_source_refuse(runner, stored_now, branch, sha, outcome)
         # The default branch's tip before the merge: what the grower diffs from.
@@ -149,6 +150,52 @@ def gate_source_candidate(
         return result
     _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result
+
+
+def refuse_unapproved_source(runner: "LoopRunner", branch: str, sha: str) -> LoopCycleResult | None:
+    """End a source that no approved suggestion stands behind, before anything is evaluated.
+
+    ``None`` when its suggestion is approved: the source goes on to its evaluation.
+    """
+    topic, id8 = _parse_candidate_branch(branch)
+    with runner._mutation_span():
+        found = _approved_suggestion(runner, topic, id8)
+        if not isinstance(found, _NotApproved):
+            return None
+        stored_now = _state_to_end_on(runner, topic)
+        return _keep_refused(
+            runner, stored_now, branch, sha, None, "suggestion_not_approved", found.detail
+        )
+
+
+def handle_source_eval_failure(
+    runner: "LoopRunner", branch: str, sha: str, exc: BaseException
+) -> LoopCycleResult:
+    """End a source whose evaluation raised: kept like any refused source, with no reading.
+
+    Left at ``loop/c/`` it could not be re-opened, and nothing would say on its suggestion
+    what became of it.
+    """
+    topic, _id8 = _parse_candidate_branch(branch)
+    with runner._mutation_span():
+        stored_now = _state_to_end_on(runner, topic)
+        detail = str(exc) or type(exc).__name__
+        return _keep_refused(runner, stored_now, branch, sha, None, "evaluation_failed", detail)
+
+
+def _state_to_end_on(runner: "LoopRunner", topic: str) -> "LoopState":
+    """The loop state stored now, once the vault may be written; raises while it may not.
+
+    Called under the lock before a source's branch, its suggestion or the wiki is touched, so
+    a source refused here waits at its candidate name exactly as it was.
+    """
+    # The span acted for the runner's topic; the merge or the quarantine and the stamp that
+    # follow change the candidate's, whose switch is its own.
+    refuse_if_switched_off(runner._vcs, Acting(runner.principal, topic))
+    # A person may have moved the checkout while the source was evaluated: every commit of an
+    # ending would land on their branch.
+    require_default_checkout(runner)
+    return read_loop_state(runner._store, runner._topic) or empty_loop_state(runner._topic)
 
 
 def holds_the_baseline(runner: "LoopRunner", stored: "LoopState", outcome: "EvalOutcome") -> bool:
@@ -180,30 +227,28 @@ def handle_source_pass(
 
     Lands the evaluated tip (:func:`_land`), then stamps the linked suggestion
     ``approved -> ingested`` with a ``merged`` ``gate_outcome``. A source that
-    cannot be merged is refused instead, with that reason. The
-    suggestion id is resolved *and re-checked for ``approved``* before the
-    merge, so neither a missing record nor one another writer moved out of
-    ``approved`` (a dismiss cascade, a heal) can leave a merged-but-unstamped
-    source behind: ``apply_gate_outcome``'s own status check runs after the
-    fast-forward and would refuse too late. The best-effort trainset grower
+    cannot be merged is refused instead, with that reason. So is one whose
+    suggestion is no longer ``approved``, looked up again before the merge
+    because another writer may have moved it during the evaluation:
+    ``apply_gate_outcome``'s own status check runs after the merge and would
+    leave a merged-but-unstamped source behind. The best-effort trainset grower
     (:func:`_grow_trainset_from_merge`) is the caller's to run, once the lock
     is released.
     """
-    from knotica.core.gapfill import (
-        GATE_VERDICT_MERGED,
-        apply_gate_outcome,
-        require_gate_mergeable,
-    )
+    from knotica.core.gapfill import GATE_VERDICT_MERGED, apply_gate_outcome
 
     topic, id8 = _parse_candidate_branch(branch)
-    suggestion_id = _resolve_suggestion_id(runner, topic, id8)
     # One atomic span brackets the merge and the load-bearing gate-outcome commit
     # so a concurrent pass cannot change the checked-out branch between them
     # (each step below opens its own span, which reuses this one reentrantly).
     with runner._mutation_span():
         # Inside the span so the status the merge is authorized against cannot
         # change between the check and the fast-forward.
-        require_gate_mergeable(runner._store, topic, suggestion_id)
+        found = _approved_suggestion(runner, topic, id8)
+        if isinstance(found, _NotApproved):
+            return _keep_refused(
+                runner, state, branch, sha, outcome, "suggestion_not_approved", found.detail
+            )
         result = _land(runner, state, branch, sha, outcome)
         if isinstance(result, CannotMerge):
             return _keep_refused(runner, state, branch, sha, outcome, result.reason, result.detail)
@@ -221,7 +266,7 @@ def handle_source_pass(
             runner._store,
             runner._root,
             topic,
-            suggestion_id,
+            found.suggestion_id,
             verdict=GATE_VERDICT_MERGED,
             gate_outcome=gate_outcome,
             principal=gate_principal(runner.principal),
@@ -321,7 +366,7 @@ def _keep_refused(
     state: "LoopState",
     branch: str,
     sha: str,
-    outcome: "EvalOutcome",
+    outcome: "EvalOutcome | None",
     reason: "RefusalReason",
     detail: str,
     *,
@@ -331,26 +376,30 @@ def _keep_refused(
 
     Renames ``loop/c/<topic>/source-<id8>`` -> ``loop/x/<topic>/source-<id8>``
     (kept, invisible to the ``loop/c/`` scan), stamps a ``refused``
-    ``gate_outcome`` on the still-``approved`` suggestion, prunes older quarantine
+    ``gate_outcome`` on its suggestion when there is one, prunes older quarantine
     branches, and records the failed cycle in loop-state. The candidate is
-    **never** raced through the arena.
+    **never** raced through the arena. ``outcome`` is ``None`` when no evaluation gave a
+    reading.
 
-    A refusal the merge decided is not stamped with the comparison's inputs: they do not hold
-    the default branch's state, so a new submission always runs the gate.
+    Only a refusal by reading is stamped with the comparison's inputs. They do not hold what
+    decided any other, so after one of those a new submission always runs the gate.
     """
     from knotica.core.gapfill import GATE_VERDICT_REFUSED, apply_gate_outcome
 
     topic, id8 = _parse_candidate_branch(branch)
-    suggestion_id = _resolve_suggestion_id(runner, topic, id8)
     worse = reason == "worse"
+    scalar = None if outcome is None else float(outcome.scalar)
 
     # One atomic span brackets the whole refusal git sequence (rename ->
     # quarantine-diff commit -> gate-outcome commit -> prune -> record) so a
     # concurrent pass cannot interleave its checkout/merge and misroute the
     # load-bearing commits. Called by the gate, it nests in the gate's span.
     with runner._mutation_span():
+        # Read first: a suggestions file that cannot be read stops here, with nothing moved.
+        suggestion = _suggestion_behind(runner, topic, id8)
         _drop_unmerged_result(runner, sha)
-        quarantine = quarantine_refused_source(runner, branch, topic, id8)
+        kept = quarantine_refused_source(runner, branch, topic, id8)
+        quarantine = kept.name
         if worse:
             commit_quarantine_diff(runner, quarantine, topic, id8, regressed)
         # The diff commit above briefly checked out the quarantine branch; verify
@@ -360,8 +409,8 @@ def _keep_refused(
         gate_outcome: dict[str, object] = {
             "verdict": GATE_VERDICT_REFUSED,
             REFUSAL_REASON_KEY: reason,
-            "scalar": float(outcome.scalar),
-            "baseline_scalar": float(state.baseline_scalar or 0.0),
+            "scalar": scalar,
+            "baseline_scalar": None if scalar is None else float(state.baseline_scalar or 0.0),
             "ref": quarantine,
             "reason": detail if worse else f"{reason.replace('_', ' ')}: {detail}",
             "regressed_questions": list(regressed),
@@ -370,16 +419,17 @@ def _keep_refused(
             # The quarantine ref, not ``sha``: the diff commit above already
             # landed there, and that ref is what a rework resumes from.
             gate_outcome[INPUTS_KEY] = _gate_inputs(runner, topic, quarantine, state).to_dict()
-        apply_gate_outcome(
-            runner._store,
-            runner._root,
-            topic,
-            suggestion_id,
-            verdict=GATE_VERDICT_REFUSED,
-            gate_outcome=gate_outcome,
-            principal=gate_principal(runner.principal),
-        )
-        prune_quarantine_branches(runner, quarantine)
+        if suggestion is not None:
+            apply_gate_outcome(
+                runner._store,
+                runner._root,
+                topic,
+                suggestion.suggestion_id,
+                verdict=GATE_VERDICT_REFUSED,
+                gate_outcome=gate_outcome,
+                principal=gate_principal(runner.principal),
+            )
+        prune_quarantine_branches(runner, kept)
         record_refusal_state(
             runner, state, branch, outcome, error=None if worse else f"{reason}: {detail}"
         )
@@ -389,7 +439,7 @@ def _keep_refused(
         branch=branch,
         sha=sha,
         decision=LoopDecision.fail,
-        scalar=float(outcome.scalar),
+        scalar=scalar,
         message=f"source refused{why}; quarantined at {quarantine}",
     )
 
@@ -519,28 +569,38 @@ def _gate_inputs(
     )
 
 
-def _resolve_suggestion_id(runner: "LoopRunner", topic: str, id8: str) -> str:
-    """Recover the full suggestion id an ``id8`` branch infix stands for.
+@dataclass(frozen=True)
+class _NotApproved:
+    """No approved suggestion stands behind a source; ``detail`` says what was found."""
 
-    Prefix-scans ``suggestions.jsonl`` and fails closed (raises) on a zero- or
-    multi-match: a source candidate must map to exactly one suggestion.
+    detail: str
+
+
+def _approved_suggestion(
+    runner: "LoopRunner", topic: str, id8: str
+) -> "SuggestionRecord | _NotApproved":
+    """The approved suggestion a source was ingested for, or why there is none."""
+    record = _suggestion_behind(runner, topic, id8)
+    if record is None:
+        return _NotApproved(f"{id8} names no single suggestion of the topic")
+    if record.status != "approved":
+        return _NotApproved(f"its suggestion is {record.status}, not approved")
+    return record
+
+
+def _suggestion_behind(runner: "LoopRunner", topic: str, id8: str) -> "SuggestionRecord | None":
+    """The one suggestion, whatever its status, that an ``id8`` branch infix stands for.
+
+    ``None`` when none has that prefix, and when several do: a source candidate must map to
+    exactly one suggestion, so neither is guessed.
     """
     from knotica.core.gapfill import suggestions_path
     from knotica.core.records import parse_suggestions_jsonl
 
     path = suggestions_path(topic)
     text = runner._store.read_text(path) if runner._store.exists(path) else ""
-    records = parse_suggestions_jsonl(text) if text.strip() else []
-    matches = [record.suggestion_id for record in records if record.suggestion_id.startswith(id8)]
-    if len(matches) != 1:
-        raise KnoticaError(
-            ErrorCode.SUGGESTION_NOT_FOUND,
-            f"the source candidate infix {id8!r} matches {len(matches)} suggestions in "
-            f"topic {topic!r}; a candidate must map to exactly one approved suggestion.",
-            fix="Re-open the ingest for a single approved suggestion via "
-            "`fill action=source_ingest_open`.",
-        )
-    return matches[0]
+    matches = [r for r in parse_suggestions_jsonl(text) if r.suggestion_id.startswith(id8)]
+    return matches[0] if len(matches) == 1 else None
 
 
 # ---------------------------------------------------------------------------

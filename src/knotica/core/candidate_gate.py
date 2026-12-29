@@ -408,7 +408,16 @@ def process_candidate(
     runner: "LoopRunner", state: LoopState, branch: str, sha: str
 ) -> LoopCycleResult:
     """Evaluate → gate → merge or revert one candidate tip."""
+    # Both gates import this module (for the merge, the principal), so they are imported where
+    # they are used.
+    from knotica.core import source_gate, work_gate
+
+    kind = classify_candidate(branch)
     runner._ensure_union_log_merge()
+    if kind == "source":
+        refused = source_gate.refuse_unapproved_source(runner, branch, sha)
+        if refused is not None:
+            return refused
     state = write_loop_state(
         runner._store,
         runner._root,
@@ -424,18 +433,15 @@ def process_candidate(
         principal=runner.principal,
     )
 
-    # Both gates import this module (for the merge, the principal), so they are imported where
-    # they are used.
-    from knotica.core import source_gate, work_gate
-
-    is_work = classify_candidate(branch) == "work"
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive
-        # Published work is kept under its own root, never left at ``loop/c/`` to be picked
+        # Content is kept under a root of its own, never left at ``loop/c/`` to be picked
         # first on every pass.
-        if is_work:
+        if kind == "work":
             return work_gate.handle_work_eval_failure(runner, state, branch, sha, exc)
+        if kind == "source":
+            return source_gate.handle_source_eval_failure(runner, branch, sha, exc)
         return _record_eval_failure(runner, state, branch, sha, exc)
 
     with discarded_clone(outcome.clone_root):
@@ -444,12 +450,12 @@ def process_candidate(
         # through the arena: content dilution is not prompt-fixable, and racing
         # could surface a prompt that masks it. The orchestration lives in
         # ``source_gate`` to keep it out of this file.
-        if source_gate.classify_candidate(branch) == "source":
+        if kind == "source":
             return source_gate.gate_source_candidate(runner, branch, sha, outcome)
 
         # Published work is judged as one change and kept when refused, never raced or
         # deleted; it returns before the prompt path's span below, which is prompt-only.
-        if is_work:
+        if kind == "work":
             return work_gate.gate_work_candidate(runner, state, branch, sha, outcome)
 
         # Decide against the baseline stored now, under the lock, not the one read before

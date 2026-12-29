@@ -3,7 +3,7 @@
 The first refusal of a source renames its candidate to ``loop/x/<topic>/source-<id8>``. A later
 one finds that name taken: it moves forward when the new tip contains the old one, and otherwise
 the older tip is first set aside as ``<name>.<sha12>``. The prune that follows never drops the
-source it has just kept.
+source it has just kept, nor the tip it has just set aside.
 """
 
 from __future__ import annotations
@@ -15,7 +15,11 @@ from pathlib import Path
 
 from knotica.core import source_ingest
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
-from knotica.core.source_quarantine import prune_quarantine_branches, quarantine_refused_source
+from knotica.core.source_quarantine import (
+    KeptSource,
+    prune_quarantine_branches,
+    quarantine_refused_source,
+)
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 from support.bound import LoopRunner, VaultVcs, gapfill, wrap_harness_result
@@ -56,7 +60,7 @@ def _runner(vault: Path) -> LoopRunner:
     return LoopRunner(vault, TOPIC, evaluate=_reads_worse)
 
 
-def _refuse(vault: Path, tip: str) -> str:
+def _refuse(vault: Path, tip: str) -> KeptSource:
     """Keep ``tip``, waiting at the candidate name, as the gate keeps a refused source."""
     run_git(vault, "branch", CANDIDATE, tip)
     return quarantine_refused_source(_runner(vault), CANDIDATE, TOPIC, ID8)
@@ -78,7 +82,7 @@ def test_a_tip_that_contains_the_kept_one_moves_the_name_forward(template_vault:
     second = _commit(template_vault, first, "reworked")
     _refuse(template_vault, first)
 
-    assert _refuse(template_vault, second) == KEPT
+    assert _refuse(template_vault, second) == KeptSource(KEPT)
 
     assert _kept_branches(template_vault) == {KEPT: second}
     assert not VaultVcs(template_vault).branch_exists(CANDIDATE)
@@ -142,20 +146,47 @@ def test_the_source_just_refused_is_kept_however_old_its_tip_is(template_vault: 
     run_git(template_vault, "branch", KEPT, _commit(template_vault, "HEAD", "oldest", day=1))
     others = _keep_others(template_vault, 2, 3, 4, 5, 6)
 
-    prune_quarantine_branches(_runner(template_vault), KEPT)
+    prune_quarantine_branches(_runner(template_vault), KeptSource(KEPT))
 
     assert set(_kept_branches(template_vault)) == {KEPT, *others[1:]}
 
 
-def test_a_set_aside_name_counts_among_the_five(template_vault: Path) -> None:
+def test_a_name_an_earlier_refusal_set_aside_counts_among_the_five(template_vault: Path) -> None:
     run_git(template_vault, "branch", KEPT, _commit(template_vault, "HEAD", "current", day=9))
     older = _commit(template_vault, "HEAD", "set aside", day=1)
     run_git(template_vault, "branch", _set_aside(older), older)
     others = _keep_others(template_vault, 2, 3, 4, 5)
 
-    prune_quarantine_branches(_runner(template_vault), KEPT)
+    prune_quarantine_branches(_runner(template_vault), KeptSource(KEPT))
 
     assert set(_kept_branches(template_vault)) == {KEPT, *others}
+
+
+def test_the_name_this_refusal_set_aside_is_kept_however_old_its_tip_is(
+    template_vault: Path,
+) -> None:
+    first = _commit(template_vault, "HEAD", "first try", day=1)
+    second = _commit(template_vault, "HEAD", "started over", day=2)
+    others = _keep_others(template_vault, 3, 4, 5, 6, 7)
+    _refuse(template_vault, first)
+
+    prune_quarantine_branches(_runner(template_vault), _refuse(template_vault, second))
+
+    assert set(_kept_branches(template_vault)) == {KEPT, _set_aside(first), *others[2:]}
+
+
+def test_a_name_an_interrupted_pass_set_aside_is_kept_by_the_refusal_that_ends_it(
+    template_vault: Path,
+) -> None:
+    first = _commit(template_vault, "HEAD", "first try", day=1)
+    second = _commit(template_vault, "HEAD", "started over", day=2)
+    others = _keep_others(template_vault, 3, 4, 5, 6, 7)
+    _refuse(template_vault, first)
+    run_git(template_vault, "branch", _set_aside(first), first)
+
+    prune_quarantine_branches(_runner(template_vault), _refuse(template_vault, second))
+
+    assert set(_kept_branches(template_vault)) == {KEPT, _set_aside(first), *others[2:]}
 
 
 # --- through the gate -----------------------------------------------------------------------------

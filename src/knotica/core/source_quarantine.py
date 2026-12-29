@@ -12,6 +12,7 @@ that drives the cycle, and each function expects the caller's mutation span.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from knotica.core.best_effort import best_effort
@@ -34,29 +35,44 @@ if TYPE_CHECKING:
 #: and suggestions).
 _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
 
-#: Quarantine branches kept per topic, the one just refused and the newest others
-#: (mirrors ``_prune_result_branches``).
+#: Quarantine branches kept per topic, those of the source just refused and the newest
+#: others (mirrors ``_prune_result_branches``).
 _QUARANTINE_KEEP = 5
 
 
-def quarantine_refused_source(runner: "LoopRunner", branch: str, topic: str, id8: str) -> str:
+@dataclass(frozen=True)
+class KeptSource:
+    """The branches one refusal leaves a source on.
+
+    ``name`` holds what was refused; ``set_aside`` the older tip it does not contain, if any.
+    """
+
+    name: str
+    set_aside: str | None = None
+
+
+def quarantine_refused_source(
+    runner: "LoopRunner", branch: str, topic: str, id8: str
+) -> KeptSource:
     """Rename the refused candidate ``branch`` to its kept name, dropping no commit.
 
     An earlier refusal of the same source still holds that name. The name moves forward
     when ``branch`` contains its tip; otherwise that tip is first set aside, so the forced
-    rename leaves every commit on a branch. Returns the kept name.
+    rename leaves every commit on a branch.
     """
     kept = quarantine_branch_name(topic, id8)
+    set_aside: str | None = None
     vcs = runner._vcs
     with runner._mutation_span():
         if vcs.branch_exists(kept):
             older = vcs.ref_sha(kept)
-            aside = set_aside_branch_name(kept, older)
-            # A pass that was killed here already set it aside.
-            if not (vcs.is_ancestor(older, branch) or vcs.is_ancestor(older, aside)):
-                vcs.create_branch(aside, older)
+            if not vcs.is_ancestor(older, branch):
+                set_aside = set_aside_branch_name(kept, older)
+                # A pass that was killed here already set it aside.
+                if not vcs.is_ancestor(older, set_aside):
+                    vcs.create_branch(set_aside, older)
         vcs.publish_branch(branch, kept, force=True)
-    return kept
+    return KeptSource(kept, set_aside)
 
 
 def commit_quarantine_diff(
@@ -120,22 +136,24 @@ def commit_quarantine_diff(
 
 
 def prune_quarantine_branches(
-    runner: "LoopRunner", refused: str, *, keep: int = _QUARANTINE_KEEP
+    runner: "LoopRunner", refused: KeptSource, *, keep: int = _QUARANTINE_KEEP
 ) -> None:
-    """Keep ``refused`` and the ``keep - 1`` newest others of its topic (best-effort).
+    """Keep the branches of ``refused`` and the newest others of its topic, ``keep`` in all.
 
-    A name set aside counts like any other. ``refused`` is never dropped, however old its
-    tip: the diff commit that would date it now is itself best-effort.
+    Best-effort. Neither branch of ``refused`` is dropped, however old its tip: the refusal
+    that made them would lose the commits it has just kept. A name an earlier refusal set
+    aside counts by its date like any other.
     """
-    prefix = f"{refused.rpartition('/')[0]}/"
+    spared = {name for name in (refused.name, refused.set_aside) if name is not None}
+    prefix = f"{refused.name.rpartition('/')[0]}/"
     with best_effort():
         others = [
             (runner._vcs.commit_timestamp(sha), name)
             for name, sha in runner._vcs.list_branch_tips(prefix)
-            if name != refused
+            if name not in spared
         ]
         others.sort(reverse=True)
-        for _timestamp, name in others[keep - 1 :]:
+        for _timestamp, name in others[keep - len(spared) :]:
             runner._safe_delete_branch(name)
 
 
@@ -143,15 +161,25 @@ def record_refusal_state(
     runner: "LoopRunner",
     state: "LoopState",
     branch: str,
-    outcome: "EvalOutcome",
+    outcome: "EvalOutcome | None",
     *,
     error: str | None = None,
 ) -> None:
     """Record the refused cycle in loop-state; ``error`` is why, when its reading is not.
 
     The candidate's cursor goes with its name, so the same commit published again under that
-    name is judged again.
+    name is judged again. ``outcome`` is ``None`` when no evaluation gave a reading, and the
+    last reading then stays as it was.
     """
+    reading: dict[str, object] = {}
+    note = ""
+    if outcome is not None:
+        reading = {
+            "last_scalar": float(outcome.scalar),
+            "last_generation": int(outcome.generation),
+            "last_harness_version": outcome.harness_version,
+        }
+        note = f" scalar={outcome.scalar:.4f}"
     cursors = {name: tip for name, tip in state.cursors.items() if name != branch}
     write_loop_state(
         runner._store,
@@ -159,9 +187,7 @@ def record_refusal_state(
         state.model_copy(
             update={
                 "stage": LoopStage.failed,
-                "last_scalar": float(outcome.scalar),
-                "last_generation": int(outcome.generation),
-                "last_harness_version": outcome.harness_version,
+                **reading,
                 "last_decision": LoopDecision.fail,
                 "candidate_branch": None,
                 "candidate_sha": None,
@@ -169,7 +195,7 @@ def record_refusal_state(
                 "cursors": cursors,
             }
         ),
-        title=f"source refused {branch} scalar={outcome.scalar:.4f}",
+        title=f"source refused {branch}{note}",
         # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
         principal=gate_principal(runner.principal),
     )

@@ -274,15 +274,12 @@ def test_a_passing_source_candidate_merges_and_auto_transitions_the_suggestion_t
     assert arena_calls == [], "a passing source candidate must never race the arena"
 
 
-def test_a_suggestion_moved_out_of_approved_is_refused_before_the_merge_not_after(
+def test_a_suggestion_moved_out_of_approved_refuses_its_source_before_the_merge(
     template_vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``apply_gate_outcome`` refuses a merge verdict on a non-approved record,
-    but it runs AFTER the fast-forward -- leaving the source in the vault, the
-    record un-stamped, and the gap unclosed: exactly the merged-but-unstamped
-    state the gate says cannot happen. The status check must precede ``_keep``."""
-    from knotica.core.errors import KnoticaError
-
+    """``apply_gate_outcome`` refuses a merge verdict on a non-approved record, but it runs
+    after the merge, which would leave the source in the vault and its gap unclosed. So the
+    status is checked first, and the source ends refused and kept."""
     store = LocalFSStore(template_vault)
     suggestion_id = _approved_suggestion(
         template_vault, store, qa_id="golden-withdrawn", gap_id="gap-withdrawn"
@@ -303,17 +300,18 @@ def test_a_suggestion_moved_out_of_approved_is_refused_before_the_merge_not_afte
         arena_score=lambda *_a, **_k: 0.0,
     )
     runner.set_baseline(0.80, harness_version="fake-source-gate")
-
-    with pytest.raises(KnoticaError):
-        runner.poll_once()
-
     vcs = VaultVcs(template_vault)
-    live_candidates = {branch for branch, _ in vcs.list_branch_tips("loop/c/")}
-    assert published_branch in live_candidates, (
-        "the refusal must come before the fast-forward, so the candidate branch is "
-        "still there to re-gate once the record is approved again"
-    )
-    assert _suggestion_record(store, suggestion_id).gate_outcome is None
+    tip = vcs.ref_sha(published_branch)
+
+    runner.poll_once()
+
+    assert not vcs.is_ancestor(tip, "HEAD"), "nothing of the source is merged"
+    assert dict(vcs.list_branch_tips("loop/x/")) == {
+        f"loop/x/{TOPIC}/source-{suggestion_id[:8]}": tip
+    }
+    record = _suggestion_record(store, suggestion_id)
+    assert record.status == "pending"
+    assert record.gate_outcome["refusal_reason"] == "suggestion_not_approved"
 
 
 # ---------------------------------------------------------------------------

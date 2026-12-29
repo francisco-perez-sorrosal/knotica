@@ -1,10 +1,14 @@
-"""A source that cannot be merged ends refused, in the pass that found it out.
+"""A source whose evaluation ended is merged or refused, in the pass that found it out.
 
 The gate merges the evaluated tip of a source, which carries the evaluation's own commit. A
 conflict with the default branch, a history that shares no commit with it and the merge guard each
 refuse the source with a reason, keep it whole and leave nothing pending. A collision on nothing but
 the files the evaluation wrote refuses nothing: the source's own tip is merged instead. A merge git
 fails for another cause leaves the source waiting.
+
+A source whose evaluation failed, and one that no approved suggestion stands behind any more, end
+refused and kept in the same way. A vault moved off its default branch while a source was evaluated
+cannot be written, so there the source waits, unchanged.
 
 No scenario calls a model: the evaluation is a stand-in that commits on a real clone.
 """
@@ -30,6 +34,7 @@ from support.vault import run_git
 
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_state import LoopStage, LoopState, loop_state_path, read_loop_state
+from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.store import LocalFSStore
 
@@ -54,20 +59,38 @@ def _published_source(vault: Path) -> tuple[str, str]:
     return suggestion_id, branch
 
 
-def _runner(vault: Path, evaluate: Callable[..., object] | None = None) -> LoopRunner:
+def _runner(
+    vault: Path,
+    evaluate: Callable[..., object] | None = None,
+    principal: Principal = TEST_PRINCIPAL,
+) -> LoopRunner:
     return LoopRunner(
         vault,
         TOPIC,
         evaluate=evaluate or evaluating(NOT_WORSE),
         branch_prefix="loop/c/",
         arena_enabled=False,
-        principal=TEST_PRINCIPAL,
+        principal=principal,
     )
 
 
 def _counted(evaluate: Callable[..., object], asked: list[str | None]) -> Callable[..., object]:
     def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
         asked.append(ref)
+        return evaluate(topic, source_root, ref)
+
+    return _evaluate
+
+
+def _failing(_topic: str, _source_root: Path, _ref: str | None) -> object:
+    raise RuntimeError("the judge gave no answer")
+
+
+def _while(happens: Callable[[], object], evaluate: Callable[..., object]) -> Callable[..., object]:
+    """``evaluate``, with ``happens`` done to the vault while it runs."""
+
+    def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
+        happens()
         return evaluate(topic, source_root, ref)
 
     return _evaluate
@@ -351,4 +374,162 @@ def test_a_merge_git_fails_for_another_cause_leaves_the_source_waiting_and_the_v
     assert in_the_way.read_text(encoding="utf-8") == "a draft nobody committed\n"
 
     in_the_way.unlink()
+    assert _runner(template_vault).poll_once().decision is LoopDecision.pass_
+
+
+# --- an evaluation that failed --------------------------------------------------------------------
+
+
+def test_a_source_whose_evaluation_failed_is_kept_whole_with_its_reason_and_no_reading(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+
+    result = _runner(template_vault, _failing).poll_once()
+
+    assert (result.acted, result.decision, result.scalar) == (True, LoopDecision.fail, None)
+    assert "evaluation_failed: the judge gave no answer" in result.message
+    assert _heads(template_vault, "loop/x/") == {_kept_name(suggestion_id): tip}
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert (outcome["verdict"], outcome["refusal_reason"]) == ("refused", "evaluation_failed")
+    assert (outcome["scalar"], outcome["baseline_scalar"]) == (None, None)
+    assert outcome["reason"] == "evaluation failed: the judge gave no answer"
+    assert "inputs" not in outcome, "a new submission always runs the gate"
+    assert _suggestion(template_vault, suggestion_id).status == "approved"
+
+
+def test_a_source_whose_evaluation_failed_is_paid_for_once(template_vault: Path) -> None:
+    _suggestion_id, branch = _published_source(template_vault)
+    before = _state(template_vault).last_scalar
+    asked: list[str | None] = []
+    runner = _runner(template_vault, _counted(_failing, asked))
+    runner.poll_once()
+
+    assert runner.poll_once().acted is False
+
+    assert len(asked) == 1
+    state = _state(template_vault)
+    assert branch not in state.cursors
+    assert (state.stage, state.candidate_branch) == (LoopStage.failed, None)
+    assert state.last_error == "evaluation_failed: the judge gave no answer"
+    assert state.last_scalar == before
+
+
+def test_a_failed_evaluation_is_recorded_as_the_gates_verdict(template_vault: Path) -> None:
+    _published_source(template_vault)
+    agent = Principal("agent", "claude-code", "mcp")
+
+    _runner(template_vault, _failing, principal=agent).poll_once()
+
+    for path in (loop_state_path(TOPIC), gapfill.suggestions_path(TOPIC)):
+        kind = "--format=%(trailers:key=Knotica-Principal-Kind,valueonly)"
+        assert run_git(template_vault, "log", "-1", kind, "--", path).strip() == "gate", path
+
+
+def test_an_evaluation_that_failed_without_words_is_named_by_its_error(
+    template_vault: Path,
+) -> None:
+    suggestion_id, _branch = _published_source(template_vault)
+
+    def _times_out(_topic: str, _source_root: Path, _ref: str | None) -> object:
+        raise TimeoutError
+
+    _runner(template_vault, _times_out).poll_once()
+
+    reason = _gate_outcome(template_vault, suggestion_id)["reason"]
+    assert reason == "evaluation failed: TimeoutError"
+
+
+# --- a source nobody approves any more ------------------------------------------------------------
+
+
+def _withdraw(vault: Path, suggestion_id: str) -> None:
+    gapfill.apply_decision(
+        LocalFSStore(vault), vault, TOPIC, suggestion_id, decision="withdraw", reason="not wanted"
+    )
+
+
+def test_a_source_with_no_approved_suggestion_ends_without_an_evaluation(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    _withdraw(template_vault, suggestion_id)
+    asked: list[str | None] = []
+
+    result = _runner(template_vault, _counted(evaluating(NOT_WORSE), asked)).poll_once()
+
+    assert asked == []
+    assert (result.acted, result.decision, result.scalar) == (True, LoopDecision.fail, None)
+    assert _heads(template_vault, "loop/c/") == {}
+    assert _heads(template_vault, "loop/x/") == {_kept_name(suggestion_id): tip}
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert (outcome["refusal_reason"], outcome["scalar"]) == ("suggestion_not_approved", None)
+    assert "pending" in str(outcome["reason"])
+    assert "inputs" not in outcome
+    assert _suggestion(template_vault, suggestion_id).status == "pending"
+
+
+def test_a_source_whose_suggestion_is_gone_is_kept_and_leaves_the_queue(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    _commit(template_vault, gapfill.suggestions_path(TOPIC), "")
+
+    result = _runner(template_vault).poll_once()
+
+    assert "suggestion_not_approved" in result.message
+    assert _heads(template_vault, "loop/c/") == {}
+    assert _heads(template_vault, "loop/x/") == {_kept_name(suggestion_id): tip}
+
+
+def test_a_source_whose_approval_is_withdrawn_during_the_evaluation_is_not_merged(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    evaluate = _while(lambda: _withdraw(template_vault, suggestion_id), evaluating(NOT_WORSE))
+
+    result = _runner(template_vault, evaluate).poll_once()
+
+    assert (result.decision, result.scalar) == (LoopDecision.fail, NOT_WORSE)
+    assert not VaultVcs(template_vault).is_ancestor(tip, "HEAD")
+    assert _heads(template_vault, "loop/x/") == {_kept_name(suggestion_id): tip}
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert outcome["refusal_reason"] == "suggestion_not_approved"
+    assert (outcome["scalar"], outcome["baseline_scalar"]) == (NOT_WORSE, BASELINE)
+    assert "inputs" not in outcome
+
+
+# --- a vault that cannot be written now -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "evaluate",
+    [
+        pytest.param(evaluating(NOT_WORSE), id="not worse"),
+        pytest.param(evaluating(WORSE), id="worse"),
+        pytest.param(_failing, id="failed"),
+    ],
+)
+def test_a_source_waits_unchanged_when_the_checkout_moved_while_it_was_evaluated(
+    template_vault: Path, evaluate: Callable[..., object]
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    default = VaultVcs(template_vault).default_branch()
+    moves = _while(lambda: run_git(template_vault, "checkout", "-q", "-b", "a-draft"), evaluate)
+
+    with pytest.raises(KnoticaError) as waits:
+        _runner(template_vault, moves).poll_once()
+
+    assert waits.value.code is ErrorCode.GIT_ERROR
+    assert VaultVcs(template_vault).current_branch() == "a-draft"
+    assert _tip(template_vault, "a-draft") == _tip(template_vault, default)
+    assert _heads(template_vault, "loop/") == {branch: tip}
+    assert _suggestion(template_vault, suggestion_id).gate_outcome is None
+
+    run_git(template_vault, "checkout", "-q", default)
     assert _runner(template_vault).poll_once().decision is LoopDecision.pass_
