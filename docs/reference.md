@@ -1224,8 +1224,8 @@ sub-action. There is no alias layer — the old flat names return an unknown-too
 | `gaps_read` | `fill action=gaps_read` | `topic` (req); `status="open"`, `cursor=""`, `limit=20`, `vault=""` | Paginated P1 gap queue — the stage *before* sources exist. `status` ∈ `open`\|`resolved`\|`dismissed`\|`all` (here `all` means all three, unlike `suggestions_read`). `limit` max `50`. Returns `origin_counts` alongside `status_counts`. |
 | `gapfill_discover` | `fill action=gapfill_discover` | `topic` (req); `max_gaps=0`, `confirm=""`, `vault=""` | **Billed, two-phase.** A bare call previews (`open_gaps`, `would_drain`, `provider_configured`, `estimated_cost`) and returns a single-use `confirm_nonce` with a 300 s `ttl`, spending nothing; only a call passing that nonce as `confirm` runs the search. `max_gaps=0` drains every open gap. Candidate URLs are canonicalized (SEP archive editions collapse to the living entry) and candidates the vault already stores as ingested sources are skipped, counted as `candidates_already_in_vault`; each drain also closes still-open queue records whose source is now in the vault or that duplicate one source per gap, counted as `stale_suggestions_closed`, and reports gaps whose every candidate the vault already holds as `gaps_fully_in_vault` (also stamped on each such gap record as `answered_in_vault_at`, and cleared again by the first drain that stages a suggestion for it, so the signal reaches Home without a drain). That queue-healing pass runs on **every** drain — zero open gaps and no provider key included. No provider key → stages nothing, `provider_configured=false`; the search chain also falls through a provider whose entire yield fails the URL floor rather than stopping on its empty result. |
 | `review_gap` | `fill action=review_gap` | `topic`, `gap_id`, `decision` (req); `reason=""`, `vault=""` | The human close over the gap queue. `decision=dismiss` requires a non-empty `reason` and is legal only from `open`; it also closes the gap's still-open suggestions (`pending`/`approved`/`deferred` become `rejected` with `gap dismissed: <reason>`) in the same commit, returning their ids as `cascaded_suggestion_ids`. An `approved` suggestion that already has a live `loop/c/` candidate branch is spared the cascade — the gate dispositions it, because it merges that branch before stamping the record. `decision=reopen` is legal only from `dismissed` and its `reason` is optional; it resurrects no suggestion — re-run discovery to re-propose sources, which now works: a cascade closure is marked `gap dismissed: ` and does **not** dedup a re-drain, while a human rejection of the source still does. Every refusal names the legal exit, not only the rule broken. Any other source status refuses with `INVALID_ARGUMENT`. The reason is persisted on the gap record (`decided_reason`) and survives a re-read. |
-| `source_ingest_open` | `fill action=source_ingest_open` | `topic`, `suggestion_id` (req), `vault=""` | Opens/resumes a private candidate context for one approved suggestion. Idempotent (same handle on reopen). |
-| `source_ingest_submit` | `fill action=source_ingest_submit` | `topic`, `suggestion_id` (req); `mode="dry-run"`, `vault=""` | Finalizes candidate ingest, drives the loop gate synchronously. `mode=apply` returns `merged`\|`refused`\|`blocked`. |
+| `source_ingest_open` | `fill action=source_ingest_open` | `topic`, `suggestion_id` (req), `vault=""` | Opens/resumes a private candidate context for one approved suggestion. Idempotent (same handle on reopen). `prior_gate_outcome` is what the gate last decided, its `refusal_reason` included (`null` before the first pass). |
+| `source_ingest_submit` | `fill action=source_ingest_submit` | `topic`, `suggestion_id` (req); `mode="dry-run"`, `vault=""` | Finalizes candidate ingest, drives the loop gate synchronously. `mode=apply` returns `merged`\|`refused`\|`blocked`; the first two carry `refusal_reason` (`null` when merged), and a failed evaluation is an error. See [How a source ends at the gate](#how-a-source-ends-at-the-gate). |
 | `session_status` | `fill action=session_status` | `topic`, `suggestion_id` (req); `vault=""` | Nine-state Fill session watch: `not_started`\|`waiting_on_client`\|`client_wrote`\|`rework_in_flight`\|`submitted`\|`merged`\|`refused`\|`blocked`\|`swept`. Returns `{state, stage_index, next.actor, gate_eligible, ...}`. Read-only, ≤3 git subprocesses worst case, called only while session is active. |
 | `ingest_activity_read` | `learn action=ingest_activity_read` | `topic=""`, `run_id=""`, `limit=120`, `vault=""` | Reads recent ingest-activity events for the dashboard. Read-only. |
 | `arena` | `improve action=arena` + `arena_action=` | `limit=20` | Actions: `status`, `history`. No — all read-only. |
@@ -1254,6 +1254,48 @@ of `mode`. `promote` is the only action writing outside the notes layer: `target
 (curated example, needs ≥1 live grounding page), `target=gap` (note's `intent` must be
 `dispute`/`gap`/`question`), or `target=golden` — **always rejected**, deferred to `golden`'s
 own `save` action.
+
+### How a source ends at the gate
+
+A source that the gate takes up is merged or refused in the same pass, unless the vault cannot be written then. So
+it does not hold up the candidates behind it, and is not paid for again on each pass. A refusal names one reason in `refusal_reason`:
+
+| `refusal_reason` | What happened | `scalar` and `baseline_scalar` |
+|---|---|---|
+| `worse` | The reading is worse than the baseline. | the two numbers |
+| `merge_guarded` | The merge guard refuses a file the source changes (see [Merges knotica refuses](#merges-knotica-refuses)). | the two numbers |
+| `merge_conflicted` | The source conflicts with the default branch, or shares no history with it. | the two numbers |
+| `evaluation_failed` | The evaluation ended with an error. | `null` |
+| `suggestion_not_approved` | No approved suggestion stands behind the source any more. This is looked up before the evaluation, which then does not run, and again before the merge. | `null`, or the two numbers when it was found before the merge |
+
+A sixth word, `floors_failed`, is reserved: no build writes it yet. A refusal stored before reasons were
+written has none, and reads `null`.
+
+- **A refused source is kept whole** under `loop/x/<topic>/source-<id8>`, and can be re-opened with `fill
+  action=source_ingest_open` while its suggestion is approved. The newest five of a topic are kept, the one just
+  refused always among them. When the source was refused before and the new version does not contain the old one,
+  the older one is first set aside as `source-<id8>.<sha12>`.
+- **What a submission answers.** `source_ingest_submit` with `mode=apply` answers from its own pass, never from what
+  an earlier one stored. A refusal is a result. A failed evaluation is a `GIT_ERROR` that says to re-open the source.
+  The same reason stands in the `gate_outcome` that `suggestions_read` answers.
+- **What a second submission does.** Only a `worse` refusal is answered again without an evaluation, and only while
+  the source, the golden set, the baseline and the instrument are what they were. After any other refusal the gate runs.
+- **The evaluation's own files are no conflict.** When the metrics file and the evaluations' folder are among what
+  collides, the source is merged without the evaluation's commit. If a page conflicts as well, the source is refused
+  and the page is the one named.
+- **After a conflict.** A re-opened source starts from where it was, so what conflicted conflicts again until the
+  wiki's newer state is merged into the session's copy.
+- **When a source waits instead.** It stays at `loop/c/`, unchanged, only while the vault cannot be written: the
+  topic was switched off for an unattended pass, another writer holds the lock, the build is below the vault's writer
+  floor, the checkout is off the default branch, or git failed for a cause knotica does not know. The next pass takes
+  it up again.
+
+**Changed answer.** A source that conflicts, or that the merge guard refuses, used to answer a `GIT_ERROR` and stay
+pending. It now answers `refused` with its reason. A client that treated that error as "submit again" should read
+`refusal_reason` instead.
+
+**Upgrade the dashboard with the server.** A refusal can now hold no reading: `scalar` and `baseline_scalar` are
+`null`. A dashboard page of an earlier release expects two numbers there and fails to show such a source.
 
 ## MCP resources and prompts
 
@@ -1985,7 +2027,7 @@ A verdict record removes the work's cursor entry. A republication of an unchange
 
 - `worse`: the reading is worse than the baseline.
 - `merge_guarded`: the merge guard refuses a file the work changes.
-- `merge_conflicted`: the merge conflicts on content with the default branch. The merge is aborted.
+- `merge_conflicted`: the merge conflicts on content with the default branch, and is aborted, or the work shares no history with it.
 - `evaluation_failed`: the evaluation raised. The work is kept under the failed name.
 
 A session reads the first three alike, as `refused`, and `evaluation_failed` as a failed evaluation.

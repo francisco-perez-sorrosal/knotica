@@ -8,7 +8,8 @@ private ingest session; the client then writes to it via the additive
 finalizes the session: ``mode="dry-run"`` previews readiness with zero side
 effects; ``mode="apply"`` publishes the candidate and synchronously drives the
 loop's gate for it (rather than waiting on the async watcher), returning the
-verdict -- merged, refused, or blocked on a missing gate baseline.
+verdict -- merged, refused with its reason, or blocked on a missing gate baseline.
+A failed evaluation has no verdict to return, so it is an error.
 
 Idempotent, but only over the question it actually answered. A stamped
 ``gate_outcome`` is replayed when the inputs it was computed from -- candidate
@@ -39,9 +40,14 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.gapfill import GATE_VERDICT_MERGED, GATE_VERDICT_REFUSED, suggestions_path
 from knotica.core.gapfill_session import SessionStatus, session_status
 from knotica.core.lint import lint_vault
-from knotica.core.loop import LoopRunner, build_loop_runner, harness_evaluate
+from knotica.core.loop import (
+    LoopCycleResult,
+    LoopRunner,
+    build_loop_runner,
+    harness_evaluate,
+)
 from knotica.core.loop_observe import declined_off_default
-from knotica.core.loop_state import read_loop_state
+from knotica.core.loop_state import LoopDecision, read_loop_state
 from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
@@ -97,9 +103,10 @@ _SUBMIT_DESCRIPTION = (
     "(quarantined with a per-question diff, never silently kept). mode=dry-run "
     "checks the candidate is lint-clean, has the source and ≥1 page, and reports "
     "whether the topic has a gate baseline. mode=apply seals the ingest, runs the "
-    "gate, and returns the verdict (merged, or refused with the top regressed "
-    "questions). Idempotent: re-submitting an UNCHANGED gated candidate replays "
-    "the prior verdict, flagged `cached: true`; if the candidate, the golden set, "
+    "gate, and returns the verdict (merged, or refused with its `refusal_reason` and "
+    "the top regressed questions). A failed evaluation is an error: the source is kept, "
+    "so re-open it and submit again. Idempotent: re-submitting an UNCHANGED gated "
+    "candidate replays the prior verdict, flagged `cached: true`; if the candidate, the golden set, "
     "the baseline or the harness moved since, it evaluates afresh. "
     "Requires the vault lock. mode=apply never fires from "
     "detection alone -- only after the user has explicitly confirmed the "
@@ -385,17 +392,31 @@ def _apply_payload(
             "reason": gate_eligible_reason,
         }
     published = source_ingest.publish_ingest(handle)
-    _run_gate(store, vault_path, topic, published, principal=principal)
+    ended = _run_gate(store, vault_path, topic, published, principal=principal)
     record = _require_suggestion(store, topic, suggestion_id)
-    if record.gate_outcome is None:
+    if not _is_the_verdict_of(ended, record.gate_outcome):
         raise KnoticaError(
             ErrorCode.GIT_ERROR,
             f"source_ingest_submit failed because the gate processed {published!r} "
-            "without producing a verdict (most likely a harness evaluation error).",
-            fix="Run `knotica tend doctor` to inspect the loop state and eval logs, "
-            "then retry `fill action=source_ingest_submit` with mode=apply.",
+            f"without producing a verdict: {ended.message}.",
+            fix="The source is kept with every commit. Clear the cause (`knotica tend doctor` "
+            "shows the loop state), re-open the source with `fill action=source_ingest_open`, "
+            "and submit it again: it is evaluated afresh.",
         )
     return _verdict_envelope("apply", topic, suggestion_id, record)
+
+
+def _is_the_verdict_of(ended: LoopCycleResult, stamped: dict[str, object] | None) -> bool:
+    """Whether ``stamped`` is the verdict the pass ``ended`` reached on its source.
+
+    A failed evaluation reached none, though its ending is stamped. An outcome that disagrees
+    with the pass is an earlier submission's: the pass stamped nothing.
+    """
+    if stamped is None or stamped.get(gate_inputs.REFUSAL_REASON_KEY) == "evaluation_failed":
+        return False
+    merged = ended.decision is LoopDecision.pass_
+    verdict = GATE_VERDICT_MERGED if merged else GATE_VERDICT_REFUSED
+    return stamped.get("verdict") == verdict and stamped.get("scalar") == ended.scalar
 
 
 def _run_gate(
@@ -405,8 +426,8 @@ def _run_gate(
     target_branch: str,
     *,
     principal: Principal,
-) -> None:
-    """Drive the loop's gate synchronously until ``target_branch`` is processed.
+) -> LoopCycleResult:
+    """Drive the loop's gate synchronously until ``target_branch`` is processed; that pass's result.
 
     ``principal`` is who submitted the ingest: the runner holds it, and the eval
     commit the pass fetches home carries it.
@@ -426,7 +447,7 @@ def _run_gate(
     for _ in range(_MAX_GATE_CYCLES):
         result = runner.poll_once()
         if result.branch == target_branch:
-            return
+            return result
         if not result.acted:
             break
     # A pass off the default branch declines at its entry; its own reason is the cause.
@@ -461,6 +482,8 @@ def _verdict_envelope(
         "suggestion_id": suggestion_id,
         "scalar": outcome.get("scalar"),
         "baseline_scalar": outcome.get("baseline_scalar"),
+        # ``None`` when merged, and for a refusal stamped before reasons were.
+        gate_inputs.REFUSAL_REASON_KEY: outcome.get(gate_inputs.REFUSAL_REASON_KEY),
         "suggestion_status": record.status,
     }
     if verdict == GATE_VERDICT_MERGED:
