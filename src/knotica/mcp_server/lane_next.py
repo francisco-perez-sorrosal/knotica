@@ -114,9 +114,11 @@ LANE_READ_VERBS: frozenset[str] = frozenset(
 #: attaches one. ``session``'s ``begin`` answers its own recommendation, and a second "what
 #: next" beside it would compete with it; the verb's ``claim`` and ``end`` write and keep
 #: the verb's block. ``floors``'s ``switch`` moves no rail, and the stage after its own is a
-#: billed compile. The reads of ``hot``, ``progress`` and ``goals`` are not listed: they
-#: answer the block today and keep it.
-READ_ACTIONS: frozenset[tuple[str, str]] = frozenset({("session", "begin"), ("floors", "switch")})
+#: billed compile; its ``read`` writes nothing. The reads of ``hot``, ``progress`` and
+#: ``goals`` are not listed: they answer the block today and keep it.
+READ_ACTIONS: frozenset[tuple[str, str]] = frozenset(
+    {("session", "begin"), ("floors", "switch"), ("floors", "read")}
+)
 
 
 def next_stage(lane: str, verb: str) -> dict[str, Any] | None:

@@ -1,6 +1,7 @@
 """``knotica improve floors``: the deterministic floors on the command line.
 
-The group holds ``replay`` and ``switch``, and with no subcommand only says how it is used.
+The group holds ``replay`` and ``switch``, and with no subcommand is the read of the recorded
+verdicts, which ``core.floors.recorded`` answers.
 
 ``replay`` prints what ``core.floors.replay`` judged of a vault's history and, given a seed, the
 audit list ``core.floors.audit`` draws. It writes nothing and calls no model. Given ``--within``,
@@ -15,8 +16,8 @@ the vault's place on disk, no colour is used and nothing is cut. The bytes are U
 locale says, and a ``--seed`` is taken as the bytes typed.
 
 Exit statuses: ``0`` the replay completed, whatever its verdicts, or the switch answered; ``1`` a
-topic the vault does not hold, a history git cannot read, or a switch the vault refused; ``2``
-misuse; ``3`` no vault configured. A switch asked for by anyone but a person exits ``6``.
+topic the vault does not hold, a history git cannot read, a switch the vault refused, a verdict
+that is not recorded, or a read that found a record it cannot read; ``2`` misuse; ``3`` no vault configured. A switch asked for by anyone but a person exits ``6``.
 """
 
 from __future__ import annotations
@@ -27,15 +28,19 @@ import json
 import math
 import sys
 import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime
 from fractions import Fraction
 from os import fsencode
+from pathlib import Path
+from textwrap import wrap
 from typing import Any, TextIO
 
 from knotica.cli import common
 from knotica.core.config import ConfigDiagnosis, ConfigState, diagnose
 from knotica.core.errors import ErrorCode, KnoticaError, transport_safe
 from knotica.core.floors.audit import AuditList, draw
+from knotica.core.floors.recorded import LIMIT_DEFAULT, LIMIT_MAX, read_answer, read_request
 from knotica.core.floors.replay import (
     JudgedRun,
     Progress,
@@ -59,13 +64,17 @@ from knotica.store import LocalFSStore
 
 __all__ = ["configure", "run"]
 
+_GROUP_PROG = "knotica improve floors"
 _PROG = "knotica improve floors replay"
 _SWITCH_PROG = "knotica improve floors switch"
 _SCHEMA_VERSION = 1
 _SUBCOMMAND = "floors_command"
+#: Where the group's own flags, the read's, are stored: one before a subcommand is refused.
+_READ_PREFIX = "read_"
 _GROUP_DESCRIPTION = """\
 The floors are four checks a change to a topic must stand on: traceability, quotations,
-structure and source preservation. They call no model."""
+structure and source preservation. They call no model. With no subcommand, read the verdicts
+recorded of a topic's candidates (--topic): read-only."""
 _DESCRIPTION = """\
 Judge each commit of the default branch's own line that changes a page, by the four floors,
 against its first parent. With --within, commits that follow one another closely are judged as
@@ -108,14 +117,48 @@ def configure(
     parser = subparsers.add_parser(
         "floors",
         parents=[common.common_parent(nested=True)],
-        help="judge a vault's history by the deterministic floors, or let them refuse",
+        help="read the floors' verdicts, replay them over history, or let them refuse",
         description=_GROUP_DESCRIPTION,
     )
     parser.set_defaults(floors_parser=parser)
+    _add_read_flags(parser)
     group = parser.add_subparsers(dest=_SUBCOMMAND, metavar="<subcommand>")
     _add_replay(group)
     _add_switch(group)
     return parser
+
+
+def _add_read_flags(parser: argparse.ArgumentParser) -> None:
+    # Left unset when not passed, so the lane's own ``--topic`` is not written over.
+    parser.add_argument("--topic", metavar="NAME", default=argparse.SUPPRESS, help="the topic")
+    words = (
+        ("vault", "NAME", "a configured vault's name (default: the configured default vault)"),
+        ("outcome", "VALUE", f"list one outcome alone: {', '.join(Outcome)} (default: all)"),
+        ("verdict", "ID", "show one recorded verdict in full"),
+    )
+    for name, metavar, said in words:
+        parser.add_argument(f"--{name}", dest=f"{_READ_PREFIX}{name}", metavar=metavar, help=said)
+    parser.add_argument(
+        "--seed",
+        dest="read_seed",
+        type=_seed,
+        metavar="TEXT",
+        help="draw an audit list from the recorded verdicts with this text (default: no list)",
+    )
+    parser.add_argument(
+        "--limit",
+        dest="read_limit",
+        type=int,
+        metavar="N",
+        help=f"rows of the list, 1 to {LIMIT_MAX} (default: {LIMIT_DEFAULT})",
+    )
+    parser.add_argument(
+        "--json",
+        dest="read_json",
+        action="store_true",
+        default=None,
+        help="print the answer as one JSON document on standard output (default: off, text)",
+    )
 
 
 def _add_replay(group: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -206,15 +249,85 @@ def _add_switch(group: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def run(args: argparse.Namespace) -> int:
-    """Replay, switch, or say how the group is used."""
-    match getattr(args, _SUBCOMMAND, None):
-        case "replay":
-            return _run_replay(args)
-        case "switch":
-            return _run_switch(args)
-        case _:
-            args.floors_parser.print_help(sys.stderr)
-            return common.EXIT_MISUSE
+    """Read the verdicts, replay, or switch."""
+    subcommand = getattr(args, _SUBCOMMAND, None)
+    if subcommand is None:
+        return _run_read(args)
+    astray = [
+        f"--{name.removeprefix(_READ_PREFIX)}"
+        for name, value in vars(args).items()
+        if name.startswith(_READ_PREFIX) and value is not None
+    ]
+    if astray:
+        parser: argparse.ArgumentParser = args.floors_parser
+        parser.error(
+            f"{', '.join(astray)} before {subcommand!r} belongs to the read of the verdicts;"
+            f" type it after {subcommand!r}"
+        )
+    return _run_replay(args) if subcommand == "replay" else _run_switch(args)
+
+
+def _run_read(args: argparse.Namespace) -> int:
+    console = common.console_from_args(args, err=_messages())
+    topic = getattr(args, "topic", None)
+    if topic is None:
+        args.floors_parser.print_help(_messages())
+        console.error(f"{_GROUP_PROG}: error: the following arguments are required: --topic")
+        return common.EXIT_MISUSE
+    try:
+        request = read_request(
+            outcome=args.read_outcome or "",
+            verdict_id=args.read_verdict or "",
+            seed=args.read_seed or "",
+            limit=LIMIT_DEFAULT if args.read_limit is None else args.read_limit,
+        )
+    except KnoticaError as refusal:
+        return _refused(console, _GROUP_PROG, refusal)
+    answer = _asked_and_printed(
+        console,
+        _GROUP_PROG,
+        named=args.read_vault,
+        topic=topic,
+        ask=lambda root: read_answer(LocalFSStore(root), root, topic=topic, request=request),
+        as_json=args.read_json,
+        in_words=_read_lines,
+    )
+    if isinstance(answer, int):
+        # The arguments passed above, so what the vault refuses now is no misuse.
+        return common.EXIT_ERROR if answer == common.EXIT_MISUSE else answer
+    skipped = answer.get("floors", {}).get("verdicts", {}).get("state") == "unreadable"
+    return common.EXIT_ERROR if skipped else common.EXIT_SUCCESS
+
+
+def _asked_and_printed(
+    console: common.Console,
+    prog: str,
+    *,
+    named: str | None,
+    topic: str,
+    ask: Callable[[Path], dict[str, Any]],
+    as_json: bool | None,
+    in_words: Callable[[dict[str, Any]], list[str]],
+) -> dict[str, Any] | int:
+    """Print and return what ``ask`` answers, or return the exit status of a refusal, said."""
+    diagnosis = diagnose(vault=named)
+    if diagnosis.vault is None:
+        return _not_configured(console, prog, diagnosis, named=named is not None)
+    try:
+        answer = ask(diagnosis.vault.path)
+    except KnoticaError as refusal:
+        if refusal.code is ErrorCode.TOPIC_NOT_FOUND:
+            return _no_such_topic(console, prog, diagnosis.vault.name, topic)
+        return _refused(console, prog, refusal)
+    except GitError:
+        unread = KnoticaError(ErrorCode.GIT_ERROR, "git cannot read the vault's default branch.")
+        return _refused(console, prog, unread)
+    _set_utf8(console.out)
+    if as_json:
+        console.data(json.dumps(transport_safe(answer), ensure_ascii=False, indent=2))
+    else:
+        console.data("\n".join(in_words(answer)))
+    return answer
 
 
 def _messages() -> TextIO:
@@ -279,36 +392,27 @@ def _run_switch(args: argparse.Namespace) -> int:
             wrong=args.wrong,
         )
     except KnoticaError as refusal:
-        return _refused(console, refusal)
-    diagnosis = diagnose(vault=args.vault)
-    if diagnosis.vault is None:
-        return _not_configured(console, _SWITCH_PROG, diagnosis, named=args.vault is not None)
-    root = diagnosis.vault.path
-    try:
-        answer = switch_floors(
+        return _refused(console, _SWITCH_PROG, refusal)
+    answer = _asked_and_printed(
+        console,
+        _SWITCH_PROG,
+        named=args.vault,
+        topic=topic,
+        ask=lambda root: switch_floors(
             LocalFSStore(root),
             root,
             topic=topic,
             request=request,
             principal=common.principal_from_args(args),
-        )
-    except KnoticaError as refusal:
-        if refusal.code is ErrorCode.TOPIC_NOT_FOUND:
-            return _no_such_topic(console, _SWITCH_PROG, diagnosis.vault.name, topic)
-        return _refused(console, refusal)
-    except GitError:
-        unread = KnoticaError(ErrorCode.GIT_ERROR, "git cannot read the vault's default branch.")
-        return _refused(console, unread)
-    _set_utf8(console.out)
-    if args.json:
-        console.data(json.dumps(transport_safe(answer), ensure_ascii=False, indent=2))
-    else:
-        console.data("\n".join(_printable(line) for line in _switch_lines(answer)))
-    return common.EXIT_SUCCESS
+        ),
+        as_json=args.json,
+        in_words=_switch_lines,
+    )
+    return answer if isinstance(answer, int) else common.EXIT_SUCCESS
 
 
-def _refused(console: common.Console, refusal: KnoticaError) -> int:
-    console.error(_printable(f"{_SWITCH_PROG}: {refusal.code.value}: {refusal.message}"))
+def _refused(console: common.Console, prog: str, refusal: KnoticaError) -> int:
+    console.error(_printable(f"{prog}: {refusal.code.value}: {refusal.message}"))
     console.error(_printable(f"To fix: {refusal.fix}"))
     misused = refusal.code is ErrorCode.INVALID_ARGUMENT
     return common.EXIT_MISUSE if misused else common.EXIT_ERROR
@@ -352,7 +456,8 @@ def _progress(console: common.Console) -> Progress:
 
 
 def _drawn(topic: TopicReplay, seed: str | None) -> AuditList | None:
-    return None if seed is None else draw((one.verdict for one in topic.judged), seed)
+    judged = ((one.verdict.id, one.verdict.outcome) for one in topic.judged)
+    return None if seed is None else draw(judged, seed)
 
 
 # --- the document ---------------------------------------------------------------------------------
@@ -538,6 +643,90 @@ def _audit_lines(topic: TopicReplay, audit: AuditList, within: int) -> list[str]
     return lines
 
 
+# --- the read's text ------------------------------------------------------------------------------
+
+
+def _read_lines(answer: dict[str, Any]) -> list[str]:
+    """One of the read's three answers in words, within the terminal's width."""
+    if "items" in answer:
+        lines = [*_head_lines(answer["topic"], answer["floors"]), *_row_lines(answer)]
+    elif "audit" in answer:
+        head = _head_lines(answer["topic"], answer["floors"])
+        lines = [*head, "", *_outline({"audit": answer["audit"]})]
+    else:
+        lines = _outline(answer)
+    width = common.columns(wide=False)
+    return [shown for line in lines for shown in _wrapped(_printable(line), width)]
+
+
+def _outline(value: dict[str, Any] | list[Any] | tuple[Any, ...], indent: str = "") -> list[str]:
+    """``value`` as indented lines, a field a line and nothing left out."""
+    if isinstance(value, dict):
+        fields = [(f"{_words(name)}:", held) for name, held in value.items()]
+    else:
+        fields = [("-", held) for held in value]
+    lines = []
+    for label, held in fields:
+        if isinstance(held, dict | list | tuple) and held:
+            lines += [f"{indent}{label}", *_outline(held, f"{indent}  ")]
+        else:
+            lines.append(f"{indent}{label} {'none' if held in (None, [], ()) else held}")
+    return lines
+
+
+def _wrapped(line: str, width: int) -> list[str]:
+    """``line`` over as many lines as it takes, its indent kept; a word, an id too, is never cut."""
+    indent = line[: len(line) - len(line.lstrip())]
+    return wrap(
+        line,
+        width,
+        subsequent_indent=f"{indent}  ",
+        break_long_words=False,
+        break_on_hyphens=False,
+    ) or [""]
+
+
+def _head_lines(topic: str, floors: dict[str, Any]) -> list[str]:
+    effect = "refuses a candidate" if floors["switch"] == "on" else "only reports"
+    verdicts = floors["verdicts"]
+    if verdicts["state"] == "counted":
+        outcomes = ", ".join(f"{verdicts[one.value]} {_words(one.value)}" for one in Outcome)
+        counted = f"{verdicts['total']} verdicts: {outcomes}"
+    else:
+        counted = f"verdicts unreadable ({_words(verdicts['reason'])})"
+    return [
+        f"{topic}: the floors' switch is {floors['switch']}, so a failed floor {effect}",
+        counted,
+    ]
+
+
+def _row_lines(answer: dict[str, Any]) -> list[str]:
+    lines = []
+    for row in answer["items"]:
+        lines += ["", _summary_line(row)]
+        if row["failed_floors"]:
+            lines.append(f"          {', '.join(map(_words, row['failed_floors']))}")
+        lines.append(f"          {row['id']}")
+        if row["superseded_by"] is not None:
+            lines.append(f"          replaced by {row['superseded_by']}")
+    left = answer["total_count"] - len(answer["items"])
+    if left:
+        lines += ["", f"{left} more not shown; --limit takes up to {LIMIT_MAX}"]
+    if answer["skipped"]:
+        lines += ["", f"{answer['skipped']} records could not be read and are not listed"]
+    return lines
+
+
+def _summary_line(row: dict[str, Any]) -> str:
+    named = row.get("work_item") or row.get("suggestion_id")
+    when = row["judged_at"][:16].replace("T", " ") + "Z"
+    result = row["result"]
+    ended = _words(result["state"])
+    if "refusal_reason" in result:
+        ended += f" ({_words(result['refusal_reason'])})"
+    return f"{_words(row['outcome']):<9} {row['kind']} {named}  {when}  {ended}"
+
+
 # --- the switch's text ----------------------------------------------------------------------------
 
 
@@ -549,7 +738,7 @@ def _switch_lines(answer: dict[str, Any]) -> list[str]:
         if condition.get("audited") is not None:
             head += f": {condition['audited']} audited, {condition['wrong']} wrong"
         lines += ["", f"  {head}", f"    {condition['says']}"]
-    return [*lines, "", _done_line(answer)]
+    return [_printable(line) for line in [*lines, "", _done_line(answer)]]
 
 
 def _recorded_lines(answer: dict[str, Any]) -> list[str]:

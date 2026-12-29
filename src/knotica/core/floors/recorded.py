@@ -13,6 +13,10 @@ tree and one batch of files, however many topics are asked for. What stands in a
 in their folder's, and is none is never passed by: a commit's verdict is refused beside one, a list
 names it, and a topic that holds one has no counts. Git's own failure is a ``GitError``, never an
 empty answer.
+
+:func:`read_answer` is what the verdicts' read answers: a list, one verdict in full, or an audit
+list. Of the verdicts on one candidate, one **stands**, and it is not merely the newest: a switch
+turned there and back makes an earlier one the answer again.
 """
 
 from __future__ import annotations
@@ -20,10 +24,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, get_args
+from pathlib import PurePath
+from typing import Annotated, Any, Literal, NamedTuple, get_args
 
 from pydantic import (
     AwareDatetime,
@@ -37,22 +43,41 @@ from pydantic import (
     model_validator,
 )
 
-from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.floors.verdict import Finding, Floor, Outcome, Verdict, document, replay_id
+from knotica.core.errors import ErrorCode, KnoticaError, ok
+from knotica.core.floors.audit import draw
+from knotica.core.floors.verdict import (
+    RULES_VERSION,
+    Finding,
+    Floor,
+    Outcome,
+    Verdict,
+    document,
+    replay_id,
+)
 from knotica.core.kept_whole import Parsed
+from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
+from knotica.core.topics import require_topic
+from knotica.core.trial_merge import wiki_digest
 from knotica.core.vault_layout import VERDICT_RECORDS_FOLDER
-
-if TYPE_CHECKING:
-    from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import VaultVcs
+from knotica.search.cursor import Cursor, InvalidCursorError, decode_cursor, encode_cursor
+from knotica.store import VaultStore
 
 __all__ = [
     "FATE_FIELDS",
+    "LIMIT_DEFAULT",
+    "LIMIT_MAX",
+    "LIMIT_MIN",
+    "AuditDraw",
     "ComparedReason",
     "ComparedRefusal",
     "DecidedFrom",
     "Fate",
+    "ListVerdicts",
     "MergedFate",
+    "OneVerdict",
+    "ReadRequest",
     "SourceSubject",
     "Subject",
     "SwitchState",
@@ -64,18 +89,26 @@ __all__ = [
     "WaitingFate",
     "WorkSubject",
     "committed_record",
+    "floors_shown",
     "new_record",
     "parsed_record",
+    "read_answer",
+    "read_request",
     "read_verdicts",
     "record_unreadable",
     "verdict_by_id",
     "verdict_for_commit",
     "verdict_record_path",
+    "verdict_rows",
 ]
 
 SCHEMA_VERSION = 1
 _RECORD_SUFFIX = ".json"
 _DIGEST_CHARS_IN_AN_ID = 8
+
+#: The rows of one page of the list.
+LIMIT_MIN, LIMIT_DEFAULT, LIMIT_MAX = 1, 20, 50
+_CURSOR_ORDER = "judged-newest-first"
 
 #: The state of a topic's floors' switch.
 SwitchState = Literal["on", "off"]
@@ -502,3 +535,260 @@ def _in_order(found: Iterable[VerdictRecord | UnreadableRecord]) -> TopicVerdict
         tuple(sorted(records, key=lambda record: (record.judged_at, record.id), reverse=True)),
         tuple(one for one in every if isinstance(one, UnreadableRecord)),
     )
+
+
+# --- the verdicts' read ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListVerdicts:
+    """A page of the list, newest first; ``outcome`` keeps one outcome alone."""
+
+    outcome: Outcome | None
+    limit: int
+    cursor: str
+
+
+@dataclass(frozen=True)
+class OneVerdict:
+    verdict_id: str
+
+
+@dataclass(frozen=True)
+class AuditDraw:
+    seed: str
+
+
+ReadRequest = ListVerdicts | OneVerdict | AuditDraw
+
+
+def read_request(
+    *,
+    outcome: str = "",
+    verdict_id: str = "",
+    seed: str = "",
+    limit: int = LIMIT_DEFAULT,
+    cursor: str = "",
+) -> ReadRequest:
+    """The one form these arguments ask for, or ``INVALID_ARGUMENT``. It reads no vault."""
+    asked = [bool(verdict_id), bool(seed), bool(outcome or cursor)]
+    if sum(asked) > 1:
+        raise _bad_argument(
+            "verdict_id, seed, and outcome or cursor are three forms of the read, and two were given",
+            "Pass verdict_id alone, seed alone, or outcome and cursor.",
+        )
+    if not LIMIT_MIN <= limit <= LIMIT_MAX:
+        raise _bad_argument(
+            f"limit must be in {LIMIT_MIN}..{LIMIT_MAX}, got {limit}",
+            f"Pass limit between {LIMIT_MIN} and {LIMIT_MAX}.",
+        )
+    if outcome and outcome not in tuple(Outcome):
+        words = ", ".join(Outcome)
+        raise _bad_argument(
+            f"outcome must be one of {words}, got {outcome!r}", f"Pass outcome as one of: {words}."
+        )
+    if verdict_id:
+        return OneVerdict(verdict_id)
+    if seed:
+        return AuditDraw(seed)
+    return ListVerdicts(Outcome(outcome) if outcome else None, limit, cursor)
+
+
+def read_answer(
+    store: VaultStore, vault_root: str | PurePath, *, topic: str, request: ReadRequest
+) -> dict[str, Any]:
+    """What the verdicts' read answers for ``topic``. It writes nothing.
+
+    Raises:
+        KnoticaError: ``TOPIC_NOT_FOUND``; for one verdict ``INVALID_ARGUMENT`` when the id names
+            no record and ``RECORD_UNREADABLE`` when its file is none; for a list
+            ``INVALID_CURSOR``.
+        GitError: git cannot read the default branch.
+    """
+    # Imported here: the switch's reader is built on this module's types.
+    from knotica.core.floors.switch import read_switches, state_of
+
+    vcs = VaultVcs(vault_root)
+    name = _topic_at_the_tip(store, vcs, topic)
+    switch = state_of(read_switches(vcs, [name])[name])
+    wiki = wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
+    if isinstance(request, OneVerdict):
+        return ok(_one_verdict(vcs, name, request.verdict_id, switch, wiki))
+    found = read_verdicts(vcs, [name])[name]
+    answer: dict[str, Any] = {"topic": name, "floors": floors_shown(switch, found)}
+    if isinstance(request, AuditDraw):
+        drawn = draw(_one_of_each_candidate(found.records, switch, wiki), request.seed)
+        answer["audit"] = {
+            "seed": drawn.seed,
+            "failed": list(drawn.failed),
+            "passed": list(drawn.passed),
+        }
+        return ok(answer)
+    rows = verdict_rows(found.records, switch, wiki)
+    return ok({**answer, **_page(rows, request), "skipped": len(found.unreadable)})
+
+
+def floors_shown(switch: SwitchState, found: TopicVerdicts | None) -> dict[str, Any]:
+    """A topic's switch and its recorded verdicts by outcome; ``found`` is ``None`` when git
+    could not read them. Numbers that are unknown are stated so, never as zero."""
+    counts = None if found is None else found.by_outcome
+    if found is None or counts is None:
+        reason = "read_failed" if found is None else "malformed"
+        return {"switch": switch, "verdicts": {"state": "unreadable", "reason": reason}}
+    by_word = {outcome.value: count for outcome, count in counts.items()}
+    counted = {"state": "counted", "total": len(found.records), **by_word}
+    return {"switch": switch, "verdicts": counted}
+
+
+def verdict_rows(
+    records: Sequence[VerdictRecord], switch: SwitchState, wiki: str
+) -> list[dict[str, Any]]:
+    """The row of each of ``records``, which come newest first, under the current ``switch`` and
+    the digest ``wiki`` of the wiki's state."""
+    replaced = _replaced_by(records, switch, wiki)
+    return [_row(record, replaced[record.id]) for record in records]
+
+
+def _topic_at_the_tip(store: VaultStore, vcs: VaultVcs, topic: str) -> str:
+    """The topic's name, when the default branch holds a folder spelled so: the disk may find one
+    under another letter case, and no record is kept under that spelling."""
+    with suppress(TopicNotFoundError):
+        name = require_topic(store, topic)
+        held = vcs.tree_entries(vcs.ref_sha(vcs.default_ref()))
+        if any(path.startswith(f"{name}/") for path in held):
+            return name
+    raise KnoticaError(ErrorCode.TOPIC_NOT_FOUND, f"No topic named '{topic}' exists in the vault.")
+
+
+# --- which verdict of a candidate stands --------------------------------------------------------------
+
+
+def _by_candidate(records: Iterable[VerdictRecord]) -> list[list[VerdictRecord]]:
+    """``records``, newest first, gathered by the candidate's commit and kept in that order."""
+    gathered: dict[str, list[VerdictRecord]] = {}
+    for record in records:
+        gathered.setdefault(record.verdict.commit, []).append(record)
+    return list(gathered.values())
+
+
+def _standing(records: Sequence[VerdictRecord], switch: SwitchState, wiki: str) -> VerdictRecord:
+    """Which of one candidate's ``records``, newest first, stands.
+
+    A merge is final, so the verdict it was merged under stands. Otherwise the one of the current
+    rules, switch and wiki, unless a later one was given an ending since. With none of those, the
+    newest.
+    """
+    merged = next((one for one in records if isinstance(one.fate, MergedFate)), None)
+    if merged is not None:
+        return merged
+    today = DecidedFrom(records[0].verdict.commit, wiki, RULES_VERSION, switch)
+    current = next((one for one in records if one.decided_from == today), None)
+    if current is None:
+        return records[0]
+    later = records[: records.index(current)]
+    return next((one for one in later if not isinstance(one.fate, WaitingFate)), current)
+
+
+def _replaced_by(
+    records: Sequence[VerdictRecord], switch: SwitchState, wiki: str
+) -> dict[str, str | None]:
+    """For each record's id, the id of the verdict that replaced it: none for the one that
+    stands, else the next later one, and for the newest the one that stands."""
+    replaced: dict[str, str | None] = {}
+    for its in _by_candidate(records):
+        standing = _standing(its, switch, wiki)
+        for place, record in enumerate(its):
+            successor = its[place - 1] if place else standing
+            replaced[record.id] = None if record is standing else successor.id
+    return replaced
+
+
+def _one_of_each_candidate(
+    records: Iterable[VerdictRecord], switch: SwitchState, wiki: str
+) -> list[tuple[str, Outcome]]:
+    """What an audit draws from: of each candidate judged under the current rules, its newest
+    failed verdict when it has one, else the one that stands."""
+    current = (one for one in records if one.verdict.rules_version == RULES_VERSION)
+    taken = []
+    for its in _by_candidate(current):
+        failed = next((one for one in its if one.verdict.outcome is Outcome.FAILED), None)
+        one = failed or _standing(its, switch, wiki)
+        taken.append((one.id, one.verdict.outcome))
+    return taken
+
+
+# --- what the read shows ------------------------------------------------------------------------------
+
+
+def _row(record: VerdictRecord, superseded_by: str | None) -> dict[str, Any]:
+    return {
+        "id": record.id,
+        **record.subject.model_dump(),
+        "commit": record.verdict.commit,
+        "judged_at": record.judged_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "outcome": record.verdict.outcome.value,
+        "failed_floors": [floor.value for floor in record.failed_floors],
+        "switch": record.switch,
+        "result": record.fate.model_dump(mode="json"),
+        "superseded_by": superseded_by,
+    }
+
+
+def _one_verdict(
+    vcs: VaultVcs, topic: str, verdict_id: str, switch: SwitchState, wiki: str
+) -> dict[str, Any]:
+    """One record in full: the verdict in the published shape, with all its row says but the
+    failed floors, which the floors themselves show."""
+    record = verdict_by_id(vcs, topic, verdict_id)
+    if record is None:
+        raise _bad_argument(
+            f"no verdict of {topic} is recorded under the id {verdict_id!r}",
+            "Read the list for the recorded ids; a replay's verdict is not recorded.",
+        )
+    rows = verdict_rows(read_verdicts(vcs, [topic])[topic].records, switch, wiki)
+    row = next(row for row in rows if row["id"] == record.id)
+    del row["failed_floors"]
+    stored = record.model_dump(mode="json")
+    full = {
+        "id": record.id,
+        **stored["verdict"],
+        **row,
+        "branch": record.branch,
+        "build": record.build,
+        "judged_by": stored["judged_by"],
+    }
+    return {"topic": topic, "verdict": full}
+
+
+def _page(rows: Sequence[dict[str, Any]], request: ListVerdicts) -> dict[str, Any]:
+    kept = [row for row in rows if request.outcome in (None, row["outcome"])]
+    start = _place_after(kept, request) if request.cursor else 0
+    shown = kept[start : start + request.limit]
+    has_more = start + len(shown) < len(kept)
+    cursor = None
+    if has_more:  # it names the last row shown, so verdicts recorded since move no page
+        after = f"{request.outcome or ''}/{shown[-1]['id']}"
+        cursor = encode_cursor(Cursor(query=after, sort=_CURSOR_ORDER, offset=0))
+    return {"items": shown, "total_count": len(kept), "has_more": has_more, "next_cursor": cursor}
+
+
+def _place_after(rows: Sequence[dict[str, Any]], request: ListVerdicts) -> int:
+    """Where the page after ``request.cursor`` starts in ``rows``."""
+    try:
+        cursor = decode_cursor(request.cursor)
+    except InvalidCursorError:
+        cursor = Cursor(query="", sort="", offset=0)  # of no list, so refused below
+    outcome, _, last_id = cursor.query.partition("/")
+    ids = [row["id"] for row in rows]
+    of_this_list = cursor.sort == _CURSOR_ORDER and outcome == (request.outcome or "")
+    if not of_this_list or last_id not in ids:
+        raise KnoticaError(
+            ErrorCode.INVALID_CURSOR,
+            "The cursor is not one this list of verdicts gave for this outcome.",
+            fix="Read the list again without a cursor.",
+        )
+    return ids.index(last_id) + 1
+
+
+def _bad_argument(why: str, fix: str) -> KnoticaError:
+    return KnoticaError(ErrorCode.INVALID_ARGUMENT, f"The read is refused because {why}.", fix=fix)

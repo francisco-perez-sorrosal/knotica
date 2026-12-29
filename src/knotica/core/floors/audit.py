@@ -1,4 +1,5 @@
-"""The audit list: which of a replay's verdicts a person reads, drawn with a seed.
+"""The audit list: which verdicts a person reads, of a replay or of those recorded, drawn with a
+seed.
 
 The draw orders the ids by the SHA-256 of the seed and each id and takes the first ones. There
 is no random generator, so one seed over one set of verdicts gives one list, in one order, on
@@ -11,7 +12,7 @@ import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from knotica.core.floors.verdict import Outcome, Verdict
+from knotica.core.floors.verdict import Outcome
 
 __all__ = ["AuditList", "draw"]
 
@@ -31,8 +32,9 @@ class AuditList:
     passed: tuple[str, ...]
 
 
-def draw(verdicts: Iterable[Verdict], seed: str) -> AuditList:
-    """Up to 30 of the failed verdicts and up to 10 of the passed ones, in the seed's order."""
+def draw(verdicts: Iterable[tuple[str, Outcome]], seed: str) -> AuditList:
+    """Up to 30 of the failed verdicts and up to 10 of the passed ones, in the seed's order,
+    of verdicts given each by its id and its outcome."""
     judged = tuple(verdicts)
     return AuditList(
         seed,
@@ -42,12 +44,12 @@ def draw(verdicts: Iterable[Verdict], seed: str) -> AuditList:
 
 
 def _drawn(
-    verdicts: tuple[Verdict, ...], outcome: Outcome, most: int, seed: str
+    verdicts: tuple[tuple[str, Outcome], ...], outcome: Outcome, most: int, seed: str
 ) -> tuple[str, ...]:
     def place(verdict_id: str) -> bytes:
         # A command line hands over bytes that are not UTF-8 as surrogates: hash the bytes.
         hashed = f"{seed}{_SEPARATOR}{verdict_id}".encode("utf-8", errors="surrogateescape")
         return hashlib.sha256(hashed).digest()
 
-    ids = [verdict.id for verdict in verdicts if verdict.outcome is outcome]
+    ids = [verdict_id for verdict_id, its in verdicts if its is outcome]
     return tuple(sorted(ids, key=place)[:most])

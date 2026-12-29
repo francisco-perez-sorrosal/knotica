@@ -99,6 +99,7 @@ CLASS_BY_NAME = [
     ("loop.autonomy", "instrument"),
     ("cli: improve loop --autonomy", "instrument"),
     ("floors.switch", "instrument"),
+    ("floors.read", "read"),
     ("cli: improve floors", "read"),
     ("cli: improve floors replay", "read"),
     ("cli: improve floors switch", "instrument"),

@@ -462,7 +462,7 @@ def test_with_standard_error_closed_a_refusal_prints_nothing_on_standard_output(
 # --- refusals -------------------------------------------------------------------------------------
 
 
-def test_the_bare_group_only_says_how_it_is_used(
+def test_the_bare_group_with_no_topic_says_how_it_is_used(
     unconfigured_env: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["improve", "floors"]) == 2

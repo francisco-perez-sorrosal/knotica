@@ -57,6 +57,7 @@ from pydantic import Field
 
 from knotica.core.band import Multiples
 from knotica.core.comparison import MAX_MULTIPLE, MIN_MULTIPLE
+from knotica.core.floors.verdict import Outcome as FloorsOutcome
 from knotica.core.goals.read import WHICH_VALUES as GOALS_WHICH_VALUES
 from knotica.core.hot_layer import HARD_LIMIT_BYTES as HOT_LIMIT_BYTES
 from knotica.core.operations.adopt_band import OUT_OF_USE
@@ -70,6 +71,7 @@ __all__ = [
     "VERDICT_VALUES",
     "AlarmMultiple",
     "Answer",
+    "AuditSeed",
     "AuditedFailures",
     "BaselineFrom",
     "BetterMultiple",
@@ -108,6 +110,8 @@ __all__ = [
     "Topic",
     "Vault",
     "Verdict",
+    "VerdictId",
+    "VerdictOutcome",
     "WorkItem",
     "WorseMultiple",
     "WrongFailures",
@@ -364,6 +368,35 @@ WrongFailures = Annotated[
     grounded(
         "For floors_action=switch: how many of the audited failed verdicts were wrong, that is, "
         "changes the person would have accepted. Given together with audited."
+    ),
+]
+
+# ---------------------------------------------------------------------------
+# The parameters of ``floors_action=read``; no other verb declares one of these names.
+# ---------------------------------------------------------------------------
+
+VerdictOutcome = Annotated[
+    str,
+    grounded(
+        "For floors_action=read: list the recorded verdicts of one outcome alone. Empty (the "
+        "default) lists every one.",
+        [outcome.value for outcome in FloorsOutcome],
+    ),
+]
+
+VerdictId = Annotated[
+    str,
+    grounded(
+        "For floors_action=read: the id of one recorded verdict, to see it in full. Not given "
+        "together with seed, outcome or cursor."
+    ),
+]
+
+AuditSeed = Annotated[
+    str,
+    grounded(
+        "For floors_action=read: any text, to draw the list of recorded verdicts a person audits; "
+        "the same text draws the same list. Not given together with verdict_id, outcome or cursor."
     ),
 ]
 

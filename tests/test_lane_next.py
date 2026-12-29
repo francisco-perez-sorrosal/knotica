@@ -202,3 +202,14 @@ def test_turning_the_floors_switch_carries_no_block(vault_config: Path, mode: st
 
     assert payload["committed"] is (mode == "apply")
     assert "next_stage" not in payload
+
+
+def test_reading_the_floors_verdicts_carries_no_block(vault_config: Path) -> None:
+    """A read moves no rail, though the verb it shares with the switch does write."""
+    del vault_config
+    arguments = {"action": "floors", "floors_action": "read", "topic": "agentic-systems"}
+
+    payload = payload_of(call_tool(build_full_server(), "improve", arguments))
+
+    assert payload["items"] == []
+    assert "next_stage" not in payload

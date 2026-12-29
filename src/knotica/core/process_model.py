@@ -410,8 +410,10 @@ LANE_MEMBERSHIP: Mapping[tuple[str, str | None], frozenset[tuple[str, str, str]]
                     (
                         "improve",
                         "gate",
-                        "turn the switch that lets a failed floor refuse a candidate: a person's "
-                        "act, and a preview unless mode=apply (switch)",
+                        "read the floors' recorded verdicts: checks that call no model, judged "
+                        "before any billed evaluation (read); or turn the switch that lets a "
+                        "failed floor refuse, a person's act and a preview unless mode=apply "
+                        "(switch)",
                     )
                 }
             ),

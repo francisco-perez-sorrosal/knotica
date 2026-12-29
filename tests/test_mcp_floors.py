@@ -139,6 +139,6 @@ def test_the_lane_publishes_one_description_for_the_state_both_switches_take() -
     assert "loop_action=autonomy" in state["description"]
     assert "floors_action=switch" in state["description"]
     assert state["enum"] == list(STATES) == list(AUTONOMY_STATES)
-    assert published["floors_action"]["enum"] == ["switch"]
+    assert published["floors_action"]["enum"] == ["switch", "read"]
     assert "audited" in published["wrong"]["description"]
     assert "wrong" in published["audited"]["description"]
