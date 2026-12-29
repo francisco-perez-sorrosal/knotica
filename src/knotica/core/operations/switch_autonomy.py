@@ -29,7 +29,7 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
 from knotica.core.topics import require_topic
-from knotica.core.transaction import VaultTransaction
+from knotica.core.transaction import MergeRefusal, VaultTransaction
 from knotica.store import VaultStore
 
 __all__ = ["AutonomyState", "switch_autonomy"]
@@ -63,7 +63,8 @@ def switch_autonomy(
     Raises:
         KnoticaError: ``INVALID_ARGUMENT`` for another state, ``TOPIC_NOT_FOUND``,
             ``ACCESS_DENIED`` for a principal that is not a person, or
-            ``RECORD_UNREADABLE``; in each case nothing was written.
+            ``RECORD_UNREADABLE``, or ``GIT_ERROR`` while a merge is in progress, which is
+            left as it stands; in each case nothing was written.
     """
     asked = _asked_state(state)
     name = _existing_topic(store, topic)
@@ -78,6 +79,7 @@ def switch_autonomy(
         name,
         f"switch {name} {asked}",
         principal=principal,
+        refuse_a_merge=MergeRefusal(f"Switching {name}'s loop", PurePath(vault_root).name),
     ) as txn:
         stored = _readable(read_for_rewrite(store, path, AutonomyRecord), path)
         if _reading(stored) != asked:

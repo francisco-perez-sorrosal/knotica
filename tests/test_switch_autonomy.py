@@ -13,6 +13,12 @@ from pathlib import Path
 
 import pytest
 from support.vault import git_commit_count, git_head_sha, run_git
+from test_transaction_merge_refusal import (
+    CONTESTED,
+    begin_a_merge,
+    merging,
+    what_a_person_sees,
+)
 
 from knotica.core.autonomy import autonomy_path
 from knotica.core.errors import ErrorCode, KnoticaError
@@ -245,3 +251,20 @@ def test_no_module_but_the_switch_opens_a_transaction_that_names_the_record() ->
     )
 
     assert writers == ["switch_autonomy.py"]
+
+
+@pytest.mark.parametrize("asked", ["on", "off"])
+def test_a_merge_a_person_has_in_progress_is_refused_and_left_as_it_stands(
+    template_vault: Path, asked: str
+) -> None:
+    begin_a_merge(template_vault)
+    (template_vault / CONTESTED).write_text("resolved by hand\n", encoding="utf-8")
+    before = what_a_person_sees(template_vault)
+
+    with pytest.raises(KnoticaError) as refused:
+        _switch(template_vault, asked)
+
+    assert refused.value.code == ErrorCode.GIT_ERROR
+    assert "a merge is in progress" in refused.value.message
+    assert merging(template_vault)
+    assert what_a_person_sees(template_vault) == before
