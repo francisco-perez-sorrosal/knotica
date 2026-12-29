@@ -435,13 +435,13 @@ def test_the_census_lists_the_twelve_units_with_their_classes_and_grows_by_exact
     counts = {c: sum(1 for v in entries.values() if v == c) for c in set(entries.values())}
 
     assert {u: entries.get(u) for u in NEW_UNITS} == NEW_UNITS
-    # The last two added to the total and to the reads are the floors' replay and its group.
-    assert len(census_entries()) == BASE_UNITS + 12 + 6 + 11 + 2  # and the session protocol's six
+    # Of the floors: their replay and its group, two reads, and their switch, two instruments.
+    assert len(census_entries()) == BASE_UNITS + 12 + 6 + 11 + 4  # and the session protocol's six
     assert (counts["read"], counts["operate"], counts["write"], counts["instrument"]) == (
         BASE_READ + 6 + 2 + 5 + 2,  # and the session protocol's two
         BASE_OPERATE + 2,
         BASE_WRITE + 3 + 4 + 2,  # and the session protocol's four
-        BASE_INSTRUMENT + 1 + 4,
+        BASE_INSTRUMENT + 1 + 4 + 2,
     )
 
 

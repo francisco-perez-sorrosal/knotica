@@ -517,7 +517,7 @@ LATER_UNITS = {
     "read": 6 + 2 + 5 + 2,
     "write": 3 + 4 + 2,
     "operate": 2,
-    "instrument": 1 + 4,
+    "instrument": 1 + 4 + 2,
 }  # + session protocol
 LATER_OPERATIONS = 9
 AFTER_THIS_STEP = {**BASE_TOTALS, "instrument": 20, "read": 54}

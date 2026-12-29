@@ -99,7 +99,7 @@ def test_the_census_grows_from_the_base_by_exactly_five_read_two_write_and_four_
     None
 ):
     totals = Counter(cls for _, cls in census_entries())
-    later = {"read": 2}  # the floors' replay and the group it stands under
+    later = {"read": 2, "instrument": 2}  # the floors' replay, its group and their switch
 
     assert dict(totals) == {
         cls: n + STEP_UNITS.get(cls, 0) + later.get(cls, 0) for cls, n in BASE_CENSUS.items()

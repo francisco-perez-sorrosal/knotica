@@ -54,6 +54,9 @@ INSTRUMENT_UNITS = {
     "vault.catalog_create",
     "cli: vault charter approve",
     "cli: vault catalog create",
+    # The switch that lets a failed floor refuse a candidate is a person's.
+    "floors.switch",
+    "cli: improve floors switch",
 }
 
 CLASSES_FIXED_BY_NAME = [
