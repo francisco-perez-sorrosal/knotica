@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from knotica.core import source_ingest
 from knotica.core.loop_state import empty_loop_state, read_loop_state
 from knotica.core.records import MetricsComponents, MetricsRecord, parse_suggestions_jsonl
@@ -22,6 +24,7 @@ from knotica.core.source_quarantine import (
     quarantine_refused_source,
     record_refusal_state,
 )
+from knotica.core.vcs import GitError
 from knotica.evals.harness import EvalRunResult
 from knotica.store import LocalFSStore
 from support.bound import LoopRunner, VaultVcs, gapfill, wrap_harness_result
@@ -122,6 +125,19 @@ def test_a_tip_already_set_aside_by_an_interrupted_pass_is_left_there(
     _refuse(template_vault, second)
 
     assert _kept_branches(template_vault) == {KEPT: second, _set_aside(first): first}
+
+
+def test_a_pass_that_comes_second_to_refuse_a_source_leaves_the_kept_branches_alone(
+    template_vault: Path,
+) -> None:
+    root = run_git(template_vault, "rev-parse", "HEAD").strip()
+    _refuse(template_vault, _commit(template_vault, root, "refused by the pass that came first"))
+    left_by_the_first = _kept_branches(template_vault)
+
+    with pytest.raises(GitError):
+        quarantine_refused_source(_runner(template_vault), CANDIDATE, TOPIC, ID8)
+
+    assert _kept_branches(template_vault) == left_by_the_first
 
 
 def test_a_set_aside_name_is_not_read_as_the_sources_current_one(template_vault: Path) -> None:

@@ -73,15 +73,21 @@ def quarantine_refused_source(
     An earlier refusal of the same source still holds that name. The name moves forward
     when ``branch`` contains its tip; otherwise that tip is first set aside, so the forced
     rename leaves every commit on a branch.
+
+    Raises ``GitError``, with nothing moved, when ``branch`` is gone: another pass has ended
+    the source.
     """
     kept = quarantine_branch_name(topic, id8)
     older: str | None = None
     set_aside: str | None = None
     vcs = runner._vcs
     with runner._mutation_span():
+        # A missing ref contains nothing, so without this the kept tip would be set aside again,
+        # under a second name that takes the place of another kept source.
+        refused = vcs.ref_sha(f"refs/heads/{branch}")
         if vcs.branch_exists(kept):
             older = vcs.ref_sha(kept)
-            if not vcs.is_ancestor(older, branch):
+            if not vcs.is_ancestor(older, refused):
                 set_aside = set_aside_branch_name(kept, older)
                 # A pass that was killed here already set it aside.
                 if not vcs.is_ancestor(older, set_aside):

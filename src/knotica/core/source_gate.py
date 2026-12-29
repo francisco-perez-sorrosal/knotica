@@ -664,8 +664,8 @@ def _top_regressed(manifest: dict[str, object]) -> tuple[dict[str, object], ...]
         question = example.get("question")
         rows.append(
             {
-                "qa_id": qa_id,
-                "question": question if isinstance(question, str) else "",
+                "qa_id": _on_one_line(qa_id),
+                "question": _on_one_line(question) if isinstance(question, str) else "",
                 "baseline_score": candidate_score - quality_delta,
                 "candidate_score": candidate_score,
                 "delta": quality_delta,

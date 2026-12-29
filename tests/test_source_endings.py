@@ -587,6 +587,28 @@ def test_the_words_of_a_failed_evaluation_never_break_the_suggestions_file(
     assert runner.poll_once().acted is False
 
 
+@pytest.mark.parametrize("character", ["\u2028", "\u2029", "\u0085", "\ud800"])
+def test_a_regressed_question_never_breaks_the_suggestions_file(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, character: str
+) -> None:
+    suggestion_id, _branch = _published_source(template_vault)
+    manifest = {
+        "held_out_delta": {"per_id": {f"qa{character}1": {"quality_delta": -0.4}}},
+        "per_example": [
+            {"id": f"qa{character}1", "question": f"What is{character}asked?", "quality": 0.1}
+        ],
+    }
+    monkeypatch.setattr(
+        "knotica.core.gap_classifier.read_regression_manifest", lambda *_args: manifest
+    )
+
+    _runner(template_vault, evaluating(WORSE)).poll_once()
+
+    (row,) = _gate_outcome(template_vault, suggestion_id)["regressed_questions"]
+    assert character not in row["qa_id"] + row["question"]
+    assert row["question"].startswith("What is")
+
+
 def test_a_refusal_drops_the_cursor_an_earlier_pass_left_on_the_source(
     template_vault: Path,
 ) -> None:
