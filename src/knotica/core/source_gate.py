@@ -11,21 +11,23 @@ source candidate, delegates here instead of falling through to the prompt path.
 Two outcomes, and one hard rule between them:
 
 * **pass** (scalar holds the baseline) -- the source closed its gap without
-  regressing other answers: fast-forward it onto the default branch (the loop's
-  own ``_keep`` flow) and auto-advance the linked suggestion
-  ``approved -> ingested`` with a ``merged`` ``gate_outcome``.
-* **refuse** (scalar regressed) -- the source diluted the wiki: the candidate
-  branch is *renamed* (never deleted) to ``loop/x/<topic>/source-<id8>`` so its
-  work plus a bounded per-question dilution diff survive as a durable audit
-  trail; the suggestion stays ``approved`` (re-workable) and gains a ``refused``
-  ``gate_outcome``. ``loop/x/*`` is pruned to the newest five per topic.
+  regressing other answers: merge it onto the default branch and auto-advance
+  the linked suggestion ``approved -> ingested`` with a ``merged``
+  ``gate_outcome``.
+* **refuse** -- the scalar regressed (the source diluted the wiki), or the source
+  cannot be merged: it conflicts with the default branch, shares no history with
+  it, or changes what the merge guard protects. The candidate branch is *renamed*
+  (never deleted) to ``loop/x/<topic>/source-<id8>``; the suggestion stays
+  ``approved`` (re-workable) and gains a ``refused`` ``gate_outcome`` that names
+  the reason. A regressed source also keeps a bounded per-question dilution diff.
+  ``loop/x/*`` is pruned to the newest five per topic.
 * **never the arena.** A content-dilution regression is not prompt-fixable, and
   racing prompt variants against it risks a variant that *masks* the dilution --
   the reward-hacking hazard the autoresearch defenses exclude. The arena heals
   prompt regressions only; a source candidate never enters it.
 
 This module is loop-side: it reaches into the :class:`~knotica.core.loop.LoopRunner`
-that drives a cycle (its git surface, store, and the ``_keep`` merge flow) rather
+that drives a cycle (its git surface and store) and the candidate gate's merge steps rather
 than re-implementing them, which is the whole point of the extraction -- keeping
 the source-gate logic out of the already-large ``loop.py`` (td-008) without
 duplicating its merge choreography. ``gapfill`` is imported lazily inside the
@@ -50,26 +52,38 @@ from knotica.core.branch_namespaces import (
 )
 from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.best_effort import best_effort
-from knotica.core.candidate_gate import gate_principal
+from knotica.core.candidate_gate import (
+    CannotMerge,
+    Merged,
+    bring_result_home,
+    gate_principal,
+    merge_or_abort,
+    record_kept,
+)
 from knotica.core.comparison import Member, passes
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.gate_inputs import INPUTS_KEY, capture as capture_gate_inputs
+from knotica.core.gate_inputs import INPUTS_KEY, REFUSAL_REASON_KEY
+from knotica.core.gate_inputs import capture as capture_gate_inputs
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
     LoopDecision,
+    LoopStage,
     empty_loop_state,
     read_loop_state,
     verdict_against,
+    write_loop_state,
 )
+from knotica.core.metrics import metrics_path
 from knotica.core.source_quarantine import (
     commit_quarantine_diff,
     prune_quarantine_branches,
     quarantine_refused_source,
     record_refusal_state,
 )
+from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
-    from knotica.core.gate_inputs import GateInputs
+    from knotica.core.gate_inputs import GateInputs, RefusalReason
     from knotica.core.loop import EvalOutcome, LoopRunner
     from knotica.core.loop_state import LoopState
 
@@ -96,6 +110,9 @@ _MAX_REGRESSED_QUESTIONS = 10
 #: surface (the same precedent :mod:`knotica.core.source_ingest` sets for
 #: ``_SOURCES_DIR``).
 _SCHEMA_OVERLAY_FILENAME = "SCHEMA.md"
+
+#: Where an evaluation writes one folder for each generation, within the topic.
+_EVAL_RUNS_DIR = ".knotica/eval-runs"
 
 
 def gate_source_candidate(
@@ -128,6 +145,8 @@ def gate_source_candidate(
         # The default branch's tip before the merge: what the grower diffs from.
         merge_base = runner._vcs.ref_sha(runner._vcs.default_ref())
         result = handle_source_pass(runner, stored_now, branch, sha, outcome)
+    if result.decision is not LoopDecision.pass_:
+        return result
     _grow_trainset_from_merge(runner, topic, merge_base, runner._vcs.head_sha())
     return result
 
@@ -159,9 +178,9 @@ def handle_source_pass(
 ) -> LoopCycleResult:
     """Merge a passing source candidate; auto-advance its suggestion to ``ingested``.
 
-    Reuses the loop's own ``_keep`` flow (fetch eval tip -> FF-merge onto the
-    default branch -> drop the candidate -> prune), then stamps the linked
-    suggestion ``approved -> ingested`` with a ``merged`` ``gate_outcome``. The
+    Lands the evaluated tip (:func:`_land`), then stamps the linked suggestion
+    ``approved -> ingested`` with a ``merged`` ``gate_outcome``. A source that
+    cannot be merged is refused instead, with that reason. The
     suggestion id is resolved *and re-checked for ``approved``* before the
     merge, so neither a missing record nor one another writer moved out of
     ``approved`` (a dismiss cascade, a heal) can leave a merged-but-unstamped
@@ -180,13 +199,15 @@ def handle_source_pass(
     suggestion_id = _resolve_suggestion_id(runner, topic, id8)
     # One atomic span brackets the merge and the load-bearing gate-outcome commit
     # so a concurrent pass cannot change the checked-out branch between them
-    # (``_keep`` opens its own span, which reuses this one reentrantly).
+    # (each step below opens its own span, which reuses this one reentrantly).
     with runner._mutation_span():
         # Inside the span so the status the merge is authorized against cannot
         # change between the check and the fast-forward.
         require_gate_mergeable(runner._store, topic, suggestion_id)
-        result = runner._keep(state, branch, sha, outcome)
-        # ``_keep`` checks out the default branch (or raises); re-verify before
+        result = _land(runner, state, branch, sha, outcome)
+        if isinstance(result, CannotMerge):
+            return _keep_refused(runner, state, branch, sha, outcome, result.reason, result.detail)
+        # The landing checks out the default branch (or raises); re-verify before
         # the load-bearing record commit so it can never land on the wrong branch.
         require_default_checkout(runner)
         gate_outcome = {
@@ -208,6 +229,74 @@ def handle_source_pass(
     return result
 
 
+def _land(
+    runner: "LoopRunner", state: "LoopState", branch: str, sha: str, outcome: "EvalOutcome"
+) -> LoopCycleResult | CannotMerge:
+    """Merge the evaluated tip and record the pass, or answer why the source cannot be merged.
+
+    A merge git fails for a cause that says nothing about the source is recorded and raised,
+    and the source waits at its candidate name.
+    """
+    with runner._mutation_span():
+        state, result_branch = bring_result_home(runner, state, branch, sha, outcome)
+        try:
+            merged = _merge_result_or_own_tip(runner, result_branch, sha)
+        except GitError as exc:
+            raise _merge_not_made(runner, state, branch, exc) from exc
+        if isinstance(merged, CannotMerge):
+            return merged
+        return record_kept(runner, state, branch, sha, outcome, result_branch)
+
+
+def _merge_result_or_own_tip(
+    runner: "LoopRunner", result_branch: str, sha: str
+) -> Merged | CannotMerge:
+    """Merge the evaluated tip; the source's own tip ``sha`` when the evaluation's files collide.
+
+    Two evaluations that started from one history take the same generation number, so the files
+    they write collide whatever the source holds. The result branch then moves to the source's
+    own tip, and a page that conflicts as well conflicts there again and is the one named.
+    """
+    with runner._mutation_span():
+        merged = merge_or_abort(runner, result_branch, no_ff=False)
+        if isinstance(merged, CannotMerge) and _names_an_evaluation_file(runner._topic, merged):
+            runner._safe_delete_branch(result_branch)
+            runner._vcs.create_branch(result_branch, sha)
+            merged = merge_or_abort(runner, result_branch, no_ff=False)
+    return merged
+
+
+def _names_an_evaluation_file(topic: str, refused: CannotMerge) -> bool:
+    """Whether a file an evaluation of ``topic`` writes is among the paths of ``refused``."""
+    metrics, runs = metrics_path(topic), f"{topic}/{_EVAL_RUNS_DIR}/"
+    return any(path == metrics or path.startswith(runs) for path in refused.paths)
+
+
+def _merge_not_made(
+    runner: "LoopRunner", state: "LoopState", branch: str, cause: GitError
+) -> KnoticaError:
+    """Record a merge git failed for its own cause; return the error that names it."""
+    write_loop_state(
+        runner._store,
+        runner._root,
+        state.model_copy(
+            update={
+                "stage": LoopStage.failed,
+                "last_decision": LoopDecision.fail,
+                "last_error": f"merge of {branch} was not made: {cause}",
+            }
+        ),
+        title=f"merge not made on {branch}",
+        principal=runner.principal,
+    )
+    return KnoticaError(
+        ErrorCode.GIT_ERROR,
+        f"merging {branch!r} onto the default branch was not made: {cause}. Nothing was merged; "
+        "the candidate branch is untouched and still pending.",
+        fix="Clear what git names in the vault. The next loop pass takes the candidate up again.",
+    )
+
+
 def handle_source_refuse(
     runner: "LoopRunner",
     state: "LoopState",
@@ -217,59 +306,100 @@ def handle_source_refuse(
 ) -> LoopCycleResult:
     """Quarantine a regressing source candidate; leave its suggestion re-workable.
 
+    Keeps it as every refused source is kept (:func:`_keep_refused`), with two things only a
+    reading gives: a bounded per-question dilution diff committed onto the quarantine branch
+    (best-effort), and the inputs of the comparison, for which the refusal can be replayed.
+    """
+    topic, _id8 = _parse_candidate_branch(branch)
+    regressed = _regressed_questions(outcome, topic)
+    detail = _refusal_reason(outcome, state, regressed)
+    return _keep_refused(runner, state, branch, sha, outcome, "worse", detail, regressed=regressed)
+
+
+def _keep_refused(
+    runner: "LoopRunner",
+    state: "LoopState",
+    branch: str,
+    sha: str,
+    outcome: "EvalOutcome",
+    reason: "RefusalReason",
+    detail: str,
+    *,
+    regressed: tuple[dict[str, object], ...] = (),
+) -> LoopCycleResult:
+    """Keep the refused source on its quarantine branch and record why, in one span.
+
     Renames ``loop/c/<topic>/source-<id8>`` -> ``loop/x/<topic>/source-<id8>``
-    (kept, invisible to the ``loop/c/`` scan), commits a bounded per-question
-    dilution diff onto the quarantine branch (best-effort), stamps a ``refused``
+    (kept, invisible to the ``loop/c/`` scan), stamps a ``refused``
     ``gate_outcome`` on the still-``approved`` suggestion, prunes older quarantine
     branches, and records the failed cycle in loop-state. The candidate is
     **never** raced through the arena.
+
+    A refusal the merge decided is not stamped with the comparison's inputs: they do not hold
+    the default branch's state, so a new submission always runs the gate.
     """
     from knotica.core.gapfill import GATE_VERDICT_REFUSED, apply_gate_outcome
 
     topic, id8 = _parse_candidate_branch(branch)
     suggestion_id = _resolve_suggestion_id(runner, topic, id8)
-    regressed = _regressed_questions(outcome, topic)
+    worse = reason == "worse"
 
     # One atomic span brackets the whole refusal git sequence (rename ->
     # quarantine-diff commit -> gate-outcome commit -> prune -> record) so a
     # concurrent pass cannot interleave its checkout/merge and misroute the
     # load-bearing commits. Called by the gate, it nests in the gate's span.
     with runner._mutation_span():
+        _drop_unmerged_result(runner, sha)
         quarantine = quarantine_refused_source(runner, branch, topic, id8)
-        commit_quarantine_diff(runner, quarantine, topic, id8, regressed)
+        if worse:
+            commit_quarantine_diff(runner, quarantine, topic, id8, regressed)
         # The diff commit above briefly checked out the quarantine branch; verify
         # the checkout is back on default before the load-bearing record commit so
         # a failed restore fails loud rather than misrouting the commit onto loop/x.
         require_default_checkout(runner)
+        gate_outcome: dict[str, object] = {
+            "verdict": GATE_VERDICT_REFUSED,
+            REFUSAL_REASON_KEY: reason,
+            "scalar": float(outcome.scalar),
+            "baseline_scalar": float(state.baseline_scalar or 0.0),
+            "ref": quarantine,
+            "reason": detail if worse else f"{reason.replace('_', ' ')}: {detail}",
+            "regressed_questions": list(regressed),
+        }
+        if worse:
+            # The quarantine ref, not ``sha``: the diff commit above already
+            # landed there, and that ref is what a rework resumes from.
+            gate_outcome[INPUTS_KEY] = _gate_inputs(runner, topic, quarantine, state).to_dict()
         apply_gate_outcome(
             runner._store,
             runner._root,
             topic,
             suggestion_id,
             verdict=GATE_VERDICT_REFUSED,
-            gate_outcome={
-                "verdict": GATE_VERDICT_REFUSED,
-                "scalar": float(outcome.scalar),
-                "baseline_scalar": float(state.baseline_scalar or 0.0),
-                "ref": quarantine,
-                "reason": _refusal_reason(outcome, state, regressed),
-                "regressed_questions": list(regressed),
-                # The quarantine ref, not ``sha``: the diff commit above already
-                # landed there, and that ref is what a rework resumes from.
-                INPUTS_KEY: _gate_inputs(runner, topic, quarantine, state).to_dict(),
-            },
+            gate_outcome=gate_outcome,
             principal=gate_principal(runner.principal),
         )
         prune_quarantine_branches(runner, quarantine)
-        record_refusal_state(runner, state, branch, sha, outcome)
+        record_refusal_state(
+            runner, state, branch, outcome, error=None if worse else f"{reason}: {detail}"
+        )
+    why = "" if worse else f" ({reason}: {detail})"
     return LoopCycleResult(
         acted=True,
         branch=branch,
         sha=sha,
         decision=LoopDecision.fail,
         scalar=float(outcome.scalar),
-        message=f"source refused; quarantined at {quarantine}",
+        message=f"source refused{why}; quarantined at {quarantine}",
     )
+
+
+def _drop_unmerged_result(runner: "LoopRunner", sha: str) -> None:
+    """Delete the refused candidate's result branch, unless the default branch holds it."""
+    result_branch = f"{RESULT_BRANCH_PREFIX}{sha[:12]}"
+    with runner._mutation_span():
+        if not runner._vcs.is_ancestor(result_branch, "HEAD"):
+            runner._safe_delete_branch(result_branch)
 
 
 # ---------------------------------------------------------------------------

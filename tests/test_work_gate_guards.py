@@ -33,6 +33,7 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop import LoopDecision
 from knotica.core.operations.create_topic import create_topic
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
+from knotica.core.vcs import GitError
 from knotica.core.work_gate import handle_work_eval_failure
 from knotica.store import LocalFSStore
 from support.autonomy import switch_topic_on
@@ -72,6 +73,50 @@ def test_a_conflict_is_recorded_as_the_verdict_and_the_queue_moves_on_to_the_nex
     assert VaultVcs(template_vault).branch_exists(kept)
     assert _loop_picks_next(runner, template_vault) == (later, _tip(template_vault, later))
     assert len(asked) == 1
+
+
+def test_work_that_shares_no_history_with_the_wiki_is_refused_as_a_conflict_and_kept(
+    template_vault: Path,
+) -> None:
+    runner, asked = _gate(template_vault, NOT_WORSE)
+    published, _ = _publish(template_vault, "an-orphan", commits=1)
+    alone = run_git(
+        template_vault, "commit-tree", f"{published}^{{tree}}", "-m", "a history of its own"
+    ).strip()
+    branch = published_branch(TOPIC, "an-orphan", alone)
+    run_git(template_vault, "branch", "-D", published)
+    run_git(template_vault, "branch", branch, alone)
+
+    result = _loop_pass(runner, template_vault, branch)
+
+    recorded = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    assert result.decision is LoopDecision.fail
+    assert "merge_conflicted" in result.message and "shares no history" in result.message
+    assert recorded.last_error is not None and "merge_conflicted" in recorded.last_error
+    assert _tip(template_vault, refused_branch(TOPIC, "an-orphan", alone)) == alone
+    assert poll_once(runner).acted is False
+    assert len(asked) == 1
+
+
+def test_a_merge_commit_git_will_not_make_is_no_conflict_and_the_work_waits(
+    template_vault: Path, tmp_path: Path
+) -> None:
+    """A clean merge whose commit a hook refuses: nothing is known against the work."""
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    branch, _ = _publish(template_vault, "three-pages")
+    hook = tmp_path / "hooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text('#!/bin/sh\n! test -f "$(git rev-parse --git-path MERGE_HEAD)"\n')
+    hook.chmod(0o755)
+    run_git(template_vault, "config", "core.hooksPath", str(hook.parent))
+
+    with pytest.raises(GitError):
+        _judge(runner, template_vault, branch)
+
+    vcs = VaultVcs(template_vault)
+    assert vcs.branch_exists(branch)
+    assert vcs.list_branch_tips("work/refused/") == []
+    assert vcs.is_merge_in_progress() is False
 
 
 def test_a_vault_off_its_default_branch_merges_nothing_and_moves_no_checkout(

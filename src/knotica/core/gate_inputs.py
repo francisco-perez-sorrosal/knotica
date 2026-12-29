@@ -41,19 +41,24 @@ genuinely be unavailable -- it folds in the installed ``dspy`` version, which a
 lean install without the ``evals`` extra does not have -- so it is imported
 lazily and degrades to ``None`` rather than breaking an install that can still
 run a dry-run perfectly well.
+
+It also declares the closed list of reasons a content candidate is refused for, which a
+verdict is stamped with beside its inputs.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 from knotica.evals.golden import golden_manifest_path
 from knotica.store import VaultStore
 
 __all__ = [
+    "REFUSAL_REASON_KEY",
     "GateInputs",
+    "RefusalReason",
     "capture",
     "current_harness_version",
     "from_record",
@@ -61,6 +66,20 @@ __all__ = [
 
 #: Key the fingerprint is stamped under inside a ``gate_outcome`` record.
 INPUTS_KEY = "inputs"
+
+#: Key a refusal's reason is stamped under inside a ``gate_outcome`` record.
+REFUSAL_REASON_KEY = "refusal_reason"
+
+#: Why a work or a source candidate is refused. Vaults store these words, so one is never
+#: renamed or removed.
+RefusalReason = Literal[
+    "floors_failed",
+    "worse",
+    "merge_guarded",
+    "merge_conflicted",
+    "evaluation_failed",
+    "suggestion_not_approved",
+]
 
 
 @dataclass(frozen=True, slots=True)

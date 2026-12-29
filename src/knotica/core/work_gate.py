@@ -10,8 +10,8 @@ judges any candidate, on the evaluation of its tip, and then differs from the ot
   change no page or source of the topic.
 * **never the arena, never a prune.** Content is not prompt-fixable, as for a source
   candidate, and the work's branches live outside every prefix a prune lists.
-* **a refusal keeps the work.** Worse work, work the merge guard refuses and work whose merge
-  conflicts with the default branch are renamed to ``work/refused/<topic>/<item>.<sha12>`` with
+* **a refusal keeps the work.** Worse work, work the merge guard refuses and work that conflicts
+  with the default branch or shares no history with it are renamed to ``work/refused/<topic>/<item>.<sha12>`` with
   every commit, and answer a result, never an error.
 * **only its own topic's, only on the default branch.** The candidate scan passes over another
   topic's work (:func:`~knotica.core.candidate_gate.belongs_to_another_topic`) and a tick off the
@@ -28,7 +28,7 @@ records it, so a republication of an unchanged tip, which has the same name, is 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.branch_namespaces import (
@@ -37,7 +37,7 @@ from knotica.core.branch_namespaces import (
     refused_branch,
     work_item_from_leaf,
 )
-from knotica.core.candidate_gate import GuardRefused, gate_principal, merge_or_refuse
+from knotica.core.candidate_gate import CannotMerge, gate_principal, merge_or_abort
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
     LoopDecision,
@@ -47,14 +47,12 @@ from knotica.core.loop_state import (
     write_loop_state,
 )
 from knotica.core.source_gate import holds_the_baseline, require_default_checkout
-from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
+    from knotica.core.gate_inputs import RefusalReason
     from knotica.core.loop import EvalOutcome, LoopRunner
 
 __all__ = ["gate_work_candidate", "handle_work_eval_failure"]
-
-RefusalReason = Literal["worse", "merge_guarded", "merge_conflicted", "evaluation_failed"]
 
 
 def gate_work_candidate(
@@ -115,9 +113,9 @@ def _pass(
         # The merge lands on the checked-out branch, and so does the record after it: a vault
         # a person has moved off the default branch merges nothing.
         require_default_checkout(runner)
-        refusal = _merge_tip(runner, sha)
-        if refusal is not None:
-            return _keep_refused(runner, state, branch, sha, outcome, *refusal)
+        merged = merge_or_abort(runner, sha, no_ff=True)
+        if isinstance(merged, CannotMerge):
+            return _keep_refused(runner, state, branch, sha, outcome, merged.reason, merged.detail)
         runner._safe_delete_branch(branch)
         _record_verdict(
             runner,
@@ -139,26 +137,6 @@ def _pass(
         scalar=float(outcome.scalar),
         message=f"passed gate; merged {branch} into {runner._vcs.default_branch()}",
     )
-
-
-def _merge_tip(runner: "LoopRunner", sha: str) -> tuple[RefusalReason, str] | None:
-    """Merge the tip as one commit; the reason and detail when it is refused, else ``None``.
-
-    A conflict leaves the merge in progress, and no pass may leave the vault that way.
-    """
-    # Nested in the gate's span, which it reuses; the merge and its abort stand inside one.
-    with runner._mutation_span():
-        try:
-            merged = merge_or_refuse(runner, sha, no_ff=True, principal=runner.principal)
-        except GitError:
-            if not runner._vcs.is_merge_in_progress():
-                raise
-            conflicted = ", ".join(runner._vcs.unmerged_paths())
-            runner._vcs.abort_merge()
-            return "merge_conflicted", f"conflicts with the default branch in {conflicted}"
-    if isinstance(merged, GuardRefused):
-        return "merge_guarded", merged.message
-    return None
 
 
 def _keep_refused(

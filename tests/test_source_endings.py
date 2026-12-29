@@ -1,0 +1,354 @@
+"""A source that cannot be merged ends refused, in the pass that found it out.
+
+The gate merges the evaluated tip of a source, which carries the evaluation's own commit. A
+conflict with the default branch, a history that shares no commit with it and the merge guard each
+refuse the source with a reason, keep it whole and leave nothing pending. A collision on nothing but
+the files the evaluation wrote refuses nothing: the source's own tip is merged instead. A merge git
+fails for another cause leaves the source waiting.
+
+No scenario calls a model: the evaluation is a stand-in that commits on a real clone.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from support.bands import evaluating
+from support.baseline_moved import TOPIC, set_by_hand
+from support.bound import LoopDecision, LoopRunner, VaultVcs, gapfill
+from support.principal import TEST_PRINCIPAL
+from support.source_candidate import (
+    INGESTED_PAGE,
+    approved_suggestion,
+    publish_source_candidate,
+    stub_headless_trainset_grower,
+)
+from support.vault import run_git
+
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.loop_state import LoopStage, LoopState, loop_state_path, read_loop_state
+from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
+from knotica.store import LocalFSStore
+
+BASELINE = 0.50
+NOT_WORSE = 0.95
+WORSE = 0.10
+METRICS = f"{TOPIC}/.knotica/metrics.jsonl"
+MANIFEST = f"{TOPIC}/.knotica/eval-runs/gen-1/manifest.json"
+
+
+@pytest.fixture(autouse=True)
+def _no_trainset_grower(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub_headless_trainset_grower(monkeypatch)
+
+
+def _published_source(vault: Path) -> tuple[str, str]:
+    """A source waiting at its candidate name under a frozen baseline: its suggestion and branch."""
+    store = LocalFSStore(vault)
+    suggestion_id = approved_suggestion(vault, store, qa_id="golden-end", gap_id="gap-end")
+    branch = publish_source_candidate(vault, store, suggestion_id)
+    set_by_hand(vault, BASELINE)
+    return suggestion_id, branch
+
+
+def _runner(vault: Path, evaluate: Callable[..., object] | None = None) -> LoopRunner:
+    return LoopRunner(
+        vault,
+        TOPIC,
+        evaluate=evaluate or evaluating(NOT_WORSE),
+        branch_prefix="loop/c/",
+        arena_enabled=False,
+        principal=TEST_PRINCIPAL,
+    )
+
+
+def _counted(evaluate: Callable[..., object], asked: list[str | None]) -> Callable[..., object]:
+    def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
+        asked.append(ref)
+        return evaluate(topic, source_root, ref)
+
+    return _evaluate
+
+
+def _leaving_the_evaluations_files(scalar: float) -> Callable[..., object]:
+    """An evaluation that commits on its clone the two files a real one writes, as generation 1."""
+    plain = evaluating(scalar)
+
+    def _evaluate(topic: str, source_root: Path, ref: str | None) -> object:
+        outcome = plain(topic, source_root, ref)
+        _commit(outcome.clone_root, METRICS, '{"generation": 1, "of": "the source"}\n')
+        _commit(outcome.clone_root, MANIFEST, '{"of": "the source"}\n')
+        return outcome
+
+    return _evaluate
+
+
+def _commit(repo: Path, path: str, body: str) -> str:
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(body, encoding="utf-8")
+    run_git(repo, "add", "-f", "--", path)
+    run_git(repo, "commit", "-q", "-m", f"write {path}")
+    return _tip(repo, "HEAD")
+
+
+def _the_wiki_took_generation_1(vault: Path) -> None:
+    _commit(vault, METRICS, '{"generation": 1, "of": "the wiki"}\n')
+    _commit(vault, MANIFEST, '{"of": "the wiki"}\n')
+
+
+def _tip(repo: Path, ref: str) -> str:
+    return run_git(repo, "rev-parse", ref).strip()
+
+
+def _heads(vault: Path, prefix: str) -> dict[str, str]:
+    return dict(VaultVcs(vault).list_branch_tips(prefix))
+
+
+def _kept_name(suggestion_id: str) -> str:
+    return f"loop/x/{TOPIC}/source-{suggestion_id[:8]}"
+
+
+def _suggestion(vault: Path, suggestion_id: str) -> SuggestionRecord:
+    text = LocalFSStore(vault).read_text(gapfill.suggestions_path(TOPIC))
+    return next(r for r in parse_suggestions_jsonl(text) if r.suggestion_id == suggestion_id)
+
+
+def _gate_outcome(vault: Path, suggestion_id: str) -> dict[str, object]:
+    outcome = _suggestion(vault, suggestion_id).gate_outcome
+    assert outcome is not None, "the ending is stamped on the suggestion"
+    return dict(outcome)
+
+
+def _state(vault: Path) -> LoopState:
+    state = read_loop_state(LocalFSStore(vault), TOPIC)
+    assert state is not None
+    return state
+
+
+def _assert_clean(vault: Path) -> None:
+    assert VaultVcs(vault).is_merge_in_progress() is False
+    assert run_git(vault, "status", "--porcelain") == ""
+
+
+# --- what cannot be merged ------------------------------------------------------------------------
+
+
+def _conflicts(vault: Path, _branch: str) -> None:
+    _commit(vault, INGESTED_PAGE, "# Agent Workflow Memory\n\nthe wiki's own words\n")
+
+
+def _changes_a_guarded_record(vault: Path, branch: str) -> None:
+    default = VaultVcs(vault).default_branch()
+    run_git(vault, "checkout", "-q", branch)
+    _commit(vault, loop_state_path(TOPIC), "{}\n")
+    run_git(vault, "checkout", "-q", default)
+
+
+def _has_a_history_of_its_own(vault: Path, branch: str) -> None:
+    alone = run_git(vault, "commit-tree", f"{branch}^{{tree}}", "-m", "no parent").strip()
+    run_git(vault, "update-ref", f"refs/heads/{branch}", alone)
+
+
+CANNOT_BE_MERGED = [
+    pytest.param(_conflicts, "merge_conflicted", INGESTED_PAGE, id="conflict"),
+    pytest.param(
+        _changes_a_guarded_record, "merge_guarded", loop_state_path(TOPIC), id="merge guard"
+    ),
+    pytest.param(
+        _has_a_history_of_its_own, "merge_conflicted", "shares no history", id="no shared history"
+    ),
+]
+
+
+@pytest.mark.parametrize(("spoil", "reason", "cause"), CANNOT_BE_MERGED)
+def test_a_source_that_cannot_be_merged_is_kept_whole_with_its_reason_and_reading(
+    template_vault: Path, spoil: Callable[[Path, str], None], reason: str, cause: str
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    spoil(template_vault, branch)
+    tip = _tip(template_vault, branch)
+
+    result = _runner(template_vault).poll_once()
+
+    assert (result.acted, result.decision, result.scalar) == (True, LoopDecision.fail, NOT_WORSE)
+    assert reason in result.message and cause in result.message
+    assert _heads(template_vault, "loop/x/") == {_kept_name(suggestion_id): tip}
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert (outcome["verdict"], outcome["refusal_reason"]) == ("refused", reason)
+    assert (outcome["scalar"], outcome["baseline_scalar"]) == (NOT_WORSE, BASELINE)
+    assert (outcome["ref"], outcome["regressed_questions"]) == (_kept_name(suggestion_id), [])
+    assert cause in str(outcome["reason"])
+    assert _suggestion(template_vault, suggestion_id).status == "approved"
+    _assert_clean(template_vault)
+
+
+@pytest.mark.parametrize(("spoil", "reason", "cause"), CANNOT_BE_MERGED)
+def test_a_source_that_cannot_be_merged_leaves_nothing_for_the_next_pass(
+    template_vault: Path, spoil: Callable[[Path, str], None], reason: str, cause: str
+) -> None:
+    _suggestion_id, branch = _published_source(template_vault)
+    spoil(template_vault, branch)
+    asked: list[str | None] = []
+    runner = _runner(template_vault, _counted(evaluating(NOT_WORSE), asked))
+    runner.poll_once()
+
+    assert runner.poll_once().acted is False
+
+    assert len(asked) == 1
+    assert _heads(template_vault, "loop/c/") == {}
+    assert _heads(template_vault, "loop/r/") == {}
+    state = _state(template_vault)
+    assert branch not in state.cursors
+    assert (state.stage, state.candidate_branch) == (LoopStage.failed, None)
+    assert state.last_error is not None and reason in state.last_error and cause in state.last_error
+
+
+def test_a_refusal_the_merge_decided_is_not_stamped_as_replayable(template_vault: Path) -> None:
+    """What refused it is the default branch's state, which the stamped inputs do not hold."""
+    suggestion_id, branch = _published_source(template_vault)
+    _conflicts(template_vault, branch)
+
+    _runner(template_vault).poll_once()
+
+    assert "inputs" not in _gate_outcome(template_vault, suggestion_id)
+
+
+def test_a_source_kept_after_a_conflict_is_judged_again_at_the_same_commit(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    _conflicts(template_vault, branch)
+    _runner(template_vault).poll_once()
+    (template_vault / INGESTED_PAGE).unlink()
+    run_git(template_vault, "commit", "-q", "-am", "the wiki drops its page")
+    run_git(template_vault, "branch", branch, _kept_name(suggestion_id))
+
+    asked: list[str | None] = []
+    _runner(template_vault, _counted(evaluating(NOT_WORSE), asked)).poll_once()
+
+    assert asked == [tip]
+
+
+# --- a reading that is worse ----------------------------------------------------------------------
+
+
+def test_a_source_that_reads_worse_names_that_reason_and_stays_replayable(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+
+    _runner(template_vault, evaluating(WORSE)).poll_once()
+
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert (outcome["verdict"], outcome["refusal_reason"]) == ("refused", "worse")
+    assert (outcome["scalar"], outcome["baseline_scalar"]) == (WORSE, BASELINE)
+    assert "inputs" in outcome
+    assert branch not in _state(template_vault).cursors
+
+
+def test_a_refused_source_takes_the_unmerged_result_of_a_killed_pass_with_it(
+    template_vault: Path,
+) -> None:
+    _suggestion_id, branch = _published_source(template_vault)
+    _left_by_a_killed_pass(template_vault, branch)
+
+    _runner(template_vault, evaluating(WORSE)).poll_once()
+
+    assert _heads(template_vault, "loop/r/") == {}
+
+
+# --- files only the evaluation wrote --------------------------------------------------------------
+
+
+def test_a_collision_of_the_evaluations_own_files_lands_the_sources_own_tip(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    _the_wiki_took_generation_1(template_vault)
+
+    result = _runner(template_vault, _leaving_the_evaluations_files(NOT_WORSE)).poll_once()
+
+    assert result.decision is LoopDecision.pass_
+    assert (template_vault / INGESTED_PAGE).is_file()
+    assert json.loads((template_vault / METRICS).read_text(encoding="utf-8"))["of"] == "the wiki"
+    assert json.loads((template_vault / MANIFEST).read_text(encoding="utf-8"))["of"] == "the wiki"
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert (outcome["verdict"], outcome["scalar"]) == ("merged", NOT_WORSE)
+    assert _heads(template_vault, "loop/r/") == {outcome["ref"]: tip}
+    assert VaultVcs(template_vault).is_ancestor(tip, "HEAD")
+    assert _state(template_vault).last_scalar == NOT_WORSE
+    _assert_clean(template_vault)
+
+
+def test_a_page_in_conflict_beside_the_evaluations_files_refuses_and_is_the_one_named(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    _the_wiki_took_generation_1(template_vault)
+    _conflicts(template_vault, branch)
+
+    _runner(template_vault, _leaving_the_evaluations_files(NOT_WORSE)).poll_once()
+
+    outcome = _gate_outcome(template_vault, suggestion_id)
+    assert outcome["refusal_reason"] == "merge_conflicted"
+    assert INGESTED_PAGE in str(outcome["reason"])
+    assert "metrics.jsonl" not in str(outcome["reason"])
+    _assert_clean(template_vault)
+
+
+# --- a pass that was killed, and a failure of git -------------------------------------------------
+
+
+def _left_by_a_killed_pass(vault: Path, branch: str) -> str:
+    """The result branch of an earlier evaluation of ``branch``, fetched and never merged."""
+    result_branch = f"loop/r/{_tip(vault, branch)[:12]}"
+    left = run_git(
+        vault, "commit-tree", f"{branch}^{{tree}}", "-p", branch, "-m", "an earlier evaluation"
+    ).strip()
+    run_git(vault, "branch", result_branch, left)
+    return result_branch
+
+
+def test_a_result_branch_left_by_a_killed_pass_is_replaced_and_the_source_lands(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    result_branch = _left_by_a_killed_pass(template_vault, branch)
+    left = _tip(template_vault, result_branch)
+
+    result = _runner(template_vault).poll_once()
+
+    assert result.decision is LoopDecision.pass_
+    assert _suggestion(template_vault, suggestion_id).status == "ingested"
+    assert _tip(template_vault, result_branch) != left
+
+
+def test_a_merge_git_fails_for_another_cause_leaves_the_source_waiting_and_the_vault_clean(
+    template_vault: Path,
+) -> None:
+    suggestion_id, branch = _published_source(template_vault)
+    tip = _tip(template_vault, branch)
+    in_the_way = template_vault / INGESTED_PAGE
+    in_the_way.parent.mkdir(parents=True, exist_ok=True)
+    in_the_way.write_text("a draft nobody committed\n", encoding="utf-8")
+
+    with pytest.raises(KnoticaError) as failed:
+        _runner(template_vault).poll_once()
+
+    assert failed.value.code is ErrorCode.GIT_ERROR
+    assert INGESTED_PAGE in failed.value.message and "still pending" in failed.value.message
+    assert _heads(template_vault, "loop/c/") == {branch: tip}
+    assert _suggestion(template_vault, suggestion_id).gate_outcome is None
+    state = _state(template_vault)
+    assert state.stage is LoopStage.failed and branch not in state.cursors
+    assert VaultVcs(template_vault).is_merge_in_progress() is False
+    assert in_the_way.read_text(encoding="utf-8") == "a draft nobody committed\n"
+
+    in_the_way.unlink()
+    assert _runner(template_vault).poll_once().decision is LoopDecision.pass_

@@ -9,8 +9,9 @@ explicit first parameter, mirroring the precedent set by
 
 ``poll_once`` and ``keep`` stay reachable from ``LoopRunner`` through thin
 delegator methods on the class itself: ``poll_once`` is the runner's public
-API, and ``_keep`` is called directly by
-:func:`knotica.core.source_gate.handle_source_pass` as ``runner._keep(...)``.
+API. ``keep`` lands a prompt candidate. A source lands by the same two steps around
+its own merge (:func:`bring_result_home`, :func:`record_kept`), because a source
+that cannot be merged is refused where a prompt candidate raises.
 
 A verdict's own commit -- the merge of a kept candidate, the record of a
 rejected one -- names the gate (:func:`gate_principal`), never whoever started
@@ -49,25 +50,30 @@ from knotica.core.loop_state import (
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.principal import Principal
 from knotica.core.topics import is_topic
-from knotica.core.vcs import MachineRecordMergeError, discarded_clone
+from knotica.core.vcs import GitError, MachineRecordMergeError, discarded_clone
 
 if TYPE_CHECKING:
+    from knotica.core.gate_inputs import RefusalReason
     from knotica.core.loop import EvalOutcome, LoopRunner
 
 # ``merge_or_refuse`` is public but not listed: the writer-floor census reads a helper's name in
 # a string as a reference to it, and a listing is not a call that holds the span.
 __all__ = [
     "GATE_ID",
+    "CannotMerge",
     "GuardRefused",
     "MergeOutcome",
     "Merged",
     "belongs_to_another_topic",
+    "bring_result_home",
     "discard",
     "gate_principal",
     "keep",
+    "merge_or_abort",
     "next_candidate",
     "poll_once",
     "process_candidate",
+    "record_kept",
 ]
 
 #: The id every gate verdict records. One word for knotica's loop gate, which
@@ -156,6 +162,47 @@ def merge_or_refuse(
     except MachineRecordMergeError as exc:
         return GuardRefused(exc.paths, _refused_text(exc), exc)
     return Merged(commit)
+
+
+@dataclass(frozen=True)
+class CannotMerge:
+    """The candidate can never be merged as it stands, and no merge is in progress.
+
+    ``paths`` are what conflicts or what the guard refuses, empty when the two histories share
+    no commit; ``detail`` says the cause in words.
+    """
+
+    reason: RefusalReason
+    paths: tuple[str, ...]
+    detail: str
+
+
+def merge_or_abort(runner: "LoopRunner", ref: str, *, no_ff: bool) -> Merged | CannotMerge:
+    """Merge ``ref`` onto the checked-out default branch as the gate, or answer why it cannot be.
+
+    A conflict is aborted, so no pass leaves the vault in the middle of a merge. ``GitError``
+    is left for a merge git failed for any other cause: that says nothing about the candidate.
+    """
+    vcs = runner._vcs
+    # Nested in the gate's span, which it reuses; the merge and its abort stand inside one.
+    with runner._mutation_span():
+        try:
+            outcome = merge_or_refuse(runner, ref, no_ff=no_ff, principal=runner.principal)
+        except GitError:
+            if vcs.is_merge_in_progress():
+                conflicted = tuple(vcs.unmerged_paths())
+                vcs.abort_merge()
+                if conflicted:
+                    detail = f"conflicts with the default branch in {', '.join(conflicted)}"
+                    return CannotMerge("merge_conflicted", conflicted, detail)
+            elif not vcs.merge_bases("HEAD", ref):
+                return CannotMerge(
+                    "merge_conflicted", (), "shares no history with the default branch"
+                )
+            raise
+    if isinstance(outcome, GuardRefused):
+        return CannotMerge("merge_guarded", outcome.paths, outcome.message)
+    return outcome
 
 
 def _refused_text(refusal: MachineRecordMergeError) -> str:
@@ -546,8 +593,20 @@ def keep(
     """Fetch eval tip → FF-merge onto default branch → mark passed."""
     # One atomic span: the fetch/checkout/merge/delete sequence and the
     # pass-recording state write must not interleave with a concurrent pass's
-    # own git steps on this working tree (reentrant when the source gate calls
-    # this inside its own span).
+    # own git steps on this working tree.
+    with runner._mutation_span():
+        state, result_branch = bring_result_home(runner, state, branch, sha, outcome)
+        _merge_or_leave_clean(runner, state, branch, result_branch, principal=runner.principal)
+        return record_kept(runner, state, branch, sha, outcome, result_branch)
+
+
+def bring_result_home(
+    runner: "LoopRunner", state: LoopState, branch: str, sha: str, outcome: "EvalOutcome"
+) -> tuple[LoopState, str]:
+    """Record that ``branch`` is merging and fetch its evaluated tip into its result branch.
+
+    Leaves the default branch checked out; returns the recorded state and the result branch.
+    """
     with runner._mutation_span():
         state = write_loop_state(
             runner._store,
@@ -556,12 +615,27 @@ def keep(
             title=f"merging {branch}",
             principal=runner.principal,
         )
-        default = runner._vcs.default_branch()
         result_branch = f"{RESULT_BRANCH_PREFIX}{sha[:12]}"
+        # A pass that ended before its merge leaves its own evaluation of this commit under the
+        # name, and git refuses to fetch another over it.
+        runner._safe_delete_branch(result_branch)
         # Pull the clone tip (includes the eval metrics commit) onto the source.
         runner._vcs.fetch_ref_from(outcome.clone_root, "HEAD", result_branch)
-        runner._vcs.checkout_branch(default)
-        _merge_or_leave_clean(runner, state, branch, result_branch, principal=runner.principal)
+        runner._vcs.checkout_branch(runner._vcs.default_branch())
+    return state, result_branch
+
+
+def record_kept(
+    runner: "LoopRunner",
+    state: LoopState,
+    branch: str,
+    sha: str,
+    outcome: "EvalOutcome",
+    result_branch: str,
+) -> LoopCycleResult:
+    """Drop the merged candidate's name, push, prune, and record the pass."""
+    default = runner._vcs.default_branch()
+    with runner._mutation_span():
         # Candidate is consumed; drop it so the watch does not re-fire.
         runner._safe_delete_branch(branch)
         if runner._push_remote:
@@ -569,7 +643,7 @@ def keep(
             runner._vcs.push(runner._push_remote, result_branch)
         runner._prune_result_branches()
 
-        state = write_loop_state(
+        write_loop_state(
             runner._store,
             runner._root,
             state.model_copy(

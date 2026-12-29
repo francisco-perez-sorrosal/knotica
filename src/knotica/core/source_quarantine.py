@@ -143,10 +143,16 @@ def record_refusal_state(
     runner: "LoopRunner",
     state: "LoopState",
     branch: str,
-    sha: str,
     outcome: "EvalOutcome",
+    *,
+    error: str | None = None,
 ) -> None:
-    """Record the refused cycle in loop-state (mirrors ``_discard``'s bookkeeping)."""
+    """Record the refused cycle in loop-state; ``error`` is why, when its reading is not.
+
+    The candidate's cursor goes with its name, so the same commit published again under that
+    name is judged again.
+    """
+    cursors = {name: tip for name, tip in state.cursors.items() if name != branch}
     write_loop_state(
         runner._store,
         runner._root,
@@ -159,9 +165,10 @@ def record_refusal_state(
                 "last_decision": LoopDecision.fail,
                 "candidate_branch": None,
                 "candidate_sha": None,
-                "last_error": None,
+                "last_error": error,
+                "cursors": cursors,
             }
-        ).mark_processed(branch, sha),
+        ),
         title=f"source refused {branch} scalar={outcome.scalar:.4f}",
         # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
         principal=gate_principal(runner.principal),
