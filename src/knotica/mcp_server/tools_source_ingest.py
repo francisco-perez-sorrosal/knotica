@@ -393,6 +393,14 @@ def _apply_payload(
         }
     published = source_ingest.publish_ingest(handle)
     ended = _run_gate(store, vault_path, topic, published, principal=principal)
+    # A source's pass decides nothing only when another pass had already ended the source.
+    if ended.decision is LoopDecision.none:
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            f"source_ingest_submit failed because {ended.message}.",
+            fix="Read what that pass decided with `fill action=suggestions_read`. A source "
+            "published again since then waits for the next loop tick.",
+        )
     record = _require_suggestion(store, topic, suggestion_id)
     if not _is_the_verdict_of(ended, record.gate_outcome):
         raise KnoticaError(

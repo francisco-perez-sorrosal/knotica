@@ -1278,6 +1278,9 @@ written has none, and reads `null`.
 - **What a submission answers.** `source_ingest_submit` with `mode=apply` answers from its own pass, never from what
   an earlier one stored. A refusal is a result. A failed evaluation is a `GIT_ERROR` that says to re-open the source.
   The same reason stands in the `gate_outcome` that `suggestions_read` answers.
+- **A pass ends only what it took up.** When another pass merged or refused the source during this one's evaluation,
+  this one moves nothing, and a submission is a `GIT_ERROR` that says so. A version published again under the same
+  name meanwhile waits for the next pass.
 - **What a second submission does.** Only a `worse` refusal is answered again without an evaluation, and only while
   the source, the golden set, the baseline and the instrument are what they were. After any other refusal the gate runs.
 - **The evaluation's own files are no conflict.** When the metrics file and the evaluations' folder are among what

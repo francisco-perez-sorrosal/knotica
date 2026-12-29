@@ -23,6 +23,9 @@ Two outcomes, and one hard rule between them:
   keeps its status and gains a ``refused`` ``gate_outcome`` that names the
   reason. A regressed source also keeps a bounded per-question dilution diff.
   ``loop/x/*`` is pruned to the newest five per topic.
+* **ended elsewhere** -- no lock is held while a source is evaluated, so another
+  pass may have merged or refused it meanwhile, and a rework of it may wait under
+  the same name. A pass that no longer finds the commit it took up moves nothing.
 * **never the arena.** A content-dilution regression is not prompt-fixable, and
   racing prompt variants against it risks a variant that *masks* the dilution --
   the reward-hacking hazard the autoresearch defenses exclude. The arena heals
@@ -142,6 +145,9 @@ def gate_source_candidate(
     """
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
+        ended = _ended_by_another_pass(runner, branch, sha, evaluated=True)
+        if ended is not None:
+            return ended
         stored_now = _state_to_end_on(runner, topic)
         if not holds_the_baseline(runner, stored_now, outcome):
             return handle_source_refuse(runner, stored_now, branch, sha, outcome)
@@ -157,10 +163,14 @@ def gate_source_candidate(
 def refuse_unapproved_source(runner: "LoopRunner", branch: str, sha: str) -> LoopCycleResult | None:
     """End a source that no approved suggestion stands behind, before anything is evaluated.
 
-    ``None`` when its suggestion is approved: the source goes on to its evaluation.
+    ``None`` when the source goes on to its evaluation: it still waits at ``sha`` and its
+    suggestion is approved.
     """
     topic, id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
+        ended = _ended_by_another_pass(runner, branch, sha, evaluated=False)
+        if ended is not None:
+            return ended
         found = _approved_suggestion(runner, topic, id8)
         if not isinstance(found, _NotApproved):
             return None
@@ -180,9 +190,35 @@ def handle_source_eval_failure(
     """
     topic, _id8 = _parse_candidate_branch(branch)
     with runner._mutation_span():
+        ended = _ended_by_another_pass(runner, branch, sha, evaluated=True)
+        if ended is not None:
+            return ended
         stored_now = _state_to_end_on(runner, topic)
         detail = str(exc).strip() or type(exc).__name__
         return _keep_refused(runner, stored_now, branch, sha, None, "evaluation_failed", detail)
+
+
+def _ended_by_another_pass(
+    runner: "LoopRunner", branch: str, sha: str, *, evaluated: bool
+) -> LoopCycleResult | None:
+    """The answer of a pass that no longer finds ``branch`` at ``sha``; ``None`` while it does.
+
+    Asked under the lock, before anything moves. The answer decides nothing: its decision is
+    ``none``, and ``acted`` says only whether this pass had paid for an evaluation.
+    """
+    if runner._vcs.branch_exists(branch) and runner._vcs.ref_sha(f"refs/heads/{branch}") == sha:
+        return None
+    return LoopCycleResult(
+        acted=evaluated,
+        branch=branch,
+        sha=sha,
+        decision=LoopDecision.none,
+        scalar=None,
+        message=(
+            f"another pass has ended this source: {branch} no longer waits at {sha[:12]}, "
+            "so this pass changed nothing"
+        ),
+    )
 
 
 def _state_to_end_on(runner: "LoopRunner", topic: str) -> "LoopState":

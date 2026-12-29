@@ -19,6 +19,7 @@ from support.bands import evaluating
 from support.baseline_moved import TOPIC, set_by_hand
 from support.bound import LoopDecision, LoopRunner, VaultVcs, gapfill
 from support.dispatch import build_verb_server, call_tool, payload_of
+from support.principal import TEST_PRINCIPAL
 from support.source_candidate import approved_suggestion, stub_headless_trainset_grower
 from support.vault import run_git
 
@@ -266,6 +267,32 @@ def test_a_pass_that_stamped_nothing_is_not_answered_with_what_the_suggestion_he
     error = _refused_to_answer(suggestion_id)
 
     assert "the pass's own words" in error["message"]
+
+
+@pytest.mark.parametrize("other", [WORSE, NOT_WORSE], ids=["refused", "merged"])
+def test_a_submission_whose_source_another_pass_ended_says_so(
+    vault: Path, evaluate_with: Callable[[Evaluate], None], other: float
+) -> None:
+    suggestion_id = _written_source(vault)
+
+    def _another_pass() -> None:
+        LoopRunner(
+            vault,
+            TOPIC,
+            evaluate=evaluating(other),
+            branch_prefix="loop/c/",
+            arena_enabled=False,
+            principal=TEST_PRINCIPAL,
+        ).poll_once()
+
+    evaluate_with(evaluating(NOT_WORSE, during=_another_pass))
+
+    error = _refused_to_answer(suggestion_id)
+
+    assert error["code"] == "GIT_ERROR"
+    assert "another pass" in error["message"]
+    assert "without producing a verdict" not in error["message"]
+    assert "suggestions_read" in error["fix"]
 
 
 # --- the reason on the reads ----------------------------------------------------------------------
