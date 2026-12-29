@@ -145,6 +145,25 @@ def no_ambient_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
             os.environ["KNOTICA_CONFIG"] = previous
 
 
+#: What a model client would take from the developer's shell to make a billed call.
+_MODEL_CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_ambient_model_credentials() -> Iterator[None]:
+    """Take the model credentials out of the environment, for every test.
+
+    A test that lets the gate merge a source reaches the step that grows the training set,
+    which calls a model when it finds a key: on a developer's machine that is a billed call.
+    A test that needs a credential plants its own with ``monkeypatch``.
+    """
+    held = {name: os.environ.pop(name) for name in _MODEL_CREDENTIALS if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(held)
+
+
 @pytest.fixture
 def isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """A fake HOME under tmp_path — the real user config can never be touched."""
