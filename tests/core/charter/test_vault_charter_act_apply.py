@@ -378,12 +378,12 @@ def test_the_refusal_names_the_vault_by_the_name_it_was_called_with(template_vau
 
 
 def merge_in_progress(vault: Path) -> None:
-    """A merge stopped on a conflict in the vault's own ``index.md``."""
+    """A merge stopped on a conflict in a file of the vault's that git does not merge by union."""
     default = VaultVcs(vault).default_branch()
     run_git(vault, "checkout", "-q", "-b", "theirs")
-    commit_by_hand(vault, "index.md", b"Theirs.\n")
+    commit_by_hand(vault, "SCHEMA.md", b"Theirs.\n")
     run_git(vault, "checkout", "-q", default)
-    commit_by_hand(vault, "index.md", b"Ours.\n")
+    commit_by_hand(vault, "SCHEMA.md", b"Ours.\n")
     with pytest.raises(RuntimeError, match="rc=1"):
         run_git(vault, "merge", "-q", "theirs")
     assert (vault / ".git" / "MERGE_HEAD").exists(), "the merge was meant to stop on its conflict"

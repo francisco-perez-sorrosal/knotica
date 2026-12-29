@@ -77,12 +77,12 @@ def test_a_detached_checkout_is_off_the_default_branch_and_names_none(vault: Pat
 
 
 def test_a_merge_stopped_on_a_conflict_shows_itself_and_the_unmerged_file(vault: Path) -> None:
-    stop_a_merge_on(vault, "index.md")
+    stop_a_merge_on(vault, "SCHEMA.md")
 
     facts = facts_of(vault)
 
     assert facts.merge_in_progress is True
-    assert facts.unmerged_paths == ("index.md",)
+    assert facts.unmerged_paths == ("SCHEMA.md",)
     # The conflict lies outside the topic, so it is no change of the topic.
     assert facts.topic_changes == ()
 

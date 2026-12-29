@@ -103,12 +103,12 @@ def _checkout_elsewhere(vault: Path) -> None:
 
 
 def _merge_in_progress(vault: Path) -> None:
-    """A merge stopped on a conflict in the vault's own ``index.md``, not a file of the topic."""
+    """A merge stopped on a conflict in the vault's own ``SCHEMA.md``, not a file of the topic."""
     default = VaultVcs(vault).default_branch()
     for branch, text in (("theirs", "Theirs.\n"), (default, "Ours.\n")):
         run_git(vault, "checkout", "-q", *(("-b",) if branch == "theirs" else ()), branch)
-        (vault / "index.md").write_text(text, encoding="utf-8")
-        run_git(vault, "commit", "-q", "-am", f"{branch} writes index")
+        (vault / "SCHEMA.md").write_text(text, encoding="utf-8")
+        run_git(vault, "commit", "-q", "-am", f"{branch} writes the schema")
     stopped = subprocess.run(
         ["git", "-C", str(vault), "merge", "-q", "theirs"], capture_output=True, check=False
     )
@@ -366,7 +366,7 @@ class TestWhatEachConditionSays:
         found = _end(template_vault)["unclean"]
 
         assert [one["condition"] for one in found] == ["merge_in_progress"]
-        assert "merge --abort" in found[0]["fix"] and "index.md" in found[0]["message"]
+        assert "merge --abort" in found[0]["fix"] and "SCHEMA.md" in found[0]["message"]
 
     def test_uncommitted_topic_files_are_counted_and_the_first_ten_listed(
         self, template_vault: Path

@@ -73,12 +73,12 @@ def keep_refused_work(vault: Path, item: str, *, root: Callable[..., str]) -> st
 
 
 def stop_a_merge_on_the_index(vault: Path) -> None:
-    """A merge that stops on a conflict in the vault's own ``index.md``, not a file of the topic."""
+    """A merge that stops on a conflict in the vault's own ``SCHEMA.md``, not a file of the topic."""
     default = run_git(vault, "symbolic-ref", "--short", "HEAD").strip()
     run_git(vault, "switch", "-q", "-c", "theirs")
-    commit_file(vault, "index.md", b"Theirs.\n")
+    commit_file(vault, "SCHEMA.md", b"Theirs.\n")
     run_git(vault, "switch", "-q", default)
-    commit_file(vault, "index.md", b"Ours.\n")
+    commit_file(vault, "SCHEMA.md", b"Ours.\n")
     stopped = subprocess.run(
         ["git", "-C", str(vault), "merge", "-q", "theirs"], capture_output=True, check=False
     )
