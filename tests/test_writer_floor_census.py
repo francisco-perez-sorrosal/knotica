@@ -227,6 +227,12 @@ EXEMPT: dict[tuple[str, str], Exempt] = {
         "the gate's prune of old quarantine branches, called inside the refusal's span",
         callers_admit=True,
     ),
+    ("core/trial_merge.py", "_merge_in"): Exempt(
+        "the gate's merge tried in a throwaway clone, which is deleted: no vault is written"
+    ),
+    ("core/trial_merge.py", "wiki_digest"): Exempt(
+        "a read: the exact ``ls-tree`` of one commit through the vcs's runner"
+    ),
 }
 
 
