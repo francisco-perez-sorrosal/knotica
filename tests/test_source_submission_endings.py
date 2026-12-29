@@ -295,6 +295,33 @@ def test_a_submission_whose_source_another_pass_ended_says_so(
     assert "suggestions_read" in error["fix"]
 
 
+def test_a_submission_goes_on_when_another_pass_ended_the_source_ahead_of_it(
+    vault: Path,
+    evaluate_with: Callable[[Evaluate], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suggestion_id = _written_source(vault)
+    evaluate_with(evaluating(NOT_WORSE))
+    ahead = f"loop/c/{TOPIC}/source-ahead"
+    ended_meanwhile = LoopCycleResult(
+        acted=False,
+        branch=ahead,
+        sha="0" * 40,
+        decision=LoopDecision.none,
+        scalar=None,
+        message="another pass has ended this source",
+    )
+    runner_used = tools_source_ingest.LoopRunner
+    real_pass, answers = runner_used.poll_once, [ended_meanwhile]
+
+    def _poll_once(runner: Any) -> LoopCycleResult:
+        return answers.pop() if answers else real_pass(runner)
+
+    monkeypatch.setattr(runner_used, "poll_once", _poll_once)
+
+    assert _submitted(suggestion_id)["verdict"] == "merged"
+
+
 # --- the reason on the reads ----------------------------------------------------------------------
 
 

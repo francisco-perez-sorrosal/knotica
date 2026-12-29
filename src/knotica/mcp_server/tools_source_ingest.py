@@ -456,7 +456,9 @@ def _run_gate(
         result = runner.poll_once()
         if result.branch == target_branch:
             return result
-        if not result.acted:
+        # A pass that took a candidate up and found it ended by another names it: the queue
+        # goes on. Only a pass with nothing to take up names none.
+        if result.branch is None:
             break
     # A pass off the default branch declines at its entry; its own reason is the cause.
     off_default = declined_off_default(runner)
