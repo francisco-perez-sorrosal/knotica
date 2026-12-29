@@ -233,9 +233,16 @@ def reopen(suggestion: str) -> dict[str, Any]:
 
 
 def suggestion_as_read(suggestion: str) -> dict[str, Any]:
-    """The suggestion's entry as ``suggestions_read`` answers it."""
-    answer = _fill("suggestions_read", status="all")
-    (found,) = [s for s in answer["suggestions"] if s["suggestion_id"] == suggestion]
+    """The suggestion's entry as ``suggestions_read`` answers it, a merged source's included.
+
+    The view ``all`` leaves out the suggestions that ended, so those are asked for by name.
+    """
+    listed = [
+        one
+        for status in ("all", "ingested")
+        for one in _fill("suggestions_read", status=status)["suggestions"]
+    ]
+    (found,) = [one for one in listed if one["suggestion_id"] == suggestion]
     return dict(found)
 
 
