@@ -88,6 +88,20 @@ ALLOWED_KEYS = {
             "autonomy",
             "goals",
             "work_in_flight",
+            "floors",
+        )
+    ),
+    *(("vaults.topics.floors", key) for key in ("switch", "verdicts")),
+    *(
+        ("vaults.topics.floors.verdicts", key)
+        for key in (
+            "state",
+            "reason",
+            "total",
+            "failed",
+            "doubtful",
+            "passed",
+            "not_applicable",
         )
     ),
     *(
@@ -462,6 +476,7 @@ def test_a_topic_row_that_was_read_carries_every_field_of_a_read_topic(three_top
         "autonomy",
         "goals",
         "work_in_flight",
+        "floors",
     }
     assert row["status"] == "read"
 
