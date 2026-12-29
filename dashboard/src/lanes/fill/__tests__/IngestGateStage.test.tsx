@@ -10,6 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ToolClient } from "../../../toolClient";
 import type {
+  GateOutcome,
   GateOutcomeVerdict,
   LaneRailStageStatus,
   SessionStatus,
@@ -17,6 +18,7 @@ import type {
   SuggestionsReadResult,
   WikiStatus,
 } from "../../../types";
+import { SuggestionRow } from "../SuggestionRow";
 
 /**
  * `dashboard/src/lanes/fill/IngestGateStage.tsx` does not exist yet -- this is
@@ -764,6 +766,83 @@ describe("the gate stage projects the expanded suggestion's own gate_outcome -- 
       expect(
         within(container).getByRole("button", { name: /rework it/i }),
       ).toBeTruthy(),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A refusal no evaluation measured: the reason stands where the numbers would
+// ---------------------------------------------------------------------------
+
+const UNREAD_REASON = "evaluation failed: the judge timed out";
+
+const UNREAD_REFUSAL: GateOutcome = {
+  verdict: "refused",
+  scalar: null,
+  baseline_scalar: null,
+  ref: "loop/x/rag-patterns/source-9f21ab3c",
+  reason: UNREAD_REASON,
+  regressed_questions: [],
+};
+
+/** The queue's row with its details open, which is where the gate note lives. */
+function renderOpenRow(gateOutcome: GateOutcome): HTMLElement {
+  const noop = () => {};
+  const container = render(
+    <SuggestionRow
+      suggestion={baseSuggestion({ gate_outcome: gateOutcome })}
+      busyAction={null}
+      anyBusy={false}
+      rejectOpen={false}
+      reasonDraft=""
+      onApprove={noop}
+      onDefer={noop}
+      onOpenReject={noop}
+      onCancelReject={noop}
+      onReasonChange={noop}
+      onSubmitReject={noop}
+    />,
+  ).container as HTMLElement;
+  fireEvent.click(
+    within(container).getByRole("button", { name: /^details for/i }),
+  );
+  return container;
+}
+
+describe("a refusal with no reading shows its reason in place of the numbers", () => {
+  it("the gate card renders the reason and no scalar or baseline", async () => {
+    const unread = baseSuggestion({ gate_outcome: UNREAD_REFUSAL });
+    const { client } = fakeClient({ suggestions: [unread] });
+    const container = renderIngestGateStage(client);
+    await vi.waitFor(() => expect(ingestRowsRendered(container)).toBe(true));
+    fireEvent.click(expandButtonFor(container, unread.candidate.title));
+
+    const gate = stageNodes(container)[GATE];
+    await vi.waitFor(() =>
+      expect(within(gate).getByText(UNREAD_REASON)).toBeTruthy(),
+    );
+    expect(within(gate).queryByText("SCALAR")).toBeNull();
+    expect(within(gate).queryByText("BASELINE")).toBeNull();
+    expect(gate.textContent).not.toContain("0.00");
+  });
+
+  it("the suggestion row renders the reason and no difference of zero", () => {
+    const row = renderOpenRow(UNREAD_REFUSAL);
+
+    expect(row.textContent).toContain(UNREAD_REASON);
+    expect(row.textContent).not.toContain("0.0000");
+  });
+
+  it("the suggestion row keeps the difference of a refusal that was measured", () => {
+    const row = renderOpenRow({
+      ...UNREAD_REFUSAL,
+      scalar: 0.62,
+      baseline_scalar: 0.71,
+      reason: "candidate dilutes 3 questions",
+    });
+
+    expect(row.textContent).toContain(
+      "-0.0900 — candidate dilutes 3 questions",
     );
   });
 });

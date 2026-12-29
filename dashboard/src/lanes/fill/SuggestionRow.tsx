@@ -311,7 +311,11 @@ function GateOutcomeNote({
   const [expanded, setExpanded] = useState(false);
   if (outcome?.verdict !== "refused") return null;
   const regressed = outcome.regressed_questions ?? [];
-  const delta = outcome.scalar - outcome.baseline_scalar;
+  // No reading, no difference: `null - null` would print as a measured 0.0000.
+  const delta =
+    outcome.scalar != null && outcome.baseline_scalar != null
+      ? outcome.scalar - outcome.baseline_scalar
+      : null;
 
   return (
     <div class="sources-gate-refused">
@@ -319,7 +323,8 @@ function GateOutcomeNote({
         <span class="health-chip warn">
           <span aria-hidden="true">⚠</span> refused
         </span>{" "}
-        {delta.toFixed(4)} — {outcome.reason}
+        {delta != null ? `${delta.toFixed(4)} — ` : null}
+        {outcome.reason}
         {regressed.length > 0 ? (
           <button
             type="button"

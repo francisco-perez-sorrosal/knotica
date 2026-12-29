@@ -89,8 +89,9 @@ export interface GateOutcomeRegressedQuestion {
  */
 export interface GateOutcome {
   verdict: GateOutcomeVerdict;
-  scalar: number;
-  baseline_scalar: number;
+  /** Both ``null`` together on a refusal no evaluation gave a reading for. */
+  scalar: number | null;
+  baseline_scalar: number | null;
   ref: string;
   /** Present on ``refused`` only. */
   reason?: string;
@@ -303,8 +304,8 @@ export type SessionNextActor = "you" | "claude" | "system" | "none";
  */
 export interface SessionGateOutcome {
   verdict: GateOutcomeVerdict;
-  scalar: number;
-  baseline_scalar: number;
+  scalar: number | null;
+  baseline_scalar: number | null;
   /** Present on ``refused`` only. */
   reason?: string;
 }

@@ -415,7 +415,8 @@ function IngestYouControl({
  * terminal state (`dec-087`). Rebuilt on the stage-body
  * grammar (`dec-105`): the verdict word moves from an inline chip into the card header, and
  * the scalar/baseline pair -- previously `scalar 0.62 (baseline 0.60)` inside
- * a sentence -- becomes a `StatGrid`.
+ * a sentence -- becomes a `StatGrid`. A refusal with no reading has no grid:
+ * its reason stands alone.
  */
 function GateStageBody({
   suggestion,
@@ -452,10 +453,12 @@ function GateStageBody({
       }
     >
       <>
-        <StatGrid>
-          <Stat label="SCALAR" value={outcome.scalar.toFixed(2)} />
-          <Stat label="BASELINE" value={outcome.baseline_scalar.toFixed(2)} />
-        </StatGrid>
+        {outcome.scalar != null && outcome.baseline_scalar != null ? (
+          <StatGrid>
+            <Stat label="SCALAR" value={outcome.scalar.toFixed(2)} />
+            <Stat label="BASELINE" value={outcome.baseline_scalar.toFixed(2)} />
+          </StatGrid>
+        ) : null}
         {outcome.verdict === "merged" ? (
           <p class="muted">The originating gap is now resolved.</p>
         ) : (
