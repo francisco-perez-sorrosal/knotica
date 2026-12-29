@@ -34,7 +34,6 @@ functions that need it, mirroring ``loop.py``'s own discipline.
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import TYPE_CHECKING
 
@@ -46,9 +45,7 @@ from knotica.core.branch_namespaces import (
     QUARANTINE_BRANCH_PREFIX,
     RESULT_BRANCH_PREFIX,
     _parse_candidate_branch,
-    _SOURCE_INFIX,
     classify_candidate,
-    quarantine_branch_name,
     suggestion_id_from_branch,
 )
 from knotica.core.autonomy import Acting, refuse_if_switched_off
@@ -60,14 +57,16 @@ from knotica.core.gate_inputs import INPUTS_KEY, capture as capture_gate_inputs
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
     LoopDecision,
-    LoopStage,
     empty_loop_state,
     read_loop_state,
     verdict_against,
-    write_loop_state,
 )
-from knotica.core.operation_classes import TransactionOperation
-from knotica.core.transaction import VaultTransaction
+from knotica.core.source_quarantine import (
+    commit_quarantine_diff,
+    prune_quarantine_branches,
+    quarantine_refused_source,
+    record_refusal_state,
+)
 
 if TYPE_CHECKING:
     from knotica.core.gate_inputs import GateInputs
@@ -86,14 +85,6 @@ __all__ = [
     "require_default_checkout",
     "suggestion_id_from_branch",
 ]
-
-#: Where a refused candidate's bounded per-question dilution diff is committed on
-#: its quarantine branch (mirrors the per-topic ``.knotica/`` placement of gaps
-#: and suggestions).
-_QUARANTINE_DIFF_DIR = ".knotica/quarantine"
-
-#: Newest quarantine branches kept per topic (mirrors ``_prune_result_branches``).
-_QUARANTINE_KEEP = 5
 
 #: Bounded top-N per-question dilution rows carried on a refusal (agent-pagination
 #: cap -- the full manifest is the pointer target).
@@ -237,7 +228,6 @@ def handle_source_refuse(
 
     topic, id8 = _parse_candidate_branch(branch)
     suggestion_id = _resolve_suggestion_id(runner, topic, id8)
-    quarantine = quarantine_branch_name(topic, id8)
     regressed = _regressed_questions(outcome, topic)
 
     # One atomic span brackets the whole refusal git sequence (rename ->
@@ -245,8 +235,8 @@ def handle_source_refuse(
     # concurrent pass cannot interleave its checkout/merge and misroute the
     # load-bearing commits. Called by the gate, it nests in the gate's span.
     with runner._mutation_span():
-        runner._vcs.publish_branch(branch, quarantine)
-        _commit_quarantine_diff(runner, quarantine, topic, id8, regressed)
+        quarantine = quarantine_refused_source(runner, branch, topic, id8)
+        commit_quarantine_diff(runner, quarantine, topic, id8, regressed)
         # The diff commit above briefly checked out the quarantine branch; verify
         # the checkout is back on default before the load-bearing record commit so
         # a failed restore fails loud rather than misrouting the commit onto loop/x.
@@ -270,8 +260,8 @@ def handle_source_refuse(
             },
             principal=gate_principal(runner.principal),
         )
-        _prune_quarantine_branches(runner, topic)
-        _record_refusal_state(runner, state, branch, sha, outcome)
+        prune_quarantine_branches(runner, quarantine)
+        record_refusal_state(runner, state, branch, sha, outcome)
     return LoopCycleResult(
         acted=True,
         branch=branch,
@@ -378,12 +368,12 @@ def _gate_inputs(
     ``tree_ref`` is **the ref where this candidate's work comes to rest**, not
     necessarily the tip that was evaluated, because the comparison it has to
     survive is against whatever a later submit will find. On a refusal those
-    two differ: :func:`_commit_quarantine_diff` adds the dilution artifact to
-    the quarantine branch after the rename, so stamping the evaluated tip would
-    guarantee a mismatch against the very ref a resume branches from -- an
-    untouched candidate would re-evaluate on every submit and the idempotency
-    guard would be gone. Resolved to a git *tree* so a rewrite landing identical
-    bytes still compares equal.
+    two differ: :func:`~knotica.core.source_quarantine.commit_quarantine_diff`
+    adds the dilution artifact to the quarantine branch after the rename, so
+    stamping the evaluated tip would guarantee a mismatch against the very ref a
+    resume branches from -- an untouched candidate would re-evaluate on every
+    submit and the idempotency guard would be gone. Resolved to a git *tree* so a
+    rewrite landing identical bytes still compares equal.
 
     Best-effort: a component that cannot be read becomes ``None``, which
     :meth:`GateInputs.diff` treats as grounds to re-evaluate, never as sameness.
@@ -507,68 +497,8 @@ def _refusal_reason(
 
 
 # ---------------------------------------------------------------------------
-# Quarantine-branch artifact + prune + loop-state
+# The checkout guard
 # ---------------------------------------------------------------------------
-
-
-def _commit_quarantine_diff(
-    runner: "LoopRunner",
-    quarantine: str,
-    topic: str,
-    id8: str,
-    regressed: tuple[dict[str, object], ...],
-) -> None:
-    """Best-effort: commit the per-question dilution diff onto the quarantine branch.
-
-    The gate runs loop-side on the live vault (like ``_keep``), so committing an
-    artifact onto a branch other than the checked-out default means briefly
-    checking that branch out and restoring the default afterwards.
-
-    The **artifact write** is best-effort -- a failure never fails the refusal,
-    whose load-bearing outcomes (the rename, the ``gate_outcome`` stamp, the
-    prune) have their own commits. The **restore is not**: it runs in a
-    ``finally`` and is deliberately un-swallowed, because the caller's next
-    action is a ``gate_outcome`` commit onto whichever branch is checked out. A
-    restore failure raises here, failing the cycle visibly, rather than leaving
-    the checkout stranded on the quarantine branch and silently misrouting that
-    load-bearing commit. Relies on the loop being the single writer during its
-    cycle -- the same assumption ``_keep``'s own checkout+merge already makes.
-    """
-    default = runner._vcs.default_branch()
-    if runner._vcs.current_branch() != default:
-        # Only operate from a known-default checkout; never risk stranding the
-        # live tree on a non-default branch we were not the one to switch to.
-        return
-    try:
-        # The artifact write is best-effort; the checkout RESTORE in the
-        # ``finally`` is deliberately outside it and stays un-swallowed.
-        with best_effort():
-            runner._vcs.checkout_branch(quarantine)
-            body = (
-                json.dumps(
-                    {
-                        "topic": topic,
-                        "candidate": f"{_SOURCE_INFIX}{id8}",
-                        "regressed_questions": list(regressed),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                )
-                + "\n"
-            )
-            with VaultTransaction(
-                runner._store,
-                runner._root,
-                TransactionOperation.QUARANTINE_RECORD,
-                topic,
-                f"quarantine diff {id8}",
-                principal=gate_principal(runner.principal),
-            ) as txn:
-                txn.write(_quarantine_diff_path(topic, id8), body)
-    finally:
-        # Un-swallowed by design: a failure to return to the default branch must
-        # surface, not be masked into a wrong-branch gate-outcome commit.
-        runner._vcs.checkout_branch(default)
 
 
 def require_default_checkout(runner: "LoopRunner") -> None:
@@ -588,52 +518,3 @@ def require_default_checkout(runner: "LoopRunner") -> None:
             "refusing to commit the gate outcome onto the wrong branch.",
             fix=f"Restore the checkout with `git checkout {default}` and re-run the loop.",
         )
-
-
-def _quarantine_diff_path(topic: str, id8: str) -> str:
-    """Vault-relative path of a refused candidate's diff artifact on its branch."""
-    return f"{topic}/{_QUARANTINE_DIFF_DIR}/{_SOURCE_INFIX}{id8}.json"
-
-
-def _prune_quarantine_branches(
-    runner: "LoopRunner", topic: str, *, keep: int = _QUARANTINE_KEEP
-) -> None:
-    """Drop quarantine branches beyond the newest ``keep`` for ``topic`` (best-effort)."""
-    prefix = f"{QUARANTINE_BRANCH_PREFIX}{topic}/"
-    with best_effort():
-        tips = [
-            (runner._vcs.commit_timestamp(sha), name)
-            for name, sha in runner._vcs.list_branch_tips(prefix)
-        ]
-        tips.sort(reverse=True)
-        for _timestamp, name in tips[keep:]:
-            runner._safe_delete_branch(name)
-
-
-def _record_refusal_state(
-    runner: "LoopRunner",
-    state: "LoopState",
-    branch: str,
-    sha: str,
-    outcome: "EvalOutcome",
-) -> None:
-    """Record the refused cycle in loop-state (mirrors ``_discard``'s bookkeeping)."""
-    write_loop_state(
-        runner._store,
-        runner._root,
-        state.model_copy(
-            update={
-                "stage": LoopStage.failed,
-                "last_scalar": float(outcome.scalar),
-                "last_generation": int(outcome.generation),
-                "last_harness_version": outcome.harness_version,
-                "last_decision": LoopDecision.fail,
-                "candidate_branch": None,
-                "candidate_sha": None,
-                "last_error": None,
-            }
-        ).mark_processed(branch, sha),
-        title=f"source refused {branch} scalar={outcome.scalar:.4f}",
-        # A refusal is the gate's verdict, recorded as ``_discard`` records its own.
-        principal=gate_principal(runner.principal),
-    )

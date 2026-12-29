@@ -11,13 +11,13 @@ a failure by hand today, with no shared primitive:
 * ``_maybe_discover_for_gaps`` (``loop.py:610-624``) -- a discovery-drain
   failure is isolated SILENTLY (no commit names it at all) -- the loop-side
   drain is best-effort bookkeeping, never surfaced.
-* ``_prune_result_branches`` / ``_prune_quarantine_branches``
-  (``loop.py:1012-1031``, ``source_gate.py:522-536``) -- housekeeping failures
+* ``_prune_result_branches`` / ``prune_quarantine_branches``
+  (``loop.py:1012-1031``, ``source_quarantine.py``) -- housekeeping failures
   are silently swallowed; the cycle that triggered pruning still completes.
 * ``_grow_trainset_from_merge`` (``source_gate.py:247-294``) -- a post-merge
   trainset-grower failure (both its ``KnoticaError`` and generic ``Exception``
   branches) never undoes the merge or the suggestion's ``ingested`` status.
-* ``_commit_quarantine_diff`` (``source_gate.py:444-495``) -- the artifact
+* ``commit_quarantine_diff`` (``source_quarantine.py``) -- the artifact
   WRITE is best-effort (bare ``except: pass``), but the checkout RESTORE in
   its ``finally`` is deliberately un-swallowed (a different existing test,
   ``test_source_gate.py``'s failed-checkout-restore test, already pins that
@@ -463,7 +463,7 @@ def test_quarantine_diff_write_failure_is_isolated_and_the_refusal_still_complet
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             raise RuntimeError("simulated quarantine-diff write failure")
 
-    monkeypatch.setattr("knotica.core.source_gate.VaultTransaction", _RaisingVaultTransaction)
+    monkeypatch.setattr("knotica.core.source_quarantine.VaultTransaction", _RaisingVaultTransaction)
     runner = LoopRunner(
         template_vault,
         TOPIC,

@@ -223,7 +223,7 @@ EXEMPT: dict[tuple[str, str], Exempt] = {
         "the arena's closure that drops a candidate, called inside the resolve's span",
         callers_admit=True,
     ),
-    ("core/source_gate.py", "_prune_quarantine_branches"): Exempt(
+    ("core/source_quarantine.py", "prune_quarantine_branches"): Exempt(
         "the gate's prune of old quarantine branches, called inside the refusal's span",
         callers_admit=True,
     ),
