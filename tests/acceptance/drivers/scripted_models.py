@@ -261,6 +261,10 @@ def _import_the_evaluation_modules() -> None:
         "knotica.cli.loop",
         "knotica.core.loop",
         "knotica.mcp_server.tools_vault",
+        # Every module that binds the client by name: one first imported while the stand-in is
+        # in place would keep it for the rest of the process.
+        "knotica.core.query_engine",
+        "knotica.mcp_server.server",
     ):
         try:
             importlib.import_module(name)
