@@ -29,10 +29,11 @@ from knotica.core.branch_namespaces import (
 )
 from knotica.core.candidate_gate import gate_principal
 from knotica.core.content_gate import Kept, Refusal, require_default_checkout
-from knotica.core.gate_inputs import INPUTS_KEY, REFUSAL_REASON_KEY
+from knotica.core.gate_inputs import INPUTS_KEY, REFUSAL_REASON_KEY, capture_floor_inputs
 from knotica.core.gate_inputs import capture as capture_gate_inputs
 from knotica.core.loop_state import loop_records
 from knotica.core.operation_classes import TransactionOperation
+from knotica.core.records import parse_suggestions_jsonl
 from knotica.core.transaction import VaultTransaction
 
 if TYPE_CHECKING:
@@ -46,7 +47,8 @@ if TYPE_CHECKING:
 _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
 
 #: Quarantine branches kept per topic, those of the source just refused and the newest
-#: others (mirrors ``_prune_result_branches``).
+#: others (mirrors ``_prune_result_branches``). A source whose evaluation failed is not
+#: among them.
 _QUARANTINE_KEEP = 5
 
 #: How the loop's record of a refusal begins, and how the prune reads its candidate back.
@@ -140,9 +142,9 @@ def _refused_outcome(
 ) -> dict[str, object]:
     """The ``gate_outcome`` a refusal stamps on the source's suggestion.
 
-    Only a refusal by reading is stamped with the comparison's inputs, for which it can be
-    replayed. They do not hold what decided any other, so after one of those a new submission
-    always runs the gate.
+    A refusal by reading is stamped with the comparison's inputs, and one by the floors with
+    those of their verdict: each can be given again while its own hold. Neither holds what
+    decided any other ending, so after one of those a new submission always runs the gate.
     """
     from knotica.core.gapfill import GATE_VERDICT_REFUSED
 
@@ -161,6 +163,10 @@ def _refused_outcome(
         # The quarantine ref, not the evaluated tip: the diff commit already
         # landed there, and that ref is what a rework resumes from.
         stamp[INPUTS_KEY] = verdict_inputs(runner, topic, quarantine, state).to_dict()
+    elif refusal.reason == "floors_failed":
+        floors = capture_floor_inputs(runner._vcs, topic, quarantine)
+        if floors is not None:
+            stamp[INPUTS_KEY] = floors.to_dict()
     return stamp
 
 
@@ -292,6 +298,10 @@ def prune_quarantine_branches(
 ) -> None:
     """Keep the branches of ``refused`` and the last refused others of its topic, ``keep`` in all.
 
+    A source whose suggestion says its evaluation failed is neither counted nor dropped: that
+    says nothing about the source. A name set aside holds an older version of one, and counts.
+    While the suggestions cannot be read, nothing is dropped.
+
     Best-effort. Neither branch of ``refused`` is dropped: the refusal that made them would
     lose the commits it has just kept. The others count by when their source was last refused,
     a name set aside with its source, and not by their tip: a source re-opened and submitted
@@ -301,16 +311,35 @@ def prune_quarantine_branches(
     spared = {name for name in (refused.name, refused.set_aside) if name is not None}
     prefix = f"{refused.name.rpartition('/')[0]}/"
     with best_effort():
+        uncounted = _kept_without_counting(runner, prefix)
         refusals = _last_refusals(runner)
         others = []
         for name, sha in runner._vcs.list_branch_tips(prefix):
-            if name not in spared:
+            if name not in spared | uncounted:
                 tip_date = runner._vcs.commit_timestamp(sha)
                 refused_at, order = refusals.get(_source_of(name), (tip_date, -1))
                 others.append((refused_at, order, tip_date, name))
         others.sort(reverse=True)
-        for *_when, name in others[keep - len(spared) :]:
+        for *_when, name in others[keep - len(spared - uncounted) :]:
             runner._safe_delete_branch(name)
+
+
+def _kept_without_counting(runner: "LoopRunner", prefix: str) -> set[str]:
+    """The kept names under ``prefix`` of the sources whose evaluation failed, as of now.
+
+    Raises when the topic's suggestions cannot be read.
+    """
+    from knotica.core.gapfill.queue_io import suggestions_path
+
+    topic = prefix.removeprefix(QUARANTINE_BRANCH_PREFIX).rstrip("/")
+    path = suggestions_path(topic)
+    if not runner._store.exists(path):
+        return set()
+    return {
+        quarantine_branch_name(topic, record.suggestion_id)
+        for record in parse_suggestions_jsonl(runner._store.read_text(path))
+        if (record.gate_outcome or {}).get(REFUSAL_REASON_KEY) == "evaluation_failed"
+    }
 
 
 def _last_refusals(runner: "LoopRunner") -> dict[str, tuple[int, int]]:

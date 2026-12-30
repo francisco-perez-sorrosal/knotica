@@ -42,25 +42,37 @@ lean install without the ``evals`` extra does not have -- so it is imported
 lazily and degrades to ``None`` rather than breaking an install that can still
 run a dry-run perfectly well.
 
+A refusal by the floors is a function of other things than a reading is, so it has a
+fingerprint of its own (:class:`FloorInputs`): the candidate's tree, and what the floors'
+verdict was decided from besides it.
+
 It also declares the closed list of reasons a content candidate is refused for, which a
 verdict is stamped with beside its inputs.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+from knotica.core.best_effort import best_effort
 from knotica.evals.golden import golden_manifest_path
 from knotica.store import VaultStore
 
+if TYPE_CHECKING:
+    from knotica.core.vcs import VaultVcs
+
 __all__ = [
     "REFUSAL_REASON_KEY",
+    "FloorInputs",
     "GateInputs",
     "RefusalReason",
     "capture",
+    "capture_floor_inputs",
     "current_harness_version",
+    "floor_inputs_from_record",
     "from_record",
 ]
 
@@ -119,6 +131,56 @@ class GateInputs:
             if mine is None or theirs is None or mine != theirs:
                 changed.append(field)
         return tuple(changed)
+
+
+@dataclass(frozen=True, slots=True)
+class FloorInputs:
+    """The two values a refusal by the floors is a function of.
+
+    Neither is ever unknown: what cannot be read gives no instance, and with none a stored
+    refusal is not given again.
+    """
+
+    candidate_tree_sha: str
+    #: One digest of the wiki's state on the default branch, the rules' version and the switch.
+    floors_sha: str
+
+    def to_dict(self) -> dict[str, str]:
+        """JSON-ready mapping, stamped into ``gate_outcome[INPUTS_KEY]``."""
+        return asdict(self)
+
+
+def capture_floor_inputs(vcs: VaultVcs, topic: str, tree_ref: str) -> FloorInputs | None:
+    """What a refusal by the floors of the candidate at ``tree_ref`` follows from, as of now.
+
+    The wiki and the switch are those of the default branch's tip. ``None`` when git cannot
+    read one of them.
+    """
+    # Imported here: the floors' modules are no part of reading a stamp.
+    from knotica.core.floors.switch import read_switches, state_of
+    from knotica.core.floors.verdict import RULES_VERSION
+    from knotica.core.trial_merge import wiki_digest
+
+    captured: FloorInputs | None = None
+    with best_effort():
+        tree = vcs.ref_sha(f"{tree_ref}^{{tree}}")
+        wiki = wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
+        switch = state_of(read_switches(vcs, [topic])[topic])
+        decided = "\0".join((wiki, str(RULES_VERSION), switch))
+        captured = FloorInputs(tree, hashlib.sha256(decided.encode()).hexdigest())
+    return captured
+
+
+def floor_inputs_from_record(gate_outcome: object) -> FloorInputs | None:
+    """The two values a refusal by the floors was stamped with, ``None`` unless both are there."""
+    if not isinstance(gate_outcome, dict):
+        return None
+    raw = gate_outcome.get(INPUTS_KEY)
+    if not isinstance(raw, dict):
+        return None
+    tree = _as_str(raw.get("candidate_tree_sha"))
+    floors = _as_str(raw.get("floors_sha"))
+    return None if tree is None or floors is None else FloorInputs(tree, floors)
 
 
 def capture(

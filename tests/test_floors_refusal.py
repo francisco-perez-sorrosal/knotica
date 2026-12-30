@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 from support.bands import evaluating
@@ -173,6 +174,7 @@ def test_the_suggestion_says_in_a_sentence_which_floors_failed_and_stays_approve
         "ref": record.fate.model_dump()["kept_at"],
         "reason": sentence,
         "regressed_questions": [],
+        "inputs": ANY,
     }
 
 
@@ -349,7 +351,9 @@ def test_the_suggestion_of_a_source_refused_after_its_evaluation_holds_the_readi
         "structure failed against the wiki as it stands now; "
         "the evaluation had read 0.95 against 0.5"
     )
-    assert "inputs" not in outcome, "it is no refusal by reading, so none is answered from it"
+    assert set(outcome["inputs"]) == {"candidate_tree_sha", "floors_sha"}, (
+        "stamped with what the floors' verdict was decided from, not with the reading's inputs"
+    )
     assert _heads(template_vault, "loop/r/") == {}
 
 

@@ -12,10 +12,12 @@ verdict -- merged, refused with its reason, or blocked on a missing gate baselin
 A failed evaluation has no verdict to return, so it is an error.
 
 Idempotent, but only over the question it actually answered. A stamped
-``gate_outcome`` is replayed when the inputs it was computed from -- candidate
-tree, golden manifest, baseline, harness (see
-:mod:`knotica.core.gate_inputs`) -- are all unchanged, and it says so with
-``cached: true``. Move any one of them and the next submit evaluates afresh.
+``gate_outcome`` is replayed when the inputs it was computed from (see
+:mod:`knotica.core.gate_inputs`) are all unchanged, and it says so with
+``cached: true``. For a reading those are the candidate tree, golden manifest,
+baseline and harness; for a refusal by the floors, the candidate tree, the wiki,
+the rules and the floors' switch. Move any one of them and the next submit runs
+the gate afresh.
 Keying the replay on the suggestion id alone, as this once did, meant a rebuilt
 candidate measured against a replaced golden set and a corrected baseline still
 returned the original verdict quoting the original bar.
@@ -120,7 +122,9 @@ _SUBMIT_DESCRIPTION = (
     "the top regressed questions). A failed evaluation is an error: the source is kept, "
     "so re-open it and submit again. Idempotent: re-submitting an UNCHANGED gated "
     "candidate replays the prior verdict, flagged `cached: true`; if the candidate, the golden set, "
-    "the baseline or the harness moved since, it evaluates afresh. "
+    "the baseline or the harness moved since, it evaluates afresh. A `floors_failed` refusal is "
+    "replayed only while the candidate, the wiki, the floors' rules and the topic's switch "
+    "are unchanged. "
     "Requires the vault lock. mode=apply never fires from "
     "detection alone -- only after the user has explicitly confirmed the "
     "ingest; an unconfirmed detection routes to a dry-run preview or an offer "
@@ -293,43 +297,71 @@ def _replayable_verdict(
     """
     if record.gate_outcome is None:
         return None
-    verdict = record.gate_outcome.get("verdict")
-    current = _current_gate_inputs(store, vault_path, topic, suggestion_id)
-    if verdict == GATE_VERDICT_REFUSED:
-        recorded = gate_inputs.from_record(record.gate_outcome)
-        if recorded is None or recorded.diff(current):
-            return None
+    cache_key = _key_it_still_answers(store, vault_path, topic, suggestion_id, record.gate_outcome)
+    if cache_key is None:
+        return None
     judged = verdict_behind(record.gate_outcome, suggestion_id, verdicts_of(vault_path, topic))
     payload = _verdict_envelope("apply", topic, suggestion_id, record, judged)
     # Named, not merely implied by identical numbers: a replay and a fresh
     # evaluation were previously the same bytes on the wire.
     payload["cached"] = True
-    payload["cache_key"] = current.to_dict()
+    payload["cache_key"] = cache_key
     return payload
 
 
-def _current_gate_inputs(
-    store: VaultStore, vault_path: Path, topic: str, suggestion_id: str
-) -> gate_inputs.GateInputs:
-    """Fingerprint the gate inputs as a submit right now would find them.
+def _key_it_still_answers(
+    store: VaultStore,
+    vault_path: Path,
+    topic: str,
+    suggestion_id: str,
+    stamped: dict[str, object],
+) -> dict[str, Any] | None:
+    """The inputs as they stand now, if ``stamped`` still answers them; ``None`` to evaluate.
 
-    The candidate is whichever ref currently holds this suggestion's work: the
-    private WIP branch while an ingest is open, else the quarantine ref a
+    A refusal by the floors is a function of other inputs than one by reading.
+    """
+    vcs = VaultVcs(vault_path)
+    ref = _ref_that_holds_the_work(vcs, topic, suggestion_id)
+    if stamped.get(gate_inputs.REFUSAL_REASON_KEY) == "floors_failed":
+        floors = None if ref is None else gate_inputs.capture_floor_inputs(vcs, topic, ref)
+        recorded_floors = gate_inputs.floor_inputs_from_record(stamped)
+        if floors is None or recorded_floors != floors:
+            return None
+        return floors.to_dict()
+    current = _current_gate_inputs(store, vcs, topic, ref)
+    if stamped.get("verdict") == GATE_VERDICT_REFUSED:
+        recorded = gate_inputs.from_record(stamped)
+        if recorded is None or recorded.diff(current):
+            return None
+    return current.to_dict()
+
+
+def _ref_that_holds_the_work(vcs: VaultVcs, topic: str, suggestion_id: str) -> str | None:
+    """The branch that holds this suggestion's work now, ``None`` when none does.
+
+    The private WIP branch while an ingest is open, else the quarantine ref a
     refusal left behind. Resolving the quarantine ref is what lets an untouched
     refused candidate compare equal and replay, while the first rework of it
     does not.
     """
-    vcs = VaultVcs(vault_path)
-    tree: str | None = None
-    for ref in (
+    refs = (
         source_ingest.wip_branch_name(topic, suggestion_id),
         quarantine_branch_name(topic, suggestion_id),
-    ):
-        if not vcs.branch_exists(ref):
-            continue
+    )
+    return next((ref for ref in refs if vcs.branch_exists(ref)), None)
+
+
+def _current_gate_inputs(
+    store: VaultStore, vcs: VaultVcs, topic: str, ref: str | None
+) -> gate_inputs.GateInputs:
+    """Fingerprint the gate inputs as a submit right now would find them.
+
+    ``ref`` is the branch that holds the candidate's work.
+    """
+    tree: str | None = None
+    if ref is not None:
         with best_effort():
             tree = vcs.ref_sha(f"{ref}^{{tree}}")
-        break
     state = read_loop_state(store, topic)
     return gate_inputs.capture(
         store,
