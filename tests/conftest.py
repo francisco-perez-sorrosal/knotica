@@ -155,13 +155,21 @@ def no_ambient_model_credentials() -> Iterator[None]:
 
     A test that lets the gate merge a source reaches the step that grows the training set,
     which calls a model when it finds a key: on a developer's machine that is a billed call.
-    A test that needs a credential plants its own with ``monkeypatch``.
+    A test that needs a credential plants its own with ``monkeypatch``. ``litellm``, which the
+    evaluation libraries import, loads the ``.env`` of any folder above its own unless it is told
+    it runs in production: without that, a key in a checkout's ``.env`` came back mid-run.
     """
     held = {name: os.environ.pop(name) for name in _MODEL_CREDENTIALS if name in os.environ}
+    mode = os.environ.get("LITELLM_MODE")
+    os.environ["LITELLM_MODE"] = "PRODUCTION"
     try:
         yield
     finally:
         os.environ.update(held)
+        if mode is None:
+            os.environ.pop("LITELLM_MODE", None)
+        else:
+            os.environ["LITELLM_MODE"] = mode
 
 
 @pytest.fixture
