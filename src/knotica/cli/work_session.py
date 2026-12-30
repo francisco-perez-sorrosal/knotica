@@ -11,10 +11,12 @@ document on standard output (with the lane's ``next_stage`` for ``claim`` and ``
 
 The text form of ``begin`` is 80 columns of states spelled as words. A list line is cut at the
 column edge with an ellipsis, never wrapped; the recommendation's question and the hot layer are
-printed whole. Entry bodies, the ok checks and full shas are left to ``--json`` and the commands
-named beside them. Text a person or an agent wrote reaches the terminal only with its control
-characters written out as escapes, and a list line holds it on one line. ``end``'s time is the
-command line's own clock (``session_layer._clock``), read when the command runs.
+printed whole. Under refused work stand why it was refused, its verdict's id and each failed
+floor with the findings the answer holds; under work at the gate, its verdict's outcome and id.
+Entry bodies, the ok checks and full shas are left to ``--json`` and the commands named beside
+them. Text a person or an agent wrote reaches the terminal only with its control characters
+written out as escapes, and a list line holds it on one line. ``end``'s time is the command
+line's own clock (``session_layer._clock``), read when the command runs.
 
 Exit statuses: ``0`` answered, previewed or done (a topic with nothing to recommend, failing
 checks and an ``end`` preview that lists the conditions of an unclean exit included), ``1`` a
@@ -498,7 +500,41 @@ def _flight_item(kind: str, item: Mapping[str, Any]) -> list[str]:
             _row(f"{_CONTINUATION}candidate {item['candidate']}"),
         ]
     note = "  (evaluation failed)" if item.get("reason") == "evaluation_failed" else ""
-    return [_row(f"{head}last {_when(item['last_commit_at'])}{note}  {item['branch']}")]
+    row = _row(f"{head}last {_when(item['last_commit_at'])}{note}  {item['branch']}")
+    return [row, *_floors_lines(kind, item)]
+
+
+def _floors_lines(kind: str, item: Mapping[str, Any]) -> list[str]:
+    """What the floors said of a published or refused item, under its row; nothing unjudged."""
+    verdict = item.get("floors_verdict")
+    if verdict is None:
+        return []
+    if kind == "awaiting_gate":
+        return [_row(f"{_CONTINUATION}floors {_words(verdict['outcome'])}  {verdict['id']}")]
+    lines = [
+        _row(f"{_CONTINUATION}reason: {_words(item['refusal_reason'])}"),
+        _row(f"{_CONTINUATION}verdict {verdict['id']}"),
+    ]
+    for failure in verdict["failures"]:
+        lines += _failure_lines(failure)
+    return lines
+
+
+def _failure_lines(failure: Mapping[str, Any]) -> list[str]:
+    total, findings = failure["total_count"], failure["findings"]
+    cut = f", first {len(findings)} shown" if total > len(findings) else ""
+    count = f"{total} finding{'s' if total != 1 else ''}{cut}"
+    lines = [_row(f"{_CONTINUATION}{_words(failure['floor'])}: {count}")]
+    for finding in findings:
+        lines.append(_row(f"{_CONTINUATION}  {finding['page'] or '(no single page)'}"))
+        lines.append(_row(f"{_CONTINUATION}    {finding['about']}"))
+        lines.append(_row(f"{_CONTINUATION}    {finding['reason']}"))
+    return lines
+
+
+def _words(value: str) -> str:
+    """A value of a closed set as a person reads it."""
+    return value.replace("_", " ")
 
 
 def _claim_facts(claim: Mapping[str, Any]) -> str:

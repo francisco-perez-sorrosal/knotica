@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, assert_never
 
+from knotica.core.gate_inputs import REFUSAL_REASON_KEY
 from knotica.core.goals.read import LIMIT_MAX, read_goals
 from knotica.core.operations.hot_write import held_topic
 from knotica.core.principal import Principal
@@ -63,6 +64,7 @@ from knotica.core.session.recommend import (
     choose,
 )
 from knotica.core.vcs import VaultVcs
+from knotica.core.verdict_shown import FLOORS_VERDICT_KEY, shown
 from knotica.store import VaultStore
 
 __all__ = ["LISTED_ENTRIES", "assemble"]
@@ -194,7 +196,7 @@ def _wire_flight(bearing: FlightBearing) -> dict[str, Any]:
             return {
                 "state": "present",
                 "open_claims": _wire_listed(flight.open_claims, _wire_claim),
-                "awaiting_gate": _wire_listed(flight.awaiting_gate, _wire_published),
+                "awaiting_gate": _wire_listed(flight.awaiting_gate, _wire_at_the_gate),
                 "awaiting_rework": _wire_listed(flight.awaiting_rework, _wire_rework),
             }
         case _:
@@ -226,8 +228,20 @@ def _wire_published(work: PublishedWork | RefusedWork) -> dict[str, Any]:
     return {"work_item": work.item, "branch": work.branch, "last_commit_at": _at(work.newest_at)}
 
 
+def _wire_at_the_gate(work: PublishedWork) -> dict[str, Any]:
+    """Work not yet refused names its verdict and what it came to, and no failed floor."""
+    verdict = shown(work.record)
+    brief = None if verdict is None else {"id": verdict["id"], "outcome": verdict["outcome"]}
+    return {**_wire_published(work), FLOORS_VERDICT_KEY: brief}
+
+
 def _wire_rework(work: RefusedWork) -> dict[str, Any]:
-    return {**_wire_published(work), "reason": work.reason}
+    return {
+        **_wire_published(work),
+        "reason": work.reason,
+        REFUSAL_REASON_KEY: work.refusal_reason,
+        FLOORS_VERDICT_KEY: shown(work.record),
+    }
 
 
 def _wire_health(health: HealthChecked | HealthUnreadable) -> dict[str, Any]:

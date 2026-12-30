@@ -1,9 +1,13 @@
-"""A topic's work in flight: its open claims, published work, and refused work awaiting rework."""
+"""A topic's work in flight: its open claims, published work, and refused work awaiting rework.
+
+Which work there is comes from the branches alone. :func:`read_flight` puts beside each listed
+published or refused item the record of the floors' verdict on it, which the gate keeps.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import cache
 from typing import Literal, NamedTuple
@@ -18,6 +22,13 @@ from knotica.core.branch_namespaces import (
     work_item_from_leaf,
 )
 from knotica.core.errors import KnoticaError
+from knotica.core.floors.recorded import (
+    ComparedRefusal,
+    UncomparedRefusal,
+    VerdictRecord,
+    verdict_rows,
+)
+from knotica.core.floors.switch import read_switches, state_of
 from knotica.core.session.work_item import (
     ClaimHolder,
     ClaimName,
@@ -26,7 +37,9 @@ from knotica.core.session.work_item import (
     holder_of,
     parse_work_item,
 )
+from knotica.core.trial_merge import wiki_digest
 from knotica.core.vcs import GitError, VaultVcs
+from knotica.core.verdict_shown import verdicts_of
 
 __all__ = [
     "LISTED_PER_KIND",
@@ -91,11 +104,13 @@ class OpenClaim:
 
 @dataclass(frozen=True)
 class PublishedWork:
-    """Work published to the gate and not yet judged."""
+    """Work published to the gate and not yet merged or refused."""
 
     item: WorkItemName
     branch: str
     newest_at: datetime
+    #: The record of the verdict that stands for it; ``None`` before the floors judged it.
+    record: VerdictRecord | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +121,16 @@ class RefusedWork:
     branch: str
     newest_at: datetime
     reason: ReworkReason
+    #: The record that says this refusal; ``None`` for work refused with no verdict on record.
+    record: VerdictRecord | None = None
+
+    @property
+    def refusal_reason(self) -> str | None:
+        match None if self.record is None else self.record.fate:
+            case ComparedRefusal(refusal_reason=reason) | UncomparedRefusal(refusal_reason=reason):
+                return reason
+            case _:
+                return None
 
 
 @dataclass(frozen=True)
@@ -161,13 +186,14 @@ class _Names(NamedTuple):
 def read_flight(vcs: VaultVcs, topic: str) -> Flight:
     """The topic's open claims, published work and refused work awaiting rework, each in its order.
 
-    A branch whose name does not read as a work item is skipped. Read-only.
+    A branch whose name does not read as a work item is skipped. Each listed published or
+    refused item carries the record of its verdict, where one can be read. Read-only.
 
     Raises:
         GitError: a listed branch cannot be read.
     """
     names = _read_names(vcs, topic)
-    return Flight(
+    flight = Flight(
         open_claims=_listed([_open_claim(vcs, claim) for claim in names.claims], key=_claim_order),
         awaiting_gate=_listed(
             [
@@ -178,6 +204,7 @@ def read_flight(vcs: VaultVcs, topic: str) -> Flight:
         ),
         awaiting_rework=_listed(_awaiting_rework_of(vcs, names), key=_oldest_first),
     )
+    return _with_records(vcs, topic, flight)
 
 
 def counts(vcs: VaultVcs, topic: str) -> FlightCounts:
@@ -258,6 +285,70 @@ def item_awaiting_rework(vcs: VaultVcs, topic: str, item: WorkItemName) -> Refus
     wanted = fold(item)
     asked = names._replace(kept=[kept for kept in names.kept if fold(kept.item) == wanted])
     return next(iter(_awaiting_rework_of(vcs, asked)), None)
+
+
+def _with_records(vcs: VaultVcs, topic: str, flight: Flight) -> Flight:
+    """``flight`` with its verdict's record beside each listed published or refused item.
+
+    The records only add to the read: what git cannot give of them is left out, never a failure.
+    """
+    published, kept = flight.awaiting_gate, flight.awaiting_rework
+    if not (published.items or kept.items):
+        return flight
+    records = verdicts_of(vcs.root, topic)
+    if not records:
+        return flight
+    standing = _standing_at_the_gate(vcs, topic, records, published.items)
+    at_the_gate = tuple(replace(work, record=standing.get(work.branch)) for work in published.items)
+    refused = tuple(
+        replace(work, record=_refusal_kept_at(records, work.branch)) for work in kept.items
+    )
+    return replace(
+        flight,
+        awaiting_gate=replace(published, items=at_the_gate),
+        awaiting_rework=replace(kept, items=refused),
+    )
+
+
+def _standing_at_the_gate(
+    vcs: VaultVcs, topic: str, records: Iterable[VerdictRecord], published: Iterable[PublishedWork]
+) -> Mapping[str, VerdictRecord]:
+    """By branch, the record that stands for each published candidate that has one.
+
+    It is the one the verdicts' read calls standing under today's switch and wiki, which is
+    not always the newest of the commit.
+    """
+    try:
+        tips = {work.branch: vcs.ref_sha(work.branch) for work in published}
+        its = [one for one in records if one.verdict.commit in tips.values()]
+        if not its:
+            return {}
+        switch = state_of(read_switches(vcs, [topic])[topic])
+        wiki = wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
+    except GitError:
+        return {}
+    standing = {
+        row["id"] for row in verdict_rows(its, switch, wiki) if row["superseded_by"] is None
+    }
+    by_commit = {one.verdict.commit: one for one in its if one.id in standing}
+    return {branch: by_commit[sha] for branch, sha in tips.items() if sha in by_commit}
+
+
+def _refusal_kept_at(records: Iterable[VerdictRecord], branch: str) -> VerdictRecord | None:
+    """The newest of ``records``, newest first, whose candidate was refused and kept at ``branch``.
+
+    The name holds the work item and the commit, so this is that refusal's own record, whatever
+    the switch and the wiki have done since.
+    """
+    return next(
+        (
+            one
+            for one in records
+            if isinstance(one.fate, ComparedRefusal | UncomparedRefusal)
+            and one.fate.kept_at == branch
+        ),
+        None,
+    )
 
 
 def _listed[Item](items: Iterable[Item], *, key: Callable[[Item], _Order]) -> Listed[Item]:

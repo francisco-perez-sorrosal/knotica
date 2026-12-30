@@ -364,6 +364,7 @@ def test_each_kind_of_work_lists_its_items_with_the_fields_of_its_affordance(
             "work_item": "g-003",
             "branch": published,
             "last_commit_at": published_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "floors_verdict": None,
         }
     ]
     assert {(item["work_item"], item["reason"]) for item in wire["awaiting_rework"]["items"]} == {
