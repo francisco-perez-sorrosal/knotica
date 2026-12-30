@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -78,6 +79,7 @@ __all__ = [
     "refused_title",
     "refuses",
     "standing_verdict",
+    "tells_of_refusal",
     "the_wiki_moved",
     "titles_of_endings",
     "unfinished_ending",
@@ -251,9 +253,8 @@ def _the_loop_recorded_it(vcs: VaultVcs, ending: UnfinishedEnding) -> bool:
     counts as finished, and the candidate is evaluated again.
     """
     record = ending.record
-    by_the_loop = refused_title(ending.fate.refusal_reason, record.branch)
     for title in titles_of_endings(vcs, record.verdict.topic, [record]):
-        if by_the_loop in title:
+        if tells_of_refusal(title, ending.fate.refusal_reason, record.branch):
             return True
         if record.id in title:
             return False
@@ -265,6 +266,14 @@ def refused_title(reason: str, branch: str) -> str:
     if classify_candidate(branch) == "source":
         return f"{SOURCE_REFUSED} {branch}"
     return f"work refused ({reason}) {branch}"
+
+
+def tells_of_refusal(title: str, reason: str, branch: str) -> bool:
+    """Whether a commit's ``title`` is the loop's record of that refusal, or quotes it.
+
+    The whole name must stand there: one candidate's name may begin with another's.
+    """
+    return re.search(rf'{re.escape(refused_title(reason, branch))}(?![^\s"])', title) is not None
 
 
 def titles_of_endings(vcs: VaultVcs, topic: str, records: Iterable[VerdictRecord]) -> Sequence[str]:

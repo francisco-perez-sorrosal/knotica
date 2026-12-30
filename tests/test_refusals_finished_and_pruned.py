@@ -18,7 +18,7 @@ import pytest
 from support.bands import evaluating
 from support.baseline_moved import TOPIC, clear_by_hand, set_by_hand
 from support.bound import LoopDecision, gapfill
-from support.source_candidate import stub_headless_trainset_grower
+from support.source_candidate import publish_source_candidate, stub_headless_trainset_grower
 from support.vault import run_git
 from test_content_gate_floors import PublishesOne, _records, _sha
 from test_content_gate_second_judgement import _a_source, _Floors, floors
@@ -207,6 +207,30 @@ def test_a_rework_whose_refusal_was_not_finished_is_finished_though_the_first_ve
     result = _next_pass(template_vault, asked)
 
     assert (asked, result.refusal_reason, result.scalar) == ([], "worse", _READ_BETWEEN)
+
+
+def test_another_sources_refusal_does_not_finish_one_whose_name_it_begins_with(
+    template_vault: Path,
+) -> None:
+    left, other = _approved(template_vault, 2)
+    set_by_hand(template_vault, BASELINE)
+    store = LocalFSStore(template_vault)
+    longer = publish_source_candidate(template_vault, store, other, page=f"{TOPIC}/other.md")
+    published = publish_source_candidate(template_vault, store, left, page=f"{TOPIC}/left.md")
+    branch = longer[:-2]
+    run_git(template_vault, "branch", "-m", published, branch)
+    sha = _sha(template_vault, branch)
+    run_git(template_vault, "branch", "-m", longer, "held-back")
+    _read_and_left(template_vault, branch, WORSE)
+    run_git(template_vault, "branch", "-D", branch)
+    run_git(template_vault, "branch", "-m", "held-back", longer)
+    assert _next_pass(template_vault, [], WORSE).branch == longer
+    run_git(template_vault, "branch", branch, sha)
+    asked: list[str | None] = []
+
+    result = _next_pass(template_vault, asked)
+
+    assert (asked, result.refusal_reason, result.scalar) == ([], "worse", WORSE)
 
 
 # --- the history ----------------------------------------------------------------------------------

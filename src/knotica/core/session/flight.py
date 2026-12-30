@@ -21,7 +21,7 @@ from knotica.core.branch_namespaces import (
     rework_item_from_leaf,
     work_item_from_leaf,
 )
-from knotica.core.content_verdict import refused_title, titles_of_endings
+from knotica.core.content_verdict import tells_of_refusal, titles_of_endings
 from knotica.core.errors import KnoticaError
 from knotica.core.floors.recorded import (
     ComparedRefusal,
@@ -375,7 +375,7 @@ def _is_named_in(title: str, record: VerdictRecord) -> bool:
     fate = record.fate
     return record.id in title or (
         isinstance(fate, ComparedRefusal | UncomparedRefusal)
-        and refused_title(fate.refusal_reason, record.branch) in title
+        and tells_of_refusal(title, fate.refusal_reason, record.branch)
     )
 
 
