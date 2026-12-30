@@ -91,6 +91,8 @@ const MOVED_METHODS: Record<string, readonly string[]> = {
     "diagnosticsRead",
     // Post-split addition: the GOALS card's one read, never a check.
     "goalsRead",
+    // Post-split addition: the FLOORS card's one read, never the switch.
+    "floorsRead",
     "arenaStatus",
     "arenaHistory",
     "compileStatus",
@@ -224,8 +226,8 @@ beforeAll(() => {
 });
 
 describe("the fixture's own bookkeeping matches the recorded split plus later additions", () => {
-  it("53 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead + createTopic + goalsRead), 3 overview methods and no shell method total 56", () => {
-    expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(56);
+  it("54 lane methods (48 moved + reviewGap + loopCadenceRead + diagnosticsRead + createTopic + goalsRead + floorsRead), 3 overview methods and no shell method total 57", () => {
+    expect(PRE_SPLIT_TOOL_CALL_METHODS).toHaveLength(57);
   });
 });
 

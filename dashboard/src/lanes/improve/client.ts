@@ -21,6 +21,7 @@
 
 import { LLM_CALL_TIMEOUT_MS, type ToolCallGroup } from "../../toolClientCore";
 
+import type { FloorsRead } from "./FloorsCard";
 import type { GoalsRead } from "./goalsWords";
 import type {
   ArenaHistory,
@@ -60,6 +61,12 @@ export interface ImproveToolCalls {
   diagnosticsRead(topic: string, vault?: string): Promise<DiagnosticsWindow>;
   /** Reads the topic's goals; it never checks one, which bills. */
   goalsRead(topic: string, vault?: string, limit?: number): Promise<GoalsRead>;
+  /** Reads the newest recorded verdicts; it never turns the floors' switch. */
+  floorsRead(
+    topic: string,
+    vault?: string,
+    limit?: number,
+  ): Promise<FloorsRead>;
   arenaStatus(topic: string, vault?: string): Promise<ArenaStatus>;
   arenaHistory(
     topic: string,
@@ -211,6 +218,16 @@ export const improveToolCalls: ToolCallGroup<ImproveToolCalls> = {
     return this.call(LANE, {
       action: "goals",
       goals_action: "read",
+      topic,
+      vault,
+      limit,
+    });
+  },
+
+  floorsRead(topic: string, vault = "", limit = 10): Promise<FloorsRead> {
+    return this.call(LANE, {
+      action: "floors",
+      floors_action: "read",
       topic,
       vault,
       limit,

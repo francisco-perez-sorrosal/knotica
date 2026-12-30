@@ -102,6 +102,8 @@ function fakeClient(overrides: Partial<ToolClient> = {}): ToolClient {
   return {
     loopRunOnce: vi.fn(),
     loopRebaseline: vi.fn(),
+    // The FLOORS card under the candidates reads on mount; its own suite covers it.
+    floorsRead: vi.fn(() => new Promise<never>(() => {})),
     ...overrides,
   } as unknown as ToolClient;
 }

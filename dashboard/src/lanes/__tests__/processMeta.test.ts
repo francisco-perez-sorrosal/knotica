@@ -132,6 +132,7 @@ const READ_ONLY_CLIENT_METHODS: readonly string[] = [
   "metricsRead",
   "diagnosticsRead",
   "goalsRead",
+  "floorsRead",
   "arenaStatus",
   "arenaHistory",
   "compileStatus",

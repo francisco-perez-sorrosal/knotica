@@ -1,4 +1,5 @@
 import type { JSX } from "preact";
+import { useState } from "preact/hooks";
 
 import { PromptDiff } from "../../PromptDiff";
 import { SectionCard } from "../../SectionCard";
@@ -9,6 +10,7 @@ import { useTwoPhaseAction } from "../../TwoPhaseAction";
 import { Spinner } from "../../icons";
 import { ProcessBrief } from "../ProcessBrief";
 import { ProcessOutcome } from "../ProcessOutcome";
+import { FloorsCard } from "./FloorsCard";
 import type { ToolClient } from "../../toolClient";
 import type {
   LoopOnceResult,
@@ -37,6 +39,9 @@ import type {
  * needs a hover dwell and is unreachable by keyboard; what it said now reads
  * as a visible `.section-card-note` under the footer, which also carries the
  * reason the control is disabled when there is nothing pending.
+ *
+ * Under it stands the FLOORS card, which reads the recorded verdicts itself and
+ * is told when a cycle has run here.
  */
 
 export function GateStage({
@@ -65,10 +70,12 @@ export function GateStage({
   // the preview leg plus the nonce — mirrors `LoopPane.tsx`'s `gateCandidate`.
   const gateCandidate = (confirm: string) =>
     client!.loopRunOnce(topic, confirm, vault);
+  const [gateCycles, setGateCycles] = useState(0);
   const gateOnce = useTwoPhaseAction<LoopOnceResult>({
     preview: () => gateCandidate(""),
     confirm: async (nonce) => {
       const result = await gateCandidate(nonce);
+      setGateCycles((count) => count + 1);
       await onStatusRefresh?.();
       return result;
     },
@@ -229,6 +236,13 @@ export function GateStage({
           )}
         </>
       </SectionCard>
+
+      <FloorsCard
+        client={client ?? null}
+        topic={topic}
+        vault={vault}
+        gateCycles={gateCycles}
+      />
     </div>
   );
 }
