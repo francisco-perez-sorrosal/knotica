@@ -228,7 +228,14 @@ def runners_built(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[LoopRunner]]
         return runner
 
     declined = SimpleNamespace(
-        acted=False, decision=None, branch=None, sha=None, scalar=None, message="held"
+        acted=False,
+        decision=None,
+        branch=None,
+        sha=None,
+        scalar=None,
+        message="held",
+        floors_verdict=None,
+        evaluation_asked=False,
     )
     monkeypatch.setattr("knotica.mcp_server.tools_vault.build_loop_runner", record)
     monkeypatch.setattr("knotica.core.loop.build_loop_runner", record)

@@ -127,7 +127,7 @@ def _child_of(vault: Path, commit: str) -> str:
         (
             evaluating(NOT_WORSE),
             _the_wiki_conflicts,
-            ("refused", "merge_conflicted", NOT_WORSE, BASELINE),
+            ("refused", "merge_conflicted", None, None),
         ),
         (_failing, _nothing, ("refused", "evaluation_failed", None, None)),
         (
@@ -162,7 +162,8 @@ def test_the_record_and_the_pass_say_what_became_of_the_candidate(
         )
     assert record.subject.model_dump() == {"kind": "source", "suggestion_id": suggestion_id}
     assert (result.floors_verdict, result.refusal_reason) == (record, reason)
-    assert result.evaluation_asked is (reason != "suggestion_not_approved")
+    ended_at_once = reason in ("suggestion_not_approved", "merge_conflicted")
+    assert result.evaluation_asked is not ended_at_once
 
 
 @pytest.mark.parametrize(("scalar", "root"), [(WORSE, "refused"), (None, "failed")])

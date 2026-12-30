@@ -84,7 +84,7 @@ def test_a_pass_records_the_verdict_asks_nothing_and_leaves_the_candidate_waitin
         LoopDecision.none,
         None,
     )
-    assert (result.acted, result.evaluation_asked, result.floors_verdict) == (False, False, record)
+    assert (result.acted, result.evaluation_asked, result.floors_verdict) == (True, False, record)
     assert "waits for a frozen baseline" in result.message
 
 

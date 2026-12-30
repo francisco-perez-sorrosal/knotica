@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -30,6 +31,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult
 
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.floors.recorded import VerdictRecord
 from knotica.core.gapfill import (
     apply_decision,
     plan_decision,
@@ -38,6 +40,7 @@ from knotica.core.gapfill import (
 from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
 from knotica.core.records import RecordParseError, SuggestionRecord
+from knotica.core.verdict_shown import outcome_shown, verdicts_of
 from knotica.mcp_server import envelope, tool_params
 from knotica.mcp_server.dispatch_telemetry import record_rejected_action
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
@@ -139,8 +142,10 @@ def register_suggestions_tools(mcp: FastMCP) -> None:
     ) -> ToolResult:
         return with_resolved_vault(
             vault,
-            lambda store, _resolved: envelope.read_ok(
-                _read_payload(store, topic, status=status, cursor=cursor, limit=limit)
+            lambda store, resolved: envelope.read_ok(
+                _read_payload(
+                    store, resolved.path, topic, status=status, cursor=cursor, limit=limit
+                )
             ),
         )
 
@@ -177,7 +182,7 @@ def register_suggestions_tools(mcp: FastMCP) -> None:
 
 
 def _read_payload(
-    store: VaultStore, topic: str, *, status: str, cursor: str, limit: int
+    store: VaultStore, vault_path: Path, topic: str, *, status: str, cursor: str, limit: int
 ) -> dict[str, Any]:
     """Build the paginated read envelope for one status filter."""
     cleaned_topic = _validate_topic(topic)
@@ -197,10 +202,13 @@ def _read_payload(
         if has_more
         else ""
     )
+    # Asked once for the page, and not at all where no source of it has been through the gate.
+    gated = any(record.gate_outcome is not None for record in page)
+    judged = verdicts_of(vault_path, cleaned_topic) if gated else ()
     return {
         "topic": cleaned_topic,
         "status_filter": status_filter,
-        "suggestions": [_record_dict(record) for record in page],
+        "suggestions": [_with_its_verdict(_record_dict(record), judged) for record in page],
         "status_counts": counts,
         "next_cursor": next_cursor,
         "has_more": has_more,
@@ -407,6 +415,18 @@ def _record_dict(record: SuggestionRecord) -> dict[str, Any]:
     # `json.loads` is typed to return `Any`, and this is a wire-contract boundary
     # where the declared shape is the point.
     return cast("dict[str, Any]", json.loads(record.to_json_line()))
+
+
+def _with_its_verdict(
+    suggestion: dict[str, Any], judged: Sequence[VerdictRecord]
+) -> dict[str, Any]:
+    outcome = suggestion.get("gate_outcome")
+    if outcome is None:
+        return suggestion
+    return {
+        **suggestion,
+        "gate_outcome": outcome_shown(outcome, suggestion["suggestion_id"], judged),
+    }
 
 
 def _candidate_title(record: SuggestionRecord) -> str:

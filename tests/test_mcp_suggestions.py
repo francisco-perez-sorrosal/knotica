@@ -384,7 +384,8 @@ def test_suggestions_read_surfaces_the_full_gate_outcome_after_a_gate_verdict_is
     body = assert_success(call_tool("suggestions_read", {"topic": TOPIC, "status": "approved"}))
 
     record = next(s for s in body["suggestions"] if s["suggestion_id"] == "gated-refused")
-    assert record["gate_outcome"] == refused_outcome, (
+    no_floor_judged = {"refusal_reason": None, "floors_verdict": None}
+    assert record["gate_outcome"] == {**refused_outcome, **no_floor_judged}, (
         "the full gate outcome object must round-trip through the wire dict, not a subset"
     )
 

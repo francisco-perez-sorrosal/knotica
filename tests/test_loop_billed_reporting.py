@@ -12,13 +12,30 @@ operator choosing to wait and an operator paying a round-trip to find out.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+import pytest
+
+from knotica.core import loop_gap_redirect, loop_observe
+from knotica.core.floors import judge
+from knotica.core.floors.verdict import Finding, Floor, FloorResult, Outcome
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import LoopDecision
+from knotica.mcp_server import tools_vault
 from knotica.store.local import LocalFSStore
+from support.bands import evaluating
+from support.baseline_moved import set_by_hand
 from support.principal import TEST_PRINCIPAL
+from support.vault import run_git
+from test_candidate_gate_characterization import _open_candidate
+from test_content_gate_floors import _records
+from test_loop_observe_characterization import _commit_content_change
+from test_source_endings import NOT_WORSE, WORSE, _commit, _failing, _runner
+from test_work_gate import _publish
 
 TOPIC = "agentic-systems"
 
@@ -32,6 +49,7 @@ def _declined(message: str) -> LoopCycleResult:
         decision=LoopDecision.none,
         scalar=None,
         message=message,
+        evaluation_asked=False,
     )
 
 
@@ -43,6 +61,7 @@ def _acted(scalar: float) -> LoopCycleResult:
         decision=LoopDecision.pass_,
         scalar=scalar,
         message="observed",
+        evaluation_asked=True,
     )
 
 
@@ -146,6 +165,188 @@ def test_a_run_once_billing_on_the_candidate_leg_alone(
         )
 
     assert body["billed"] is True
+
+
+def _run_once(vault: Path) -> dict[str, Any]:
+    return _payload(
+        tools_vault._execute_run_once(LocalFSStore(vault), vault, TOPIC, principal=TEST_PRINCIPAL)
+    )
+
+
+@pytest.mark.parametrize("asked", [True, False])
+@pytest.mark.parametrize("leg", ["observe_default", "poll_once"])
+def test_a_leg_bills_by_the_evaluation_it_asked_for_and_not_by_having_acted(
+    template_vault: Path, leg: str, asked: bool
+) -> None:
+    legs = {"observe_default": _declined("held"), "poll_once": _declined("none pending")}
+    legs[leg] = replace(_acted(0.5), evaluation_asked=asked)
+
+    with (
+        patch("knotica.core.loop.LoopRunner.observe_default", return_value=legs["observe_default"]),
+        patch("knotica.core.loop.LoopRunner.poll_once", return_value=legs["poll_once"]),
+    ):
+        body = _run_once(template_vault)
+
+    assert (body["acted"], body["billed"]) == (True, asked)
+
+
+def test_a_leg_that_does_not_say_is_billed_when_it_acted(template_vault: Path) -> None:
+    silent = replace(_acted(0.5), evaluation_asked=None)
+
+    with (
+        patch("knotica.core.loop.LoopRunner.observe_default", return_value=silent),
+        patch("knotica.core.loop.LoopRunner.poll_once", return_value=_declined("none pending")),
+    ):
+        assert _run_once(template_vault)["billed"] is True
+
+
+# ---------------------------------------------------------------------------
+# what a pass answers of a candidate the floors judged
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def gate_only(template_vault: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A vault whose observation declines, where one floor fails every candidate."""
+
+    def _fails(_change: Any) -> FloorResult:
+        return FloorResult(1, (Finding(Outcome.FAILED, None, "a claim", "No source."),))
+
+    for floor in Floor:
+        monkeypatch.setitem(judge.FLOOR_CHECKS, floor, lambda _change: FloorResult(1))
+    monkeypatch.setitem(judge.FLOOR_CHECKS, Floor.TRACEABILITY, _fails)
+    monkeypatch.setattr(
+        "knotica.core.loop.LoopRunner.observe_default", lambda _runner: _declined("held")
+    )
+    return template_vault
+
+
+def test_a_candidate_judged_with_no_baseline_acts_and_bills_nothing(gate_only: Path) -> None:
+    _publish(gate_only, "an-item")
+
+    body = _run_once(gate_only)
+
+    (record,) = _records(gate_only)
+    assert (body["billed"], body["acted"], body["decision"]) == (False, True, "none")
+    assert (body["scalar"], body["result"]) == (None, {"state": "waiting"})
+    assert body["floors_verdict"]["id"] == record.id
+    assert [one["floor"] for one in body["floors_verdict"]["failures"]] == ["traceability"]
+
+
+@pytest.mark.parametrize(
+    ("evaluate", "decision", "ending"),
+    [
+        (
+            evaluating(NOT_WORSE),
+            "pass",
+            {"state": "merged", "scalar": NOT_WORSE, "baseline_scalar": 0.5},
+        ),
+        (evaluating(WORSE), "fail", {"state": "refused", "refusal_reason": "worse"}),
+        (_failing, "fail", {"state": "refused", "refusal_reason": "evaluation_failed"}),
+    ],
+    ids=["merged", "worse", "not evaluated"],
+)
+def test_an_evaluated_candidate_answers_its_verdict_beside_its_result(
+    gate_only: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    evaluate: Callable[..., object],
+    decision: str,
+    ending: dict[str, object],
+) -> None:
+    _runner(gate_only).set_baseline(0.5)
+    _publish(gate_only, "an-item")
+    monkeypatch.setattr(tools_vault, "harness_evaluate", evaluate)
+
+    body = _run_once(gate_only)
+
+    (record,) = _records(gate_only)
+    assert (body["billed"], body["decision"]) == (True, decision)
+    assert body["result"] == record.fate.model_dump(mode="json")
+    assert ending.items() <= body["result"].items()
+    assert body["floors_verdict"]["outcome"] == "failed"
+    assert body["message"].endswith("; floors failed: traceability (the switch is off)")
+
+
+def test_a_candidate_known_not_to_merge_bills_nothing(gate_only: Path) -> None:
+    _runner(gate_only).set_baseline(0.5)
+    _publish(gate_only, "an-item")
+    _commit(gate_only, f"{TOPIC}/an-item-0.md", "# the wiki's own words\n")
+
+    body = _run_once(gate_only)
+
+    assert (body["billed"], body["acted"], body["decision"]) == (False, True, "fail")
+    assert body["result"]["refusal_reason"] == "merge_conflicted"
+
+
+def test_a_pass_that_judged_no_floors_answers_null_for_both(gate_only: Path) -> None:
+    _runner(gate_only).set_baseline(0.5)
+
+    body = _run_once(gate_only)
+
+    assert (body["floors_verdict"], body["result"]) == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# every path of a runner says whether it asked
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("evaluate", [evaluating(NOT_WORSE), evaluating(WORSE), _failing])
+def test_a_prompt_candidate_and_an_observation_say_they_asked(
+    template_vault: Path, evaluate: Callable[..., object]
+) -> None:
+    runner = _runner(template_vault, evaluate)
+    runner.set_baseline(0.5, harness_version="another")
+    _open_candidate(template_vault, "# another query\n")
+    assert runner.poll_once().evaluation_asked is True
+
+    _commit_content_change(template_vault, "new content")
+    assert runner.observe_default().evaluation_asked is True
+    # Nothing is left to evaluate, except after a failure, which is tried again.
+    if evaluate is not _failing:
+        assert runner.observe_default().evaluation_asked is False
+    assert runner.poll_once().evaluation_asked is False
+
+
+def test_an_observation_that_regressed_says_it_asked(template_vault: Path) -> None:
+    runner = _runner(template_vault, evaluating(WORSE))
+    set_by_hand(template_vault, 0.5)
+    _commit_content_change(template_vault, "worse content")
+
+    observed = runner.observe_default()
+
+    assert (observed.decision, observed.evaluation_asked) == (LoopDecision.fail, True)
+
+
+@pytest.mark.parametrize("follow_up", ["gap redirect", "arena"])
+def test_what_follows_a_regression_says_the_observation_asked(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, follow_up: str
+) -> None:
+    runner = _runner(template_vault, evaluating(WORSE))
+    set_by_hand(template_vault, 0.5)
+    _commit_content_change(template_vault, "worse content")
+    silent = replace(_acted(WORSE), evaluation_asked=None, message=follow_up)
+    if follow_up == "arena":
+        runner._arena_enabled, runner._arena_score = True, lambda *_args: 0.0
+        monkeypatch.setattr(
+            loop_observe, "heal_prompts_after_regression", lambda *_args, **_options: silent
+        )
+    else:
+        monkeypatch.setattr(
+            loop_gap_redirect, "maybe_redirect_to_gaps", lambda *_args, **_options: silent
+        )
+
+    observed = runner.observe_default()
+
+    assert (observed.message, observed.evaluation_asked) == (follow_up, True)
+
+
+def test_a_runner_off_the_default_branch_says_it_asked_for_nothing(template_vault: Path) -> None:
+    run_git(template_vault, "checkout", "-q", "-b", "a-persons-own")
+    runner = _runner(template_vault)
+
+    assert runner.observe_default().evaluation_asked is False
+    assert runner.poll_once().evaluation_asked is False
 
 
 # ---------------------------------------------------------------------------

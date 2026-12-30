@@ -27,7 +27,7 @@ per-call debounce would settle forever.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from datetime import time as _time_of_day
 from typing import TYPE_CHECKING
@@ -103,6 +103,7 @@ def observe_default(
             decision=LoopDecision.none,
             scalar=None,
             message=message,
+            evaluation_asked=False,
         )
 
     cursor = state.cursors.get(default)
@@ -204,6 +205,7 @@ def observe_default(
             decision=LoopDecision.fail,
             scalar=None,
             message=f"observation eval failed: {exc}",
+            evaluation_asked=True,
         )
 
     with discarded_clone(outcome.clone_root):
@@ -269,13 +271,14 @@ def observe_default(
                 runner, state, default, merged_head, scalar, regressed_below, outcome
             )
             if redirect is not None:
-                return redirect
+                return replace(redirect, evaluation_asked=True)
         if (
             regressed_below is not None
             and runner._arena_enabled
             and runner._arena_score is not None
         ):
-            return heal_prompts_after_regression(runner, state, default, merged_head, scalar)
+            healed = heal_prompts_after_regression(runner, state, default, merged_head, scalar)
+            return replace(healed, evaluation_asked=True)
         if regressed_below is not None:
             write_loop_state(
                 runner._store,
@@ -293,6 +296,7 @@ def observe_default(
                 decision=LoopDecision.fail,
                 scalar=scalar,
                 message=verdict.message,
+                evaluation_asked=True,
             )
         return LoopCycleResult(
             acted=True,
@@ -301,6 +305,7 @@ def observe_default(
             decision=LoopDecision.pass_,
             scalar=scalar,
             message=verdict.message,
+            evaluation_asked=True,
         )
 
 
@@ -500,6 +505,7 @@ def declined_off_default(runner: "LoopRunner") -> "LoopCycleResult | None":
         decision=LoopDecision.none,
         scalar=None,
         message=reason,
+        evaluation_asked=False,
     )
 
 

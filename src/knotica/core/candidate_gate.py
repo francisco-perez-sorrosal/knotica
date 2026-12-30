@@ -21,7 +21,7 @@ the run's.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from knotica.core.branch_namespaces import (
@@ -105,7 +105,15 @@ def poll_once(runner: "LoopRunner") -> LoopCycleResult:
 
 
 def _idle(message: str) -> LoopCycleResult:
-    return LoopCycleResult(False, None, None, LoopDecision.none, scalar=None, message=message)
+    return LoopCycleResult(
+        acted=False,
+        branch=None,
+        sha=None,
+        decision=LoopDecision.none,
+        scalar=None,
+        message=message,
+        evaluation_asked=False,
+    )
 
 
 @dataclass(frozen=True)
@@ -215,8 +223,8 @@ def _merge_or_leave_clean(
 #: The way out of a guard refusal, recorded in the loop state and raised alike.
 _REFUSAL_WAY_OUT = (
     "Rebuild the candidate from the default branch without changing a topic's loop "
-    "state, its measurement records or its frozen golden set, or putting a link where "
-    "they are read, and re-submit."
+    "state, its measurement records, its verdict records, its floors' switch or its frozen "
+    "golden set, or putting a link where they are read, and re-submit."
 )
 
 
@@ -361,7 +369,13 @@ def process_candidate(
     if kind == "source":
         return judge_candidate(runner, state, SourceCandidate(runner, branch, sha))
     state = record_evaluating(runner, state, branch, sha)
+    return replace(_judge_prompt_candidate(runner, state, branch, sha), evaluation_asked=True)
 
+
+def _judge_prompt_candidate(
+    runner: "LoopRunner", state: LoopState, branch: str, sha: str
+) -> LoopCycleResult:
+    """Evaluate a prompt candidate, then merge it, race a better one, or revert it."""
     try:
         outcome = runner._evaluate(runner._topic, runner._root, sha)
     except Exception as exc:  # noqa: BLE001 — surface into loop-state, keep runner alive

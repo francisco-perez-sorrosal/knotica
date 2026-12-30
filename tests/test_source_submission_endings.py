@@ -122,7 +122,7 @@ def _changes_a_guarded_record(vault: Path, suggestion_id: str) -> None:
         ),
     ],
 )
-def test_a_source_that_cannot_be_merged_answers_a_refusal_with_its_reason_and_reading(
+def test_a_source_that_cannot_be_merged_answers_a_refusal_with_its_reason_and_no_reading(
     vault: Path,
     evaluate_with: Callable[[Evaluate], None],
     spoil: Callable[[Path, str], None],
@@ -136,7 +136,7 @@ def test_a_source_that_cannot_be_merged_answers_a_refusal_with_its_reason_and_re
     answered = _submitted(suggestion_id)
 
     assert (answered["verdict"], answered["refusal_reason"]) == ("refused", reason)
-    assert (answered["scalar"], answered["baseline_scalar"]) == (NOT_WORSE, BASELINE)
+    assert (answered["scalar"], answered["baseline_scalar"]) == (None, None)
     assert cause in answered["diff_summary"]
     assert answered["refused_ref"] == f"loop/x/{TOPIC}/source-{suggestion_id[:8]}"
 

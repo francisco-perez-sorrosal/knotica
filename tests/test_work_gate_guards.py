@@ -83,7 +83,7 @@ def test_a_conflict_is_recorded_as_the_verdict_and_the_queue_moves_on_to_the_nex
     assert recorded.candidate_branch is None and contested not in recorded.cursors
     assert VaultVcs(template_vault).branch_exists(kept)
     assert _loop_picks_next(runner, template_vault) == (later, _tip(template_vault, later))
-    assert len(asked) == 1
+    assert asked == []
 
 
 def test_work_that_shares_no_history_with_the_wiki_is_refused_as_a_conflict_and_kept(
@@ -106,7 +106,7 @@ def test_work_that_shares_no_history_with_the_wiki_is_refused_as_a_conflict_and_
     assert recorded.last_error is not None and "merge_conflicted" in recorded.last_error
     assert _tip(template_vault, refused_branch(TOPIC, "an-orphan", alone)) == alone
     assert poll_once(runner).acted is False
-    assert len(asked) == 1
+    assert asked == []
 
 
 def test_a_merge_commit_git_will_not_make_is_no_conflict_and_the_work_waits(
@@ -233,6 +233,9 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
 
 # --- the words an ending leaves ------------------------------------------------------------------
 
+#: The published pages fail the floor of structure, which with the switch off only reports.
+_FLOORS_SAID = "; floors failed: structure (the switch is off)"
+
 
 @pytest.mark.parametrize(
     ("scalar", "evaluate", "also", "title", "error", "message"),
@@ -243,7 +246,7 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
             None,
             "kept {branch} scalar=0.9500",
             None,
-            "passed gate; merged {branch} into {default}",
+            f"passed gate; merged {{branch}} into {{default}}{_FLOORS_SAID}",
         ),
         (
             WORSE,
@@ -251,13 +254,14 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
             None,
             "work refused (worse) {branch} scalar=0.4000",
             "worse: scalar 0.4000 is worse than the baseline",
-            "work refused (worse: scalar 0.4000 is worse than the baseline); kept at {refused}",
+            "work refused (worse: scalar 0.4000 is worse than the baseline); kept at {refused}"
+            f"{_FLOORS_SAID}",
         ),
         (
             NOT_WORSE,
             None,
             goals_path(TOPIC),
-            "work refused (merge_guarded) {branch} scalar=0.9500",
+            "work refused (merge_guarded) {branch}",
             "merge_guarded: {guarded}",
             "work refused (merge_guarded: {guarded}); kept at {refused}",
         ),
@@ -268,7 +272,7 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
             "work refused (evaluation_failed) {branch}",
             "evaluation_failed: the evaluation of the published work failed",
             "work refused (evaluation_failed: the evaluation of the published work failed); "
-            "kept at {failed}",
+            f"kept at {{failed}}{_FLOORS_SAID}",
         ),
     ],
     ids=["merged", "worse", "guarded", "not evaluated"],
@@ -290,7 +294,7 @@ def test_an_ending_of_published_work_keeps_its_words(
         "default": VaultVcs(template_vault).default_branch(),
         "refused": refused_branch(TOPIC, "three-pages", tip),
         "failed": failed_branch(TOPIC, "three-pages", tip),
-        "guarded": f"{goals_path(TOPIC)} (a topic's goals record)",
+        "guarded": f"the merge guard refuses what the candidate changes in {goals_path(TOPIC)}",
     }
 
     result = _loop_pass(runner, template_vault, branch)
@@ -379,7 +383,7 @@ def test_a_landed_candidate_is_followed_up_only_once_the_lock_is_released(
 
     assert kind.asked == [("refused before?", True), ("land", True), ("after", False)]
     assert (result.decision, result.scalar) == (LoopDecision.pass_, NOT_WORSE)
-    assert result.message == "landed"
+    assert result.message == f"landed{_FLOORS_SAID}"
     assert asked == [kind.sha]
 
 
@@ -423,7 +427,8 @@ def test_a_refused_candidate_is_kept_under_the_lock_and_not_followed_up(
 
     assert kind.asked[-1] == (f"keep, {reason}", True)
     assert ("after", False) not in kind.asked
-    assert (result.decision, result.message) == (LoopDecision.fail, "refused and kept")
+    assert result.decision is LoopDecision.fail
+    assert result.message == f"refused and kept{_FLOORS_SAID}"
 
 
 def test_a_checkout_moved_while_the_merge_was_tried_keeps_nothing_and_records_nothing(

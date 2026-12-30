@@ -147,6 +147,8 @@ class NonBillingRunner:
             message="stubbed observation",
             branch=None,
             sha=None,
+            floors_verdict=None,
+            evaluation_asked=True,
         )
 
     def observe_default(self, **_: Any) -> SimpleNamespace:

@@ -15,7 +15,7 @@ from pathlib import Path, PurePath
 from support.bound import LoopRunner
 from support.principal import TEST_PRINCIPAL
 
-from knotica.core.lock import LockBusyError, vault_lock
+from knotica.core.lock import LockBusyError, span_is_active, vault_lock
 from knotica.core.loop_state import loop_state_path, read_loop_state, write_loop_state
 from knotica.core.operation_classes import TransactionOperation
 from knotica.store import LocalFSStore
@@ -79,10 +79,12 @@ def lock_is_held_elsewhere(vault: Path) -> bool:
 
 
 class OnNextLoopStateRead(LocalFSStore):
-    """A store that runs an armed interlude once, right after its next read of the loop state."""
+    """A store that runs an armed interlude once, right after the next read of the loop state made
+    under the vault's lock, which is the one a decision follows."""
 
     def __init__(self, root: Path) -> None:
         super().__init__(root)
+        self._vault = root
         self._interlude: Callable[[], None] | None = None
 
     def arm(self, interlude: Callable[[], None]) -> None:
@@ -90,7 +92,8 @@ class OnNextLoopStateRead(LocalFSStore):
 
     def read_text(self, path: str | PurePath) -> str:
         text = super().read_text(path)
-        if self._interlude is not None and str(path) == loop_state_path(TOPIC):
+        decides = str(path) == loop_state_path(TOPIC) and span_is_active(self._vault)
+        if self._interlude is not None and decides:
             interlude, self._interlude = self._interlude, None
             interlude()
         return text

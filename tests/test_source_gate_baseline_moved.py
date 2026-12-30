@@ -102,7 +102,8 @@ def test_a_source_that_cleared_the_old_baseline_is_quarantined_below_one_raised_
     quarantine = f"loop/x/{TOPIC}/source-{suggestion_id[:8]}"
     assert (result.decision, result.message) == (
         LoopDecision.fail,
-        f"source refused; quarantined at {quarantine}",
+        f"source refused; quarantined at {quarantine}"
+        "; floors failed: structure (the switch is off)",
     )
     record = _suggestion(template_vault, suggestion_id)
     assert (record.status, _verdict_and_baseline(record)) == ("approved", ("refused", 0.90))

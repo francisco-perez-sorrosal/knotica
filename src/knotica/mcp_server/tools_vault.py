@@ -25,7 +25,7 @@ from knotica.core.config import ResolvedVault, config_file_path, diagnose
 from knotica.core.config_write import atomic_write, dump_config_toml, read_config
 from knotica.core.doctor import build_doctor_payload, run_doctor_checks
 from knotica.core.errors import ErrorCode, KnoticaError
-from knotica.core.loop import LoopRunner, build_loop_runner, harness_evaluate
+from knotica.core.loop import LoopCycleResult, LoopRunner, build_loop_runner, harness_evaluate
 from knotica.core.loop_cadence_config import (
     LOOP_CONFIG_SECTION,
     resolve_loop_cadence_config,
@@ -40,6 +40,7 @@ from knotica.core.models_config import resolve_models_config
 from knotica.core.operations.doctor_repair import doctor_repair
 from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
+from knotica.core.verdict_shown import FLOORS_VERDICT_KEY, shown
 from knotica.mcp_server import confirm_nonce, dispatch_telemetry, envelope
 from knotica.okf.check import check_vault
 from knotica.okf.repair import RepairOptions, repair_vault
@@ -293,21 +294,25 @@ def _execute_run_once(
     observed = runner.observe_default()
     candidate = runner.poll_once()
     result = candidate if candidate.acted or not observed.acted else observed
+    judged = result.floors_verdict
     return envelope.read_ok(
         {
             "action": "run_once",
             "topic": topic,
             # Derived, not asserted. Both legs decline without reaching an eval
-            # when a hold or an unchanged HEAD applies, and a tick that made no
-            # model call did not bill -- reporting otherwise taught operators to
-            # read a free no-op as money spent.
-            "billed": observed.acted or candidate.acted,
+            # when a hold or an unchanged HEAD applies, a candidate may be judged
+            # and ended without one, and a tick that made no model call did not
+            # bill -- reporting otherwise taught operators to read a free pass as
+            # money spent.
+            "billed": _asked_for_an_evaluation(observed) or _asked_for_an_evaluation(candidate),
             "acted": result.acted,
             "branch": result.branch,
             "sha": result.sha,
             "decision": result.decision.value if result.decision else "none",
             "scalar": result.scalar,
             "message": result.message,
+            FLOORS_VERDICT_KEY: shown(judged),
+            "result": None if judged is None else judged.fate.model_dump(mode="json"),
             "observed": {
                 "acted": observed.acted,
                 "decision": observed.decision.value if observed.decision else "none",
@@ -316,6 +321,11 @@ def _execute_run_once(
             },
         }
     )
+
+
+def _asked_for_an_evaluation(result: LoopCycleResult) -> bool:
+    """Whether the leg spent; one that does not say is taken to have, when it acted."""
+    return result.acted if result.evaluation_asked is None else result.evaluation_asked
 
 
 def _runner_for_call(
@@ -684,7 +694,7 @@ def _execute_run_eval(
             "topic": topic,
             # See ``_execute_run_once``: an observation that declined reached no
             # model, so it billed nothing.
-            "billed": result.acted,
+            "billed": _asked_for_an_evaluation(result),
             "acted": result.acted,
             "decision": result.decision.value if result.decision else "none",
             "scalar": result.scalar,

@@ -17,8 +17,13 @@ The rules every kind is held to stand here, not in the kinds:
 * **the verdict is on record before anything is billed**, and the record takes the ending before
   the candidate leaves its name: a pass killed between the two leaves a candidate the next pass
   ends again, never a record that says it waits when it is gone. A failed floor only reports.
+* **what lands is what was judged.** An evaluation takes minutes, so a candidate that is about to
+  land is judged as things stand then, and once more under the lock. Only a wiki or a switch that
+  moved makes another verdict, and the newest one takes the ending.
 * **no baseline, no bill.** With nothing to compare a reading with, a pass judges the next
   candidate that has no verdict yet (:func:`first_unjudged`), records it and asks for nothing.
+* **known not to merge, no bill.** A candidate that conflicts, that the merge guard refuses or
+  that shares no history ends before anything is evaluated, with a baseline or without one.
 * **a refusal is an answer, never an error**, and it is recorded in one place, by the gate, with
   the candidate's cursor removed, so the same commit published again is judged again.
 * **never the arena.** Content is not prompt-fixable, and a variant that raced against it could
@@ -55,7 +60,7 @@ from knotica.core.floors.recorded import (
     verdict_for_commit,
 )
 from knotica.core.floors.switch import read_switches, state_of
-from knotica.core.floors.verdict import RULES_VERSION, Verdict, replay_id
+from knotica.core.floors.verdict import RULES_VERSION, Floor, Outcome, Verdict, replay_id
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
     LoopDecision,
@@ -197,12 +202,14 @@ def judge_candidate(
             return _left_as_it_is(candidate, elsewhere, evaluated=False)
         require_default_checkout(runner)
         judged = _on_record(runner, judged)
-        if state.baseline_scalar is None:
-            return _waits_for_a_baseline(candidate, judged)
-        refusal = candidate.refused_before()
+        has_baseline = state.baseline_scalar is not None
+        refusal = candidate.refused_before() if has_baseline else None
+        refusal = refusal or _known_not_to_merge(runner, candidate, judged)
         if refusal is not None:
             stored_now = _state_to_end_on(runner, state, candidate)
             return _refuse(runner, stored_now, candidate, refusal, None, judged, evaluated=False)
+        if not has_baseline:
+            return _waits_for_a_baseline(candidate, judged)
     state = record_evaluating(runner, state, candidate.branch, candidate.sha)
     try:
         outcome = runner._evaluate(runner._topic, runner._root, candidate.sha)
@@ -214,10 +221,10 @@ def judge_candidate(
 
 def _waits_for_a_baseline(candidate: ContentKind, judged: VerdictRecord) -> LoopCycleResult:
     """The answer of a pass that judged the floors and had nothing to compare a reading with."""
-    failed = ", ".join(judged.failed_floors)
+    failed = _failed_floors(judged)
     found = f"failed: {failed}" if failed else judged.verdict.outcome.value
     return LoopCycleResult(
-        acted=False,  # read as "paid for an evaluation" by those who answer a bill
+        acted=True,
         branch=candidate.branch,
         sha=candidate.sha,
         decision=LoopDecision.none,
@@ -226,6 +233,20 @@ def _waits_for_a_baseline(candidate: ContentKind, judged: VerdictRecord) -> Loop
         floors_verdict=judged,
         evaluation_asked=False,
     )
+
+
+def _failed_floors(judged: VerdictRecord) -> str:
+    """The failed floors as a person reads them, empty when none failed."""
+    return ", ".join(floor.value.replace("_", " ") for floor in judged.failed_floors)
+
+
+def _naming_the_failed_floors(message: str, judged: VerdictRecord) -> str:
+    """The words of an ending, followed by the floors that failed and that did not decide it."""
+    failed = _failed_floors(judged)
+    if not failed:
+        return message
+    why_only_said = " (the switch is off)" if judged.switch == "off" else ""
+    return f"{message}; floors failed: {failed}{why_only_said}"
 
 
 def first_unjudged(
@@ -330,12 +351,44 @@ def _judged_by_the_floors(runner: LoopRunner, candidate: ContentKind, tip: str) 
 
 
 def _why_it_cannot_merge(trial: trial_merge.CannotMerge) -> str:
-    paths = on_one_line(", ".join(trial.paths))
     if trial.reason == "merge_guarded":
-        return f"the merge guard refuses what the candidate changes in {paths}"
+        return _what_the_guard_refuses(trial.paths)
+    return on_one_line(f"the candidate {_what_conflicts(trial.paths)}")
+
+
+def _what_the_guard_refuses(paths: tuple[str, ...]) -> str:
+    return on_one_line(f"the merge guard refuses what the candidate changes in {', '.join(paths)}")
+
+
+def _what_conflicts(paths: tuple[str, ...]) -> str:
+    """What keeps a merge from being made, of a candidate; no path means no shared history."""
     if not paths:
-        return "the candidate shares no history with the default branch"
-    return f"the candidate conflicts with the default branch in {paths}"
+        return "shares no history with the default branch"
+    return f"conflicts with the default branch in {', '.join(paths)}"
+
+
+def _known_not_to_merge(
+    runner: LoopRunner, candidate: ContentKind, judged: VerdictRecord
+) -> Refusal | None:
+    """The refusal of a candidate that cannot be merged on the wiki as it is now, if it cannot.
+
+    Under the lock. The merge is tried again, since the verdict was reached before the lock and
+    may have been recorded by another pass; and only for a verdict with no floor that examined
+    anything, which is how the floors answer when there is no merged result to read. A trial that
+    fails says nothing about the candidate.
+    """
+    floors = [judged.verdict.of(floor) for floor in Floor]
+    if any(one.examined or one.outcome is not Outcome.DOUBTFUL for one in floors):
+        return None
+    try:
+        with trial_merge.trial_merge(runner._vcs, candidate.sha, run=runner.principal) as trial:
+            if not isinstance(trial, trial_merge.CannotMerge):
+                return None
+    except Exception:  # noqa: BLE001 -- the evaluation and the merge itself then decide
+        return None
+    if trial.reason == "merge_guarded":
+        return Refusal(trial.reason, _what_the_guard_refuses(trial.paths))
+    return Refusal(trial.reason, _what_conflicts(trial.paths))
 
 
 def _on_record(runner: LoopRunner, judged: VerdictRecord) -> VerdictRecord:
@@ -366,7 +419,8 @@ def end_evaluated(
 ) -> LoopCycleResult:
     """Land an evaluated candidate whose reading is not worse than the baseline; keep any other.
 
-    ``judged`` is the recorded verdict of the floors, which takes the ending.
+    ``judged`` is the recorded verdict the pass began with. A candidate that is to land is judged
+    again as things stand now, and the verdict given last takes the ending.
 
     A person may set the baseline by hand while the candidate evaluates, so the gate decides
     against the state stored now, under the lock; ``state`` is the one the pass began with.
@@ -374,6 +428,9 @@ def end_evaluated(
     # The source gate imports this module, so it is imported where it is used.
     from knotica.core.source_gate import holds_the_baseline
 
+    # Judged with no lock held where it may take seconds; under the lock it is then a lookup.
+    may_land = holds_the_baseline(runner, _stored_state(runner, state, candidate), outcome)
+    again = standing_verdict(runner, candidate) if may_land else None
     with runner._mutation_span():
         elsewhere = candidate.ended_elsewhere()
         if elsewhere is not None:
@@ -382,6 +439,9 @@ def end_evaluated(
         if not holds_the_baseline(runner, stored_now, outcome):
             worse = Refusal("worse", f"scalar {outcome.scalar:.4f} is worse than the baseline")
             return _refuse(runner, stored_now, candidate, worse, outcome, judged)
+        if again is not None:
+            _on_record(runner, again)
+        judged = _on_record(runner, standing_verdict(runner, candidate))
         merged = MergedFate(
             state="merged",
             scalar=float(outcome.scalar),
@@ -397,7 +457,7 @@ def end_evaluated(
         sha=candidate.sha,
         decision=LoopDecision.pass_,
         scalar=float(outcome.scalar),
-        message=landed.message,
+        message=_naming_the_failed_floors(landed.message, judged),
         floors_verdict=judged.model_copy(update={"fate": merged}),
         evaluation_asked=True,
     )
@@ -457,6 +517,10 @@ def _state_to_end_on(runner: LoopRunner, begun: LoopState, candidate: ContentKin
     # A person may have moved the checkout during the evaluation: every commit of an ending
     # would land on their branch.
     require_default_checkout(runner)
+    return _stored_state(runner, begun, candidate)
+
+
+def _stored_state(runner: LoopRunner, begun: LoopState, candidate: ContentKind) -> LoopState:
     stored = read_loop_state(runner._store, runner._topic)
     return candidate.state_if_none_is_stored(begun) if stored is None else stored
 
@@ -498,7 +562,7 @@ def _refuse(
         sha=candidate.sha,
         decision=LoopDecision.fail,
         scalar=None if outcome is None else float(outcome.scalar),
-        message=kept.message,
+        message=_naming_the_failed_floors(kept.message, judged),
         floors_verdict=judged,
         refusal_reason=refusal.reason,
         evaluation_asked=evaluated,
@@ -621,12 +685,9 @@ def merge_or_abort(runner: LoopRunner, ref: str, *, no_ff: bool) -> Merged | Can
                 conflicted = tuple(vcs.unmerged_paths())
                 vcs.abort_merge()
                 if conflicted:
-                    detail = f"conflicts with the default branch in {', '.join(conflicted)}"
-                    return CannotMerge("merge_conflicted", conflicted, detail)
+                    return CannotMerge("merge_conflicted", conflicted, _what_conflicts(conflicted))
             elif not vcs.merge_bases("HEAD", ref):
-                return CannotMerge(
-                    "merge_conflicted", (), "shares no history with the default branch"
-                )
+                return CannotMerge("merge_conflicted", (), _what_conflicts(()))
             raise
     if isinstance(outcome, GuardRefused):
         return CannotMerge("merge_guarded", outcome.paths, outcome.message)

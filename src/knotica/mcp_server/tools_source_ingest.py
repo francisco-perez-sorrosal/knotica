@@ -37,6 +37,7 @@ from knotica.core.arena import heuristic_arena_score
 from knotica.core.best_effort import best_effort
 from knotica.core.branch_namespaces import quarantine_branch_name
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.floors.recorded import VerdictRecord
 from knotica.core.gapfill import GATE_VERDICT_MERGED, GATE_VERDICT_REFUSED, suggestions_path
 from knotica.core.gapfill_session import SessionStatus, session_status
 from knotica.core.lint import lint_vault
@@ -52,6 +53,13 @@ from knotica.core.page import TopicNotFoundError
 from knotica.core.principal import Principal
 from knotica.core.records import SuggestionRecord, parse_suggestions_jsonl
 from knotica.core.vcs import VaultVcs
+from knotica.core.verdict_shown import (
+    FLOORS_VERDICT_KEY,
+    outcome_shown,
+    shown,
+    verdict_behind,
+    verdicts_of,
+)
 from knotica.mcp_server import tool_params
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import LocalFSStore, VaultStore
@@ -197,6 +205,8 @@ def _open_payload(
         refresh_as=resolve_principal("", "", ""),  # the tool takes no declaration
     )
     record = _find_suggestion(store, cleaned_topic, suggestion_id)
+    prior = record.gate_outcome if record is not None else None
+    judged = () if prior is None else verdicts_of(vault_path, cleaned_topic)
     return {
         "topic": cleaned_topic,
         "suggestion_id": suggestion_id,
@@ -219,7 +229,7 @@ def _open_payload(
         # suggestion sees its history instead of treating it as freshly queued
         # (the reward-hacking-adjacent risk of re-ingesting a proven-dilutive
         # source in a loop) -- null before the first gate cycle.
-        "prior_gate_outcome": record.gate_outcome if record is not None else None,
+        "prior_gate_outcome": outcome_shown(prior, suggestion_id, judged),
     }
 
 
@@ -287,7 +297,8 @@ def _replayable_verdict(
         recorded = gate_inputs.from_record(record.gate_outcome)
         if recorded is None or recorded.diff(current):
             return None
-    payload = _verdict_envelope("apply", topic, suggestion_id, record)
+    judged = verdict_behind(record.gate_outcome, suggestion_id, verdicts_of(vault_path, topic))
+    payload = _verdict_envelope("apply", topic, suggestion_id, record, judged)
     # Named, not merely implied by identical numbers: a replay and a fresh
     # evaluation were previously the same bytes on the wire.
     payload["cached"] = True
@@ -423,7 +434,7 @@ def _apply_payload(
             "shows the loop state), re-open the source with `fill action=source_ingest_open`, "
             "and submit it again: it is evaluated afresh.",
         )
-    return _verdict_envelope("apply", topic, suggestion_id, record)
+    return _verdict_envelope("apply", topic, suggestion_id, record, ended.floors_verdict)
 
 
 def _is_the_verdict_of(ended: LoopCycleResult, stamped: dict[str, object] | None) -> bool:
@@ -492,9 +503,16 @@ def _run_gate(
 
 
 def _verdict_envelope(
-    mode: str, topic: str, suggestion_id: str, record: SuggestionRecord
+    mode: str,
+    topic: str,
+    suggestion_id: str,
+    record: SuggestionRecord,
+    judged: VerdictRecord | None,
 ) -> dict[str, Any]:
-    """Translate a stamped ``gate_outcome`` into the D2 wire verdict envelope."""
+    """Translate a stamped ``gate_outcome`` into the D2 wire verdict envelope.
+
+    ``judged`` is the floors' verdict behind it, ``None`` when no floor judged.
+    """
     outcome = record.gate_outcome or {}
     verdict = outcome.get("verdict")
     payload: dict[str, Any] = {
@@ -506,6 +524,7 @@ def _verdict_envelope(
         "baseline_scalar": outcome.get("baseline_scalar"),
         # ``None`` when merged, and for a refusal stamped before reasons were.
         gate_inputs.REFUSAL_REASON_KEY: outcome.get(gate_inputs.REFUSAL_REASON_KEY),
+        FLOORS_VERDICT_KEY: shown(judged),
         "suggestion_status": record.status,
     }
     if verdict == GATE_VERDICT_MERGED:

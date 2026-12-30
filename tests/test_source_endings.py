@@ -6,6 +6,8 @@ refuse the source with a reason, keep it whole and leave nothing pending. A coll
 the files the evaluation wrote refuses nothing: the source's own tip is merged instead. A merge git
 fails for another cause leaves the source waiting.
 
+What is known not to merge is refused before anything is evaluated, so it has no reading.
+
 A source whose evaluation failed, and one that no approved suggestion stands behind any more, end
 refused and kept in the same way. A vault moved off its default branch while a source was evaluated
 cannot be written, so there the source waits, unchanged.
@@ -198,7 +200,7 @@ CANNOT_BE_MERGED = [
 
 
 @pytest.mark.parametrize(("spoil", "reason", "cause"), CANNOT_BE_MERGED)
-def test_a_source_that_cannot_be_merged_is_kept_whole_with_its_reason_and_reading(
+def test_a_source_that_cannot_be_merged_is_kept_whole_with_its_reason_and_no_reading(
     template_vault: Path, spoil: Callable[[Path, str], None], reason: str, cause: str
 ) -> None:
     suggestion_id, branch = _published_source(template_vault)
@@ -207,12 +209,12 @@ def test_a_source_that_cannot_be_merged_is_kept_whole_with_its_reason_and_readin
 
     result = _runner(template_vault).poll_once()
 
-    assert (result.acted, result.decision, result.scalar) == (True, LoopDecision.fail, NOT_WORSE)
+    assert (result.acted, result.decision, result.scalar) == (True, LoopDecision.fail, None)
     assert reason in result.message and cause in result.message
     assert _heads(template_vault, "loop/x/") == {_kept_name(suggestion_id): tip}
     outcome = _gate_outcome(template_vault, suggestion_id)
     assert (outcome["verdict"], outcome["refusal_reason"]) == ("refused", reason)
-    assert (outcome["scalar"], outcome["baseline_scalar"]) == (NOT_WORSE, BASELINE)
+    assert (outcome["scalar"], outcome["baseline_scalar"]) == (None, None)
     assert (outcome["ref"], outcome["regressed_questions"]) == (_kept_name(suggestion_id), [])
     assert cause in str(outcome["reason"])
     assert _suggestion(template_vault, suggestion_id).status == "approved"
@@ -248,7 +250,7 @@ def test_a_source_that_cannot_be_merged_leaves_nothing_for_the_next_pass(
 
     assert runner.poll_once().acted is False
 
-    assert len(asked) == 1
+    assert asked == []
     assert _heads(template_vault, "loop/c/") == {}
     assert _heads(template_vault, "loop/r/") == {}
     state = _state(template_vault)
@@ -271,11 +273,11 @@ def test_a_source_kept_after_a_conflict_is_judged_again_at_the_same_commit(
     template_vault: Path,
 ) -> None:
     suggestion_id, branch = _published_source(template_vault)
-    tip = _tip(template_vault, branch)
+    tip, before = _tip(template_vault, branch), _tip(template_vault, "HEAD")
     _conflicts(template_vault, branch)
     _runner(template_vault).poll_once()
-    (template_vault / INGESTED_PAGE).unlink()
-    run_git(template_vault, "commit", "-q", "-am", "the wiki drops its page")
+    run_git(template_vault, "checkout", "-q", before, "--", INGESTED_PAGE)
+    run_git(template_vault, "commit", "-q", "-m", "the wiki takes its words back")
     run_git(template_vault, "branch", branch, _kept_name(suggestion_id))
 
     asked: list[str | None] = []
@@ -341,9 +343,11 @@ def test_a_page_in_conflict_beside_the_evaluations_files_refuses_and_is_the_one_
 ) -> None:
     suggestion_id, branch = _published_source(template_vault)
     _the_wiki_took_generation_1(template_vault)
-    _conflicts(template_vault, branch)
+    evaluate = _while(
+        lambda: _conflicts(template_vault, branch), _leaving_the_evaluations_files(NOT_WORSE)
+    )
 
-    _runner(template_vault, _leaving_the_evaluations_files(NOT_WORSE)).poll_once()
+    _runner(template_vault, evaluate).poll_once()
 
     outcome = _gate_outcome(template_vault, suggestion_id)
     assert outcome["refusal_reason"] == "merge_conflicted"

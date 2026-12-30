@@ -67,6 +67,8 @@ _STAMPED_REFUSED = "gate: knotica(suggestion_review): {topic} — gate refused s
 _RECORDED_REFUSED = "gate: knotica(loop): {topic} — source refused {branch}"
 _CONFLICT = f"merge_conflicted: conflicts with the default branch in {INGESTED_PAGE}"
 _FAILED = "evaluation_failed: the judge gave no answer"
+#: The published page fails the floor of structure, which with the switch off only reports.
+_FLOORS_SAID = "; floors failed: structure (the switch is off)"
 _UNAPPROVED = "suggestion_not_approved: its suggestion is pending, not approved"
 
 
@@ -99,7 +101,7 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
                     "gate: knotica(suggestion_review): {topic} — gate merged suggestion {id8}",
                 ),
                 None,
-                "passed gate; merged {result} into {default}",
+                f"passed gate; merged {{result}} into {{default}}{_FLOORS_SAID}",
             ),
             id="merged",
         ),
@@ -115,7 +117,7 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
                     f"{_RECORDED_REFUSED} scalar=0.1000",
                 ),
                 None,
-                "source refused; quarantined at {kept}",
+                f"source refused; quarantined at {{kept}}{_FLOORS_SAID}",
             ),
             id="worse",
         ),
@@ -125,11 +127,9 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
             _Ending(
                 (
                     _JUDGED,
-                    _EVALUATING,
-                    _MERGING,
                     f"{_VERDICT} refused merge_conflicted",
                     _STAMPED_REFUSED,
-                    f"{_RECORDED_REFUSED} scalar=0.9500",
+                    _RECORDED_REFUSED,
                 ),
                 _CONFLICT,
                 f"source refused ({_CONFLICT}); quarantined at {{kept}}",
@@ -148,7 +148,7 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
                     _RECORDED_REFUSED,
                 ),
                 _FAILED,
-                f"source refused ({_FAILED}); quarantined at {{kept}}",
+                f"source refused ({_FAILED}); quarantined at {{kept}}{_FLOORS_SAID}",
             ),
             id="not evaluated",
         ),
@@ -163,7 +163,7 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
                     _RECORDED_REFUSED,
                 ),
                 _UNAPPROVED,
-                f"source refused ({_UNAPPROVED}); quarantined at {{kept}}",
+                f"source refused ({_UNAPPROVED}); quarantined at {{kept}}{_FLOORS_SAID}",
             ),
             id="not approved",
         ),
