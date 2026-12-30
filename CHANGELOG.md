@@ -1,3 +1,119 @@
+## v0.8.0 (2026-12-30)
+
+### Feat
+
+- **session**: Show the floors at begin
+- **gate**: Replay a source a floor refused
+- **gate**: Refuse what fails a floor
+- **gate**: Judge again before the merge
+- **gate**: Judge floors with no baseline
+- **gate**: Record the floors before evaluating
+- **dashboard**: Add the gate stage's FLOORS card
+- **dashboard**: Show floors in table and Fill
+- **floors**: Show them on status and overview
+- **floors**: Read the recorded verdicts
+- **floors**: Turn the switch on two surfaces
+- **floors**: Store the floors' switch
+- **floors**: Keep and read verdict records
+- **floors**: Guard the record of a verdict
+- **gate**: Reopen a conflicted source on the wiki
+- **gate**: Try a candidate's merge in a clone
+- **floors**: Judge a run of commits as one
+- **floors**: Judge quotations by their words
+- **floors**: Keep cited and stored sources
+- **floors**: Trace each new claim to a source
+- **floors**: Fail a change on new lint findings
+- **store**: Read a tree through the store contract
+- **cli**: Add improve floors replay
+- **floors**: Replay a history and draw a list
+- **floors**: Judge a change over four floors
+- **floors**: Measure page and topic sizes
+- **floors**: Read a commit as a change
+- **vcs**: Read trees and objects by id
+- **floors**: Add the folding and passage parser
+- **floors**: Define a change and its verdict
+
+### Fix
+
+- **gate**: Judge a partly merged source again
+- **gate**: Find a refusal by its whole name
+- **gate**: Judge pruned refusals afresh
+- **session**: Show the refusal given last
+- **gate**: Finish a refusal left on record
+- **gate**: Tell a kept verdict's merge apart
+- **gate**: Try the merge again for a kept verdict
+- **gate**: Put back a record a dead writer staged
+- **gate**: Leave no candidate stuck in the queue
+- **dashboard**: Give nine table columns their room
+- **gate**: Leave work another pass has ended
+- **gate**: Merge work only on the default branch
+- **loop**: Leave a person's merge in progress
+- **floors**: Leave a person's merge in progress
+- **floors**: Decide a kept verdict from the tip
+- **gate**: Find a session's copy by its folder
+- **gate**: Keep owed pages and a person's work
+- **mcp**: Submit past a source another pass ended
+- **gate**: End only the source a pass took up
+- **dashboard**: Show a refusal with no reading
+- **gate**: Leave a source another pass has ended
+- **gate**: Keep a refusal's record readable
+- **mcp**: Answer a submission from its own pass
+- **gate**: End a failed or unapproved source
+- **loop**: Merge the page catalog by union
+- **gate**: End a source that cannot be merged
+- **gate**: Keep every commit of a refused source
+- **lint**: Report a link that leaves the vault
+- **lint**: Take no driver's name for a citation
+- **evals**: Count the judge's samples in the instrument
+- **floors**: Join no commit read against a lost one
+- **floors**: Fail words cited to no stored source
+- **floors**: Fold the marks that open a block
+- **floors**: Cut no half from a range of percents
+- **floors**: Let a slash end a folder's name
+- **floors**: Read a word after a bracket as cut
+- **floors**: Join a word broken after its hyphen
+- **floors**: Cut hidden text out of a trial
+- **floors**: Cut a trial's window by its lines
+- **floors**: Tell a damaged source by its bytes
+- **floors**: Keep a trial's page passages alone
+- **floors**: Judge a cut word behind HTML marks
+- **floors**: Read spaced thousands as one figure
+- **floors**: Keep set-apart signs with figures
+- **floors**: Fail a quotation of a dead link
+- **floors**: Leave a source's own brackets out
+- **floors**: Let a long dash part two words
+- **floors**: Read a soft hyphen that shows
+- **floors**: Read links and comments as displayed
+- **floors**: Keep every claim of a section judged
+- **floors**: Judge a cut word as the page shows it
+- **floors**: Leave a page's own list out of trials
+- **floors**: Doubt pages behind a base's link
+- **floors**: Finish the default branch's ref
+- **floors**: Keep messages off standard output
+- **vcs**: Read the default branch, not a tag
+- **floors**: Replay past an unreadable commit
+- **floors**: Print one replay on every machine
+- **floors**: Ask who applied, not who wrote
+- **floors**: Doubt a verdict with no sizes
+- **vcs**: Name no one for a squashed commit
+- **vcs**: Read past a damaged object
+
+### Refactor
+
+- **gate**: Judge sources by the content order
+- **gate**: Judge work by one content order
+- **loop**: Ask the loop state for its log
+- **gapfill**: Drop a check nothing calls
+- **gate**: Move refused-source keeping
+- **floors**: Ask the parser for comments
+- **floors**: Name what may be read once
+
+### Perf
+
+- **floors**: Read a topic once for all quotations
+- **floors**: Read a trial only for its loss
+- **floors**: Judge cuts only where pieces fit
+
 ## v0.7.0 (2026-12-25)
 
 ### Feat
