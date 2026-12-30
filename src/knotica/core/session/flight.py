@@ -21,16 +21,15 @@ from knotica.core.branch_namespaces import (
     rework_item_from_leaf,
     work_item_from_leaf,
 )
+from knotica.core.content_verdict import refused_title, titles_of_endings
 from knotica.core.errors import KnoticaError
 from knotica.core.floors.recorded import (
     ComparedRefusal,
     UncomparedRefusal,
     VerdictRecord,
-    verdict_record_path,
     verdict_rows,
 )
 from knotica.core.floors.switch import read_switches, state_of
-from knotica.core.loop_state import loop_state_path
 from knotica.core.session.work_item import (
     ClaimHolder,
     ClaimName,
@@ -42,7 +41,6 @@ from knotica.core.session.work_item import (
 from knotica.core.trial_merge import wiki_digest
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.verdict_shown import verdicts_of
-from knotica.core.work_gate import refused_title
 
 __all__ = [
     "LISTED_PER_KIND",
@@ -63,9 +61,6 @@ __all__ = [
 
 #: The most items of one kind a read lists; the kind's total still counts them all.
 LISTED_PER_KIND = 20
-
-#: The newest commits looked through for the refusal given last of work refused more than once.
-_ENDINGS_READ = 1000
 
 #: Why work was kept for rework: the gate refused it, or its evaluation failed.
 ReworkReason = Literal["refused", "evaluation_failed"]
@@ -357,19 +352,8 @@ def _refusals_given_last(
         ):
             refusals[one.fate.kept_at].append(one)
     in_doubt = [one for its in refusals.values() if len(its) > 1 for one in its]
-    titles = _titles_of_endings(vcs, topic, in_doubt) if in_doubt else ()
+    titles = titles_of_endings(vcs, topic, in_doubt) if in_doubt else ()
     return {branch: _given_last(its, titles) for branch, its in refusals.items() if its}
-
-
-def _titles_of_endings(
-    vcs: VaultVcs, topic: str, records: Iterable[VerdictRecord]
-) -> Sequence[str]:
-    """The titles, newest first, of what the loop and the writer of ``records`` have committed."""
-    paths = [loop_state_path(topic), *(verdict_record_path(topic, one.id) for one in records)]
-    try:
-        return [commit.subject for commit in vcs.topic_log(paths, _ENDINGS_READ)]
-    except GitError:
-        return ()
 
 
 def _given_last(its: Sequence[VerdictRecord], titles: Iterable[str]) -> VerdictRecord:

@@ -15,8 +15,9 @@ merged a part of it and taken that back, the wiki reads as before and a merge br
 So a kept verdict stands only while the two histories still part where they did
 (:func:`_digest_to_keep_under`).
 
-A record says refused before its candidate leaves its name. :func:`unfinished_ending` finds the
-refusal a pass recorded and was stopped before it finished.
+A record says refused before its candidate leaves its name, and the loop's own record of the
+refusal comes last. :func:`unfinished_ending` finds the refusal a pass recorded and was stopped
+before it finished.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
 from knotica.core import trial_merge
+from knotica.core.branch_namespaces import classify_candidate
 from knotica.core.candidate_gate import gate_principal
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.floors.judge import judge, unreadable_verdict
@@ -47,18 +49,21 @@ from knotica.core.floors.recorded import (
     read_verdicts,
     verdict_by_id,
     verdict_for_commit,
+    verdict_record_path,
 )
 from knotica.core.floors.switch import read_switches, state_of
 from knotica.core.floors.verdict import RULES_VERSION, Floor, Outcome, Verdict, replay_id
+from knotica.core.loop_state import loop_state_path
 from knotica.core.operations.record_floor_verdict import record_fate, record_floor_verdict
 from knotica.core.running_build import RUNNING_BUILD
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 
 if TYPE_CHECKING:
     from knotica.core.content_gate import ContentKind
     from knotica.core.loop import LoopRunner
 
 __all__ = [
+    "SOURCE_REFUSED",
     "ReadBefore",
     "UnfinishedEnding",
     "asked_under",
@@ -70,9 +75,11 @@ __all__ = [
     "opening_verdict",
     "record_ending",
     "refused_by_a_floor",
+    "refused_title",
     "refuses",
     "standing_verdict",
     "the_wiki_moved",
+    "titles_of_endings",
     "unfinished_ending",
     "what_conflicts",
     "what_the_guard_refuses",
@@ -92,6 +99,12 @@ class _FloorRead(Protocol):
 #: What stands for a finding's words when the findings together hold what looks like a secret.
 _HIDDEN = "hidden"
 _WHY_HIDDEN = "the words are hidden: together the findings hold what looks like a secret"
+
+#: How the loop's record of a refused source begins.
+SOURCE_REFUSED = "source refused"
+
+#: The newest commits looked through for the endings of a candidate refused before.
+_ENDINGS_READ = 1000
 
 
 def first_unjudged(
@@ -193,9 +206,10 @@ class ReadBefore:
 def unfinished_ending(vcs: VaultVcs, topic: str, sha: str) -> UnfinishedEnding | None:
     """The refusal of the waiting candidate commit ``sha`` that was recorded and never finished.
 
-    Told from the records and the branches: a refusal that was finished keeps the commit under
-    the name it gives, also when the candidate is published again. One of a commit that the
-    default branch has come to hold is none.
+    Told from the records and the branches, and from the history when no branch holds the commit:
+    a refusal that was finished keeps it under the name it gives, also when the candidate is
+    published again, until the name is pruned or deleted. One of a commit that the default branch
+    has come to hold is none.
     """
     records = read_verdicts(vcs, [topic])[topic].records
     return _left_unfinished(vcs, [one for one in records if one.verdict.commit == sha])
@@ -210,10 +224,14 @@ def _left_unfinished(vcs: VaultVcs, its: Sequence[VerdictRecord]) -> UnfinishedE
     ]
     # A floor's comes last: it may be on record for good, passed over because it stood no more.
     refusals.sort(key=lambda one: one.by_a_floor)
-    left = next((one for one in refusals if not _is_kept(vcs, one)), None)
+    left = next((one for one in refusals if not _was_finished(vcs, one)), None)
     if left is None or vcs.is_ancestor(left.record.verdict.commit, vcs.default_ref()):
         return None
     return left
+
+
+def _was_finished(vcs: VaultVcs, ending: UnfinishedEnding) -> bool:
+    return _is_kept(vcs, ending) or _the_loop_recorded_it(vcs, ending)
 
 
 def _is_kept(vcs: VaultVcs, ending: UnfinishedEnding) -> bool:
@@ -223,6 +241,43 @@ def _is_kept(vcs: VaultVcs, ending: UnfinishedEnding) -> bool:
     """
     tips = vcs.list_branch_tips(ending.fate.kept_at)
     return any(vcs.is_ancestor(ending.record.verdict.commit, tip) for _, tip in tips)
+
+
+def _the_loop_recorded_it(vcs: VaultVcs, ending: UnfinishedEnding) -> bool:
+    """Whether the loop's own record of the refusal came after the ending on the verdict's record.
+
+    A source's names the source and not the commit. That is enough: nothing but an ending frees a
+    candidate's name for another version. With neither of the two in what git gives, the refusal
+    counts as finished, and the candidate is evaluated again.
+    """
+    record = ending.record
+    by_the_loop = refused_title(ending.fate.refusal_reason, record.branch)
+    for title in titles_of_endings(vcs, record.verdict.topic, [record]):
+        if by_the_loop in title:
+            return True
+        if record.id in title:
+            return False
+    return True
+
+
+def refused_title(reason: str, branch: str) -> str:
+    """How the loop's record of a refusal begins, by which the refusal is found in the history."""
+    if classify_candidate(branch) == "source":
+        return f"{SOURCE_REFUSED} {branch}"
+    return f"work refused ({reason}) {branch}"
+
+
+def titles_of_endings(vcs: VaultVcs, topic: str, records: Iterable[VerdictRecord]) -> Sequence[str]:
+    """The titles, newest first, of what the loop and the writer of ``records`` have committed.
+
+    Of one ending the record's comes first, and the loop's follows once the candidate has moved.
+    None when git cannot read the history.
+    """
+    paths = [loop_state_path(topic), *(verdict_record_path(topic, one.id) for one in records)]
+    try:
+        return [commit.subject for commit in vcs.topic_log(paths, _ENDINGS_READ)]
+    except GitError:
+        return ()
 
 
 def asked_under(vcs: VaultVcs, refused: VerdictRecord) -> VerdictRecord:

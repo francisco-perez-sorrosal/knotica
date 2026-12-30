@@ -45,6 +45,7 @@ from knotica.core.content_gate import (
     record_verdict,
     require_default_checkout,
 )
+from knotica.core.content_verdict import refused_title
 from knotica.core.floors.recorded import WorkSubject
 from knotica.core.loop_state import LoopDecision, LoopStage, LoopState
 from knotica.core.vcs import GitError
@@ -52,12 +53,7 @@ from knotica.core.vcs import GitError
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
-__all__ = ["WorkCandidate", "refused_title"]
-
-
-def refused_title(reason: str, branch: str) -> str:
-    """How the loop's record of a refusal begins; ``begin`` finds a work item's last one by it."""
-    return f"work refused ({reason}) {branch}"
+__all__ = ["WorkCandidate"]
 
 
 @dataclass(frozen=True)

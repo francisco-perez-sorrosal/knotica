@@ -29,6 +29,7 @@ from knotica.core.branch_namespaces import (
 )
 from knotica.core.candidate_gate import gate_principal
 from knotica.core.content_gate import Kept, Refusal, require_default_checkout
+from knotica.core.content_verdict import SOURCE_REFUSED, ReadBefore, refused_title
 from knotica.core.gate_inputs import INPUTS_KEY, REFUSAL_REASON_KEY, capture_floor_inputs
 from knotica.core.gate_inputs import capture as capture_gate_inputs
 from knotica.core.loop_state import loop_records
@@ -51,9 +52,8 @@ _QUARANTINE_DIFF_DIR = ".knotica/quarantine"
 #: among them.
 _QUARANTINE_KEEP = 5
 
-#: How the loop's record of a refusal begins, and how the prune reads its candidate back.
-_REFUSED_TITLE = "source refused"
-_REFUSED_CANDIDATE = re.compile(rf"{_REFUSED_TITLE} {CANDIDATE_BRANCH_PREFIX}(\S+)")
+#: How the prune reads the candidate back from the loop's record of a refusal.
+_REFUSED_CANDIDATE = re.compile(rf"{SOURCE_REFUSED} {CANDIDATE_BRANCH_PREFIX}(\S+)")
 
 #: The newest records of the loop's state the prune looks for refusals in. A pass writes a few,
 #: so five kept sources lie well within it; one refused earlier still counts by its tip's date.
@@ -125,7 +125,7 @@ def keep_refused_source(
     why = "" if error is None else f" ({error})"
     return Kept(
         name=kept.name,
-        title=f"{_REFUSED_TITLE} {branch}",
+        title=refused_title(refusal.reason, branch),
         error=error,
         message=f"source refused{why}; quarantined at {kept.name}",
     )
@@ -144,7 +144,9 @@ def _refused_outcome(
 
     A refusal by reading is stamped with the comparison's inputs, and one by the floors with
     those of their verdict: each can be given again while its own hold. Neither holds what
-    decided any other ending, so after one of those a new submission always runs the gate.
+    decided any other ending, so after one of those a new submission always runs the gate. So
+    does one after a worse reading that an earlier pass took: what it was compared under is not
+    known any more.
     """
     from knotica.core.gapfill import GATE_VERDICT_REFUSED
 
@@ -159,7 +161,7 @@ def _refused_outcome(
         "reason": refusal.sentence or (refusal.detail if worse else f"{named}: {refusal.detail}"),
         "regressed_questions": list(regressed),
     }
-    if worse:
+    if worse and not isinstance(outcome, ReadBefore):
         # The quarantine ref, not the evaluated tip: the diff commit already
         # landed there, and that ref is what a rework resumes from.
         stamp[INPUTS_KEY] = verdict_inputs(runner, topic, quarantine, state).to_dict()
