@@ -5191,17 +5191,18 @@ button.process-outcome-go:hover {
   /* Fixed, so every card's columns line up whatever its topics hold. */
   table-layout: fixed;
 }
+/* The five other columns share the rest, 11% each. */
 .topic-table thead th:nth-child(1) {
-  width: 18%;
-}
-.topic-table thead th:nth-child(2) {
-  width: 16%;
+  width: 13%;
 }
 .topic-table thead th:nth-child(3) {
-  width: 19%;
+  width: 15%;
 }
 .topic-table thead th:nth-child(4) {
-  width: 18%;
+  width: 8%;
+}
+.topic-table thead th:nth-child(5) {
+  width: 9%;
 }
 .topic-table caption {
   position: absolute;
@@ -5278,10 +5279,10 @@ button.process-outcome-go:hover {
 .topic-table [data-tone="muted"] {
   color: var(--muted);
 }
-/* Below 600px a row is a block and each cell is led by its column's name,
-   drawn here and hidden from a screen reader, which still reads the table's
-   own headers. */
-@media (max-width: 600px) {
+/* Below 960px nine columns cannot hold their words, so a row is a block and
+   each cell is led by its column's name, drawn here and hidden from a screen
+   reader, which still reads the table's own headers. */
+@media (max-width: 960px) {
   .topic-table caption {
     position: static;
     width: auto;
