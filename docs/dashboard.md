@@ -103,7 +103,7 @@ A card for a vault that was read shows, in order:
   commit reads `no commit yet`; a history that cannot be read reads `history unreadable`. The words
   `all five kinds` beside it open the second look: all five kinds in that fixed order, each with its exact UTC time to the second
   or `none`, and what is counted. A commit's time is its committer date on the default branch.
-- **The topic table** has one row per topic, with six columns:
+- **The topic table** has one row per topic, with eight columns:
   - *autonomy*: `on` or `off`, with the sentence beside it. `on` says that the loop works on the topic from its next cycle and its passes may bill; `off` says that the loop leaves the topic alone. An absent or unreadable switch reads `off`.
   - *score*: four decimals, with `±` and the band's spread only where a noise band is in use; `no score yet`
     when there is none.
@@ -115,6 +115,10 @@ A card for a vault that was read shows, in order:
     named when any is above zero, and marked for attention when refused work awaits rework; `none`
     when all three are zero; a dash when the server gave no numbers (a server before the column,
     or a vault whose branches could not be read).
+  - *floors*: the switch's word, then the recorded verdicts: `on · N judged, M failed` or `off · N judged, M failed`, with
+    the counts of each outcome and the switch's sentence as a hint. `none judged` when the topic has no verdict yet, and
+    `verdicts unreadable` with the reason as a hint when a record cannot be read. The word carries no colour. See
+    [the floors' verdicts](reference.md#the-floors-verdicts-improve-floors).
   - *last activity*: the newest `person` or `agent` commit, falling back to the newest of `gate`,
     `loop` and `unattributed` when neither exists.
   - *needs you*: the topic's signals, each with an icon and its words.
@@ -414,7 +418,12 @@ bills on an explicit second confirm (the server-nonce two-phase flow) — never 
 3. **Gate** — review pending `loop/c/*` candidate branches. One **PENDING CANDIDATES** card lists
    them as a state list (branch name and a right-aligned sha), each pending row carrying a
    **Show query.md diff** toggle; **Gate next candidate now** is a billed, two-phase action behind
-   a `billed` chip. Requires a frozen baseline and a pending candidate.
+   a `billed` chip. Requires a frozen baseline and a pending candidate. The **FLOORS** card lists the topic's recorded
+   verdicts, newest first: outcome, what was judged, when, what became of it, the failed floors and the id. Its states:
+   a spinner while it reads; `Verdicts could not be read` with the reason when the read fails; `No candidate has been
+   judged yet` when the topic has no record and none is unreadable; the rows otherwise, with `N records could not be
+   read` beneath when some are skipped. An outcome shows a word and an icon: `failed` (blocked), `doubtful` (warning),
+   `passed` (complete), `not applicable` (pending).
 4. **Heal** — live arena variant race. Two cards: **ARENA** (the race's stage word, variant count,
    gate baseline, the scorer that produced the scalars, recent-race count, and the live variant
    standings as a state list) and **COMPILE** (the billed compile trigger). **Compile now** sits
@@ -663,8 +672,9 @@ A reading belongs to the topic and vault it was taken on: after a switch the car
 
 4. **Ingest** — a **Handoff Stage** (`/knotica:fill`): Claude writes approved sources and their
    pages into the vault, then gates the ingest. When complete, you resume.
-5. **Gate** — see the ingest result (merged, refused with regressed questions, or blocked pending
-   a baseline). No action — the result is final.
+5. **Gate** — see the ingest result (merged, refused with regressed questions, refused by the floors, or blocked
+   pending a baseline). A refusal by the floors names each failed floor with its count, in the GATE VERDICT card and
+   beside the refusal in the list. No action — the result is final.
 
 #### Tend
 

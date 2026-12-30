@@ -248,7 +248,7 @@ alone.
    commit on the WIP branch.
 3. **Dry run.** `fill action=source_ingest_submit … mode=dry-run` (the default) reports lint
    cleanliness (the same `tend action=lint_check` rules the vault is held to), whether source and pages exist, and whether the topic
-   has a frozen baseline, then returns `would_evaluate`. Zero side effects, and it always runs —
+   has a frozen baseline, then returns `would_evaluate`, which is false also when a recorded verdict already refuses the candidate (see [the gate's order](reference.md#how-a-source-ends-at-the-gate)). Zero side effects, and it always runs —
    even when a prior verdict is replayable.
 4. **Apply.** `mode=apply` refuses to run without source *and* pages, and returns
    `verdict: "blocked"` without publishing if no baseline is frozen. Otherwise it renames the WIP
@@ -257,9 +257,10 @@ alone.
    rather than hanging.
 
 Submit is idempotent **over the question it actually answered**. A stamped verdict is replayed —
-flagged `cached: true`, with the key on the response — only while the four things it was computed
-from are unchanged: the candidate tree, the golden manifest, the baseline scalar, and the harness
-version. Move any one of them and the next submit evaluates afresh. Keying the replay on the
+flagged `cached: true`, with the key on the response — only while nothing it was computed from has
+changed. For a refusal by the reading that is the candidate tree, the golden manifest, the baseline scalar and the
+harness version. For a refusal by the floors it is the candidate, the wiki, the floors' rules and the switch. Move any
+one of them and the next submit evaluates afresh. The [reference](reference.md#how-a-source-ends-at-the-gate) has the full rule. Keying the replay on the
 suggestion id alone, as this once did, meant a rebuilt candidate measured against a replaced golden
 set and a corrected baseline still returned the original verdict quoting the original bar.
 
@@ -272,7 +273,7 @@ swept best-effort.
 
 ### Pass, refuse, quarantine
 
-The gate is one comparison: the candidate's scalar against the topic's frozen
+The gate first judges the floors on the candidate's merged result, then makes one comparison: the candidate's scalar against the topic's frozen
 [baseline](self-improvement.md). Source candidates **never** go to the arena on either outcome — that
 is the reward-hacking guard, since a content-dilution regression is not prompt-fixable and a prompt
 race against it risks a variant that masks the dilution.
@@ -290,7 +291,7 @@ On **refuse**, the candidate branch is *renamed* to `loop/x/` — kept, never de
 intact — and a bounded per-question dilution diff, the 10 worst `quality_delta` questions, is
 committed as JSON to `<topic>/.knotica/quarantine/source-<id8>.json` on the quarantine branch itself.
 The suggestion stays `approved` with a `refused` gate outcome, so you can read why it lost and rework
-it. Quarantine branches are pruned beyond the newest 5 per topic.
+it. Quarantine branches are pruned beyond five per topic, the one just refused always among them. A source refused only because its evaluation failed is kept without counting, and is never pruned while that is its reason.
 
 **Reworking a refusal**: re-open the ingest (it resumes from the quarantine ref with the source and
 pages intact), fix what the diff blamed, and resubmit — the rewritten tree expires the stored verdict,

@@ -140,7 +140,7 @@ Everything in flight is a branch. The set is declared once, in
 |---|---|---|---|
 | `loop/c/` | a source-ingest publish, a session's `end` publishing a claim, or any external producer | a proposed change awaiting the gate | deleted on keep and on discard; **renamed** to `loop/x/` on source refusal, and to `work/refused/` or `work/failed/` when session work is kept |
 | `loop/r/` | every observation merge and every keep | audit pointer at the eval clone tip, carrying the metrics commit | newest 5, **merged pointers only** — an unmerged pointer is evidence of an interrupted run and is left alone |
-| `loop/x/` | a source-gate refusal | a refused source candidate, kept as audit trail, invisible to the gate scan | newest 5 per topic |
+| `loop/x/` | a source-gate refusal | a refused source candidate, kept as audit trail, invisible to the gate scan | five per topic, not counting a source refused only because its evaluation failed (kept, never pruned) |
 | `loop/wip/` | an ingest session opening, on a private worktree | work in progress, invisible to the gate | renamed to its `loop/c/` name at publish; idle sessions swept after **24 h** |
 | `work/claim/<topic>/` | a session's claim, on a private worktree | a work item a session holds, invisible to the gate and to every loop scan | renamed to its `loop/c/` name when `end` publishes it, deleted when it is published holding no commit; **never** pruned |
 | `work/refused/<topic>/`, `work/failed/<topic>/` | the gate, keeping session work it did not merge | work awaiting rework, invisible to every loop scan | **never** pruned |

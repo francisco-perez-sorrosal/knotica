@@ -1068,9 +1068,9 @@ A date past the year 9999 is written in ISO 8601's signed form, for example `+10
 
 ### The floors' switch: `improve floors switch`
 
-Each topic has a switch that says what a failed floor does to a candidate of the topic: `off`, it is recorded and refuses nothing; `on`, it refuses the candidate. Every topic is `off` until a person turns its switch on. **In this release no gate reads the switch yet**, so turning it on refuses nothing.
+Each topic has a switch that says what a failed floor does to a candidate of the topic: `off`, it is recorded and refuses nothing; `on`, it refuses the candidate. Every topic is `off` until a person turns its switch on. The content gate reads it at every ending, and [How a source ends at the gate](#how-a-source-ends-at-the-gate) says what each outcome then does. The preview is the default and writes nothing, so run it before the apply.
 
-The switch is `floors.json` in the topic's `.knotica` folder: `{"schema_version": 1, "state": "on"}` or `"off"`. It is read at the default branch's tip. A topic reads `on` only when that record exists, parses, holds `schema_version` 1 and holds `state` `on`; every other reading is `off`, including an absent record and an unreadable one. Who turned it and when are the commit's own trailers and date. This switch and the topic's autonomy switch never change each other.
+The switch is `floors.json` in the topic's `.knotica` folder: `{"schema_version": 1, "state": "on"}` or `"off"`. It is read at the default branch's tip and nowhere else. A topic reads `on` only when that record exists, parses, holds `schema_version` 1 and holds `state` `on`; every other reading is `off`, including an absent record and an unreadable one. Who turned it and when are the commit's own trailers and date. This switch and the topic's autonomy switch never change each other.
 
 Turn it with either of these, which answer alike:
 
@@ -1124,6 +1124,36 @@ The `audits` item also holds `failed`, `audited` and `wrong`. `failed` is knotic
 | Git cannot read the default branch, or cannot commit | `GIT_ERROR` | `1` |
 
 A flag the parser cannot read, a missing `--topic` or a missing `--state` prints the usage and exits `2`.
+
+### The floors' verdict records
+
+Each judgement of a candidate is one record, at `<topic>/.knotica/verdicts/<id>.json` on the default branch. The record
+is kept for good. Its id is a digest of what decided the verdict, so the same question asked again finds the record
+already given. The gate commits each record, and what became of the candidate (waiting, merged or refused) is written
+into it afterwards, so one judgement can add more than one commit.
+
+- **Where the floors show.** A candidate's answer carries `floors_verdict`: the verdict's `id`, its `outcome`, and each
+  failed floor with its count and first findings. A source's submission, a loop run that judges a candidate, the
+  `gate_outcome` of a suggestion and the `awaiting_gate` and `awaiting_rework` items of `begin` carry it. An awaiting
+  rework item also carries `refusal_reason`. `wiki_status` in one topic's scope, and each topic row of the overview,
+  carry `floors`: `{switch, verdicts}`, with the newest verdict's row in the scoped `wiki_status`.
+- **`billed`.** The answers of `improve loop` with `--once` and of `run_eval` carry `billed`, true when an evaluation
+  was asked. The source submission carries no `billed` key. `evaluation_asked` is an internal value that no answer
+  shows.
+- **A record that cannot be read.** The gate stops with `RECORD_UNREADABLE`, names the file, and neither judges,
+  evaluates nor merges that candidate. The way out is to restore the record from the vault's history, then call again.
+  The error also offers removing the file by hand. That discards its verdict, and the candidate is judged afresh.
+- **Older builds.** A build older than this release neither writes these records nor checks them. Its merge can bring
+  in a candidate that a record would refuse. See the warning under [the switch](#the-floors-switch-improve-floors-switch).
+- **What the floors do not check.** The four floors check traceability, quotations, structure and source preservation,
+  and nothing else. Their limits are these:
+  - A nested bullet of a sound claim can fail a floor.
+  - A page renamed by hand brings its old lint findings along as new findings.
+  - A change that touches only the log reads as passed on structure and preservation.
+  - A link in the log counts as a link to a page. A page of another topic also counts, so a change anywhere in the wiki
+    can make a verdict out of date. It costs a judgement, never a model call.
+  - A candidate that conflicts with the default branch has no merged result, so its floors read `doubtful` and name no
+    fault. The evaluation still measures the candidate alone, not the merged result.
 
 ### The floors' verdicts: `improve floors`
 
@@ -1367,6 +1397,21 @@ own `save` action.
 
 ### How a source ends at the gate
 
+The gate judges a `work` or a `source` candidate in this order. The floors come first, so a candidate with a plain fault costs no evaluation.
+
+1. **Floors on the trial merge.** The candidate is merged into the default branch's newest commit in a throwaway copy, and the four floors judge that result. The verdict is committed as a record before anything else is asked. The copy is deleted, and the vault is untouched except by the record's own commit.
+2. **The switch, before the evaluation.** A failed floor refuses the candidate only when the topic's switch is `on`. Then nothing is evaluated or billed. With the switch `off` the failure is recorded and the evaluation goes ahead. A look (`doubtful`), a pass and a not applicable verdict never refuse.
+3. **The evaluation.** It runs once, and its reading is compared with the frozen baseline.
+4. **Floors again, just before the merge.** When the wiki or the switch changed during the evaluation, the candidate is judged again as things stand. With the switch `on`, a failed verdict refuses it here too, and the refusal keeps the reading and the baseline. Its reason says the wiki or the switch changed.
+5. **The ending.** The candidate is merged, or refused with its reason. Either way the pass ends it in the same run.
+
+Two cases skip the evaluation:
+
+- **No frozen baseline.** A pass judges the next waiting candidate, records the verdict and asks for nothing. The candidate waits. A source's submission still stops before it is published, as it did before.
+- **Known not to merge.** A candidate that conflicts with the default branch, that the merge guard refuses or that shares no history with it ends refused at once, with or without a baseline. It has no merged result, so every floor reads `doubtful` and none refuses it.
+
+A refusal is an answer, not an error. It is recorded once, by the gate. A refusal whose record was written before the candidate left its name is finished by the next pass, with the same reason, reading and baseline, and no evaluation. Mending a refused candidate and publishing it again makes a new commit, which is judged afresh. A `work` refusal is kept under `work/refused/<topic>/` and a `source` refusal under `loop/x/`, with every commit, and neither is pruned by a rule that counts (see [branch namespaces](self-improvement.md#branch-namespaces)).
+
 A source that the gate takes up is merged or refused in the same pass, unless the vault cannot be written then. So
 it does not hold up the candidates behind it, and is not paid for again on each pass. A refusal names one reason in `refusal_reason`:
 
@@ -1376,14 +1421,16 @@ it does not hold up the candidates behind it, and is not paid for again on each 
 | `merge_guarded` | The merge guard refuses a file the source changes (see [Merges knotica refuses](#merges-knotica-refuses)). | the two numbers |
 | `merge_conflicted` | The source conflicts with the default branch, or shares no history with it. | the two numbers |
 | `evaluation_failed` | The evaluation ended with an error. | `null` |
+| `floors_failed` | The switch is `on` and a floor failed. The refusal names every floor that failed, with its count. | `null` when refused before the evaluation; the two numbers when refused after it |
 | `suggestion_not_approved` | No approved suggestion stands behind the source any more. This is looked up before the evaluation, which then does not run, and again before the merge. | `null`, or the two numbers when it was found before the merge |
 
-A sixth word, `floors_failed`, is reserved: no build writes it yet. A refusal stored before reasons were
-written has none, and reads `null`.
+The list is closed. A refusal stored before reasons were written has none, and reads `null`.
 
 - **A refused source is kept whole** under `loop/x/<topic>/source-<id8>`, and can be re-opened with `fill
-  action=source_ingest_open` while its suggestion is approved. The newest five of a topic are kept, the one just
-  refused always among them. When the source was refused before and the new version does not contain the old one,
+  action=source_ingest_open` while its suggestion is approved. A refusal by the floors is kept the same way. Five of
+  a topic's refused sources are kept, and the one just refused is always one of them. A source refused only because
+  its evaluation failed is kept without counting towards the five, and is never pruned while that is its reason. A
+  name set aside counts with its source. When the source was refused before and the new version does not contain the old one,
   the older one is first set aside as `source-<id8>.<sha12>`.
 - **What a submission answers.** `source_ingest_submit` with `mode=apply` answers from its own pass, never from what
   an earlier one stored. A refusal is a result. A failed evaluation is a `GIT_ERROR` that says to re-open the source.
@@ -1391,8 +1438,11 @@ written has none, and reads `null`.
 - **A pass ends only what it took up.** When another pass merged or refused the source during this one's evaluation,
   this one moves nothing, and a submission is a `GIT_ERROR` that says so. A version published again under the same
   name meanwhile waits for the next pass.
-- **What a second submission does.** Only a `worse` refusal is answered again without an evaluation, and only while
-  the source, the golden set, the baseline and the instrument are what they were. After any other refusal the gate runs.
+- **What a second submission does.** A stored refusal is answered again, flagged `cached`, without an evaluation, and only
+  while nothing its verdict was decided from has changed. For a refusal by the floors those are the candidate, the wiki,
+  the floors' rules and the switch. For any other refusal they are the source, the golden set, the baseline and the
+  instrument. Reopening without a change does not alter this. Once a change is made, or the refusal was an evaluation
+  that failed, the gate judges the source afresh.
 - **The evaluation's own files are no conflict.** When the metrics file and the evaluations' folder are among what
   collides, the source is merged without the evaluation's commit. If a page conflicts as well, the source is refused
   and the page is the one named.
@@ -1565,6 +1615,8 @@ the whole vault. It is computed from the default branch's own git history in one
 - A **touch** is a commit in an attributed change whose recorded kind is `human` and whose recorded
   operation is a decision. The reader uses the recorded operation, never a commit title or a branch
   name.
+- A floors verdict record is committed by the gate, so it is a change and never a touch. The ratio falls when verdicts
+  land, though nobody did more or less. A switch change is a person's decision, so it is a touch.
 
 The block, in `--json` and in both `wiki_status` views:
 
@@ -1765,6 +1817,7 @@ spelled as the vault's filesystem returns them. A row that was read holds `name`
 | `score` | `{scalar, generation, timestamp, harness_version}` of the newest evaluation record, or `null` when the topic has none. `null` is never `0`. |
 | `band` | The [`band` object](#the-scalar-with-its-band) `improve action=metrics_read` answers for the same topic, field for field; its `state` is `in_use` exactly when a band is in use. |
 | `trend` | `{direction}` with `rising`, `falling` or `level`; or `{direction: "unknown", reason}` with one of four reasons. |
+| `floors` | `{switch, verdicts}`, read as [the floors' verdicts](#the-floors-verdicts-improve-floors) show it: the switch's state, and the counts of the recorded verdicts or `{state: "unreadable", reason}`. |
 | `last_activity` | [When the topic was last touched](#last-activity). |
 | `signals` | The [rows](#signals) that hold of the topic, `[]` for none. |
 | `goals` | The topic's pass rate, as the read of a topic's goals answers it, and as every row of a `wiki_status` summary answers it: `{state: "absent"}` (no charter and no goals record), `{state: "none_approved"}` (a charter is set and no goal is current), `{state: "counted", passing, total}` (`total` the current goals, `passing` those whose last check passes, `0 of N` after an approval and before any check) or `{state: "unreadable", reason}` with `reason` `malformed` or `read_failed`. A record that cannot be read is this field's state and never makes the topic a hole: every other field of the row is read as if the record were absent. It is not a signal, and nothing in the answer totals, averages or ranks pass rates of two topics or two vaults. |
@@ -2003,7 +2056,7 @@ The shared flags of every subcommand (`--quiet`, `--verbose`, `--no-color`, `--n
   - `gap`: `work_item`, `origin` and `question`.
   - `nothing`: no further field.
 - `bearings`, with eight entries:
-  - `work_in_flight`: `state` is `present` or `unreadable` (with `reason`). When present it holds `open_claims`, `awaiting_gate` and `awaiting_rework`, each `{total_count, has_more, items}` with at most 20 items. An open claim's item has `work_item`, `candidate`, `commits`, `holder` (`{kind, id}`, or `null` when git shows none) and `last_commit_at` (`null` when it holds no commit). An awaiting-gate item has `work_item`, `branch` and `last_commit_at`. An awaiting-rework item has the same fields and `reason`, which is `refused` or `evaluation_failed`.
+  - `work_in_flight`: `state` is `present` or `unreadable` (with `reason`). When present it holds `open_claims`, `awaiting_gate` and `awaiting_rework`, each `{total_count, has_more, items}` with at most 20 items. An open claim's item has `work_item`, `candidate`, `commits`, `holder` (`{kind, id}`, or `null` when git shows none) and `last_commit_at` (`null` when it holds no commit). An awaiting-gate item has `work_item`, `branch` and `last_commit_at`. An awaiting-rework item has the same fields and `reason`, which is `refused` or `evaluation_failed`. Either awaiting item carries `floors_verdict` when the floors have a verdict on its candidate; an awaiting-rework item also says its `refusal_reason`, and the [verdict records](#the-floors-verdict-records) say what the floors found.
   - `health`: `state` is `checked` (with `failing` and `checks`, the twelve results in order) or `unreadable` (with `reason`). A check is `{check, state: "ok"}`, or `{check, state: "failing", cleared_by, message, fix}` with `count` and `paths` where the check counts or names files. `cleared_by` is `anyone` or `human`.
   - `goals`: `state` is `absent` (with `note`), `none_approved` (with `note`), `unreadable` (with `reason`), or `counted` with `passing`, `total`, `failing`, `items` (the first ten failing goals: `id`, `rank`, `question`, `checks_run`, `last_check` as `{verdict, at}` or `null`) and `has_more`.
   - `gaps`: `state` is `absent` (every count `0`, no items), `unreadable` (with `reason`, `malformed` or `read_failed`), or `present` with `measured`, `reported`, `retracted`, `open_total`, `answered_in_vault`, `items` (the first ten open gaps: `gap_id`, `origin`, `question`, `detected_at`) and `has_more`.
@@ -2753,6 +2806,11 @@ The check asks the catalog alone, with the existing search's ranking and no mode
 ### Limits of the catalog and the check
 
 Each limit below is stated here only.
+
+- **`index.md` merges by union.** The vault's `.gitattributes` declares `merge=union` for `index.md` and `log.md`, so when two
+  branches each add a line to the same place, git keeps both lines instead of stopping at a conflict. Two pages of one
+  topic written on forked branches therefore both keep their catalog lines. The loop writes that rule into a vault before
+  its first merge, and the vault template declares it too.
 
 - **One machine's catalog.** A catalog lists the vaults its own machine's configuration names. Another machine builds its own, which may differ.
 - **Coverage is only as good as its text.** A topic without an approved charter is described by its index line, written once when the topic was created, and by the index entries of its pages, which a writer may leave out. A page's entry is listed for the topic its link names, whether it stands in that topic's section of `index.md`, in another topic's section or above the first section, so an entry written under another topic's heading, or above every section, is still listed for its own topic. An entry whose link names no topic of the vault stays with the topic whose section holds it, and an entry in a section that names no topic is not listed. The index line is the paragraph of the topic's own section: a topic with no section has none. A topic created with no description has only its name until a page or a charter describes it.
