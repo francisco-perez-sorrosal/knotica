@@ -4,16 +4,22 @@ The content gate (:mod:`knotica.core.content_gate`) decides when a verdict is as
 follows from it. Here a verdict is found among those kept or given anew (:func:`standing_verdict`),
 kept (:func:`on_record`), and told what became of its candidate (:func:`record_ending`).
 :func:`first_unjudged` picks the candidate a pass with no baseline takes up.
+
+Whether a candidate merges does not follow from what a verdict is kept for: the wiki's digest leaves
+out what lies below a dot name, and a prompt that two sides changed is a conflict. So a verdict given
+with no merged result is never taken again, and a pass begins with a kept one only while the
+candidate still merges (:func:`opening_verdict`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from knotica.core import trial_merge
 from knotica.core.candidate_gate import gate_principal
@@ -47,11 +53,23 @@ __all__ = [
     "had_no_merged_result",
     "on_one_line",
     "on_record",
+    "opening_verdict",
     "record_ending",
     "standing_verdict",
     "what_conflicts",
     "what_the_guard_refuses",
 ]
+
+
+class _FloorRead(Protocol):
+    """What one floor answered, whether just judged or as a record holds it."""
+
+    @property
+    def outcome(self) -> Outcome: ...
+
+    @property
+    def examined(self) -> int: ...
+
 
 #: What stands for a finding's words when the findings together hold what looks like a secret.
 _HIDDEN = "hidden"
@@ -105,40 +123,74 @@ def _has_its_verdict(
     return waits and cannot_merge(runner, sha) is None
 
 
+def opening_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
+    """:func:`standing_verdict` for a pass that has yet to ask for an evaluation.
+
+    A kept verdict on a candidate that cannot be merged any more gives way to one that says so.
+    The merge is tried in a clone, so no lock may be held.
+    """
+    kept = _kept_verdict(runner, candidate)
+    if kept is not None and cannot_merge(runner, candidate.sha) is None:
+        return kept
+    return _verdict_given_now(runner, candidate)
+
+
 def standing_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
     """The floors' verdict on the candidate as things stand now: the one kept, or a new one.
 
-    It reads and judges, and writes nothing. The verdict kept is the one decided from the same
-    commit, wiki, rules and switch, and not merely the newest: a switch turned there and back
-    makes an earlier one the answer again. For a candidate the default branch already holds, the
-    verdict it was given before stands, whatever changed since.
+    It reads and judges, and writes nothing. Raises ``RECORD_UNREADABLE`` when any record of the
+    commit cannot be read: it may hold a failure.
+    """
+    return _kept_verdict(runner, candidate) or _verdict_given_now(runner, candidate)
 
-    Raises ``RECORD_UNREADABLE`` when any record of the commit cannot be read: it may hold a
-    failure.
+
+def _kept_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord | None:
+    """The verdict kept for the same commit, wiki, rules and switch, if any.
+
+    It is not merely the newest: a switch turned there and back makes an earlier one the answer
+    again. For a candidate the default branch already holds, the verdict it was given before
+    stands, whatever changed since.
     """
     vcs, topic, sha = runner._vcs, candidate.topic, candidate.sha
+    newest = verdict_for_commit(vcs, topic, sha)
+    if newest is None:
+        return None
     tip = vcs.ref_sha(vcs.default_ref())
     switch = state_of(read_switches(vcs, [topic])[topic])
-    newest = verdict_for_commit(vcs, topic, sha)
-    if newest is not None:
-        now = DecidedFrom(sha, trial_merge.wiki_digest(vcs, tip), RULES_VERSION, switch)
-        kept = verdict_by_id(vcs, topic, now.record_id(topic))
-        if kept is not None:
-            return kept
-        if vcs.is_ancestor(sha, tip):
-            return newest
-    verdict = _judged_by_the_floors(runner, candidate, tip)
+    now = DecidedFrom(sha, trial_merge.wiki_digest(vcs, tip), RULES_VERSION, switch)
+    kept = verdict_by_id(vcs, topic, now.record_id(topic))
+    if kept is None and vcs.is_ancestor(sha, tip):
+        return newest
+    return kept
+
+
+def _verdict_given_now(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
+    vcs, topic = runner._vcs, candidate.topic
+    switch = state_of(read_switches(vcs, [topic])[topic])
+    verdict = _judged_by_the_floors(runner, candidate, vcs.ref_sha(vcs.default_ref()))
     return new_record(
         verdict,
         candidate.subject(),
         branch=candidate.branch,
-        # Of the base that was judged: the default branch may have moved past ``tip`` meanwhile.
-        wiki_digest=trial_merge.wiki_digest(vcs, verdict.base),
+        wiki_digest=_digest_judged_on(runner, verdict),
         switch=switch,
         build=RUNNING_BUILD.version,
         judged_at=datetime.now(UTC),
         judged_by=runner.principal,
     )
+
+
+def _digest_judged_on(runner: LoopRunner, verdict: Verdict) -> str:
+    """The digest of the wiki that ``verdict`` is recorded under: that of the base it was judged on.
+
+    With no merged result the verdict follows from why there was none as well, so the reason
+    counts too. The same cause then finds its record again, and the verdict on a merged result,
+    once there is one, gets an id of its own: a record never comes to hold another verdict.
+    """
+    wiki = trial_merge.wiki_digest(runner._vcs, verdict.base)
+    if not _nothing_was_read(verdict.floors.values()):
+        return wiki
+    return hashlib.sha256(f"{wiki}\0{on_one_line(verdict.reason)}".encode()).hexdigest()
 
 
 def _judged_by_the_floors(runner: LoopRunner, candidate: ContentKind, tip: str) -> Verdict:
@@ -174,7 +226,10 @@ def had_no_merged_result(judged: VerdictRecord) -> bool:
     That is how the floors answer when there is no merged result to read: the candidate cannot be
     merged, or the trial itself failed.
     """
-    floors = [judged.verdict.of(floor) for floor in Floor]
+    return _nothing_was_read(judged.verdict.of(floor) for floor in Floor)
+
+
+def _nothing_was_read(floors: Iterable[_FloorRead]) -> bool:
     return all(not one.examined and one.outcome is Outcome.DOUBTFUL for one in floors)
 
 

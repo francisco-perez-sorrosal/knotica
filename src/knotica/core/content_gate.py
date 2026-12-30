@@ -20,7 +20,8 @@ The rules every kind is held to stand here, not in the kinds:
   Which verdict stands, and how it is kept, is :mod:`knotica.core.content_verdict`.
 * **what lands is what was judged.** An evaluation takes minutes, so a candidate that is about to
   land is judged as things stand then, and once more under the lock. Only a wiki or a switch that
-  moved makes another verdict, and the newest one takes the ending.
+  moved makes another verdict, or a merge that could not be made before; the newest one takes the
+  ending.
 * **no baseline, no bill.** With nothing to compare a reading with, a pass judges the next
   candidate that has no verdict yet, records it and asks for nothing. One published again after a
   refusal is taken up too, and its record then says that it waits.
@@ -45,6 +46,7 @@ from knotica.core.content_verdict import (
     had_no_merged_result,
     on_one_line,
     on_record,
+    opening_verdict,
     record_ending,
     standing_verdict,
     what_conflicts,
@@ -191,7 +193,7 @@ def judge_candidate(
     With no baseline in ``state`` it stops at the floors' verdict, and the candidate waits.
     """
     # No lock is held while the floors judge: it takes seconds on a large vault.
-    judged = standing_verdict(runner, candidate)
+    judged = opening_verdict(runner, candidate)
     with runner._mutation_span():
         elsewhere = candidate.ended_elsewhere()
         if elsewhere is not None:

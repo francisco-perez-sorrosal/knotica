@@ -4,7 +4,7 @@ title: "The floors judge what would land: the candidate merged into the default 
 status: proposed
 category: behavioral
 date: 2026-12-30
-summary: "A candidate's floors compare the default branch's newest commit with what the gate's own merge of the candidate would leave there. The merge is made in a clone that is deleted. A candidate that cannot be merged, or that a fault keeps from being judged, reads look on every floor. The verdict kept for the present wiki, rules and switch is taken again, never merely the newest."
+summary: "A candidate's floors compare the default branch's newest commit with what the gate's own merge of the candidate would leave there. The merge is made in a clone that is deleted. A candidate that cannot be merged, or that a fault keeps from being judged, reads look on every floor. The verdict kept for the present wiki, rules and switch is taken again, never merely the newest, and never one given with no merged result."
 tags: [floors, gate, trial-merge, verdict]
 made_by: user
 branch: wip-deterministic-floors
@@ -41,6 +41,13 @@ The owner chose the merged result on 2026-12-28.
 - **The verdict that stands is the one decided from the same commit, wiki, rules and switch.** The newest one
   is not enough: a switch turned off, on and off again leaves the verdict made under the other state as
   the newest.
+- **A verdict given with no merged result is never taken again.** The wiki's digest leaves out what lies below
+  a dot name, and such a file takes part in a merge: a prompt that two sides changed is a conflict. So the
+  merge is tried again each time, and once it can be made its result is judged before it lands. Such a
+  verdict is recorded under a digest of the wiki's digest and of the reason there was no result. The same
+  cause finds its record again, and the verdict on a merged result gets an id and a record of its own.
+- **Before an evaluation is asked, a kept verdict counts only while the candidate still merges.** One that
+  waited and came to conflict is refused with no evaluation.
 - **A candidate the default branch already holds keeps the verdict it was given**, whatever changed since. With
   none, it reads not applicable.
 - **Any record of the commit that cannot be read stops the candidate**, whatever switch it was made under: it
@@ -70,8 +77,12 @@ The owner chose the merged result on 2026-12-28.
 ## Consequences
 
 - Positive: one way to merge, so the trial and the landing cannot follow different rules.
-- Negative: a look caused by a passing fault, such as a full disk, is kept under the same id. It is judged again
-  only when the wiki, the rules or the switch changes.
+- Negative: a pass that begins with a kept verdict makes one trial merge, and so does each look at a candidate
+  with no merged result, under the lock too just before it would land.
+- Negative: with no merged result the record's `wiki_digest` is not the digest of the wiki alone, so
+  the verdicts' read never takes such a record for the present wiki's, only for the newest.
+- Negative: a look caused by a passing fault, such as a full disk, is judged again in the pass that evaluates
+  the candidate. With no baseline it stays until one is frozen, or the rules or the switch change.
 - Negative: a candidate that conflicts gets no findings, so its author learns of its faults only after the
   conflict is cleared.
 - Negative: when the findings together hold what looks like a secret that no single one holds, the record keeps
