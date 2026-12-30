@@ -934,6 +934,15 @@ selectors:
       - tests/test_work_gate_guards.py
       - tests/test_work_second_pass.py
       - tests/test_content_gate.py
+      - tests/test_content_gate_floors.py
+      - tests/test_content_gate_merged_again.py
+      - tests/test_content_gate_never_stuck.py
+      - tests/test_content_gate_second_judgement.py
+      - tests/test_floors_refusal.py
+      - tests/test_floors_without_baseline.py
+      - tests/test_leftover_verdicts.py
+      - tests/test_unfinished_endings.py
+      - tests/test_verdict_shown.py
       - tests/test_gate_behaviour_before_the_fold.py
       - tests/test_loop_tick_guards.py
       - tests/test_status_baseline_unreachable.py
@@ -969,6 +978,9 @@ file_dependencies:
   - "src/knotica/core/candidate_gate.py"
   - "src/knotica/core/work_gate.py"
   - "src/knotica/core/content_gate.py"
+  - "src/knotica/core/content_verdict.py"
+  - "src/knotica/core/leftover_verdicts.py"
+  - "src/knotica/core/verdict_shown.py"
   - "src/knotica/core/branch_namespaces.py"
   - "src/knotica/core/branch_scoreboard.py"
   - "src/knotica/core/branch_delete.py"
@@ -1046,6 +1058,8 @@ selectors:
       - tests/test_source_gate_baseline_moved.py
       - tests/test_source_ingest_refresh.py
       - tests/test_source_quarantine.py
+      - tests/test_source_replay_fingerprints.py
+      - tests/test_source_submission_preview.py
       - tests/test_source_second_pass.py
       - tests/test_source_submission_endings.py
       - tests/test_trial_merge.py

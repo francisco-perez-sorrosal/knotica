@@ -139,18 +139,20 @@ This section records what step 2.3 built. The gate-checked counts below changed 
 
 Package counts step 2.3 added, counted as the `*.py` files directly in each package before and after the step: `core/` +2 (`vault_charter`, `vcs_content`; the `catalog` package is its own row), `core/catalog/` 14 (the thirteen modules and `__init__.py`), `core/operations/` +1, `mcp_server/` +1, `cli/` +1.
 
-### Planned in step 3.1 (deterministic floors)
+### Step 3.1 (deterministic floors)
 
-Part one is built; part two is not. The step lands in two parts, and the gate does not change in the first, but for one landed reading: every read of the default branch now goes through `VaultVcs.default_ref()`, so a tag of the branch's name no longer stands in for it. Part one's rows moved to `Built`, and the counts below moved, in one commit after its modules; a row of part two does the same when its modules exist.
+Both parts are built. The step lands in two parts, and the gate does not change in the first, but for one landed reading: every read of the default branch now goes through `VaultVcs.default_ref()`, so a tag of the branch's name no longer stands in for it. Part one's rows moved to `Built`, and the counts below moved, in one commit after its modules; a row of part two does the same when its modules exist.
 
 | Component | Responsibility | Status |
 |---|---|---|
 | `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and, in part two, the gate. Only `read` and `replay` touch git (`dec-draft-4066cbd2`, `dec-draft-b1098839`) | Built |
 | `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-draft-4066cbd2`) | Built |
 | `core/vcs_trees.py` | A `VaultVcs` mixin: a commit's whole tree with object ids, the bytes of many objects by id, the default branch's own line with what each commit changed, and the commit that last wrote a path | Built |
-| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: evaluation, ending, record; the floors and their record before the evaluation are planned. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Built |
-| `core/floors/recorded.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it and never pruned (`dec-draft-465ac657`). The gate that writes them is planned | Built |
-| `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-draft-b80f3a23`). No gate reads it yet | Built |
+| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: the floors and their record, the evaluation, the floors once more just before the merge, the ending. A failed floor refuses only while the topic's floors' switch is on; a candidate known not to merge, or that waits for a baseline, asks for no evaluation. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Built |
+| `core/floors/recorded.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it and never pruned (`dec-draft-465ac657`). The content gate writes them | Built |
+| `core/content_verdict.py`, `core/verdict_shown.py` | Which verdict stands for a candidate, judged on the result of a trial merge (`dec-draft-bd7ec431`), its record, and the refusal a stopped pass left unfinished; and the one shape in which a verdict is shown | Built |
+| `core/leftover_verdicts.py` | The verdict record that a writer killed between `git add` and `git commit` left staged, which would block every merge: found where the vault's lock is taken, and put back as `HEAD` holds it | Built |
+| `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-draft-b80f3a23`). The content gate reads it at the default branch's tip | Built |
 
 ### Package inventory (gate-checked)
 
@@ -170,7 +172,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 |---|---|
 | `src/knotica/` | 1 |
 | `src/knotica/cli/` | 34 |
-| `src/knotica/core/` | 114 |
+| `src/knotica/core/` | 117 |
 | `src/knotica/core/catalog/` | 14 |
 | `src/knotica/core/floors/` | 16 |
 | `src/knotica/core/gapfill/` | 7 |
