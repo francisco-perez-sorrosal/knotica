@@ -11,6 +11,7 @@ branch: wip-deterministic-floors
 pipeline_tier: full
 affected_files:
   - src/knotica/core/content_gate.py
+  - src/knotica/core/content_verdict.py
   - src/knotica/core/trial_merge.py
   - src/knotica/core/floors/recorded.py
 affected_reqs: [REQ-12, REQ-13, REQ-16]
@@ -73,6 +74,8 @@ The owner chose the merged result on 2026-12-28.
   only when the wiki, the rules or the switch changes.
 - Negative: a candidate that conflicts gets no findings, so its author learns of its faults only after the
   conflict is cleared.
+- Negative: when the findings together hold what looks like a secret that no single one holds, the record keeps
+  every outcome, page and count and hides the words of every finding.
 - The clone does not hold the vault's local git configuration. A merge rule set only there is not tried.
 
 ## Disconfirmation

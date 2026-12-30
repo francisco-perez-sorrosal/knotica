@@ -99,11 +99,12 @@ def test_each_pass_judges_the_next_candidate_and_none_twice(
     assert _judged(template_vault) == [first, second]
     before = _head(template_vault), _refs(template_vault)
     # An idle watcher is told from the records alone: it makes no clone.
-    monkeypatch.setattr(trial_merge, "trial_merge", None)
+    made: list[object] = []
+    monkeypatch.setattr(trial_merge, "trial_merge", lambda *args, **_options: made.append(args))
 
     idle = _a_pass(template_vault)
 
-    assert (idle.branch, idle.acted, idle.message) == (None, False, _NO_BASELINE)
+    assert (idle.branch, idle.acted, idle.message, made) == (None, False, _NO_BASELINE, [])
     assert (_head(template_vault), _refs(template_vault)) == before
 
 

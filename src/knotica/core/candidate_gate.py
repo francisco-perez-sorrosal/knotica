@@ -312,7 +312,7 @@ def next_candidate(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | 
 
 def _next_to_judge(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | None:
     """The content candidate a pass with no baseline takes up; a prompt candidate has no floors."""
-    from knotica.core.content_gate import first_unjudged  # it imports this module
+    from knotica.core.content_verdict import first_unjudged  # it imports this module
 
     content = (
         (branch, sha)

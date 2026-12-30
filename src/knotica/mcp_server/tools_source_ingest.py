@@ -416,7 +416,16 @@ def _apply_payload(
         }
     published = source_ingest.publish_ingest(handle)
     ended = _run_gate(store, vault_path, topic, published, principal=principal)
-    # A source's pass decides nothing only when another pass had already ended the source.
+    # A source's pass decides nothing when the baseline was cleared since it was asked for, and it
+    # then answers the floors' verdict it recorded; or when another pass had ended the source.
+    if ended.decision is LoopDecision.none and ended.floors_verdict is not None:
+        raise KnoticaError(
+            ErrorCode.GIT_ERROR,
+            f"source_ingest_submit published {published!r}, but nothing was evaluated: "
+            f"{ended.message}.",
+            fix="Freeze a baseline (`improve action=loop loop_action=set_baseline`). The source "
+            "stays published, and the next loop tick evaluates it.",
+        )
     if ended.decision is LoopDecision.none:
         raise KnoticaError(
             ErrorCode.GIT_ERROR,

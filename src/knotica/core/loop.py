@@ -132,8 +132,8 @@ class LoopCycleResult:
     floors_verdict: VerdictRecord | None = None
     #: Why the pass refused a content candidate.
     refusal_reason: RefusalReason | None = None
-    #: Whether an evaluation was asked for the candidate, whatever came of it. ``None`` where the
-    #: path does not say, which is every path but a content candidate's.
+    #: Whether an evaluation was asked for, whatever came of it. Every pass and every observation
+    #: says so; ``None`` is a result that was built without saying.
     evaluation_asked: bool | None = None
 
 

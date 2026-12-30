@@ -12,6 +12,7 @@ branch: wip-deterministic-floors
 pipeline_tier: full
 affected_files:
   - src/knotica/core/content_gate.py
+  - src/knotica/core/content_verdict.py
   - src/knotica/core/candidate_gate.py
   - src/knotica/core/source_gate.py
   - src/knotica/core/work_gate.py
@@ -37,7 +38,7 @@ The two paths differ today in how a pass lands (one merge commit; the evaluation
 3. **One closed list of reasons:** `floors_failed`, `worse`, `merge_guarded`, `merge_conflicted`, `evaluation_failed`, `suggestion_not_approved`.
 4. **A refusal by the floors** asks for no evaluation, keeps every commit unchanged, and leaves no cursor, so an unchanged candidate that comes back is judged again.
 5. **Every evaluation that ended gives its candidate an ending** (`dec-draft-9f9a9635`), for both kinds. With the switch off the floors add the record and change nothing else.
-6. **With no baseline**, a pass judges the next content candidate that has no record for what it would be decided from, and asks for nothing.
+6. **With no baseline**, a pass judges the next content candidate that has no record under today's rules and switch, and asks for nothing. A record that names an ending does not count while its candidate waits: a killed pass left it, or the candidate was published again. The pass then ends the candidate, or says on its record that it waits. Where the record had no merged result, the merge is tried again before the candidate is passed over.
 7. **A stored refusal of a source by the floors** is given again while the candidate's tree and the digest of what decided the verdict are equal (see `dec-draft-465ac657`). A refusal by reading keeps today's four inputs.
 8. **The fold is built first in part two, with no floor in it**, under the landed gate tests.
 9. **What the floors judge is the trial merge** on the default branch's newest commit (`dec-draft-bd7ec431`). The standing verdict is asked for before the evaluation, after it, and under the lock before the merge. The later calls judge again only when the wiki or the switch changed.

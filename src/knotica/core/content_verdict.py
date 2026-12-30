@@ -1,0 +1,259 @@
+"""The floors' verdict on a candidate that carries content: which one stands, and its record.
+
+The content gate (:mod:`knotica.core.content_gate`) decides when a verdict is asked for and what
+follows from it. Here a verdict is found among those kept or given anew (:func:`standing_verdict`),
+kept (:func:`on_record`), and told what became of its candidate (:func:`record_ending`).
+:func:`first_unjudged` picks the candidate a pass with no baseline takes up.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
+
+from knotica.core import trial_merge
+from knotica.core.candidate_gate import gate_principal
+from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.floors.judge import judge, unreadable_verdict
+from knotica.core.floors.read import ChangeReader, UnreadableChangeError
+from knotica.core.floors.recorded import (
+    DecidedFrom,
+    Fate,
+    SwitchState,
+    TopicVerdicts,
+    VerdictRecord,
+    WaitingFate,
+    new_record,
+    read_verdicts,
+    verdict_by_id,
+    verdict_for_commit,
+)
+from knotica.core.floors.switch import read_switches, state_of
+from knotica.core.floors.verdict import RULES_VERSION, Floor, Outcome, Verdict, replay_id
+from knotica.core.operations.record_floor_verdict import record_fate, record_floor_verdict
+from knotica.core.running_build import RUNNING_BUILD
+
+if TYPE_CHECKING:
+    from knotica.core.content_gate import ContentKind
+    from knotica.core.loop import LoopRunner
+
+__all__ = [
+    "cannot_merge",
+    "first_unjudged",
+    "had_no_merged_result",
+    "on_one_line",
+    "on_record",
+    "record_ending",
+    "standing_verdict",
+    "what_conflicts",
+    "what_the_guard_refuses",
+]
+
+#: What stands for a finding's words when the findings together hold what looks like a secret.
+_HIDDEN = "hidden"
+_WHY_HIDDEN = "the words are hidden: together the findings hold what looks like a secret"
+
+
+def first_unjudged(
+    runner: LoopRunner, waiting: Iterable[tuple[str, str]]
+) -> tuple[str, str] | None:
+    """The first of ``waiting`` (branch, commit) with no verdict under today's rules and switch.
+
+    Told from what the records store and with no judging, so an idle watcher stays cheap: a clone
+    is made only for one whose newest verdict had no merged result to read. The wiki a verdict was
+    decided from is not asked: a change of it alone judges nothing again until an evaluation is due.
+    """
+    candidates = list(waiting)
+    if not candidates:
+        return None
+    vcs, topic = runner._vcs, runner._topic
+    switch = state_of(read_switches(vcs, [topic])[topic])
+    kept = read_verdicts(vcs, [topic])[topic]
+    return next(
+        (one for one in candidates if not _has_its_verdict(runner, kept, one[1], switch)), None
+    )
+
+
+def _has_its_verdict(
+    runner: LoopRunner, kept: TopicVerdicts, sha: str, switch: SwitchState
+) -> bool:
+    """Whether a pass has nothing to do for the waiting candidate commit ``sha``.
+
+    A commit the default branch holds keeps the verdict it has, whatever changed since. Any other
+    must have a record under today's rules and switch that says it waits: with none but those of an
+    ending, a pass died before the candidate left its name, or it was published again. And one that
+    waits though it cannot be merged is one whose pass died before it ended it. A damaged record
+    named for the commit is never passed by: taking the candidate up answers it.
+    """
+    named_for_it = f"{replay_id(runner._topic, sha)}."
+    if any(PurePosixPath(one.path).name.startswith(named_for_it) for one in kept.unreadable):
+        return False
+    its = [one for one in kept.records if one.verdict.commit == sha]
+    today = [
+        one for one in its if one.verdict.rules_version == RULES_VERSION and one.switch == switch
+    ]
+    waits = any(isinstance(one.fate, WaitingFate) for one in today)
+    if waits and not had_no_merged_result(today[0]):
+        return True
+    vcs = runner._vcs
+    if its and vcs.is_ancestor(sha, vcs.default_ref()):
+        return True
+    return waits and cannot_merge(runner, sha) is None
+
+
+def standing_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
+    """The floors' verdict on the candidate as things stand now: the one kept, or a new one.
+
+    It reads and judges, and writes nothing. The verdict kept is the one decided from the same
+    commit, wiki, rules and switch, and not merely the newest: a switch turned there and back
+    makes an earlier one the answer again. For a candidate the default branch already holds, the
+    verdict it was given before stands, whatever changed since.
+
+    Raises ``RECORD_UNREADABLE`` when any record of the commit cannot be read: it may hold a
+    failure.
+    """
+    vcs, topic, sha = runner._vcs, candidate.topic, candidate.sha
+    tip = vcs.ref_sha(vcs.default_ref())
+    switch = state_of(read_switches(vcs, [topic])[topic])
+    newest = verdict_for_commit(vcs, topic, sha)
+    if newest is not None:
+        now = DecidedFrom(sha, trial_merge.wiki_digest(vcs, tip), RULES_VERSION, switch)
+        kept = verdict_by_id(vcs, topic, now.record_id(topic))
+        if kept is not None:
+            return kept
+        if vcs.is_ancestor(sha, tip):
+            return newest
+    verdict = _judged_by_the_floors(runner, candidate, tip)
+    return new_record(
+        verdict,
+        candidate.subject(),
+        branch=candidate.branch,
+        # Of the base that was judged: the default branch may have moved past ``tip`` meanwhile.
+        wiki_digest=trial_merge.wiki_digest(vcs, verdict.base),
+        switch=switch,
+        build=RUNNING_BUILD.version,
+        judged_at=datetime.now(UTC),
+        judged_by=runner.principal,
+    )
+
+
+def _judged_by_the_floors(runner: LoopRunner, candidate: ContentKind, tip: str) -> Verdict:
+    """What the floors say of the wiki as the candidate's merge would leave it, under its own commit.
+
+    With no merged result, and for whatever goes wrong here, every floor asks for a look and says
+    why: a fault says nothing about the candidate and must not stop the queue behind it.
+    """
+    topic, sha, base = candidate.topic, candidate.sha, tip
+    try:
+        with trial_merge.trial_merge(runner._vcs, sha, run=runner.principal) as trial:
+            base = trial.base
+            match trial:
+                case trial_merge.Merged(vcs, merged):
+                    change = ChangeReader(vcs).commit(topic, merged, base)
+                    return replace(judge(change), commit=sha)
+                case trial_merge.AlreadyIn():
+                    change = ChangeReader(runner._vcs).commit(topic, base, base)
+                    return replace(judge(change), commit=sha)
+                case trial_merge.CannotMerge():
+                    reason = _why_it_cannot_merge(trial)
+    except (trial_merge.TrialMergeError, UnreadableChangeError) as error:
+        reason = str(error)
+    except Exception as error:  # noqa: BLE001 -- a doubt about this candidate alone
+        # By its type alone: a message may hold the clone's place on disk.
+        reason = f"judging the candidate raised {type(error).__name__}"
+    return unreadable_verdict(topic, commit=sha, base=base, reason=reason)
+
+
+def had_no_merged_result(judged: VerdictRecord) -> bool:
+    """Whether no floor examined anything and each asks for a look.
+
+    That is how the floors answer when there is no merged result to read: the candidate cannot be
+    merged, or the trial itself failed.
+    """
+    floors = [judged.verdict.of(floor) for floor in Floor]
+    return all(not one.examined and one.outcome is Outcome.DOUBTFUL for one in floors)
+
+
+def cannot_merge(runner: LoopRunner, sha: str) -> trial_merge.CannotMerge | None:
+    """Why ``sha`` cannot be merged on the wiki as it is now, tried in a clone; ``None`` if it can.
+
+    A trial that fails says nothing about the candidate.
+    """
+    try:
+        with trial_merge.trial_merge(runner._vcs, sha, run=runner.principal) as trial:
+            return trial if isinstance(trial, trial_merge.CannotMerge) else None
+    except Exception:  # noqa: BLE001 -- the evaluation and the merge itself then decide
+        return None
+
+
+def _why_it_cannot_merge(trial: trial_merge.CannotMerge) -> str:
+    if trial.reason == "merge_guarded":
+        return what_the_guard_refuses(trial.paths)
+    return on_one_line(f"the candidate {what_conflicts(trial.paths)}")
+
+
+def what_the_guard_refuses(paths: tuple[str, ...]) -> str:
+    return on_one_line(f"the merge guard refuses what the candidate changes in {', '.join(paths)}")
+
+
+def what_conflicts(paths: tuple[str, ...]) -> str:
+    """What keeps a merge from being made, of a candidate; no path means no shared history."""
+    if not paths:
+        return "shares no history with the default branch"
+    return f"conflicts with the default branch in {', '.join(paths)}"
+
+
+def on_record(runner: LoopRunner, judged: VerdictRecord) -> VerdictRecord:
+    """Keep the verdict on the default branch as the gate, unless it is kept there; as it is kept.
+
+    The writer hides a secret inside one text and refuses one that opens in a finding and ends in
+    another. Such a verdict is kept with its words hidden: refused, it would stop its candidate,
+    and every one behind it, on each pass.
+    """
+    gate = gate_principal(runner.principal)
+    try:
+        return record_floor_verdict(runner._store, runner._root, judged, principal=gate).record
+    except KnoticaError as refused:
+        if refused.code is not ErrorCode.INVALID_ARGUMENT:
+            raise
+    # Refused for any other cause, it is refused again for the same one.
+    hidden = _with_its_words_hidden(judged)
+    return record_floor_verdict(runner._store, runner._root, hidden, principal=gate).record
+
+
+def _with_its_words_hidden(judged: VerdictRecord) -> VerdictRecord:
+    """The same outcomes, pages and counts, with no text that a finding took from a page."""
+    stored = judged.model_dump(mode="json")
+    verdict = stored["verdict"]
+    for floor in verdict["floors"].values():
+        for finding in floor["findings"]:
+            finding.update(about=_HIDDEN, reason=_WHY_HIDDEN)
+    # A verdict that asks for a look quotes a finding in its reason; any other counts them.
+    if judged.verdict.outcome is Outcome.DOUBTFUL:
+        verdict["reason"] = _WHY_HIDDEN
+    return VerdictRecord.model_validate_json(json.dumps(stored))
+
+
+def record_ending(runner: LoopRunner, judged: VerdictRecord, fate: Fate) -> VerdictRecord:
+    """Say on the verdict's record what became of its candidate."""
+    return record_fate(
+        runner._store,
+        runner._root,
+        judged.verdict.topic,
+        judged.id,
+        fate,
+        principal=gate_principal(runner.principal),
+    ).record
+
+
+def on_one_line(text: str) -> str:
+    """``text`` as one line that can be stored: an evaluation's words and a path hold anything.
+
+    A suggestion is one line of its file, which its readers split at every line break Unicode
+    has; and a lone surrogate cannot be written as UTF-8 at all.
+    """
+    return " ".join(text.split()).encode("utf-8", "backslashreplace").decode("utf-8")
