@@ -1128,8 +1128,8 @@ A flag the parser cannot read, a missing `--topic` or a missing `--state` prints
 ### The floors' verdict records
 
 Each judgement of a candidate is one record, at `<topic>/.knotica/verdicts/<id>.json` on the default branch. The record
-is kept for good. Its id is a digest of what decided the verdict, so the same question asked again finds the record
-already given. The gate commits each record, and what became of the candidate (waiting, merged or refused) is written
+is kept for good. Its id is the topic, the start of the candidate's
+commit and a digest of what decided the verdict, so the same question asked again finds the record already given. The gate commits each record, and what became of the candidate (waiting, merged or refused) is written
 into it afterwards, so one judgement can add more than one commit.
 
 - **Where the floors show.** A candidate's answer carries `floors_verdict`: the verdict's `id`, its `outcome`, and each
@@ -1141,8 +1141,8 @@ into it afterwards, so one judgement can add more than one commit.
   was asked. The source submission carries no `billed` key. `evaluation_asked` is an internal value that no answer
   shows.
 - **A record that cannot be read.** The gate stops with `RECORD_UNREADABLE`, names the file, and neither judges,
-  evaluates nor merges that candidate. The way out is to restore the record from the vault's history, then call again.
-  The error also offers removing the file by hand. That discards its verdict, and the candidate is judged afresh.
+  evaluates nor merges that candidate. The way out the error names is to restore the record
+  from the vault's history and commit it, or to upgrade when a later build wrote it. Do not remove the file: it may hold a failure.
 - **Older builds.** A build older than this release neither writes these records nor checks them. Its merge can bring
   in a candidate that a record would refuse. See the warning under [the switch](#the-floors-switch-improve-floors-switch).
 - **What the floors do not check.** The four floors check traceability, quotations, structure and source preservation,
@@ -1407,10 +1407,10 @@ The gate judges a `work` or a `source` candidate in this order. The floors come 
 
 Two cases skip the evaluation:
 
-- **No frozen baseline.** A pass judges the next waiting candidate, records the verdict and asks for nothing. The candidate waits. A source's submission still stops before it is published, as it did before.
+- **No frozen baseline.** A pass judges the next waiting candidate and records the verdict. With the switch `on`, a failed floor refuses it; otherwise it waits. A source's submission still stops before it is published, as it did before.
 - **Known not to merge.** A candidate that conflicts with the default branch, that the merge guard refuses or that shares no history with it ends refused at once, with or without a baseline. It has no merged result, so every floor reads `doubtful` and none refuses it.
 
-A refusal is an answer, not an error. It is recorded once, by the gate. A refusal whose record was written before the candidate left its name is finished by the next pass, with the same reason, reading and baseline, and no evaluation. Mending a refused candidate and publishing it again makes a new commit, which is judged afresh. A `work` refusal is kept under `work/refused/<topic>/` and a `source` refusal under `loop/x/`, with every commit, and neither is pruned by a rule that counts (see [branch namespaces](self-improvement.md#branch-namespaces)).
+A refusal is an answer, not an error. It is recorded once, by the gate. A refusal whose record was written before the candidate left its name is finished by the next pass, with the same reason, reading and baseline, and no evaluation. A refusal by a floor is finished only while a floor still refuses: once the wiki is mended or the switch is `off`, the candidate is judged and evaluated as any other. Mending a refused candidate and publishing it again makes a new commit, which is judged afresh. A `work` refusal is kept under `work/refused/<topic>/` and a `source` refusal under `loop/x/`, with every commit. Nothing prunes the first; the second keeps five for each topic (see [branch namespaces](self-improvement.md#branch-namespaces)).
 
 A source that the gate takes up is merged or refused in the same pass, unless the vault cannot be written then. So
 it does not hold up the candidates behind it, and is not paid for again on each pass. A refusal names one reason in `refusal_reason`:
@@ -1429,9 +1429,8 @@ The list is closed. A refusal stored before reasons were written has none, and r
 - **A refused source is kept whole** under `loop/x/<topic>/source-<id8>`, and can be re-opened with `fill
   action=source_ingest_open` while its suggestion is approved. A refusal by the floors is kept the same way. Five of
   a topic's refused sources are kept, and the one just refused is always one of them. A source refused only because
-  its evaluation failed is kept without counting towards the five, and is never pruned while that is its reason. A
-  name set aside counts with its source. When the source was refused before and the new version does not contain the old one,
-  the older one is first set aside as `source-<id8>.<sha12>`.
+  its evaluation failed is kept without counting towards the five, and is never pruned while that is its reason. When the source was refused before and the new version does not contain the old one,
+  the older one is first set aside as `source-<id8>.<sha12>`, and a name set aside always counts.
 - **What a submission answers.** `source_ingest_submit` with `mode=apply` answers from its own pass, never from what
   an earlier one stored. A refusal is a result. A failed evaluation is a `GIT_ERROR` that says to re-open the source.
   The same reason stands in the `gate_outcome` that `suggestions_read` answers.
@@ -1440,9 +1439,9 @@ The list is closed. A refusal stored before reasons were written has none, and r
   name meanwhile waits for the next pass.
 - **What a second submission does.** A stored refusal is answered again, flagged `cached`, without an evaluation, and only
   while nothing its verdict was decided from has changed. For a refusal by the floors those are the candidate, the wiki,
-  the floors' rules and the switch. For any other refusal they are the source, the golden set, the baseline and the
-  instrument. Reopening without a change does not alter this. Once a change is made, or the refusal was an evaluation
-  that failed, the gate judges the source afresh.
+  the floors' rules and the switch. For a refusal as `worse` they are the source, the golden set, the baseline and the
+  instrument. Reopening without a change does not alter this. After any other refusal, or once one of these changed, the
+  gate judges the source afresh.
 - **The evaluation's own files are no conflict.** When the metrics file and the evaluations' folder are among what
   collides, the source is merged without the evaluation's commit. If a page conflicts as well, the source is refused
   and the page is the one named.
