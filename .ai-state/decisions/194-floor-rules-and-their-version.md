@@ -1,7 +1,8 @@
 ---
-id: dec-draft-b1098839
+id: dec-194
+draft_id: dec-draft-b1098839
 title: "What each floor decides, the version of its rules, and that only a trial a person applied clears a lost source"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-26
 summary: "The four floors decide as the owner approved on 2026-12-26: a claim cites a stored source itself; a quotation of five words or more matches by four rules in order and never by likeness; lint may add no finding; no cited source is lost and no stored body changes. Only a guillotine trial whose newest commit names a person clears a loss. A commit that names no one asks for a look. The rules carry a whole-number version that a pinned test ties to their code."

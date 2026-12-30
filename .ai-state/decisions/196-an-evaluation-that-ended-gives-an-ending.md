@@ -1,7 +1,8 @@
 ---
-id: dec-draft-9f9a9635
+id: dec-196
+draft_id: dec-draft-9f9a9635
 title: "An evaluation that ended gives its candidate an ending: merged, or refused with one of six reasons, in the same pass"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-29
 summary: "A work or a source candidate whose evaluation ended is merged or refused in that pass. A source that conflicts, shares no history, meets the merge guard, fails its evaluation or lost its approval is kept whole under loop/x/ with the reason on its suggestion, where it used to raise and stay pending. A collision of only the evaluation's own files merges the source's own tip. The list of reasons is closed and stored."
@@ -76,7 +77,7 @@ The owner approved the rule and its stored words on 2026-12-29.
   newer state is brought into it.
 - A dashboard built before this meets refusals without a reading once a failed evaluation is refused too,
   so it is upgraded with the server.
-- The draft on one content gate (`dec-draft-6448be23`) said that a source whose merge or evaluation fails
+- The draft on one content gate (`dec-191`) said that a source whose merge or evaluation fails
   stays at its candidate name. That sentence no longer holds.
 
 ## Disconfirmation

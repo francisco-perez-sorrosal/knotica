@@ -1,7 +1,8 @@
 ---
-id: dec-draft-6448be23
+id: dec-191
+draft_id: dec-draft-6448be23
 title: "One content gate judges work and source candidates, the floors first, and each kind supplies only how it lands and is kept"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-26
 summary: "core/content_gate.py holds the one order for both kinds of candidate that carry content: decide what is judged, floors, record, evaluation, comparison, landing or refusal, record. work_gate and source_gate keep what differs by kind. Refusals share one closed list of six reasons. With no frozen baseline the floors still run and the candidate waits."
@@ -37,11 +38,11 @@ The two paths differ today in how a pass lands (one merge commit; the evaluation
 2. **One object for each kind** (`ContentKind`) supplies what differs: what the record names as judged, whether another pass has ended it, what refuses it before an evaluation, how it lands, the name it is kept under and how it is kept, and what follows a landing. `work_gate` and `source_gate` shrink to these. The comparison stays in `source_gate`, a declared member of the one comparison (`dec-132` is untouched).
 3. **One closed list of reasons:** `floors_failed`, `worse`, `merge_guarded`, `merge_conflicted`, `evaluation_failed`, `suggestion_not_approved`.
 4. **A refusal by the floors** asks for no evaluation, keeps every commit unchanged, and leaves no cursor, so an unchanged candidate that comes back is judged again.
-5. **Every evaluation that ended gives its candidate an ending** (`dec-draft-9f9a9635`), for both kinds. With the switch off the floors add the record and change nothing else.
+5. **Every evaluation that ended gives its candidate an ending** (`dec-196`), for both kinds. With the switch off the floors add the record and change nothing else.
 6. **With no baseline**, a pass judges the next content candidate that has no record under today's rules and switch, and asks for nothing. A record that names an ending does not count while its candidate waits: a killed pass left it, or the candidate was published again. The pass then ends the candidate, or says on its record that it waits. Where the record had no merged result, the merge is tried again before the candidate is passed over.
-7. **A stored refusal of a source by the floors** is given again while the candidate's tree and the digest of what decided the verdict are equal (see `dec-draft-465ac657`). A refusal by reading keeps today's four inputs.
+7. **A stored refusal of a source by the floors** is given again while the candidate's tree and the digest of what decided the verdict are equal (see `dec-192`). A refusal by reading keeps today's four inputs.
 8. **The fold is built first in part two, with no floor in it**, under the landed gate tests.
-9. **What the floors judge is the trial merge** on the default branch's newest commit (`dec-draft-bd7ec431`). The standing verdict is asked for before the evaluation, after it, and under the lock before the merge. The later calls judge again only when the wiki or the switch changed.
+9. **What the floors judge is the trial merge** on the default branch's newest commit (`dec-197`). The standing verdict is asked for before the evaluation, after it, and under the lock before the merge. The later calls judge again only when the wiki or the switch changed.
 10. **The record takes the ending before the candidate leaves its name**: before a refused one is renamed, and between a merge and the removal of the merged one's name.
 
 The prompt candidate's path, the arena and the observation of the default branch are not touched.

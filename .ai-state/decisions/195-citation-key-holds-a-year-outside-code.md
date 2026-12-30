@@ -1,7 +1,8 @@
 ---
-id: dec-draft-379923c6
+id: dec-195
+draft_id: dec-draft-379923c6
 title: A citation key is a whole word that holds a year, outside code; the scalar formula goes to v3 and the judge's sample count joins the fingerprint
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-28
 summary: Lint read any small letters followed by four digits as a citation of a stored source, code included, so pages naming the driver pg8000 were scored down. A key is now a whole word with a year from 1500 to 2099, outside fenced blocks and code spans. The count feeds the eval scalar, so SCALAR_FORMULA_VERSION goes 2 to 3 (dec-110's rule), the floors' RULES_VERSION goes 1 to 2, and the judge's sample count joins harness_version in the same range, so baselines and bands are measured again once.

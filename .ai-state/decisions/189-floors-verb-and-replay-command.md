@@ -1,7 +1,8 @@
 ---
-id: dec-draft-3f15bce1
+id: dec-189
+draft_id: dec-draft-3f15bce1
 title: "The floors are one improve-lane verb and one replay command, with one verdict shape and the outcomes failed, doubtful, passed and not_applicable"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-26
 summary: "improve action=floors with floors_action read|switch (CLI: knotica improve floors, ... floors switch) and the replay as knotica improve floors replay, under the verb's own group. A verdict has one shape in the replay and in the record. The outcome that asks a person to look is doubtful, because a look is already a billed canary evaluation. Every surface that shows a judged candidate adds the same two keys, floors_verdict and refusal_reason, and changes no other key but billed and the scalars of a candidate no evaluation measured. No tool, top-level command, error code or signal is added."

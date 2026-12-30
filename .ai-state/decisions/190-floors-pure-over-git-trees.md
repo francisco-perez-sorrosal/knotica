@@ -1,7 +1,8 @@
 ---
-id: dec-draft-4066cbd2
+id: dec-190
+draft_id: dec-draft-4066cbd2
 title: "The floors are pure functions over two git trees, and lint reads a commit through a read-only store"
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-26
 summary: "A new package core/floors judges a change from two snapshots of the vault (git's path list with object ids, and the bytes of its Markdown files), filled by git reads with no checkout, clone or lock. Lint runs unchanged on a commit through store/tree.py, a second, read-only implementation of the store protocol. The gate and the replay call the same judge."

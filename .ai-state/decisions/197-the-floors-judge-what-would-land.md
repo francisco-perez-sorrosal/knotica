@@ -1,7 +1,8 @@
 ---
-id: dec-draft-bd7ec431
+id: dec-197
+draft_id: dec-draft-bd7ec431
 title: "The floors judge what would land: the candidate merged into the default branch's newest commit, in a throwaway clone"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-30
 summary: "A candidate's floors compare the default branch's newest commit with what the gate's own merge of the candidate would leave there. The merge is made in a clone that is deleted. A candidate that cannot be merged, or that a fault keeps from being judged, reads look on every floor. The verdict kept for the present wiki, rules and switch is taken again, never merely the newest, and never one given with no merged result."

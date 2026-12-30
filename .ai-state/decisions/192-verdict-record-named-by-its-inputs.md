@@ -1,7 +1,8 @@
 ---
-id: dec-draft-465ac657
+id: dec-192
+draft_id: dec-draft-465ac657
 title: "A verdict is one record for each thing judged, named by what decided it, and kept for good"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-26
 summary: "Each verdict on a content candidate is one JSON file under <topic>/.knotica/verdicts/, committed on the default branch by the gate before the evaluation. Its id is the topic, the commit and a digest of what decided it: the candidate, the content of the wiki it was judged against, the rules' version and the switch, and the merge itself where those four do not tell it apart. Only what became of the candidate is written afterwards. No merge and no revert changes it, and nothing prunes it; undoing a run of unattended commits takes along the records in that run, and their bundle keeps them."

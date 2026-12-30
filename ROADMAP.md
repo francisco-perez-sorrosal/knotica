@@ -85,7 +85,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2.2 | Session protocol | PR 4 | no | landed | `49631e0`..`2d3f79d` | `dec-166`..`dec-169` |
 | 2.3 | Charters and the vault catalog | — | no | landed | `6d8cb83`..`f36937a` | `dec-171`..`dec-184`, `dec-185` |
 | 2.4 | Unattended writers | — | no | landed | `a3a55ef`..`7d21fcd` | `dec-152`, `dec-153`, `dec-158`, `dec-160`, `dec-162`..`dec-165` |
-| 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | landed | `6eab8cec`..`594d6a6f` | nine drafts, numbered when `main` moves |
+| 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | landed | `6eab8cec`..`594d6a6f` | `dec-189`..`dec-197` |
 | 3.2 | Real arena | PR 5 | yes | planned | | |
 | 3.3 | Budgets and adaptive depth | — | no | planned | | |
 | 3.4 | Worker seam and the headless-client worker | PR 7 | yes | planned | | |
@@ -248,6 +248,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2026-12-28 | Lint no longer stops at a wiki link that leaves the vault (`td-162`) or at a list where frontmatter wants a word (`td-163`): each is one finding on its page. The floors' rules go to version 3; the score's formula stays at 3. | Either one turned a failed structure floor into a doubtful one, which never refuses. Fixed before the owner's one paid measurement, so that it is not asked for twice. No count changes where lint ran to its end before. |
 | 2026-12-29 | Step 3.1, part two: the amended specification is approved, the stored verdict's form with it. Parallel candidates keep both catalog lines in `index.md`; a candidate the trial merge shows cannot be merged is refused at once and not evaluated; reopening a source that conflicted brings the wiki's newer state into it; the person states the audited count when asking for a switch. | Two candidates of one topic that each add a page always conflicted on `index.md`. A conflict is now known before the evaluation is paid. Knotica cannot read the audits, which are kept in this repository. |
 | 2026-12-30 | Step 3.1, part two, two choices of the owner, each as the coordinator recommended. The commit that brings the wiki's newer state into a reopened source is named `source-refresh` (answered 2026-12-29). A source refused only because its evaluation failed is kept and does not count towards the five that are kept: "Keep, don't count". | A failed evaluation says nothing about the source, so it must not push out one that was judged. Such branches have no limit, so they pile up if evaluations keep failing. |
+| 2026-12-30 | `main` moves to step 3.1: the owner chose "Move main now", and no release. The move was made from a fresh clone and pushed, not from the main checkout, so what is installed on the owner's laptop stays at 0.7.0. | The loop's daemon runs from the main checkout. Moving that would have put the new gate and the third version of the score's formula to work at once on a topic whose evaluations are billed, and the question put to the owner had said that nothing would be installed. The checkout is moved on the owner's word, with the paid measurement in view. |
 
 ### Open
 

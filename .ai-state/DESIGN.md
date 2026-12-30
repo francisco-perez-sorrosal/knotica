@@ -145,14 +145,14 @@ Both parts are built. The step lands in two parts, and the gate does not change 
 
 | Component | Responsibility | Status |
 |---|---|---|
-| `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and, in part two, the gate. Only `read` and `replay` touch git (`dec-draft-4066cbd2`, `dec-draft-b1098839`) | Built |
-| `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-draft-4066cbd2`) | Built |
+| `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and, in part two, the gate. Only `read` and `replay` touch git (`dec-190`, `dec-194`) | Built |
+| `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-190`) | Built |
 | `core/vcs_trees.py` | A `VaultVcs` mixin: a commit's whole tree with object ids, the bytes of many objects by id, the default branch's own line with what each commit changed, and the commit that last wrote a path | Built |
-| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: the floors and their record, the evaluation, the floors once more just before the merge, the ending. A failed floor refuses only while the topic's floors' switch is on; a candidate known not to merge, or that waits for a baseline, asks for no evaluation. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Built |
-| `core/floors/recorded.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it and never pruned (`dec-draft-465ac657`). The content gate writes them | Built |
-| `core/content_verdict.py`, `core/verdict_shown.py` | Which verdict stands for a candidate, judged on the result of a trial merge (`dec-draft-bd7ec431`), its record, and the refusal a stopped pass left unfinished; and the one shape in which a verdict is shown | Built |
+| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: the floors and their record, the evaluation, the floors once more just before the merge, the ending. A failed floor refuses only while the topic's floors' switch is on; a candidate known not to merge, or that waits for a baseline, asks for no evaluation. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-191`) | Built |
+| `core/floors/recorded.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it and never pruned (`dec-192`). The content gate writes them | Built |
+| `core/content_verdict.py`, `core/verdict_shown.py` | Which verdict stands for a candidate, judged on the result of a trial merge (`dec-197`), its record, and the refusal a stopped pass left unfinished; and the one shape in which a verdict is shown | Built |
 | `core/leftover_verdicts.py` | The verdict record that a writer killed between `git add` and `git commit` left staged, which would block every merge: found where the vault's lock is taken, and put back as `HEAD` holds it | Built |
-| `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-draft-b80f3a23`). The content gate reads it at the default branch's tip | Built |
+| `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-193`). The content gate reads it at the default branch's tip | Built |
 
 ### Package inventory (gate-checked)
 
@@ -618,8 +618,8 @@ here rather than restating this paragraph.
 
 *(`Status: Built`, step 3.1. No invariant above is moved; one is added.)*
 
-- **A candidate that carries content is judged by the floors before any billed evaluation.** A floor calls no model, reads no clock and writes nothing: it is a function of two states of the vault, the default branch and what the merge would land. Its verdict is recorded on the default branch whatever it says. A failed floor refuses only on a topic whose floors' switch a person turned on, and what a floor cannot decide asks for a look and never refuses. Held by a fitness test over the package's imports, by the acceptance scenarios of the gate and by the write path's refusal of the switch's operation to anyone but a person (`dec-draft-4066cbd2`, `dec-draft-6448be23`, `dec-draft-b80f3a23`).
-- **The merge guard's list holds two more:** a topic's floors' switch and any verdict record. The repair never restores either (`dec-draft-465ac657`, `dec-draft-b80f3a23`).
+- **A candidate that carries content is judged by the floors before any billed evaluation.** A floor calls no model, reads no clock and writes nothing: it is a function of two states of the vault, the default branch and what the merge would land. Its verdict is recorded on the default branch whatever it says. A failed floor refuses only on a topic whose floors' switch a person turned on, and what a floor cannot decide asks for a look and never refuses. Held by a fitness test over the package's imports, by the acceptance scenarios of the gate and by the write path's refusal of the switch's operation to anyone but a person (`dec-190`, `dec-191`, `dec-193`).
+- **The merge guard's list holds two more:** a topic's floors' switch and any verdict record. The repair never restores either (`dec-192`, `dec-193`).
 
 ### Every commit names its principal; human touches are read from history
 
@@ -694,13 +694,13 @@ The goals harness's eight decisions (roadmap step 2.1, built) are proposed draft
 
 The deterministic floors' decisions (roadmap step 3.1, built) are proposed drafts:
 
-- `dec-draft-4066cbd2`: the floors are pure functions over two git trees, and lint reads a commit through a read-only store.
-- `dec-draft-6448be23`: one content gate judges work and source candidates, the floors first.
-- `dec-draft-465ac657`: a verdict is one record for each thing judged, named by what decided it, and kept for good.
-- `dec-draft-b80f3a23`: whether a failed floor refuses is a switch of its own for each topic, turned by a person.
-- `dec-draft-b1098839`: what each floor decides, the version of its rules, and that only a trial a person applied clears a lost source.
-- `dec-draft-bd7ec431`: the floors judge what would land, the candidate merged into the default branch's newest commit.
-- `dec-draft-9f9a9635`: an evaluation that ended gives its candidate an ending in the same pass.
-- `dec-draft-3f15bce1`: the floors are one `improve` verb and one replay command.
+- `dec-190`: the floors are pure functions over two git trees, and lint reads a commit through a read-only store.
+- `dec-191`: one content gate judges work and source candidates, the floors first.
+- `dec-192`: a verdict is one record for each thing judged, named by what decided it, and kept for good.
+- `dec-193`: whether a failed floor refuses is a switch of its own for each topic, turned by a person.
+- `dec-194`: what each floor decides, the version of its rules, and that only a trial a person applied clears a lost source.
+- `dec-197`: the floors judge what would land, the candidate merged into the default branch's newest commit.
+- `dec-196`: an evaluation that ended gives its candidate an ending in the same pass.
+- `dec-189`: the floors are one `improve` verb and one replay command.
 
 <!-- aac:end -->

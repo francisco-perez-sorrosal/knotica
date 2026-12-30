@@ -1,7 +1,8 @@
 ---
-id: dec-draft-b80f3a23
+id: dec-193
+draft_id: dec-draft-b80f3a23
 title: "Whether a failed floor refuses is a switch of its own for each topic, off by default and turned by a person"
-status: proposed
+status: accepted
 category: behavioral
 date: 2026-12-26
 summary: "<topic>/.knotica/floors.json holds on or off in the shape of the loop's switch. It is read at the default branch's tip when a candidate is judged, and every reading but a sound on is off. Turning it is a unit of class instrument with a preview by default, one floors-switch commit of the person's, refused to every other principal at the edge and in the write path. The preview shows the four conditions of the written rule, with the audits the person states, and blocks on none. It and the loop's switch never change each other."
