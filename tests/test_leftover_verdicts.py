@@ -25,6 +25,7 @@ from support.principal import TEST_PRINCIPAL
 from support.source_candidate import stub_headless_trainset_grower
 from support.vault import run_git
 from test_content_gate_floors import _records, _turn
+from test_content_gate_second_judgement import floors
 from test_record_floor_verdict import PATH, RECORD, WORSE, at_the_tip, keep, leave
 from test_source_endings import BASELINE, NOT_WORSE, _counted, _heads, _published_source, _runner
 from test_work_gate import _publish
@@ -36,6 +37,8 @@ from knotica.core.loop_state import loop_state_path
 from knotica.core.operation_classes import MergeOperation
 from knotica.core.transaction import MergeRefusal, vault_mutation_span
 from knotica.store import LocalFSStore
+
+__all__ = ["floors"]
 
 _DIED = 75
 _TESTS = Path(__file__).parent
@@ -140,6 +143,7 @@ def _the_switch_is_turned(vault: Path) -> None:
     _turn(vault, "on")
 
 
+@pytest.mark.usefixtures("floors")  # bare pages would fail a floor, which refuses once it is on
 @pytest.mark.parametrize(
     "changes", [_the_wiki_gains_a_page, _the_switch_is_turned], ids=["wiki", "switch"]
 )

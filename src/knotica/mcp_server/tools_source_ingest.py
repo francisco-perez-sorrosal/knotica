@@ -36,6 +36,7 @@ from knotica.core import gate_inputs, source_ingest
 from knotica.core.arena import heuristic_arena_score
 from knotica.core.best_effort import best_effort
 from knotica.core.branch_namespaces import quarantine_branch_name
+from knotica.core.content_verdict import refused_by_a_floor
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.floors.recorded import VerdictRecord
 from knotica.core.gapfill import GATE_VERDICT_MERGED, GATE_VERDICT_REFUSED, suggestions_path
@@ -60,6 +61,7 @@ from knotica.core.verdict_shown import (
     verdict_behind,
     verdicts_of,
 )
+from knotica.evals.harness.scratch import scratch_directory
 from knotica.mcp_server import tool_params
 from knotica.mcp_server.vault_ctx import resolve_principal, with_resolved_vault
 from knotica.store import LocalFSStore, VaultStore
@@ -354,12 +356,12 @@ def _dry_run_payload(
         # contract.
         handle = source_ingest.open_ingest(store, vault_path, topic, suggestion_id)
         worktree = source_ingest.worktree_path_for(vault_path, topic, suggestion_id)
-        lint_store: VaultStore = LocalFSStore(worktree)
+        lint_clean = not lint_vault(LocalFSStore(worktree), topic)
         candidate = handle.candidate
+        held_at: str | None = wip_branch
         source_present = handle.resume.source_present
         pages_present = list(handle.resume.pages_present)
     else:
-        lint_store = store
         candidate = wip_branch
         # A refused candidate has no WIP branch but is not empty -- its work sits
         # on the quarantine ref that a re-open would resume from. Read it without
@@ -367,7 +369,14 @@ def _dry_run_payload(
         preview = source_ingest.preview_resume(vault_path, topic, suggestion_id)
         source_present = preview.source_present if preview is not None else False
         pages_present = list(preview.pages_present) if preview is not None else []
+        held_at = preview.restored_from if preview is not None else None
+        lint_clean = (
+            not lint_vault(store, topic)
+            if held_at is None
+            else _lints_clean_at(vcs, held_at, topic)
+        )
     gate_eligible, gate_eligible_reason = _gate_eligibility(store, topic)
+    ready = source_present and bool(pages_present) and gate_eligible
     return {
         "mode": "dry-run",
         "topic": topic,
@@ -378,13 +387,33 @@ def _dry_run_payload(
         # entirely different rule set (OKF export compatibility), so a candidate
         # could report `lint_clean: true` while carrying violations the vault's
         # own linter would flag, and the two surfaces disagreed by construction.
-        "lint_clean": not lint_vault(lint_store, topic),
+        "lint_clean": lint_clean,
         "source_present": source_present,
         "pages_present": pages_present,
         "gate_eligible": gate_eligible,
         "gate_eligible_reason": gate_eligible_reason,
-        "would_evaluate": source_present and bool(pages_present) and gate_eligible,
+        "would_evaluate": ready
+        and held_at is not None
+        and not _stopped_by_its_verdict(vcs, topic, held_at),
     }
+
+
+def _lints_clean_at(vcs: VaultVcs, ref: str, topic: str) -> bool:
+    """Whether the topic lints clean as ``ref`` holds it, read in a clone that is thrown away."""
+    with scratch_directory("knotica-preview-") as scratch:
+        clone = vcs.clone_to(scratch / "vault", vcs.ref_sha(ref))
+        return not lint_vault(LocalFSStore(clone.root), topic)
+
+
+def _stopped_by_its_verdict(vcs: VaultVcs, topic: str, ref: str) -> bool:
+    """Whether the verdict on record for ``ref`` stops it at the gate before any evaluation."""
+    try:
+        return refused_by_a_floor(vcs, topic, vcs.ref_sha(ref))
+    except KnoticaError as error:
+        if error.code is not ErrorCode.RECORD_UNREADABLE:
+            raise
+        # The gate goes no further either, and says there which record to restore.
+        return True
 
 
 def _apply_payload(

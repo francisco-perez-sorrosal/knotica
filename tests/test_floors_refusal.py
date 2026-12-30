@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from support.bands import evaluating
@@ -45,10 +46,11 @@ from test_source_endings import (
 )
 from test_work_gate import _publish
 
-from knotica.core import content_gate
+from knotica.core import content_gate, trial_merge
 from knotica.core.floors import judge
 from knotica.core.floors.recorded import SourceSubject, VerdictRecord
 from knotica.core.floors.verdict import Finding, Floor, FloorResult, Outcome
+from knotica.core.lock import span_is_active
 from knotica.core.loop import LoopCycleResult
 
 __all__ = ["floors"]
@@ -258,6 +260,47 @@ def test_a_wiki_that_mended_the_fault_before_the_lock_is_taken_refuses_nothing(
     assert _a_pass(template_vault).decision is LoopDecision.pass_
 
 
+def test_a_wiki_that_broke_a_sound_candidate_before_the_lock_is_taken_refuses_it_with_no_bill(
+    template_vault: Path, floors: _Floors, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _published(template_vault, _work_alone)
+    _moved_before_the_lock(monkeypatch, lambda: _the_wiki_breaks_it(template_vault, floors))
+    asked: list[str | None] = []
+
+    result = _pass_asking(template_vault, asked)
+
+    assert (asked, result.refusal_reason) == ([], "floors_failed")
+    assert floors.under_the_lock == [False, True]
+
+
+def test_with_nothing_moved_a_sound_candidate_is_judged_once_and_under_no_lock(
+    template_vault: Path, floors: _Floors
+) -> None:
+    _published(template_vault, _work_alone)
+
+    _a_pass(template_vault)
+
+    assert floors.under_the_lock == [False]
+
+
+def test_a_conflicting_candidate_is_tried_once_under_the_lock(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trial clones the vault, and every other writer waits for it."""
+    _published(template_vault, _work_alone)
+    _commit(template_vault, f"{TOPIC}/an-item-0.md", "# the wiki's own words\n")
+    real, under_the_lock = trial_merge.trial_merge, []
+
+    def _noted(*args: Any, **options: Any) -> object:
+        under_the_lock.append(span_is_active(template_vault))
+        return real(*args, **options)
+
+    monkeypatch.setattr(trial_merge, "trial_merge", _noted)
+
+    assert _a_pass(template_vault).refusal_reason == "merge_conflicted"
+    assert under_the_lock == [False, True]
+
+
 # --- just before the merge ------------------------------------------------------------------------
 
 
@@ -345,6 +388,24 @@ def test_a_switch_turned_on_meanwhile_refuses_and_is_named_as_the_cause(
 
     assert result.refusal_reason == "floors_failed"
     assert f"{why}; the evaluation had read 0.95 against 0.5" in result.message
+
+
+def test_a_trial_that_could_not_be_made_at_first_does_not_say_that_the_wiki_moved(
+    template_vault: Path, floors: _Floors, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _published(template_vault, _work_alone)
+    floors.failing.add(Floor.STRUCTURE)
+    real = trial_merge.trial_merge
+
+    def _fails(*_args: object, **_options: object) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(trial_merge, "trial_merge", _fails)
+
+    result = _a_pass(template_vault, lambda: monkeypatch.setattr(trial_merge, "trial_merge", real))
+
+    said = "(floors_failed: structure failed; the evaluation had read 0.95 against 0.5)"
+    assert said in result.message
 
 
 def test_a_reading_that_is_worse_is_named_before_a_floor_that_came_to_fail(

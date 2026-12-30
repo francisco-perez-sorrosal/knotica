@@ -9,6 +9,11 @@ Whether a candidate merges does not follow from what a verdict is kept for: the 
 out what lies below a dot name, and a prompt that two sides changed is a conflict. So a verdict given
 with no merged result is never taken again, and a pass begins with a kept one only while the
 candidate still merges (:func:`opening_verdict`).
+
+Nor does the wiki's digest tell what git takes the candidate to add: once the default branch has
+merged a part of it and taken that back, the wiki reads as before and a merge brings only the rest.
+So a kept verdict stands only while the two histories still part where they did
+(:func:`_digest_to_keep_under`).
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ from knotica.core.floors.switch import read_switches, state_of
 from knotica.core.floors.verdict import RULES_VERSION, Floor, Outcome, Verdict, replay_id
 from knotica.core.operations.record_floor_verdict import record_fate, record_floor_verdict
 from knotica.core.running_build import RUNNING_BUILD
+from knotica.core.vcs import VaultVcs
 
 if TYPE_CHECKING:
     from knotica.core.content_gate import ContentKind
@@ -55,7 +61,10 @@ __all__ = [
     "on_record",
     "opening_verdict",
     "record_ending",
+    "refused_by_a_floor",
+    "refuses",
     "standing_verdict",
+    "the_wiki_moved",
     "what_conflicts",
     "what_the_guard_refuses",
 ]
@@ -133,9 +142,12 @@ def _now_or_last(runner: LoopRunner, kept: Sequence[VerdictRecord]) -> VerdictRe
     The newest alone would not do: once the wiki is back where an older verdict passed, one that
     failed since would have its candidate taken up on every pass, and none behind it.
     """
-    vcs = runner._vcs
-    wiki = trial_merge.wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
-    return next((one for one in kept if one.wiki_digest == wiki), kept[0])
+    vcs, newest = runner._vcs, kept[0]
+    tip = vcs.ref_sha(vcs.default_ref())
+    digest = _digest_to_keep_under(
+        vcs, runner._topic, newest.verdict.commit, base=tip, switch=newest.switch
+    )
+    return next((one for one in kept if one.wiki_digest == digest), newest)
 
 
 def opening_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
@@ -144,7 +156,7 @@ def opening_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord
     A kept verdict on a candidate that cannot be merged any more gives way to one that says so.
     The merge is tried in a clone, so no lock may be held.
     """
-    kept = _kept_verdict(runner, candidate)
+    kept = _kept_verdict(runner._vcs, candidate.topic, candidate.sha)
     if kept is not None and cannot_merge(runner, candidate.sha) is None:
         return kept
     return _verdict_given_now(runner, candidate)
@@ -156,27 +168,87 @@ def standing_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecor
     It reads and judges, and writes nothing. Raises ``RECORD_UNREADABLE`` when any record of the
     commit cannot be read: it may hold a failure.
     """
-    return _kept_verdict(runner, candidate) or _verdict_given_now(runner, candidate)
+    kept = _kept_verdict(runner._vcs, candidate.topic, candidate.sha)
+    return kept or _verdict_given_now(runner, candidate)
 
 
-def _kept_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord | None:
+def refuses(vcs: VaultVcs, judged: VerdictRecord) -> bool:
+    """Whether ``judged``, the verdict that stands, refuses its candidate.
+
+    What the default branch already holds is not refused: its verdict only reports.
+    """
+    if not judged.failed_floors or judged.switch != "on":
+        return False
+    return not vcs.is_ancestor(judged.verdict.commit, vcs.default_ref())
+
+
+def refused_by_a_floor(vcs: VaultVcs, topic: str, sha: str) -> bool:
+    """Whether a verdict on record refuses the candidate commit ``sha`` as things stand now.
+
+    With none on record it is not known, and the answer is no. Raises ``RECORD_UNREADABLE``.
+    """
+    kept = _kept_verdict(vcs, topic, sha)
+    return kept is not None and refuses(vcs, kept)
+
+
+def _kept_verdict(vcs: VaultVcs, topic: str, sha: str) -> VerdictRecord | None:
     """The verdict kept for the same commit, wiki, rules and switch, if any.
 
     It is not merely the newest: a switch turned there and back makes an earlier one the answer
     again. For a candidate the default branch already holds, the verdict it was given before
     stands, whatever changed since.
     """
-    vcs, topic, sha = runner._vcs, candidate.topic, candidate.sha
     newest = verdict_for_commit(vcs, topic, sha)
     if newest is None:
         return None
     tip = vcs.ref_sha(vcs.default_ref())
     switch = state_of(read_switches(vcs, [topic])[topic])
-    now = DecidedFrom(sha, trial_merge.wiki_digest(vcs, tip), RULES_VERSION, switch)
-    kept = verdict_by_id(vcs, topic, now.record_id(topic))
-    if kept is None and vcs.is_ancestor(sha, tip):
-        return newest
-    return kept
+    if vcs.is_ancestor(sha, tip):
+        return _kept_under(vcs, topic, sha, trial_merge.wiki_digest(vcs, tip), switch) or newest
+    digest = _digest_to_keep_under(vcs, topic, sha, base=tip, switch=switch)
+    return _kept_under(vcs, topic, sha, digest, switch)
+
+
+def _kept_under(
+    vcs: VaultVcs, topic: str, sha: str, digest: str, switch: SwitchState
+) -> VerdictRecord | None:
+    decided = DecidedFrom(sha, digest, RULES_VERSION, switch)
+    return verdict_by_id(vcs, topic, decided.record_id(topic))
+
+
+def _digest_to_keep_under(
+    vcs: VaultVcs, topic: str, sha: str, *, base: str, switch: SwitchState
+) -> str:
+    """The digest a verdict on ``sha`` merged into ``base`` is kept under: that of the wiki there.
+
+    Where one is kept under it that was given while the two histories parted elsewhere, the place
+    they part at counts too: that one judged another merge, and a record never comes to hold
+    another verdict.
+    """
+    wiki = trial_merge.wiki_digest(vcs, base)
+    kept = _kept_under(vcs, topic, sha, wiki, switch)
+    parts_at = _where_they_part(vcs, base, sha)
+    if kept is None or _where_they_part(vcs, kept.verdict.base, sha) == parts_at:
+        return wiki
+    return hashlib.sha256("\0".join((wiki, *parts_at)).encode()).hexdigest()
+
+
+def _where_they_part(vcs: VaultVcs, base: str, sha: str) -> list[str]:
+    """The newest commits both hold; none when git knows no ``base`` any more."""
+    return sorted(vcs.merge_bases(base, sha))
+
+
+def the_wiki_moved(vcs: VaultVcs, before: VerdictRecord, judged: VerdictRecord) -> bool:
+    """Whether the default branch changed what is judged, from one verdict on a commit to another.
+
+    Asked of the bases: the digest of a record may count more than the wiki.
+    """
+
+    def _stood_on(one: VerdictRecord) -> tuple[str, list[str]]:
+        base = one.verdict.base
+        return trial_merge.wiki_digest(vcs, base), _where_they_part(vcs, base, one.verdict.commit)
+
+    return _stood_on(before) != _stood_on(judged)
 
 
 def _verdict_given_now(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
@@ -187,7 +259,7 @@ def _verdict_given_now(runner: LoopRunner, candidate: ContentKind) -> VerdictRec
         verdict,
         candidate.subject(),
         branch=candidate.branch,
-        wiki_digest=_digest_judged_on(runner, verdict),
+        wiki_digest=_digest_judged_on(vcs, verdict, switch),
         switch=switch,
         build=RUNNING_BUILD.version,
         judged_at=datetime.now(UTC),
@@ -195,16 +267,18 @@ def _verdict_given_now(runner: LoopRunner, candidate: ContentKind) -> VerdictRec
     )
 
 
-def _digest_judged_on(runner: LoopRunner, verdict: Verdict) -> str:
+def _digest_judged_on(vcs: VaultVcs, verdict: Verdict, switch: SwitchState) -> str:
     """The digest of the wiki that ``verdict`` is recorded under: that of the base it was judged on.
 
     With no merged result the verdict follows from why there was none as well, so the reason
     counts too. The same cause then finds its record again, and the verdict on a merged result,
     once there is one, gets an id of its own: a record never comes to hold another verdict.
     """
-    wiki = trial_merge.wiki_digest(runner._vcs, verdict.base)
     if not _nothing_was_read(verdict.floors.values()):
-        return wiki
+        return _digest_to_keep_under(
+            vcs, verdict.topic, verdict.commit, base=verdict.base, switch=switch
+        )
+    wiki = trial_merge.wiki_digest(vcs, verdict.base)
     return hashlib.sha256(f"{wiki}\0{on_one_line(verdict.reason)}".encode()).hexdigest()
 
 

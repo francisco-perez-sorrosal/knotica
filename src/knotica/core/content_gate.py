@@ -52,7 +52,9 @@ from knotica.core.content_verdict import (
     on_record,
     opening_verdict,
     record_ending,
+    refuses,
     standing_verdict,
+    the_wiki_moved,
     what_conflicts,
     what_the_guard_refuses,
 )
@@ -209,8 +211,7 @@ def judge_candidate(
             return _left_as_it_is(candidate, elsewhere, evaluated=False)
         require_default_checkout(runner)
         judged = on_record(runner, judged)
-        if judged.failed_floors:
-            # Judged before the lock was taken: the wiki or the switch may have moved since.
+        if _is_asked_for_again(judged):
             judged = on_record(runner, standing_verdict(runner, candidate))
         has_baseline = state.baseline_scalar is not None
         refusal = _failed_before_the_evaluation(runner, judged)
@@ -267,19 +268,18 @@ def _naming_the_failed_floors(message: str, judged: VerdictRecord) -> str:
     return f"{message}; floors failed: {failed}{why_only_said}"
 
 
-def _is_refused_by_a_floor(runner: LoopRunner, judged: VerdictRecord) -> bool:
-    """Whether the verdict that stands refuses its candidate. Under the lock.
+def _is_asked_for_again(judged: VerdictRecord) -> bool:
+    """Whether a verdict reached before the lock was taken is asked for once more under it.
 
-    What the default branch already holds is not refused: its verdict only reports.
+    The wiki or the switch may have moved since, and an evaluation is billed. With the switch off
+    a sound one refuses nothing either way; with no merged result the merge itself is tried again.
     """
-    if not judged.failed_floors or judged.switch != "on":
-        return False
-    vcs = runner._vcs
-    return not vcs.is_ancestor(judged.verdict.commit, vcs.default_ref())
+    may_refuse = judged.switch == "on" and not had_no_merged_result(judged)
+    return bool(judged.failed_floors) or may_refuse
 
 
 def _failed_before_the_evaluation(runner: LoopRunner, judged: VerdictRecord) -> Refusal | None:
-    if not _is_refused_by_a_floor(runner, judged):
+    if not refuses(runner._vcs, judged):
         return None
     sentence = f"{_that_failed(judged)}; no evaluation was asked"
     return Refusal("floors_failed", _failed_floors(judged), sentence)
@@ -296,10 +296,10 @@ def _failed_since_the_evaluation(
 
     ``before`` is the verdict its evaluation was asked under, which refused nothing.
     """
-    if not _is_refused_by_a_floor(runner, judged):
+    if not refuses(runner._vcs, judged):
         return None
     failed = _that_failed(judged)
-    if judged.wiki_digest != before.wiki_digest:
+    if the_wiki_moved(runner._vcs, before, judged):
         failed = f"{failed} against the wiki as it stands now"
     if judged.switch != before.switch:
         failed = f"{failed}, and the floors' switch was turned on while it was evaluated"
