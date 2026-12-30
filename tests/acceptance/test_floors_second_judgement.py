@@ -59,13 +59,6 @@ from drivers.session_protocol import NOT_WORSE, frozen_baseline
 from drivers.session_world import TOPIC
 from drivers.unattended import switched as loop_switched
 
-# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
-# Until the step that binds them, a scenario here may fail for that one cause and no other:
-# any other failure is still a failure. The marker is removed by the step that binds the drivers.
-pytestmark = pytest.mark.xfail(
-    strict=False, reason="waits for the gate that records and applies the floors' verdict"
-)
-
 LINKS_A_PAGE = adds_passage(f"See [[{PLAIN}]] too.", SHARED)
 UNCITED = adds_claim("Nobody ever measured this at all.")
 NEW_SOURCE = writes(source_path("wang2024flow"), stored_source("wang2024flow", "# Flow\n\nA.\n"))

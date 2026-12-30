@@ -100,15 +100,6 @@ from drivers.session_world import TOPIC, signal_kinds
 from drivers.unattended import daemon_cycles, switched as loop_switched
 from drivers.vault_history import principal_trailers
 from support.vault import run_git
-from drivers import UnboundDriverError
-
-# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
-# Until the step that binds them, a scenario here may fail for that one cause and no other:
-# any other failure is still a failure, and the guards that pass today keep running. The
-# marker is removed by the step that binds the drivers.
-pytestmark = pytest.mark.xfail(
-    strict=False, reason="waits for the gate that records and applies the floors' verdict"
-)
 
 SOUND = adds_claim(f"Notes were read again before each new one ({RIVERA}).")
 UNCITED = adds_claim("Nobody ever measured this at all.")
@@ -396,11 +387,6 @@ def changes_the_loops_state(vault: Path, candidate: Candidate) -> Candidate:
     return changed_candidate(vault, candidate, [edit])
 
 
-@pytest.mark.xfail(
-    raises=(AssertionError, UnboundDriverError),
-    strict=False,
-    reason="today it is evaluated once before it is found not to merge, and no switch exists",
-)
 @pytest.mark.parametrize("turned", [lambda: None, lambda: switched(ON)], ids=["off", "on"])
 @pytest.mark.parametrize(
     ("spoiled", "reason"),

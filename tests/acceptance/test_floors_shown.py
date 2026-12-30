@@ -80,14 +80,6 @@ from drivers.floors_world import (
 from drivers.session_protocol import CLI, MCP, NOT_WORSE, WORSE, begin, frozen_baseline
 from drivers.session_world import signal_kinds, written_state
 
-# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
-# Until the step that binds them, a scenario here may fail for that one cause and no other:
-# any other failure is still a failure, and the guards that pass today keep running. The
-# marker is removed by the step that binds the drivers.
-pytestmark = pytest.mark.xfail(
-    strict=False, reason="waits for the gate that records and applies the floors' verdict"
-)
-
 SOUND = adds_claim(f"Notes were read again before each new one ({RIVERA}).")
 UNCITED = adds_claim("Nobody ever measured this at all.")
 TWO_FAULTS = together(UNCITED, quotes('"The agent kept 24 notes in its store"'))
@@ -342,11 +334,6 @@ def test_any_principal_may_read_the_verdicts_and_the_read_writes_nothing(
 # --- what a pass says ------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=False,
-    reason="today a pass over a topic with no frozen baseline says nothing of the candidate",
-)
 def test_a_pass_answers_waiting_for_a_candidate_without_a_baseline(vault: Path) -> None:
     work_candidate(vault, "the-item", UNCITED)
 

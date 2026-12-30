@@ -67,14 +67,6 @@ from drivers.session_protocol import NOT_WORSE, WORSE, frozen_baseline
 from drivers.session_world import TOPIC
 from support.vault import run_git
 
-# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
-# Until the step that binds them, a scenario here may fail for that one cause and no other:
-# any other failure is still a failure, and the guards that pass today keep running. The
-# marker is removed by the step that binds the drivers.
-pytestmark = pytest.mark.xfail(
-    strict=False, reason="waits for the gate that records and applies the floors' verdict"
-)
-
 TWO_FAULTS = together(
     adds_claim("Nobody ever measured the quagga herd."),
     quotes('"The agent kept 24 notes in its store"'),

@@ -58,14 +58,6 @@ from drivers.unattended import switched as loop_switched
 from drivers.vault_history import principal_trailers
 from support.vault import run_git
 
-# Part two of the floors is not built yet, so the drivers these scenarios reach are unbound.
-# Until the step that binds them, a scenario here may fail for that one cause and no other:
-# any other failure is still a failure, and the guards that pass today keep running. The
-# marker is removed by the step that binds the drivers.
-pytestmark = pytest.mark.xfail(
-    strict=False, reason="waits for the gate that records and applies the floors' verdict"
-)
-
 BOTH_SURFACES = pytest.mark.parametrize("surface", [MCP, CLI])
 UNCITED = adds_claim("Nobody ever measured this at all.")
 TWO_FAULTS = together(UNCITED, quotes('"The agent kept 24 notes in its store"'))
