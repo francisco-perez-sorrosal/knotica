@@ -81,9 +81,11 @@ If the entry is committed but the claim cannot move, `end` refuses with `GIT_ERR
 
 ## How published work is judged
 
-Published work waits at its `loop/c/` name until the gate judges it. The gate runs on a topic switched on for the loop, or in a person's loop run. It judges a topic's work only from that topic's own runner, and only while the vault's checkout is on the default branch. With no frozen baseline for the topic it judges nothing, and the work keeps waiting.
+Published work waits at its `loop/c/` name until the gate judges it. The gate runs on a topic switched on for the loop, or in a person's loop run. It judges a topic's work only from that topic's own runner, and only while the vault's checkout is on the default branch. With no frozen baseline for the topic it evaluates and merges nothing. It still judges the floors, and the work keeps waiting unless a refusal below needs no evaluation.
 
-When the reading is not worse than the baseline, the merge does not conflict, and the merge guard allows every file, the gate makes one `--no-ff` merge commit of the published tip. The merge holds every commit of the work, so the default branch gains one commit for the session. The gate writes its own loop-state records as well, and they change no page or source. When the loop has a push remote, the gate pushes the default branch after a merge.
+The floors come first: four checks that call no model, on what the merge would land. Their verdict is recorded whatever it says. A failed floor refuses the work only when the topic's floors' switch is `on`, and then nothing is evaluated or billed. Work that cannot be merged is refused before the evaluation too. The floors judge again just before the merge when the wiki or the switch has changed. The [reference](reference.md#how-a-source-ends-at-the-gate) gives the whole order.
+
+When no failed floor refuses the work, the reading is not worse than the baseline, the merge does not conflict, and the merge guard allows every file, the gate makes one `--no-ff` merge commit of the published tip. The merge holds every commit of the work, so the default branch gains one commit for the session. The gate writes its own loop-state records as well, and they change no page or source. When the loop has a push remote, the gate pushes the default branch after a merge.
 
 Otherwise the gate keeps the work. It renames the branch to a `work/refused/` name, or to a `work/failed/` name when its evaluation raised, with every commit kept. It merges nothing. The [reference](reference.md#branch-names-and-the-gates-records) lists the reasons a refusal can name.
 
@@ -91,7 +93,7 @@ The gate judges a published tip once. No knotica unit adds a commit to published
 
 ## Rework refused work
 
-Refused and failed work stays under its own name. `begin` lists it as work awaiting rework, and the health check for it names claiming the item again as the fix.
+Refused and failed work stays under its own name. `begin` lists it as work awaiting rework, and the health check for it names claiming the item again as the fix. For work the floors judged, `begin` also shows which floors failed and their first findings.
 
 Claim the item again. The new claim starts from the newest refused or failed work of the item, and the answer names that work as `restored_from`. Make the fixes on the claim, then publish it. The gate judges the whole as one change.
 

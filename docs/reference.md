@@ -1137,7 +1137,7 @@ into it afterwards, so one judgement can add more than one commit.
   `gate_outcome` of a suggestion and the `awaiting_gate` and `awaiting_rework` items of `begin` carry it. An awaiting
   rework item also carries `refusal_reason`. `wiki_status` in one topic's scope, and each topic row of the overview,
   carry `floors`: `{switch, verdicts}`, with the newest verdict's row in the scoped `wiki_status`.
-- **`billed`.** The answers of `improve loop` with `--once` and of `run_eval` carry `billed`, true when an evaluation
+- **`billed`.** The answers of the `improve` tool's `run_once` and `run_eval` loop actions carry `billed`, true when an evaluation
   was asked. The source submission carries no `billed` key. `evaluation_asked` is an internal value that no answer
   shows.
 - **A record that cannot be read.** The gate stops with `RECORD_UNREADABLE`, names the file, and neither judges,
@@ -1153,7 +1153,8 @@ into it afterwards, so one judgement can add more than one commit.
   - A link in the log counts as a link to a page. A page of another topic also counts, so a change anywhere in the wiki
     can make a verdict out of date. It costs a judgement, never a model call.
   - A candidate that conflicts with the default branch has no merged result, so its floors read `doubtful` and name no
-    fault. The evaluation still measures the candidate alone, not the merged result.
+    fault. It is refused with no evaluation.
+  - The floors judge the merged result, but the evaluation still measures the candidate alone.
 
 ### The floors' verdicts: `improve floors`
 
@@ -1418,8 +1419,8 @@ it does not hold up the candidates behind it, and is not paid for again on each 
 | `refusal_reason` | What happened | `scalar` and `baseline_scalar` |
 |---|---|---|
 | `worse` | The reading is worse than the baseline. | the two numbers |
-| `merge_guarded` | The merge guard refuses a file the source changes (see [Merges knotica refuses](#merges-knotica-refuses)). | the two numbers |
-| `merge_conflicted` | The source conflicts with the default branch, or shares no history with it. | the two numbers |
+| `merge_guarded` | The merge guard refuses a file the source changes (see [Merges knotica refuses](#merges-knotica-refuses)). | `null` when known before the evaluation, which then does not run; the two numbers when found after it |
+| `merge_conflicted` | The source conflicts with the default branch, or shares no history with it. | `null` when known before the evaluation, which then does not run; the two numbers when found after it |
 | `evaluation_failed` | The evaluation ended with an error. | `null` |
 | `floors_failed` | The switch is `on` and a floor failed. The refusal names every floor that failed, with its count. | `null` when refused before the evaluation; the two numbers when refused after it |
 | `suggestion_not_approved` | No approved suggestion stands behind the source any more. This is looked up before the evaluation, which then does not run, and again before the merge. | `null`, or the two numbers when it was found before the merge |
@@ -2197,18 +2198,20 @@ A session's work moves through four names:
 
 The gate judges published work only on the topic's own runner, and only when the vault's checkout is on its default branch. A pass records, in order:
 
-1. An `evaluating` record, a loop-state commit, before the evaluation.
-2. A pass: one `--no-ff` merge commit of the published tip, which holds every commit of the work, then one verdict record. When the loop has a push remote, the pass pushes the default branch.
-3. A refusal: the work is renamed to its refused or failed name with every commit kept, then one verdict record. No merge is made.
+1. The floors' verdict on the work, before anything is evaluated (see [the order](#how-a-source-ends-at-the-gate)).
+2. An `evaluating` record, a loop-state commit, before the evaluation. Work refused before the evaluation has none.
+3. A pass: one `--no-ff` merge commit of the published tip, which holds every commit of the work, then one verdict record. When the loop has a push remote, the pass pushes the default branch.
+4. A refusal: the work is renamed to its refused or failed name with every commit kept, then one verdict record. No merge is made.
 
-A verdict record removes the work's cursor entry. A republication of an unchanged tip therefore gets judged again. A refusal's reason is one of four, in this order:
+A verdict record removes the work's cursor entry. A republication of an unchanged tip therefore gets judged again. A refusal's reason is one of these:
 
+- `floors_failed`: the topic's floors' switch is `on` and a floor failed, before the evaluation or again just before the merge.
 - `worse`: the reading is worse than the baseline.
 - `merge_guarded`: the merge guard refuses a file the work changes.
 - `merge_conflicted`: the merge conflicts on content with the default branch, and is aborted, or the work shares no history with it.
 - `evaluation_failed`: the evaluation raised. The work is kept under the failed name.
 
-A session reads the first three alike, as `refused`, and `evaluation_failed` as a failed evaluation.
+A session reads all but the last alike, as `refused`, and `evaluation_failed` as a failed evaluation.
 
 ### Limits
 
@@ -2218,7 +2221,7 @@ These limits hold for the protocol as built. Each is a property of the design, n
 - **A claim excludes claims, not writers.** A second claim of an item is refused. Anyone who knows an open claim's handle can still write on it or end it. Principals are declared by the caller, not proven.
 - **A live session and an abandoned one look the same.** An open claim is recommended first to the next session, whoever made it, and whether it was kept open on purpose or left by a session that never ended. Its holder is known only from the principal block of its own commits, so a claim with no commits names no holder. When two sessions run on one topic at the same time, the second session's `begin` recommends the first session's open claim.
 - **One machine.** Claims are branches of the vault's local repository and are never pushed. Until pushing and fetching a vault is built, a shared vault has one writing machine at a time.
-- **The gate judges only when it runs.** It runs on a topic switched on for the loop, or in a person's loop run. With no frozen baseline it judges nothing, and published work waits until it does.
+- **The gate judges only when it runs.** It runs on a topic switched on for the loop, or in a person's loop run. With no frozen baseline it evaluates and merges nothing: a pass judges the floors of the next waiting candidate and records the verdict, and refuses it when the floors' switch is `on` and a floor failed, or when it cannot be merged. Other published work waits for a baseline.
 - **"Judged once".** An item that spans several sessions, each ending with `keep_open`, is judged once, when one of them publishes it. Published work is judged once because no knotica unit adds a commit to it. A commit made on it by hand makes the gate judge it again.
 - **`end` judges no content.** It does not judge whether the work item is done or whether the entry is true. Only a goal's check closes a goal, and only the gate merges published work. `end` also does not predict a conflict between published work and the default branch. The gate refuses a merge that conflicts, and keeps the work.
 - **An interrupted end.** If an `end` with the outcome `publish` fails between the entry's commit and the claim's move (a crash, or a killed process), the entry stays committed and the claim stays open, and the next `begin` recommends that claim first. Every refusal comes before anything is written or moved.

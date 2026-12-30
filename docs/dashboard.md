@@ -419,7 +419,8 @@ bills on an explicit second confirm (the server-nonce two-phase flow) — never 
    them as a state list (branch name and a right-aligned sha), each pending row carrying a
    **Show query.md diff** toggle; **Gate next candidate now** is a billed, two-phase action behind
    a `billed` chip. Requires a frozen baseline and a pending candidate. The **FLOORS** card lists the topic's recorded
-   verdicts, newest first: outcome, what was judged, when, what became of it, the failed floors and the id. Its states:
+   verdicts, newest first: outcome, what was judged, when, what became of it and the failed floors. The command beneath names the newest
+   verdict's id. Its states:
    a spinner while it reads; `Verdicts could not be read` with the reason when the read fails; `No candidate has been
    judged yet` when the topic has no record and none is unreadable; the rows otherwise, with `N records could not be
    read` beneath when some are skipped. An outcome shows a word and an icon: `failed` (blocked), `doubtful` (warning),

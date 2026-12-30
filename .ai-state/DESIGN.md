@@ -461,11 +461,11 @@ policy=best and scalar>baseline? ratchet : compare → regressed? classify fault
 the arena unless every regressed question is knowledge-cause → gate: poll_once → one pending loop/c/*
 tip → evaluate on a clone → keep or discard`.
 
-**Judging a content candidate** (planned, step 3.1, part two). `the point it forked from, and the trials at the
-default branch's tip → two snapshots by object id (no clone, no lock) → the four floors and the sizes → the
-verdict record on the default branch → failed and the topic's floors' switch on? refuse and keep, with no
-evaluation : no frozen baseline? wait : evaluate on a clone, compare, land or keep as today → what became of it,
-in the same record`. A commit of a vault's history is judged by the same function against its first parent, and
+**Judging a content candidate** (step 3.1). `the default branch's tip, and the candidate merged into it in a
+throwaway clone (no lock) → two snapshots by object id → the four floors and the sizes → the verdict record on the
+default branch → cannot be merged? refuse and keep : failed and the topic's floors' switch on? refuse and keep, both
+with no evaluation : no frozen baseline? wait : evaluate on a clone, compare → the wiki or the switch changed since?
+judge again → land or keep → what became of it, in the same record`. A commit of a vault's history is judged by the same function against its first parent, and
 nothing is written (part one).
 
 ### Baseline transitions
@@ -614,12 +614,12 @@ here rather than restating this paragraph.
 - **A generated vault has one writer.** The catalog is a vault knotica generates: only its build writes it, and `VaultTransaction` refuses every other operation on a vault holding the catalog's stamp, where the commit is made (`dec-172`). It is data, like every vault; its content is derived from the knowledge vaults' committed state and rebuilt, never edited.
 - **The configuration names the catalog.** `config.toml` gains a top-level `catalog_vault` beside `default_vault`, written only by the person-only act that creates the catalog; it never names the default vault, which every route that sets `default_vault` refuses. It is configuration, not new local state (rule D1): the catalog's content and history live in its git vault.
 
-### Proposed for step 3.1 (design of 2026-12-26), planned
+### A candidate's floors are judged before it is evaluated
 
-*(`Status: Planned`, until each part lands. No invariant above is moved; one is added.)*
+*(`Status: Built`, step 3.1. No invariant above is moved; one is added.)*
 
-- **A candidate that carries content is judged by the floors before any billed evaluation.** A floor calls no model, reads no clock and writes nothing: it is a function of two states of the vault. Its verdict is recorded on the default branch whatever it says. A failed floor refuses only on a topic whose floors' switch a person turned on, and what a floor cannot decide asks for a look and never refuses. To be held by a fitness test over the package's imports, by the acceptance scenarios of the gate and by the write path's refusal of the switch's operation to anyone but a person (`dec-draft-4066cbd2`, `dec-draft-6448be23`, `dec-draft-b80f3a23`).
-- **The merge guard's list grows by two in part two:** a topic's floors' switch and any verdict record. The repair never restores either (`dec-draft-465ac657`, `dec-draft-b80f3a23`).
+- **A candidate that carries content is judged by the floors before any billed evaluation.** A floor calls no model, reads no clock and writes nothing: it is a function of two states of the vault, the default branch and what the merge would land. Its verdict is recorded on the default branch whatever it says. A failed floor refuses only on a topic whose floors' switch a person turned on, and what a floor cannot decide asks for a look and never refuses. Held by a fitness test over the package's imports, by the acceptance scenarios of the gate and by the write path's refusal of the switch's operation to anyone but a person (`dec-draft-4066cbd2`, `dec-draft-6448be23`, `dec-draft-b80f3a23`).
+- **The merge guard's list holds two more:** a topic's floors' switch and any verdict record. The repair never restores either (`dec-draft-465ac657`, `dec-draft-b80f3a23`).
 
 ### Every commit names its principal; human touches are read from history
 
@@ -692,12 +692,15 @@ The goals harness's eight decisions (roadmap step 2.1, built) are proposed draft
 - `dec-159`: the progress journal is kept per topic.
 - `dec-150`: the goals and session-layer surface.
 
-The deterministic floors' six decisions (roadmap step 3.1, part one built) are proposed drafts:
+The deterministic floors' decisions (roadmap step 3.1, built) are proposed drafts:
 
 - `dec-draft-4066cbd2`: the floors are pure functions over two git trees, and lint reads a commit through a read-only store.
 - `dec-draft-6448be23`: one content gate judges work and source candidates, the floors first.
 - `dec-draft-465ac657`: a verdict is one record for each thing judged, named by what decided it, and kept for good.
 - `dec-draft-b80f3a23`: whether a failed floor refuses is a switch of its own for each topic, turned by a person.
 - `dec-draft-b1098839`: what each floor decides, the version of its rules, and that only a trial a person applied clears a lost source.
+- `dec-draft-bd7ec431`: the floors judge what would land, the candidate merged into the default branch's newest commit.
+- `dec-draft-9f9a9635`: an evaluation that ended gives its candidate an ending in the same pass.
+- `dec-draft-3f15bce1`: the floors are one `improve` verb and one replay command.
 
 <!-- aac:end -->
