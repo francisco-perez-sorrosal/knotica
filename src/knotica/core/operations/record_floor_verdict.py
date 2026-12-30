@@ -9,7 +9,8 @@ lock. One already kept stands, whoever judges the same things again; only its fa
 replaced, and fields a newer build stored stay. A record this build cannot read is refused with
 ``RECORD_UNREADABLE`` and never written over: it may hold a failure. So is one the work tree does
 not hold as it was committed. Two things alone may differ there, because a writer killed before
-its commit leaves them: a verdict no commit holds, and another fate. The next call commits its own.
+its commit leaves them: a verdict no commit holds, and another fate. The next call commits its own;
+one left staged is put back first, by whoever takes the vault's lock next.
 The commit's title, and so the log, names the verdict and its outcome and never quotes a finding.
 """
 
@@ -34,6 +35,7 @@ from knotica.core.floors.recorded import (
 )
 from knotica.core.floors.verdict import Floor, Outcome
 from knotica.core.kept_whole import Parsed
+from knotica.core.leftover_verdicts import but_for_the_fate
 from knotica.core.operation_classes import TransactionOperation
 from knotica.core.operations.hot_write import refuse_off_default_branch
 from knotica.core.page import TopicNotFoundError
@@ -165,7 +167,7 @@ def _stored(
     if left is None:
         gone = UnreadableRecord(path, "its file is gone from the work tree", way_out)
         raise record_unreadable(gone)
-    if _but_for_the_fate(left.raw) != _but_for_the_fate(kept.raw):
+    if but_for_the_fate(left.raw) != but_for_the_fate(kept.raw):
         changed = UnreadableRecord(path, "its file holds changes no commit has", way_out)
         raise record_unreadable(changed)
     return kept, left
@@ -186,10 +188,6 @@ def _in_work_tree(store: VaultStore, path: str, way_out: str) -> Parsed[VerdictR
     if isinstance(record, UnreadableRecord):
         raise record_unreadable(replace(record, way_out=record.way_out or way_out))
     return Parsed(record, json.loads(text))
-
-
-def _but_for_the_fate(stored: Mapping[str, Any]) -> dict[str, Any]:
-    return {name: value for name, value in stored.items() if name != "fate"}
 
 
 # --- what is written ----------------------------------------------------------------------------------

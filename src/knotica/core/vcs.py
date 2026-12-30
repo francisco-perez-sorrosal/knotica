@@ -29,6 +29,7 @@ import subprocess
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from knotica.core.operation_classes import (
@@ -77,6 +78,10 @@ _CLONE_COMMITTER_NAME = "knotica eval harness"
 _CLONE_COMMITTER_EMAIL = "eval@knotica.invalid"
 
 _GIT_COMMAND_TIMEOUT_SECONDS = 60.0
+
+#: How git's raw comparison spells a path that is not there, and a plain file.
+_NO_FILE_MODE = "000000"
+_PLAIN_FILE_MODE = "100644"
 
 
 class GitError(Exception):
@@ -633,6 +638,36 @@ class VaultVcs(
                 output=complaint,
             )
         return result.stdout
+
+
+@dataclass(frozen=True)
+class StagedFile:
+    """A plain file staged otherwise than ``HEAD`` holds it, by the ids of the two contents.
+
+    ``held_id`` is ``None`` where ``HEAD`` holds nothing at the path.
+    """
+
+    path: str
+    object_id: str
+    held_id: str | None
+
+
+def staged_files(vcs: VaultVcs) -> list[StagedFile]:
+    """Return each plain file added or changed in the index of ``vcs``, in one git call (read-only).
+
+    A removal, a link, a change of mode and a path in conflict are left out. A name that is not
+    UTF-8 is written with escapes. Raises :class:`GitError` when git cannot compare the two.
+    """
+    compared = ["diff-index", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD"]
+    fields = vcs._run_bytes(compared).split(b"\0")[:-1]
+    found = []
+    for told, name in zip(fields[::2], fields[1::2], strict=True):
+        held_mode, mode, held_id, object_id, _ = told.decode().removeprefix(":").split()
+        if mode == _PLAIN_FILE_MODE and held_mode in (_NO_FILE_MODE, _PLAIN_FILE_MODE):
+            path = name.decode("utf-8", errors="backslashreplace")
+            held = None if held_mode == _NO_FILE_MODE else held_id
+            found.append(StagedFile(path, object_id, held))
+    return found
 
 
 @contextmanager

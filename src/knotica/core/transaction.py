@@ -49,15 +49,14 @@ Invariants (each is load-bearing; the module structure makes them evident):
   they find under the lock, as a crash's remnant; given ``refuse_a_merge``, they refuse one
   instead (``GIT_ERROR``, the lock released), at both reads and before the floor, and the heal
   aborts none. Nested in a live span the option changes nothing: its own merge may be in flight.
-* **Writes are buffered, then applied at exit.** :meth:`VaultTransaction.write`
-  only records intent (scrubbing the content as it does). Nothing touches the
-  filesystem until the block exits cleanly, which keeps the window between the
-  first byte written and the commit as small as possible.
-* **The touched-paths list is the single source for both commit and rollback.**
-  ``_finalize`` appends each path to one list *as it is physically written*;
-  the commit stages exactly that list, and a failure rolls back exactly that
-  list. Commit scope and rollback scope cannot diverge because they are the
-  same variable.
+* **A verdict's record a dead writer left staged stops no merge.** Both entries put it back as
+  ``HEAD`` holds it (:mod:`knotica.core.leftover_verdicts`); any other staged path is left alone.
+* **Writes are buffered, then applied at exit.** :meth:`VaultTransaction.write` only records
+  intent (scrubbing the content as it does). Nothing touches the filesystem until the block
+  exits cleanly, which keeps the window between the first byte written and the commit small.
+* **The touched-paths list is the single source for both commit and rollback.** ``_finalize``
+  appends each path to one list *as it is physically written*; the commit stages exactly that
+  list, and a failure rolls back exactly that list: their scopes cannot diverge.
 * **Foreign content is invisible.** Staging and rollback are path-scoped via
   :class:`~knotica.core.vcs.VaultVcs` (which has no add-all and no
   ``reset --hard`` at all), so a concurrent edit to any file the transaction
@@ -70,20 +69,15 @@ Invariants (each is load-bearing; the module structure makes them evident):
   retrying an operation after a transport failure never dirties the audit log.
   A declared log re-render (:meth:`VaultTransaction.rewrite_log`) is itself an
   effective mutation, so it makes the transaction effective on its own.
-* **A title can never forge a wikilink.** The ``title`` slot is the one
-  transaction input made of free, caller-supplied prose, and it lands in two
-  shared places: the commit subject and the vault-root ``log.md`` entry.
-  ``log.md``'s folder family is *scored*, so a ``[[page]]`` surviving into a
-  title is indexed as a genuine inbound link and quietly de-orphans the page
-  the caller merely mentioned -- dropping a ``PAGE_ORPHANED`` finding and
-  moving the ``lint_violations`` leg of the eval scalar, silently and
-  permanently under a ratcheting baseline. Neutralizing here rather than in
-  each operation is what makes the guarantee total: every mutating operation,
-  present and future, reaches the log through this one constructor.
-* **Redaction is always loud.** Content passes through
-  :func:`~knotica.core.scrub.scrub` at declaration time; every redaction is
-  reported on the result (with spans located in the caller's original text),
-  even when the transaction turns out to be a no-op.
+* **A title can never forge a wikilink.** The ``title`` slot is free, caller-supplied prose, and
+  it lands in the commit subject and in the vault-root ``log.md``, whose folder family is
+  *scored*: a ``[[page]]`` surviving there is indexed as a genuine inbound link and de-orphans
+  the page the caller merely mentioned, dropping a ``PAGE_ORPHANED`` finding and moving the
+  ``lint_violations`` leg of the eval scalar, silently and permanently under a ratcheting
+  baseline. Neutralized in this one constructor, it holds for every operation there will be.
+* **Redaction is always loud.** Content passes through :func:`~knotica.core.scrub.scrub` at
+  declaration time; every redaction is reported on the result (with spans located in the
+  caller's original text), even when the transaction turns out to be a no-op.
 * **The lock always targets the canonical vault, even for a worktree-scoped
   transaction.** The optional ``work_dir`` argument redirects commit and
   rollback to a git worktree's own branch (a source-candidate ingest
@@ -110,10 +104,12 @@ from typing import Literal, NoReturn
 
 from knotica.core import autonomy, writer_floor
 from knotica.core.autonomy import Acting
+from knotica.core.best_effort import best_effort
 from knotica.core.catalog.guard import refuse_a_span, refuse_unless_build
 from knotica.core.capabilities import INSTRUMENT_OPERATIONS
 from knotica.core.errors import ErrorCode, KnoticaError, KnoticaWarning, secret_scrubbed_warning
 from knotica.core.kept_whole import Unreadable, read_for_rewrite
+from knotica.core.leftover_verdicts import leftover_verdicts
 from knotica.core.lock import (
     DEFAULT_ACQUIRE_TIMEOUT_SECONDS,
     LockBusyError,
@@ -203,6 +199,10 @@ def _heal(vcs: VaultVcs, refusal: MergeRefusal | None) -> None:
     """Clear a crash's remnant under the lock; a caller that refuses a merge aborts none."""
     heal = vcs.heal_git_mutation_state if refusal is None else vcs.clear_stale_index_lock
     heal()
+    # What git cannot tell or put back here, the write or the merge that meets it names.
+    with best_effort(swallow=GitError):
+        for path in leftover_verdicts(vcs):
+            vcs.rollback_paths([path], "HEAD")
 
 
 def _refuse_instrument_to_a_non_person(
