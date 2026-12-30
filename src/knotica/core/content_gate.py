@@ -16,8 +16,12 @@ The rules every kind is held to stand here, not in the kinds:
   checkout before anything moves. A candidate the vault cannot end now waits as it was.
 * **the verdict is on record before anything is billed**, and the record takes the ending before
   the candidate leaves its name: a pass killed between the two leaves a candidate the next pass
-  ends again, never a record that says it waits when it is gone. A failed floor only reports.
+  ends again, never a record that says it waits when it is gone.
   Which verdict stands, and how it is kept, is :mod:`knotica.core.content_verdict`.
+* **a failed floor refuses only with the topic's switch on**, and then it is asked before the
+  evaluation, so nothing is billed, and once more before the merge, where the refusal keeps the
+  reading. With the switch off it only reports. A look refuses nothing, and neither does a
+  failure of what the default branch already holds.
 * **what lands is what was judged.** An evaluation takes minutes, so a candidate that is about to
   land is judged as things stand then, and once more under the lock. Only a wiki or a switch that
   moved makes another verdict, or a merge that could not be made before; the newest one takes the
@@ -98,10 +102,15 @@ __all__ = [
 
 @dataclass(frozen=True)
 class Refusal:
-    """Why a candidate is refused: its reason, and the cause in words."""
+    """Why a candidate is refused: its reason, and the cause in words.
+
+    ``sentence`` says the cause to who reads it away from the reason, where ``detail`` alone does
+    not.
+    """
 
     reason: RefusalReason
     detail: str
+    sentence: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,8 +209,12 @@ def judge_candidate(
             return _left_as_it_is(candidate, elsewhere, evaluated=False)
         require_default_checkout(runner)
         judged = on_record(runner, judged)
+        if judged.failed_floors:
+            # Judged before the lock was taken: the wiki or the switch may have moved since.
+            judged = on_record(runner, standing_verdict(runner, candidate))
         has_baseline = state.baseline_scalar is not None
-        refusal = candidate.refused_before() if has_baseline else None
+        refusal = _failed_before_the_evaluation(runner, judged)
+        refusal = refusal or (candidate.refused_before() if has_baseline else None)
         refusal = refusal or _known_not_to_merge(runner, candidate, judged)
         if refusal is not None:
             stored_now = _state_to_end_on(runner, state, candidate)
@@ -238,7 +251,11 @@ def _waits_for_a_baseline(candidate: ContentKind, judged: VerdictRecord) -> Loop
 
 def _failed_floors(judged: VerdictRecord) -> str:
     """The failed floors as a person reads them, empty when none failed."""
-    return ", ".join(floor.value.replace("_", " ") for floor in judged.failed_floors)
+    return ", ".join(_floors_in_words(judged))
+
+
+def _floors_in_words(judged: VerdictRecord) -> list[str]:
+    return [floor.value.replace("_", " ") for floor in judged.failed_floors]
 
 
 def _naming_the_failed_floors(message: str, judged: VerdictRecord) -> str:
@@ -248,6 +265,52 @@ def _naming_the_failed_floors(message: str, judged: VerdictRecord) -> str:
         return message
     why_only_said = " (the switch is off)" if judged.switch == "off" else ""
     return f"{message}; floors failed: {failed}{why_only_said}"
+
+
+def _is_refused_by_a_floor(runner: LoopRunner, judged: VerdictRecord) -> bool:
+    """Whether the verdict that stands refuses its candidate. Under the lock.
+
+    What the default branch already holds is not refused: its verdict only reports.
+    """
+    if not judged.failed_floors or judged.switch != "on":
+        return False
+    vcs = runner._vcs
+    return not vcs.is_ancestor(judged.verdict.commit, vcs.default_ref())
+
+
+def _failed_before_the_evaluation(runner: LoopRunner, judged: VerdictRecord) -> Refusal | None:
+    if not _is_refused_by_a_floor(runner, judged):
+        return None
+    sentence = f"{_that_failed(judged)}; no evaluation was asked"
+    return Refusal("floors_failed", _failed_floors(judged), sentence)
+
+
+def _failed_since_the_evaluation(
+    runner: LoopRunner,
+    before: VerdictRecord,
+    judged: VerdictRecord,
+    outcome: EvalOutcome,
+    baseline: float,
+) -> Refusal | None:
+    """The refusal of a candidate that reads well and that a floor fails now, naming what moved.
+
+    ``before`` is the verdict its evaluation was asked under, which refused nothing.
+    """
+    if not _is_refused_by_a_floor(runner, judged):
+        return None
+    failed = _that_failed(judged)
+    if judged.wiki_digest != before.wiki_digest:
+        failed = f"{failed} against the wiki as it stands now"
+    if judged.switch != before.switch:
+        failed = f"{failed}, and the floors' switch was turned on while it was evaluated"
+    said = f"{failed}; the evaluation had read {outcome.scalar:.4g} against {baseline:.4g}"
+    return Refusal("floors_failed", said, said)
+
+
+def _that_failed(judged: VerdictRecord) -> str:
+    """The failed floors as the start of a sentence: ``a, b and c failed``."""
+    *others, last = _floors_in_words(judged)
+    return f"{', '.join(others)} and {last} failed" if others else f"{last} failed"
 
 
 def _known_not_to_merge(
@@ -297,12 +360,12 @@ def end_evaluated(
             return _refuse(runner, stored_now, candidate, worse, outcome, judged)
         if again is not None:
             on_record(runner, again)
-        judged = on_record(runner, standing_verdict(runner, candidate))
-        merged = MergedFate(
-            state="merged",
-            scalar=float(outcome.scalar),
-            baseline_scalar=float(stored_now.baseline_scalar or 0.0),
-        )
+        before, judged = judged, on_record(runner, standing_verdict(runner, candidate))
+        baseline = float(stored_now.baseline_scalar or 0.0)
+        failed = _failed_since_the_evaluation(runner, before, judged, outcome, baseline)
+        if failed is not None:
+            return _refuse(runner, stored_now, candidate, failed, outcome, judged)
+        merged = MergedFate(state="merged", scalar=float(outcome.scalar), baseline_scalar=baseline)
         landed = candidate.land(stored_now, outcome, lambda: record_ending(runner, judged, merged))
         if isinstance(landed, Refusal):
             return _refuse(runner, stored_now, candidate, landed, outcome, judged)
@@ -412,13 +475,15 @@ def _refuse(
             title=kept.title,
             error=kept.error,
         )
+    # A refusal by the floors has named them.
+    by_a_floor = refusal.reason == "floors_failed"
     return LoopCycleResult(
         acted=True,
         branch=candidate.branch,
         sha=candidate.sha,
         decision=LoopDecision.fail,
         scalar=None if outcome is None else float(outcome.scalar),
-        message=_naming_the_failed_floors(kept.message, judged),
+        message=kept.message if by_a_floor else _naming_the_failed_floors(kept.message, judged),
         floors_verdict=judged,
         refusal_reason=refusal.reason,
         evaluation_asked=evaluated,

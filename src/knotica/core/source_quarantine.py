@@ -154,7 +154,7 @@ def _refused_outcome(
         "scalar": None if outcome is None else float(outcome.scalar),
         "baseline_scalar": None if outcome is None else float(state.baseline_scalar or 0.0),
         "ref": quarantine,
-        "reason": refusal.detail if worse else f"{named}: {refusal.detail}",
+        "reason": refusal.sentence or (refusal.detail if worse else f"{named}: {refusal.detail}"),
         "regressed_questions": list(regressed),
     }
     if worse:

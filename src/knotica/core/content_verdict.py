@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -104,8 +104,9 @@ def _has_its_verdict(
     A commit the default branch holds keeps the verdict it has, whatever changed since. Any other
     must have a record under today's rules and switch that says it waits: with none but those of an
     ending, a pass died before the candidate left its name, or it was published again. And one that
-    waits though it cannot be merged is one whose pass died before it ended it. A damaged record
-    named for the commit is never passed by: taking the candidate up answers it.
+    waits though it cannot be merged, or though a floor refuses it, is one whose pass died before
+    it ended it. A damaged record named for the commit is never passed by: taking the candidate up
+    answers it.
     """
     named_for_it = f"{replay_id(runner._topic, sha)}."
     if any(PurePosixPath(one.path).name.startswith(named_for_it) for one in kept.unreadable):
@@ -115,12 +116,26 @@ def _has_its_verdict(
         one for one in its if one.verdict.rules_version == RULES_VERSION and one.switch == switch
     ]
     waits = any(isinstance(one.fate, WaitingFate) for one in today)
-    if waits and not had_no_merged_result(today[0]):
+    may_be_refused = switch == "on" and any(one.failed_floors for one in today)
+    if waits and not may_be_refused and not had_no_merged_result(today[0]):
         return True
     vcs = runner._vcs
     if its and vcs.is_ancestor(sha, vcs.default_ref()):
         return True
-    return waits and cannot_merge(runner, sha) is None
+    if may_be_refused and _now_or_last(runner, today).failed_floors:
+        return False
+    return waits and (not had_no_merged_result(today[0]) or cannot_merge(runner, sha) is None)
+
+
+def _now_or_last(runner: LoopRunner, kept: Sequence[VerdictRecord]) -> VerdictRecord:
+    """Of one commit's verdicts, newest first: the one on the wiki as it is now, else the newest.
+
+    The newest alone would not do: once the wiki is back where an older verdict passed, one that
+    failed since would have its candidate taken up on every pass, and none behind it.
+    """
+    vcs = runner._vcs
+    wiki = trial_merge.wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
+    return next((one for one in kept if one.wiki_digest == wiki), kept[0])
 
 
 def opening_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
