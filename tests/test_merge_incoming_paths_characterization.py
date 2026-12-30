@@ -131,14 +131,17 @@ def _is_a_git_control_file(path: str) -> bool:
 
 
 @pytest.fixture
-def incoming_merges(monkeypatch: pytest.MonkeyPatch) -> list[IncomingMerge]:
-    """Record, before git merges it, what every merge the product makes would bring in."""
+def incoming_merges(monkeypatch: pytest.MonkeyPatch, template_vault: Path) -> list[IncomingMerge]:
+    """Record, before git merges it, what every merge the product makes would bring in.
+
+    The merges into the vault: the gate also tries one in a clone it throws away."""
     merges: list[IncomingMerge] = []
     real_merge_branch = RealVaultVcs.merge_branch
 
     def recording_merge_branch(self: RealVaultVcs, branch: str, **kwargs: Any) -> str:
-        paths = _incoming_paths(self.root, branch)
-        merges.append(IncomingMerge(kwargs["operation"], branch, paths))
+        if self.root.resolve() == template_vault.resolve():
+            paths = _incoming_paths(self.root, branch)
+            merges.append(IncomingMerge(kwargs["operation"], branch, paths))
         return real_merge_branch(self, branch, **kwargs)
 
     monkeypatch.setattr(RealVaultVcs, "merge_branch", recording_merge_branch)

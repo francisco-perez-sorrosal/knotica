@@ -28,6 +28,7 @@ it, mirroring ``loop.py``'s own discipline.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,7 @@ from knotica.core.branch_namespaces import (
     RESULT_BRANCH_PREFIX,
     _parse_candidate_branch,
     classify_candidate,
+    quarantine_branch_name,
     suggestion_id_from_branch,
 )
 from knotica.core.best_effort import best_effort
@@ -57,6 +59,7 @@ from knotica.core.content_gate import (
     require_default_checkout,
 )
 from knotica.core.errors import KnoticaError
+from knotica.core.floors.recorded import SourceSubject
 from knotica.core.gate_inputs import INPUTS_KEY
 from knotica.core.loop_state import LoopState, empty_loop_state, verdict_against
 from knotica.core.metrics import metrics_path
@@ -109,6 +112,12 @@ class SourceCandidate:
         """The topic and the ``id8`` of the suggestion the branch's name carries."""
         return _parse_candidate_branch(self.branch)
 
+    def subject(self) -> SourceSubject:
+        """Its suggestion, or what its name says of one when no single suggestion has that name."""
+        found = _suggestion_behind(self.runner, *self._named)
+        named = self._named[1] if found is None else found.suggestion_id
+        return SourceSubject(kind="source", suggestion_id=named)
+
     def ended_elsewhere(self) -> str | None:
         """What to answer once ``branch`` is not at ``sha`` any more; ``None`` while it is."""
         return ended_by_another_pass(self.runner, self.branch, self.sha, "source")
@@ -126,7 +135,9 @@ class SourceCandidate:
         """An error with no words of its own is named by its type."""
         return Refusal("evaluation_failed", str(exc).strip() or type(exc).__name__)
 
-    def land(self, state: LoopState, outcome: EvalOutcome) -> Landed | Refusal:
+    def land(
+        self, state: LoopState, outcome: EvalOutcome, once_merged: Callable[[], object]
+    ) -> Landed | Refusal:
         """Merge the evaluated tip, record the pass, and advance the suggestion to ``ingested``.
 
         The suggestion is looked up again before the merge: ``apply_gate_outcome``'s own status
@@ -140,7 +151,7 @@ class SourceCandidate:
             if isinstance(found, Refusal):
                 return found
             wiki_before = runner._vcs.ref_sha(runner._vcs.default_ref())
-            message = self._merge(state, outcome)
+            message = self._merge(state, outcome, once_merged)
             if isinstance(message, Refusal):
                 return message
             # The landing checks out the default branch (or raises); re-verify before
@@ -149,7 +160,9 @@ class SourceCandidate:
             self._stamp_merged(state, outcome, found.suggestion_id)
         return Landed(message, wiki_before)
 
-    def _merge(self, state: LoopState, outcome: EvalOutcome) -> str | Refusal:
+    def _merge(
+        self, state: LoopState, outcome: EvalOutcome, once_merged: Callable[[], object]
+    ) -> str | Refusal:
         """Merge and record the pass, answering its words, or why the source cannot be merged.
 
         A merge git fails for a cause that says nothing about the source is recorded and raised,
@@ -164,6 +177,7 @@ class SourceCandidate:
                 raise merge_not_made(runner, state, branch, exc) from exc
             if isinstance(merged, CannotMerge):
                 return Refusal(merged.reason, merged.detail)
+            once_merged()
             return record_kept(runner, state, branch, sha, outcome, result_branch).message
 
     def _stamp_merged(self, state: LoopState, outcome: EvalOutcome, suggestion_id: str) -> None:
@@ -185,6 +199,9 @@ class SourceCandidate:
             },
             principal=gate_principal(runner.principal),
         )
+
+    def kept_at(self, _refusal: Refusal) -> str:
+        return quarantine_branch_name(*self._named)
 
     def keep(self, state: LoopState, refusal: Refusal, outcome: EvalOutcome | None) -> Kept:
         """Quarantine the source and leave its suggestion re-workable.

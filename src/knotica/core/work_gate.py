@@ -24,6 +24,7 @@ A ``work`` candidate is the work of one session, published by ``end`` at
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -44,6 +45,7 @@ from knotica.core.content_gate import (
     record_verdict,
     require_default_checkout,
 )
+from knotica.core.floors.recorded import WorkSubject
 from knotica.core.loop_state import LoopDecision, LoopStage, LoopState
 from knotica.core.vcs import GitError
 
@@ -71,6 +73,9 @@ class WorkCandidate:
         topic, _, leaf = self.branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")
         return topic, work_item_from_leaf(leaf)[0]
 
+    def subject(self) -> WorkSubject:
+        return WorkSubject(kind="work", work_item=self._named[1])
+
     def ended_elsewhere(self) -> str | None:
         """What to answer once ``branch`` is not at ``sha`` any more; ``None`` while it is."""
         return ended_by_another_pass(self.runner, self.branch, self.sha, "work")
@@ -84,7 +89,9 @@ class WorkCandidate:
     def failed(self, exc: BaseException) -> Refusal:
         return Refusal("evaluation_failed", str(exc))
 
-    def land(self, state: LoopState, outcome: EvalOutcome) -> Landed | Refusal:
+    def land(
+        self, state: LoopState, outcome: EvalOutcome, once_merged: Callable[[], object]
+    ) -> Landed | Refusal:
         """Merge the evaluated tip, drop its candidate name, and record the one verdict."""
         runner, branch = self.runner, self.branch
         # Nested in the gate's span, which it reuses; each ref move stands inside one of its own.
@@ -98,6 +105,7 @@ class WorkCandidate:
                 raise merge_not_made(runner, state, branch, exc) from exc
             if isinstance(merged, CannotMerge):
                 return Refusal(merged.reason, merged.detail)
+            once_merged()
             runner._safe_delete_branch(branch)
             record_verdict(
                 runner,
@@ -114,11 +122,14 @@ class WorkCandidate:
                 runner._vcs.push(runner._push_remote, default)
         return Landed(f"passed gate; merged {branch} into {default}")
 
+    def kept_at(self, refusal: Refusal) -> str:
+        root = failed_branch if refusal.reason == "evaluation_failed" else refused_branch
+        return root(*self._named, self.sha)
+
     def keep(self, _state: LoopState, refusal: Refusal, _outcome: EvalOutcome | None) -> Kept:
         """Rename the work to its refused or failed name, every commit kept."""
         runner, branch = self.runner, self.branch
-        root = failed_branch if refusal.reason == "evaluation_failed" else refused_branch
-        kept = root(*self._named, self.sha)
+        kept = self.kept_at(refusal)
         # Nested in the gate's span, which it reuses; the rename stands inside one of its own.
         with runner._mutation_span():
             if runner._vcs.branch_exists(kept):

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from datetime import time as _time_of_day
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from knotica.core import branch_namespaces
 from knotica.core.autonomy import Acting
@@ -47,6 +47,10 @@ from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.core.vault_layout import SCORED_FAMILIES, family_of
 from knotica.core.vcs import VaultVcs
 from knotica.store import LocalFSStore, VaultStore
+
+if TYPE_CHECKING:
+    from knotica.core.floors.recorded import VerdictRecord
+    from knotica.core.gate_inputs import RefusalReason
 
 __all__ = [
     "DEFAULT_BRANCH_PREFIX",
@@ -124,6 +128,13 @@ class LoopCycleResult:
     decision: LoopDecision
     scalar: float | None
     message: str
+    #: The floors' verdict on a content candidate, as recorded, and what became of the candidate.
+    floors_verdict: VerdictRecord | None = None
+    #: Why the pass refused a content candidate.
+    refusal_reason: RefusalReason | None = None
+    #: Whether an evaluation was asked for the candidate, whatever came of it. ``None`` where the
+    #: path does not say, which is every path but a content candidate's.
+    evaluation_asked: bool | None = None
 
 
 class LoopRunner:

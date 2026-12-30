@@ -31,11 +31,12 @@ from knotica.core.candidate_gate import (
     next_candidate,
     process_candidate,
 )
-from knotica.core.content_gate import end_evaluated
+from knotica.core.content_gate import end_evaluated, standing_verdict
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.goals.record import goals_path
 from knotica.core.loop import LoopDecision, wrap_harness_result
 from knotica.core.loop_state import LoopStage, read_loop_state, write_loop_state
+from knotica.core.operations.record_floor_verdict import record_floor_verdict
 from knotica.core.principal import SCHEDULED_LOOP_PRINCIPAL, Principal
 from knotica.core.records import MetricsComponents, MetricsRecord
 from knotica.core.vcs import MachineRecordMergeError, discarded_clone
@@ -231,13 +232,18 @@ def _publish(
     return published, commits_made
 
 
-def _judge(runner: LoopRunner, vault: Path, branch: str):
-    """The gate's verdict on ``branch`` as the loop reaches it: evaluate the tip, then judge."""
+def _judge(runner: LoopRunner, vault: Path, branch: str, *, recorded: bool = True):
+    """The gate's verdict on ``branch`` as the loop reaches it: evaluate the tip, then judge.
+    ``recorded`` is false where the vault cannot take the floors' verdict first."""
     sha = run_git(vault, "rev-parse", branch).strip()
     state = read_loop_state(LocalFSStore(vault), TOPIC)
     outcome = runner._evaluate(TOPIC, vault, sha)
     with discarded_clone(outcome.clone_root):
-        return end_evaluated(runner, state, WorkCandidate(runner, branch, sha), outcome)
+        candidate = WorkCandidate(runner, branch, sha)
+        judged = standing_verdict(runner, candidate)
+        if recorded:
+            record_floor_verdict(LocalFSStore(vault), vault, judged, principal=TEST_PRINCIPAL)
+        return end_evaluated(runner, state, candidate, outcome, judged)
 
 
 def _is_a_page_or_source(path: str) -> bool:
@@ -291,7 +297,7 @@ def test_the_other_commits_a_passing_gate_adds_change_no_page_or_source(
             template_vault, "show", "--no-renames", "--name-only", "--format=", commit
         ).split()
     ]
-    assert len(others) == 1, "one verdict record, not the source path's two"
+    assert len(others) == 3, "the floors' verdict, its ending and one record of the loop"
     assert [path for path in changed if _is_a_page_or_source(path)] == []
 
 
@@ -366,7 +372,7 @@ def test_a_topic_switched_off_refuses_an_unattended_gate_before_any_merge(
     before = VaultVcs(template_vault).head_sha()
 
     with pytest.raises(KnoticaError) as refused:
-        _judge(runner, template_vault, branch)
+        _judge(runner, template_vault, branch, recorded=False)
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).head_sha() == before
@@ -467,7 +473,7 @@ def test_worse_work_changes_neither_the_arena_nor_a_page_and_merges_nothing(
     ]
     assert _arena_state(template_vault) == arena
     assert [c for c in added if _is_merge(template_vault, c)] == []
-    assert len(added) == 1, "one verdict record"
+    assert len(added) == 3, "the floors' verdict, its ending and one record of the loop"
     assert [path for path in changed if _is_a_page_or_source(path)] == []
     assert not (template_vault / TOPIC / "three-pages-0.md").exists()
 

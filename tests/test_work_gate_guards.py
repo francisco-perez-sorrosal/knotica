@@ -31,8 +31,16 @@ from test_work_gate import (
 from knotica.core.goals.record import goals_path
 from knotica.core.branch_namespaces import failed_branch, published_branch, refused_branch
 from knotica.core.candidate_gate import belongs_to_another_topic, next_candidate, poll_once
-from knotica.core.content_gate import Kept, Landed, Refusal, end_failed, judge_candidate
+from knotica.core.content_gate import (
+    Kept,
+    Landed,
+    Refusal,
+    end_failed,
+    judge_candidate,
+    standing_verdict,
+)
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.floors.recorded import WorkSubject
 from knotica.core.lock import span_is_active
 from knotica.core.loop import LoopDecision
 from knotica.core.operations.create_topic import create_topic
@@ -137,7 +145,7 @@ def test_a_vault_off_its_default_branch_merges_nothing_and_moves_no_checkout(
     before = _tip(template_vault, default)
 
     with pytest.raises(KnoticaError) as refused:
-        _judge(runner, template_vault, branch)
+        _judge(runner, template_vault, branch, recorded=False)
 
     assert refused.value.code is ErrorCode.GIT_ERROR
     assert vcs.current_branch() == PERSON_BRANCH
@@ -157,7 +165,7 @@ def test_a_vault_off_its_default_branch_keeps_worse_work_where_it_is(
     run_git(template_vault, "checkout", "-q", "-b", PERSON_BRANCH, vcs.default_branch())
 
     with pytest.raises(KnoticaError) as refused:
-        _judge(runner, template_vault, branch)
+        _judge(runner, template_vault, branch, recorded=False)
 
     assert refused.value.code is ErrorCode.GIT_ERROR
     assert vcs.current_branch() == PERSON_BRANCH
@@ -213,9 +221,11 @@ def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_t
     branch = published_branch(OTHER_TOPIC, "three-pages", tip)
     run_git(template_vault, "branch", branch, tip)
     state = read_loop_state(LocalFSStore(template_vault), TOPIC)
+    candidate = WorkCandidate(runner, branch, tip)
+    judged = standing_verdict(runner, candidate)
 
     with pytest.raises(KnoticaError) as refused:
-        end_failed(runner, state, WorkCandidate(runner, branch, tip), RuntimeError("it failed"))
+        end_failed(runner, state, candidate, RuntimeError("it failed"), judged)
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).branch_exists(branch)
@@ -312,6 +322,9 @@ class _Kind:
     def _note(self, what: str) -> None:
         self.asked.append((what, span_is_active(self.vault)))
 
+    def subject(self) -> WorkSubject:
+        return WorkSubject(kind="work", work_item="three-pages")
+
     def ended_elsewhere(self) -> str | None:
         """Noted only where a test says what to answer, one answer for each time it is asked."""
         if not self.elsewhere:
@@ -329,10 +342,15 @@ class _Kind:
     def failed(self, exc: BaseException) -> Refusal:
         return Refusal("evaluation_failed", str(exc))
 
-    def land(self, _state: object, _outcome: object) -> Landed | Refusal:
+    def land(
+        self, _state: object, _outcome: object, _once_merged: Callable[[], object]
+    ) -> Landed | Refusal:
         self._note("land")
         self.while_landing()
         return self.lands
+
+    def kept_at(self, _refusal: Refusal) -> str:
+        return "kept/here"
 
     def keep(self, _state: object, refusal: Refusal, _outcome: object) -> Kept:
         self._note(f"keep, {refusal.reason}")

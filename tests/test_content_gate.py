@@ -1,4 +1,4 @@
-"""The one order of the content gate, as a source goes through it.
+"""The one order of the content gate: as a source goes through it.
 
 A source is evaluated, landed or kept by the same order as published work. What a source has of its
 own stands here: the words and the commits each of its endings leaves, the pass that finds the
@@ -34,6 +34,7 @@ from test_source_endings import (
 from test_work_gate import _gate, _publish
 from test_work_gate_guards import _a_kind, _in_the_order
 
+from knotica.core.floors.recorded import read_verdicts
 from knotica.core.lock import span_is_active
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import loop_state_path
@@ -58,6 +59,8 @@ class _Ending:
     message: str
 
 
+_JUDGED = "gate: knotica(floors_verdict): {topic} — {verdict} {outcome}"
+_VERDICT = "gate: knotica(floors_verdict): {topic} — {verdict}"
 _EVALUATING = "human: knotica(loop): {topic} — evaluating {branch}"
 _MERGING = "human: knotica(loop): {topic} — merging {branch}"
 _STAMPED_REFUSED = "gate: knotica(suggestion_review): {topic} — gate refused suggestion {id8}"
@@ -87,9 +90,11 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
             _nothing,
             _Ending(
                 (
+                    _JUDGED,
                     _EVALUATING,
                     _MERGING,
                     "gate: Merge branch '{result}'",
+                    f"{_VERDICT} merged",
                     "human: knotica(loop): {topic} — kept {branch} scalar=0.9500",
                     "gate: knotica(suggestion_review): {topic} — gate merged suggestion {id8}",
                 ),
@@ -102,7 +107,13 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
             evaluating(WORSE),
             _nothing,
             _Ending(
-                (_EVALUATING, _STAMPED_REFUSED, f"{_RECORDED_REFUSED} scalar=0.1000"),
+                (
+                    _JUDGED,
+                    _EVALUATING,
+                    f"{_VERDICT} refused worse",
+                    _STAMPED_REFUSED,
+                    f"{_RECORDED_REFUSED} scalar=0.1000",
+                ),
                 None,
                 "source refused; quarantined at {kept}",
             ),
@@ -112,7 +123,14 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
             evaluating(NOT_WORSE),
             _the_wiki_conflicts,
             _Ending(
-                (_EVALUATING, _MERGING, _STAMPED_REFUSED, f"{_RECORDED_REFUSED} scalar=0.9500"),
+                (
+                    _JUDGED,
+                    _EVALUATING,
+                    _MERGING,
+                    f"{_VERDICT} refused merge_conflicted",
+                    _STAMPED_REFUSED,
+                    f"{_RECORDED_REFUSED} scalar=0.9500",
+                ),
                 _CONFLICT,
                 f"source refused ({_CONFLICT}); quarantined at {{kept}}",
             ),
@@ -122,7 +140,13 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
             _failing,
             _nothing,
             _Ending(
-                (_EVALUATING, _STAMPED_REFUSED, _RECORDED_REFUSED),
+                (
+                    _JUDGED,
+                    _EVALUATING,
+                    f"{_VERDICT} refused evaluation_failed",
+                    _STAMPED_REFUSED,
+                    _RECORDED_REFUSED,
+                ),
                 _FAILED,
                 f"source refused ({_FAILED}); quarantined at {{kept}}",
             ),
@@ -132,7 +156,12 @@ def _the_approval_is_withdrawn(vault: Path, _branch: str, suggestion_id: str) ->
             evaluating(NOT_WORSE),
             _the_approval_is_withdrawn,
             _Ending(
-                (_STAMPED_REFUSED, _RECORDED_REFUSED),
+                (
+                    _JUDGED,
+                    f"{_VERDICT} refused suggestion_not_approved",
+                    _STAMPED_REFUSED,
+                    _RECORDED_REFUSED,
+                ),
                 _UNAPPROVED,
                 f"source refused ({_UNAPPROVED}); quarantined at {{kept}}",
             ),
@@ -161,6 +190,8 @@ def test_an_ending_of_a_source_keeps_its_commits_and_its_words(
 
     result = _runner(template_vault, evaluate).poll_once()
 
+    (record,) = read_verdicts(VaultVcs(template_vault), [TOPIC])[TOPIC].records
+    named |= {"verdict": record.id, "outcome": record.verdict.outcome.value}
     made_by = "%(trailers:key=Knotica-Principal-Kind,valueonly,separator=%x2C)"
     commits = run_git(
         template_vault,
@@ -190,7 +221,13 @@ def test_a_candidate_ended_elsewhere_is_not_evaluated(template_vault: Path) -> N
 
     assert (kind.asked, asked) == ([("ended elsewhere?", True)], [])
     assert result == LoopCycleResult(
-        False, kind.branch, kind.sha, LoopDecision.none, scalar=None, message=ENDED
+        False,
+        kind.branch,
+        kind.sha,
+        LoopDecision.none,
+        scalar=None,
+        message=ENDED,
+        evaluation_asked=False,
     )
     assert _refs(template_vault) == before
 
@@ -219,7 +256,13 @@ def test_a_candidate_ended_while_it_was_evaluated_is_answered_before_the_vault_i
     waiting = [("ended elsewhere?", True), ("refused before?", True)]
     assert kind.asked == [*waiting, ("ended elsewhere?", True)]
     assert result == LoopCycleResult(
-        True, kind.branch, kind.sha, LoopDecision.none, scalar=None, message=ENDED
+        True,
+        kind.branch,
+        kind.sha,
+        LoopDecision.none,
+        scalar=None,
+        message=ENDED,
+        evaluation_asked=True,
     )
     assert [_refs(template_vault)] == left
 

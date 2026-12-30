@@ -28,7 +28,7 @@ from support.source_candidate import (
 from support.vault import run_git
 
 from knotica.core.branch_namespaces import published_branch, refused_branch
-from knotica.core.content_gate import end_evaluated
+from knotica.core.content_gate import end_evaluated, standing_verdict
 from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.loop_state import read_loop_state
 from knotica.core.operation_classes import TransactionOperation
@@ -227,8 +227,11 @@ def test_a_work_verdict_is_refused_when_the_candidates_own_topic_is_switched_off
     outcome = evaluating(NOT_WORSE)(TOPIC, template_vault, tip)
     before = VaultVcs(template_vault).head_sha()
 
+    candidate = WorkCandidate(runner, branch, tip)
+    judged = standing_verdict(runner, candidate)
+
     with discarded_clone(outcome.clone_root), pytest.raises(KnoticaError) as refused:
-        end_evaluated(runner, state, WorkCandidate(runner, branch, tip), outcome)
+        end_evaluated(runner, state, candidate, outcome, judged)
 
     assert refused.value.code is ErrorCode.ACCESS_DENIED
     assert VaultVcs(template_vault).head_sha() == before

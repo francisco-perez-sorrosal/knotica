@@ -1,8 +1,9 @@
 """The one order in which a candidate that carries content is judged, whatever its kind.
 
 A content candidate brings pages and sources, where a prompt candidate brings words for a
-model. It is evaluated once, compared with the baseline stored at that moment, and then landed
-or kept with the reason it was refused for. :func:`judge_candidate` holds that order; a kind
+model. The floors judge what its merge would leave, and their verdict is recorded; then it is
+evaluated once, compared with the baseline stored at that moment, and landed or kept with the
+reason it was refused for. :func:`judge_candidate` holds that order; a kind
 (:class:`ContentKind`) supplies only what differs: how it lands, how it is kept when refused,
 and the words each leaves in the vault's history.
 
@@ -13,6 +14,9 @@ The rules every kind is held to stand here, not in the kinds:
   ended the candidate meanwhile is the first thing asked there.
 * **the vault is asked first.** Every ending checks the candidate's own topic's switch and the
   checkout before anything moves. A candidate the vault cannot end now waits as it was.
+* **the verdict is on record before anything is billed**, and the record takes the ending before
+  the candidate leaves its name: a pass killed between the two leaves a candidate the next pass
+  ends again, never a record that says it waits when it is gone. A failed floor only reports.
 * **a refusal is an answer, never an error**, and it is recorded in one place, by the gate, with
   the candidate's cursor removed, so the same commit published again is judged again.
 * **never the arena.** Content is not prompt-fixable, and a variant that raced against it could
@@ -21,12 +25,31 @@ The rules every kind is held to stand here, not in the kinds:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
 
+from knotica.core import trial_merge
 from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.candidate_gate import GuardRefused, Merged, gate_principal, merge_or_refuse
 from knotica.core.errors import ErrorCode, KnoticaError
+from knotica.core.floors.judge import judge, unreadable_verdict
+from knotica.core.floors.read import ChangeReader, UnreadableChangeError
+from knotica.core.floors.recorded import (
+    ComparedRefusal,
+    DecidedFrom,
+    Fate,
+    MergedFate,
+    Subject,
+    UncomparedRefusal,
+    VerdictRecord,
+    new_record,
+    verdict_by_id,
+    verdict_for_commit,
+)
+from knotica.core.floors.switch import read_switches, state_of
+from knotica.core.floors.verdict import RULES_VERSION, Verdict
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
     LoopDecision,
@@ -35,6 +58,8 @@ from knotica.core.loop_state import (
     read_loop_state,
     write_loop_state,
 )
+from knotica.core.operations.record_floor_verdict import record_fate, record_floor_verdict
+from knotica.core.running_build import RUNNING_BUILD
 from knotica.core.vcs import GitError, discarded_clone
 
 if TYPE_CHECKING:
@@ -57,6 +82,7 @@ __all__ = [
     "record_evaluating",
     "record_verdict",
     "require_default_checkout",
+    "standing_verdict",
 ]
 
 
@@ -108,6 +134,9 @@ class ContentKind(Protocol):
     def topic(self) -> str:
         """The candidate's own topic, whose switch governs it."""
 
+    def subject(self) -> Subject:
+        """What the record of the floors' verdict names as judged."""
+
     def ended_elsewhere(self) -> str | None:
         """What to answer when the candidate no longer waits as this pass took it up, if so.
 
@@ -123,12 +152,18 @@ class ContentKind(Protocol):
     def failed(self, exc: BaseException) -> Refusal:
         """The refusal of a candidate whose evaluation raised ``exc``, in the kind's words."""
 
-    def land(self, state: LoopState, outcome: EvalOutcome) -> Landed | Refusal:
+    def land(
+        self, state: LoopState, outcome: EvalOutcome, once_merged: Callable[[], object]
+    ) -> Landed | Refusal:
         """Merge the candidate and record the pass, or say why it cannot be merged.
 
-        Under the lock. It raises only when git failed for a cause that says nothing about the
+        Under the lock. ``once_merged`` is called when the merge stands and before the candidate's
+        name goes: it records the ending. It raises only when git failed for a cause that says nothing about the
         candidate, which then waits at its name.
         """
+
+    def kept_at(self, refusal: Refusal) -> str:
+        """The name :meth:`keep` will move the candidate to."""
 
     def keep(self, state: LoopState, refusal: Refusal, outcome: EvalOutcome | None) -> Kept:
         """Move the refused candidate to the name it is kept under, every commit held.
@@ -143,28 +178,129 @@ class ContentKind(Protocol):
 def judge_candidate(
     runner: LoopRunner, state: LoopState, candidate: ContentKind
 ) -> LoopCycleResult:
-    """Judge one waiting candidate: evaluate it, then land it or keep it with its reason."""
+    """Judge one waiting candidate: the floors first, then evaluate it, then land it or keep it."""
+    # No lock is held while the floors judge: it takes seconds on a large vault.
+    judged = standing_verdict(runner, candidate)
     with runner._mutation_span():
         elsewhere = candidate.ended_elsewhere()
         if elsewhere is not None:
             return _left_as_it_is(candidate, elsewhere, evaluated=False)
+        require_default_checkout(runner)
+        judged = _on_record(runner, judged)
         refusal = candidate.refused_before()
         if refusal is not None:
             stored_now = _state_to_end_on(runner, state, candidate)
-            return _refuse(runner, stored_now, candidate, refusal, None)
+            return _refuse(runner, stored_now, candidate, refusal, None, judged, evaluated=False)
     state = record_evaluating(runner, state, candidate.branch, candidate.sha)
     try:
         outcome = runner._evaluate(runner._topic, runner._root, candidate.sha)
     except Exception as exc:  # noqa: BLE001 -- the failure is the candidate's ending
-        return end_failed(runner, state, candidate, exc)
+        return end_failed(runner, state, candidate, exc, judged)
     with discarded_clone(outcome.clone_root):
-        return end_evaluated(runner, state, candidate, outcome)
+        return end_evaluated(runner, state, candidate, outcome, judged)
+
+
+def standing_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:
+    """The floors' verdict on the candidate as things stand now: the one kept, or a new one.
+
+    It reads and judges, and writes nothing. The verdict kept is the one decided from the same
+    commit, wiki, rules and switch, and not merely the newest: a switch turned there and back
+    makes an earlier one the answer again. For a candidate the default branch already holds, the
+    verdict it was given before stands, whatever changed since.
+
+    Raises ``RECORD_UNREADABLE`` when any record of the commit cannot be read: it may hold a
+    failure.
+    """
+    vcs, topic, sha = runner._vcs, candidate.topic, candidate.sha
+    tip = vcs.ref_sha(vcs.default_ref())
+    switch = state_of(read_switches(vcs, [topic])[topic])
+    newest = verdict_for_commit(vcs, topic, sha)
+    if newest is not None:
+        now = DecidedFrom(sha, trial_merge.wiki_digest(vcs, tip), RULES_VERSION, switch)
+        kept = verdict_by_id(vcs, topic, now.record_id(topic))
+        if kept is not None:
+            return kept
+        if vcs.is_ancestor(sha, tip):
+            return newest
+    verdict = _judged_by_the_floors(runner, candidate, tip)
+    return new_record(
+        verdict,
+        candidate.subject(),
+        branch=candidate.branch,
+        # Of the base that was judged: the default branch may have moved past ``tip`` meanwhile.
+        wiki_digest=trial_merge.wiki_digest(vcs, verdict.base),
+        switch=switch,
+        build=RUNNING_BUILD.version,
+        judged_at=datetime.now(UTC),
+        judged_by=runner.principal,
+    )
+
+
+def _judged_by_the_floors(runner: LoopRunner, candidate: ContentKind, tip: str) -> Verdict:
+    """What the floors say of the wiki as the candidate's merge would leave it, under its own commit.
+
+    With no merged result, and for whatever goes wrong here, every floor asks for a look and says
+    why: a fault says nothing about the candidate and must not stop the queue behind it.
+    """
+    topic, sha, base = candidate.topic, candidate.sha, tip
+    try:
+        with trial_merge.trial_merge(runner._vcs, sha, run=runner.principal) as trial:
+            base = trial.base
+            match trial:
+                case trial_merge.Merged(vcs, merged):
+                    change = ChangeReader(vcs).commit(topic, merged, base)
+                    return replace(judge(change), commit=sha)
+                case trial_merge.AlreadyIn():
+                    change = ChangeReader(runner._vcs).commit(topic, base, base)
+                    return replace(judge(change), commit=sha)
+                case trial_merge.CannotMerge():
+                    reason = _why_it_cannot_merge(trial)
+    except (trial_merge.TrialMergeError, UnreadableChangeError) as error:
+        reason = str(error)
+    except Exception as error:  # noqa: BLE001 -- a doubt about this candidate alone
+        # By its type alone: a message may hold the clone's place on disk.
+        reason = f"judging the candidate raised {type(error).__name__}"
+    return unreadable_verdict(topic, commit=sha, base=base, reason=reason)
+
+
+def _why_it_cannot_merge(trial: trial_merge.CannotMerge) -> str:
+    paths = on_one_line(", ".join(trial.paths))
+    if trial.reason == "merge_guarded":
+        return f"the merge guard refuses what the candidate changes in {paths}"
+    if not paths:
+        return "the candidate shares no history with the default branch"
+    return f"the candidate conflicts with the default branch in {paths}"
+
+
+def _on_record(runner: LoopRunner, judged: VerdictRecord) -> VerdictRecord:
+    """Keep the verdict on the default branch as the gate, unless it is kept there; as it is kept."""
+    return record_floor_verdict(
+        runner._store, runner._root, judged, principal=gate_principal(runner.principal)
+    ).record
+
+
+def _record_ending(runner: LoopRunner, judged: VerdictRecord, fate: Fate) -> VerdictRecord:
+    """Say on the verdict's record what became of its candidate."""
+    return record_fate(
+        runner._store,
+        runner._root,
+        judged.verdict.topic,
+        judged.id,
+        fate,
+        principal=gate_principal(runner.principal),
+    ).record
 
 
 def end_evaluated(
-    runner: LoopRunner, state: LoopState, candidate: ContentKind, outcome: EvalOutcome
+    runner: LoopRunner,
+    state: LoopState,
+    candidate: ContentKind,
+    outcome: EvalOutcome,
+    judged: VerdictRecord,
 ) -> LoopCycleResult:
     """Land an evaluated candidate whose reading is not worse than the baseline; keep any other.
+
+    ``judged`` is the recorded verdict of the floors, which takes the ending.
 
     A person may set the baseline by hand while the candidate evaluates, so the gate decides
     against the state stored now, under the lock; ``state`` is the one the pass began with.
@@ -179,10 +315,15 @@ def end_evaluated(
         stored_now = _state_to_end_on(runner, state, candidate)
         if not holds_the_baseline(runner, stored_now, outcome):
             worse = Refusal("worse", f"scalar {outcome.scalar:.4f} is worse than the baseline")
-            return _refuse(runner, stored_now, candidate, worse, outcome)
-        landed = candidate.land(stored_now, outcome)
+            return _refuse(runner, stored_now, candidate, worse, outcome, judged)
+        merged = MergedFate(
+            state="merged",
+            scalar=float(outcome.scalar),
+            baseline_scalar=float(stored_now.baseline_scalar or 0.0),
+        )
+        landed = candidate.land(stored_now, outcome, lambda: _record_ending(runner, judged, merged))
         if isinstance(landed, Refusal):
-            return _refuse(runner, stored_now, candidate, landed, outcome)
+            return _refuse(runner, stored_now, candidate, landed, outcome, judged)
     candidate.after(landed)
     return LoopCycleResult(
         acted=True,
@@ -191,11 +332,17 @@ def end_evaluated(
         decision=LoopDecision.pass_,
         scalar=float(outcome.scalar),
         message=landed.message,
+        floors_verdict=judged.model_copy(update={"fate": merged}),
+        evaluation_asked=True,
     )
 
 
 def end_failed(
-    runner: LoopRunner, state: LoopState, candidate: ContentKind, exc: BaseException
+    runner: LoopRunner,
+    state: LoopState,
+    candidate: ContentKind,
+    exc: BaseException,
+    judged: VerdictRecord,
 ) -> LoopCycleResult:
     """Keep a candidate whose evaluation raised.
 
@@ -206,7 +353,7 @@ def end_failed(
         if elsewhere is not None:
             return _left_as_it_is(candidate, elsewhere, evaluated=True)
         stored_now = _state_to_end_on(runner, state, candidate)
-        return _refuse(runner, stored_now, candidate, candidate.failed(exc), None)
+        return _refuse(runner, stored_now, candidate, candidate.failed(exc), None, judged)
 
 
 def _left_as_it_is(candidate: ContentKind, message: str, *, evaluated: bool) -> LoopCycleResult:
@@ -221,6 +368,7 @@ def _left_as_it_is(candidate: ContentKind, message: str, *, evaluated: bool) -> 
         decision=LoopDecision.none,
         scalar=None,
         message=message,
+        evaluation_asked=evaluated,
     )
 
 
@@ -253,12 +401,20 @@ def _refuse(
     candidate: ContentKind,
     refusal: Refusal,
     outcome: EvalOutcome | None,
+    judged: VerdictRecord,
+    *,
+    evaluated: bool = True,
 ) -> LoopCycleResult:
-    """Keep the refused candidate as its kind does and record the verdict."""
+    """Keep the refused candidate as its kind does and record the verdict.
+
+    ``evaluated`` says whether an evaluation was asked for, which one that failed was too.
+    """
     refusal = replace(refusal, detail=on_one_line(refusal.detail))
     with runner._mutation_span():
         # Asked again: a merge may have been tried since, and the lock holds no person's git.
         require_default_checkout(runner)
+        fate = _refused_fate(state, refusal, candidate.kept_at(refusal), outcome)
+        judged = _record_ending(runner, judged, fate)
         kept = candidate.keep(state, refusal, outcome)
         record_verdict(
             runner,
@@ -277,6 +433,22 @@ def _refuse(
         decision=LoopDecision.fail,
         scalar=None if outcome is None else float(outcome.scalar),
         message=kept.message,
+        floors_verdict=judged,
+        refusal_reason=refusal.reason,
+        evaluation_asked=evaluated,
+    )
+
+
+def _refused_fate(
+    state: LoopState, refusal: Refusal, kept_at: str, outcome: EvalOutcome | None
+) -> Fate:
+    """The ending of a refused candidate; the form refuses a reason its reading does not allow."""
+    said = {"state": "refused", "refusal_reason": refusal.reason, "kept_at": kept_at}
+    if outcome is None:
+        return UncomparedRefusal.model_validate(said)
+    baseline = float(state.baseline_scalar or 0.0)
+    return ComparedRefusal.model_validate(
+        {**said, "scalar": float(outcome.scalar), "baseline_scalar": baseline}
     )
 
 
