@@ -39,7 +39,7 @@ make test-group GROUP=<id> ARGS="-x -q"
 Group membership is derived from [`.ai-state/TEST_TOPOLOGY.md`](.ai-state/TEST_TOPOLOGY.md) and is never restated elsewhere. `make help` lists every target.
 
 > [!IMPORTANT]
-> **CI runs this same chain, on Python 3.12.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all seven steps above, in this order, on every push and PR to the default branch. It pins the interpreter to the `requires-python` floor rather than the 3.13 you likely develop on, so CI can fail on a step your local run passed — that gap is the point, since it gates the contract the package publishes. Run the chain locally anyway: catching a failure in seconds beats catching it in a red build, which is also why the pre-commit hooks carry ruff and strict mypy.
+> **CI runs this same chain, on Python 3.12.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all seven steps above on every push and PR to the default branch: the quick checks in one job, and the suite in four parts at once. It pins the interpreter to the `requires-python` floor rather than the 3.13 you likely develop on, so CI can fail on a step your local run passed — that gap is the point, since it gates the contract the package publishes. Run the chain locally anyway: catching a failure in seconds beats catching it in a red build, which is also why the pre-commit hooks carry ruff and strict mypy.
 
 ### Pre-commit hooks
 
