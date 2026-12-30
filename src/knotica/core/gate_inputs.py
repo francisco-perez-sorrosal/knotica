@@ -142,7 +142,8 @@ class FloorInputs:
     """
 
     candidate_tree_sha: str
-    #: One digest of the wiki's state on the default branch, the rules' version and the switch.
+    #: One digest of the wiki's state on the default branch, where the candidate's history parts
+    #: from it, the rules' version and the switch.
     floors_sha: str
 
     def to_dict(self) -> dict[str, str]:
@@ -153,8 +154,9 @@ class FloorInputs:
 def capture_floor_inputs(vcs: VaultVcs, topic: str, tree_ref: str) -> FloorInputs | None:
     """What a refusal by the floors of the candidate at ``tree_ref`` follows from, as of now.
 
-    The wiki and the switch are those of the default branch's tip. ``None`` when git cannot
-    read one of them.
+    The wiki and the switch are those of the default branch's tip. Where the two histories part
+    counts too: once a part of the candidate was merged and taken back, the wiki reads as before
+    and another merge would land. ``None`` when git cannot read one of them.
     """
     # Imported here: the floors' modules are no part of reading a stamp.
     from knotica.core.floors.switch import read_switches, state_of
@@ -164,9 +166,10 @@ def capture_floor_inputs(vcs: VaultVcs, topic: str, tree_ref: str) -> FloorInput
     captured: FloorInputs | None = None
     with best_effort():
         tree = vcs.ref_sha(f"{tree_ref}^{{tree}}")
-        wiki = wiki_digest(vcs, vcs.ref_sha(vcs.default_ref()))
+        tip = vcs.ref_sha(vcs.default_ref())
+        parts_at = sorted(vcs.merge_bases(tip, tree_ref))
         switch = state_of(read_switches(vcs, [topic])[topic])
-        decided = "\0".join((wiki, str(RULES_VERSION), switch))
+        decided = "\0".join((wiki_digest(vcs, tip), *parts_at, str(RULES_VERSION), switch))
         captured = FloorInputs(tree, hashlib.sha256(decided.encode()).hexdigest())
     return captured
 

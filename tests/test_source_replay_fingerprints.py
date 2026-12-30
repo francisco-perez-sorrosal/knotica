@@ -41,12 +41,16 @@ from test_source_endings import (
 )
 from test_source_submission_endings import (
     NOT_WORSE,
+    PAGE,
+    SOURCE,
     Evaluate,
     _call,
     _commit,
+    _copy_of,
     _refused_to_answer,
     _submitted,
     _written_source,
+    approved_suggestion,
     evaluate_with,
     vault,
 )
@@ -62,6 +66,7 @@ from test_source_submission_preview import (
 
 from knotica.core import gate_inputs
 from knotica.core.source_quarantine import KeptSource, prune_quarantine_branches
+from knotica.core.trial_merge import wiki_digest
 from knotica.store import LocalFSStore
 
 __all__ = ["evaluate_with", "refused", "vault"]
@@ -172,6 +177,32 @@ def test_the_gate_runs_again_once_the_rules_have_changed(
     monkeypatch.setattr("knotica.core.floors.verdict.RULES_VERSION", 99)
 
     answered = _submitted(refused)
+
+    assert "cached" not in answered
+
+
+def test_the_gate_runs_again_once_a_part_of_the_source_was_merged_and_taken_back(
+    vault: Path, evaluate_with: Callable[[Evaluate], None]
+) -> None:
+    """The wiki reads as before, but another merge would land: only what is left of the source."""
+    evaluate_with(evaluating(NOT_WORSE))
+    _turn(vault, "on")
+    suggestion_id = approved_suggestion(
+        vault, LocalFSStore(vault), qa_id="golden-part", gap_id="gap-part"
+    )
+    _call("source_ingest_open", suggestion_id)
+    session = _copy_of(vault, suggestion_id)
+    _commit(session, PAGE, "# A submitted page\n\nthe source's words\n")
+    part = run_git(session, "rev-parse", "HEAD").strip()
+    _commit(session, SOURCE, "the source's full text\n")
+    assert _submitted(suggestion_id)["refusal_reason"] == "floors_failed"
+    vcs = VaultVcs(vault)
+    before = wiki_digest(vcs, vcs.head_sha())
+    run_git(vault, "merge", "-q", "--no-ff", "-m", "by hand", part)
+    run_git(vault, "revert", "--no-edit", "-m", "1", "HEAD")
+    assert wiki_digest(vcs, vcs.head_sha()) == before
+
+    answered = _submitted(suggestion_id)
 
     assert "cached" not in answered
 
