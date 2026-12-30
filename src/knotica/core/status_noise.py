@@ -178,7 +178,7 @@ def _baseline_unreachable(
 
     Read from the newest metrics record only, never from ``state.last_scalar``:
     a refusal writes the *candidate's* scalar there (see
-    ``source_quarantine.record_refusal_state``), so the fallback chain
+    ``content_gate.record_verdict``), so the fallback chain
     :func:`_last_known_scalar` walks would report a perfectly healthy topic as
     unreachable for as long as its last candidate happened to score low.
 

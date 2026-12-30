@@ -38,6 +38,7 @@ from knotica.core.content_gate import (
     Kept,
     Landed,
     Refusal,
+    ended_by_another_pass,
     merge_not_made,
     merge_or_abort,
     record_verdict,
@@ -70,8 +71,9 @@ class WorkCandidate:
         topic, _, leaf = self.branch.removeprefix(CANDIDATE_BRANCH_PREFIX).partition("/")
         return topic, work_item_from_leaf(leaf)[0]
 
-    def ended_elsewhere(self) -> None:
-        """Nothing: this kind does not look, so a pass that comes second still goes on."""
+    def ended_elsewhere(self) -> str | None:
+        """What to answer once ``branch`` is not at ``sha`` any more; ``None`` while it is."""
+        return ended_by_another_pass(self.runner, self.branch, self.sha, "work")
 
     def state_if_none_is_stored(self, begun: LoopState) -> LoopState:
         return begun

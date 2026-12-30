@@ -46,6 +46,8 @@ from knotica.core.best_effort import best_effort
 from knotica.core.candidate_gate import Merged, bring_result_home, gate_principal, record_kept
 from knotica.core.comparison import Member, passes
 from knotica.core.content_gate import (
+    ended_by_another_pass,
+    on_one_line,
     CannotMerge,
     Kept,
     Landed,
@@ -58,7 +60,7 @@ from knotica.core.errors import KnoticaError
 from knotica.core.gate_inputs import INPUTS_KEY
 from knotica.core.loop_state import LoopState, empty_loop_state, verdict_against
 from knotica.core.metrics import metrics_path
-from knotica.core.source_quarantine import keep_refused_source, on_one_line, verdict_inputs
+from knotica.core.source_quarantine import keep_refused_source, verdict_inputs
 from knotica.core.vcs import GitError
 
 if TYPE_CHECKING:
@@ -109,13 +111,7 @@ class SourceCandidate:
 
     def ended_elsewhere(self) -> str | None:
         """What to answer once ``branch`` is not at ``sha`` any more; ``None`` while it is."""
-        vcs, branch = self.runner._vcs, self.branch
-        if vcs.branch_exists(branch) and vcs.ref_sha(f"refs/heads/{branch}") == self.sha:
-            return None
-        return (
-            f"another pass has ended this source: {branch} no longer waits at {self.sha[:12]}, "
-            "so this pass changed nothing"
-        )
+        return ended_by_another_pass(self.runner, self.branch, self.sha, "source")
 
     def state_if_none_is_stored(self, _begun: LoopState) -> LoopState:
         """An empty one: a source is judged against no baseline when the record is gone."""

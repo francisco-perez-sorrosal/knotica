@@ -118,7 +118,7 @@ Each component below is built. The gate-checked inventory that follows counts th
 | Component | Responsibility | Status |
 |---|---|---|
 | `core/session/` (new package: `work_item`, `layer_answers`, `checkout`, `flight`, `health`, `recommend`, `bearings_parts`, `bearings`, `claim`, `end`; `__init__.py` holds no re-exports) | The session protocol: `begin`'s eight bearings and one recommendation, the claim, `end`'s unclean exit and its one commit. Pure types first; git only through `VaultVcs` (`dec-167`). `checkout` holds the three checkout facts (on the default branch, no merge in progress, no topic file changed) that `health`'s checks 1 to 3 and `end`'s conditions 1 to 3 both decide from, so the two never copy them. `bearings_parts` holds the sum types of the bearings and the readers of the commits, goals, gaps and budget; `bearings` assembles the one answer and spells it on the wire | Built |
-| `core/work_gate.py` | Judges published work as one change: merges with `--no-ff` on a pass, keeps refused work under `work/refused/` and work whose evaluation failed under `work/failed/`, never prunes, never the arena (`dec-169`) | Built |
+| `core/work_gate.py` | What published work does its own way under the content gate's one order: merges with `--no-ff` on a pass, keeps refused work under `work/refused/` and work whose evaluation failed under `work/failed/`, never prunes, never the arena (`dec-169`) | Built |
 | `core/vcs_branches.py` | `VaultVcs`'s branch, ref and worktree methods, moved unchanged from `vcs.py` into a mixin, plus the protocol's two reads (`dec-168`). The name `core/vcs_refs.py` the draft first gave is taken: that module already holds the bundle and the guarded branch move of step 2.4 and stays as it is | Built |
 | `core/run_ceilings.py` | The per-run token and dollar ceilings, readable on the lean installation; `evals/config.py` re-exports them | Built |
 | `mcp_server/tools_dispatch_work_session.py`, `cli/work_session.py` | The `session` verb's adapters on the `improve` lane and its command group | Built |
@@ -148,7 +148,7 @@ Part one is built; part two is not. The step lands in two parts, and the gate do
 | `core/floors/` (new package: `change`, `verdict`, `folding`, `passages`, `traceability`, `quotations`, `structure`, `preservation`, `sizes`, `judge`, `read`, `replay`, `audit`) | Four checks that call no model, as pure functions over two snapshots of the vault, and the size measure beside them. One judge serves the replay of a history and, in part two, the gate. Only `read` and `replay` touch git (`dec-draft-4066cbd2`, `dec-draft-b1098839`) | Built |
 | `store/tree.py` | A read-only store over a snapshot of a commit, so lint and every other reader of the protocol works on a commit as on a folder (`dec-draft-4066cbd2`) | Built |
 | `core/vcs_trees.py` | A `VaultVcs` mixin: a commit's whole tree with object ids, the bytes of many objects by id, the default branch's own line with what each commit changed, and the commit that last wrote a path | Built |
-| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: floors, record, evaluation, ending, record. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Planned, part two |
+| `core/content_gate.py` | The one order in which a `work` or a `source` candidate is judged: evaluation, ending, record; the floors and their record before the evaluation are planned. `core/work_gate.py` and `core/source_gate.py` keep how each kind lands and is kept (`dec-draft-6448be23`) | Built |
 | `core/floors/recorded.py`, `core/operations/record_floor_verdict.py` | One record for each verdict, named by what decided it and never pruned (`dec-draft-465ac657`). The gate that writes them is planned | Built |
 | `core/floors/switch.py`, `core/operations/switch_floors.py` | Whether a failed floor refuses, for each topic: off unless a person turned it on (`dec-draft-b80f3a23`). No gate reads it yet | Built |
 
@@ -170,7 +170,7 @@ for the gate, but it is not a component and owns no responsibility. The gate pro
 |---|---|
 | `src/knotica/` | 1 |
 | `src/knotica/cli/` | 34 |
-| `src/knotica/core/` | 113 |
+| `src/knotica/core/` | 114 |
 | `src/knotica/core/catalog/` | 14 |
 | `src/knotica/core/floors/` | 16 |
 | `src/knotica/core/gapfill/` | 7 |

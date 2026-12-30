@@ -95,7 +95,7 @@ def keep_refused_source(
     """
     topic, id8 = _parse_candidate_branch(branch)
     worse = refusal.reason == "worse"
-    detail = on_one_line(refusal.detail)
+    detail = refusal.detail
     # One atomic span brackets the whole refusal git sequence (rename ->
     # quarantine-diff commit -> gate-outcome commit -> prune) so a concurrent pass
     # cannot interleave its checkout/merge and misroute the load-bearing commits.
@@ -340,15 +340,6 @@ def _source_of(name: str) -> str:
 def _quarantine_diff_path(topic: str, id8: str) -> str:
     """Vault-relative path of a refused candidate's diff artifact on its branch."""
     return f"{topic}/{_QUARANTINE_DIFF_DIR}/{_SOURCE_INFIX}{id8}.json"
-
-
-def on_one_line(text: str) -> str:
-    """``text`` as one line that can be stored: an evaluation's words and a path hold anything.
-
-    A suggestion is one line of its file, which its readers split at every line break Unicode
-    has; and a lone surrogate cannot be written as UTF-8 at all.
-    """
-    return " ".join(text.split()).encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _drop_unmerged_result(runner: "LoopRunner", sha: str) -> None:

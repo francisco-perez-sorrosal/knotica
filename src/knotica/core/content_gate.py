@@ -10,7 +10,7 @@ The rules every kind is held to stand here, not in the kinds:
 
 * **one lock span for one ending.** What an ending is decided from is read in the span that
   makes it, so nothing decided before the lock is acted on after it. Whether another pass has
-  ended the candidate meanwhile is the first thing asked there, of a kind that can tell.
+  ended the candidate meanwhile is the first thing asked there.
 * **the vault is asked first.** Every ending checks the candidate's own topic's switch and the
   checkout before anything moves. A candidate the vault cannot end now waits as it was.
 * **a refusal is an answer, never an error**, and it is recorded in one place, by the gate, with
@@ -21,7 +21,7 @@ The rules every kind is held to stand here, not in the kinds:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from knotica.core.autonomy import Acting, refuse_if_switched_off
@@ -49,9 +49,11 @@ __all__ = [
     "Refusal",
     "end_evaluated",
     "end_failed",
+    "ended_by_another_pass",
     "judge_candidate",
     "merge_not_made",
     "merge_or_abort",
+    "on_one_line",
     "record_evaluating",
     "record_verdict",
     "require_default_checkout",
@@ -222,6 +224,17 @@ def _left_as_it_is(candidate: ContentKind, message: str, *, evaluated: bool) -> 
     )
 
 
+def ended_by_another_pass(runner: LoopRunner, branch: str, sha: str, what: str) -> str | None:
+    """What to answer once ``branch`` is not at ``sha`` any more; ``None`` while it is."""
+    vcs = runner._vcs
+    if vcs.branch_exists(branch) and vcs.ref_sha(f"refs/heads/{branch}") == sha:
+        return None
+    return (
+        f"another pass has ended this {what}: {branch} no longer waits at {sha[:12]}, "
+        "so this pass changed nothing"
+    )
+
+
 def _state_to_end_on(runner: LoopRunner, begun: LoopState, candidate: ContentKind) -> LoopState:
     """The loop state stored now, once the vault may be written; raises while it may not."""
     # The span acted for the runner's topic; an ending changes the candidate's, whose switch is
@@ -242,6 +255,7 @@ def _refuse(
     outcome: EvalOutcome | None,
 ) -> LoopCycleResult:
     """Keep the refused candidate as its kind does and record the verdict."""
+    refusal = replace(refusal, detail=on_one_line(refusal.detail))
     with runner._mutation_span():
         # Asked again: a merge may have been tried since, and the lock holds no person's git.
         require_default_checkout(runner)
@@ -264,6 +278,15 @@ def _refuse(
         scalar=None if outcome is None else float(outcome.scalar),
         message=kept.message,
     )
+
+
+def on_one_line(text: str) -> str:
+    """``text`` as one line that can be stored: an evaluation's words and a path hold anything.
+
+    A suggestion is one line of its file, which its readers split at every line break Unicode
+    has; and a lone surrogate cannot be written as UTF-8 at all.
+    """
+    return " ".join(text.split()).encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def record_evaluating(runner: LoopRunner, state: LoopState, branch: str, sha: str) -> LoopState:
