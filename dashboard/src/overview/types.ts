@@ -63,6 +63,25 @@ export type GoalsSummary =
   | { state: "counted"; passing: number; total: number }
   | { state: "unreadable"; reason: string };
 
+/** A topic's recorded verdicts by outcome, or that they cannot be read
+ *  (`malformed` or `read_failed`): then there is no count, so none reads as zero. */
+export type FloorsVerdicts =
+  | {
+      state: "counted";
+      total: number;
+      failed: number;
+      doubtful: number;
+      passed: number;
+      not_applicable: number;
+    }
+  | { state: "unreadable"; reason: string };
+
+/** A topic's floors: its switch (`on` or `off`) and what was judged. */
+export interface TopicFloors {
+  switch: string;
+  verdicts: FloorsVerdicts;
+}
+
 /** A topic's work in flight: open claims, published work awaiting the gate, and
  *  refused work awaiting rework. */
 export interface WorkInFlight {
@@ -88,6 +107,8 @@ export interface OverviewTopicRead {
   /** The topic's work in flight. `null` when the vault's branches could not be
    *  read, absent on a server that predates the field: either way, claim nothing. */
   work_in_flight?: WorkInFlight | null;
+  /** The floors' switch and verdicts. Absent on a server that predates it: claim nothing. */
+  floors?: TopicFloors;
 }
 
 export interface OverviewTopicHole {

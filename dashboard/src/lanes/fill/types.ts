@@ -80,6 +80,20 @@ export interface GateOutcomeRegressedQuestion {
   delta: number;
 }
 
+/** One failed floor of a verdict, with its first findings; `total_count` is all of them. */
+export interface FloorFailure {
+  floor: string;
+  total_count: number;
+  findings: { page: string | null; about: string; reason: string }[];
+}
+
+/** What the floors gave a candidate; `failures` holds each failed floor. */
+export interface FloorsVerdict {
+  id: string;
+  outcome: string;
+  failures: FloorFailure[];
+}
+
 /**
  * The gate's verdict on a suggestion's ingested source candidate, stamped once a
  * ``source`` candidate has been evaluated. Null before gating. This is the
@@ -97,6 +111,10 @@ export interface GateOutcome {
   reason?: string;
   /** Present on ``refused`` only. */
   regressed_questions?: GateOutcomeRegressedQuestion[];
+  /** Why it was refused: a closed set the server may grow. Absent on older records. */
+  refusal_reason?: string | null;
+  /** ``null`` when no floor judged the candidate, absent on older records. */
+  floors_verdict?: FloorsVerdict | null;
 }
 
 export interface SuggestionRecord {

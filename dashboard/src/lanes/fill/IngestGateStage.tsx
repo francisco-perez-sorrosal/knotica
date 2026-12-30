@@ -5,6 +5,8 @@ import { HandoffDispatchPanel, HandoffStage } from "../HandoffStage";
 import type { HandoffDispatch } from "../HandoffStage";
 import { ProcessBrief } from "../ProcessBrief";
 import { ProcessOutcome } from "../ProcessOutcome";
+import { failedFloors } from "./SuggestionRow";
+import { spaced } from "../../overview/overviewWords";
 import { Icon, Spinner, type IconName } from "../../icons";
 import { SectionCard } from "../../SectionCard";
 import type { SectionTone } from "../../SectionCard";
@@ -416,7 +418,8 @@ function IngestYouControl({
  * grammar (`dec-105`): the verdict word moves from an inline chip into the card header, and
  * the scalar/baseline pair -- previously `scalar 0.62 (baseline 0.60)` inside
  * a sentence -- becomes a `StatGrid`. A refusal with no reading has no grid:
- * its reason stands alone.
+ * its reason stands alone. A refusal by floors counts each failed floor in the
+ * grid's place.
  */
 function GateStageBody({
   suggestion,
@@ -441,6 +444,7 @@ function GateStageBody({
   }
 
   const tone: SectionTone = outcome.verdict === "merged" ? "good" : "bad";
+  const floors = failedFloors(outcome);
 
   return (
     <SectionCard
@@ -453,7 +457,17 @@ function GateStageBody({
       }
     >
       <>
-        {outcome.scalar != null && outcome.baseline_scalar != null ? (
+        {floors !== null ? (
+          <StatGrid>
+            {floors.map((one) => (
+              <Stat
+                key={one.floor}
+                label={spaced(one.floor)}
+                value={`${one.total_count} failed`}
+              />
+            ))}
+          </StatGrid>
+        ) : outcome.scalar != null && outcome.baseline_scalar != null ? (
           <StatGrid>
             <Stat label="SCALAR" value={outcome.scalar.toFixed(2)} />
             <Stat label="BASELINE" value={outcome.baseline_scalar.toFixed(2)} />

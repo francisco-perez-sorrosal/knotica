@@ -9,6 +9,7 @@ import type {
   OverviewTopic,
   OverviewTopicRead,
   Signal,
+  TopicFloors,
   WorkInFlight,
 } from "../types";
 
@@ -95,7 +96,7 @@ describe("the table's frame", () => {
     );
   });
 
-  it("names its eight columns", () => {
+  it("names its nine columns", () => {
     const { container } = show([topic("a")]);
     const headers = Array.from(
       container.querySelectorAll('thead th[scope="col"]'),
@@ -107,6 +108,7 @@ describe("the table's frame", () => {
       "trend",
       "goals",
       "in flight",
+      "floors",
       "last activity",
       "needs you",
     ]);
@@ -391,9 +393,9 @@ describe("a topic that cannot be read", () => {
     expect(rows[0]?.querySelectorAll("td").length).toBe(1);
   });
 
-  it("spans the seven columns and is no link, since its stage cannot open", () => {
+  it("spans the eight columns and is no link, since its stage cannot open", () => {
     const { rows } = show([hole]);
-    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("7");
+    expect(rows[0]?.querySelector("td")?.getAttribute("colspan")).toBe("8");
     expect(rows[0]?.querySelector("a")).toBeNull();
   });
 
@@ -463,11 +465,83 @@ describe("the in flight column", () => {
     );
   });
 
-  it("sits between goals and last activity", () => {
+  it("sits after goals", () => {
     const labels = Array.from(
       rowOf(flight(1, 0, 0)).querySelectorAll("td"),
     ).map((td) => td.getAttribute("data-label"));
-    expect(labels.slice(3, 6)).toEqual(["goals", "in flight", "last activity"]);
+    expect(labels.slice(3, 5)).toEqual(["goals", "in flight"]);
+  });
+});
+
+describe("the floors column", () => {
+  const counted = (total: number, failed: number): TopicFloors => ({
+    switch: "off",
+    verdicts: {
+      state: "counted",
+      total,
+      failed,
+      doubtful: total - failed,
+      passed: 0,
+      not_applicable: 0,
+    },
+  });
+  const rowOf = (floors: OverviewTopicRead["floors"]) =>
+    show([topic("a", { floors })]).rows[0]!;
+
+  it("sits between in flight and last activity", () => {
+    const labels = Array.from(rowOf(counted(3, 1)).querySelectorAll("td")).map(
+      (td) => td.getAttribute("data-label"),
+    );
+    expect(labels.slice(4, 7)).toEqual([
+      "in flight",
+      "floors",
+      "last activity",
+    ]);
+  });
+
+  it("names the switch and what was judged, with the four counts in a hint", () => {
+    const row = rowOf(counted(3, 1));
+    expect(cell(row, "floors")).toContain("off · 3 judged, 1 failed");
+    expect(openHint(row, "floors")).toContain(
+      "1 failed, 2 doubtful, 0 passed, 0 not applicable.",
+    );
+  });
+
+  it("says none judged, and explains what a floor is", () => {
+    const row = rowOf(counted(0, 0));
+    expect(cell(row, "floors")).toContain("off · none judged");
+    expect(openHint(row, "floors")).toContain("calls no model");
+  });
+
+  it("says the verdicts are unreadable, with no count and the way out", () => {
+    const row = rowOf({
+      switch: "on",
+      verdicts: { state: "unreadable", reason: "malformed" },
+    });
+    expect(words(row, "floors")).not.toMatch(/judged|failed/);
+    expect(cell(row, "floors")).toContain("on · verdicts unreadable");
+    expect(openHint(row, "floors")).toContain(
+      "Restore the record from the vault's history.",
+    );
+  });
+
+  it("says a muted dash on a server that predates the field", () => {
+    const row = rowOf(undefined);
+    expect(cell(row, "floors")).toBe("—");
+    expect(
+      row.querySelector('td[data-label="floors"] [data-tone="muted"]'),
+    ).not.toBeNull();
+    expect(hintsOf(row, "floors")).toHaveLength(0);
+  });
+
+  it("colours no count and raises nothing in needs you", () => {
+    const row = rowOf(counted(3, 3));
+    expect(
+      row.querySelector(
+        'td[data-label="floors"] [data-tone="bad"], td[data-label="floors"] [data-tone="warn"]',
+      ),
+    ).toBeNull();
+    expect(cell(row, "needs you")).toBe("nothing");
   });
 });
 

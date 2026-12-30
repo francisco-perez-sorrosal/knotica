@@ -11,6 +11,7 @@ import type {
   OverviewBand,
   OverviewScore,
   Signal,
+  TopicFloors,
   Trend,
   WorkInFlight,
 } from "./types";
@@ -200,6 +201,67 @@ export function goalsWords(goals: GoalsSummary, place: GoalsPlace): GoalsWords {
     default:
       return {
         text: spaced((goals as { state: string }).state),
+        tone: "neutral",
+        hint: null,
+      };
+  }
+}
+
+const FLOORS_SWITCH_SENTENCES = new Map([
+  ["off", "A failed floor is recorded and refuses nothing."],
+  ["on", "A candidate that fails a floor is refused before its evaluation."],
+]);
+
+/** What the switch does with a failed floor; null for a value not known. */
+export const floorsSwitchSentence = (state: string): string | null =>
+  FLOORS_SWITCH_SENTENCES.get(state) ?? null;
+
+const FLOOR_MEANING =
+  "A floor is a check of a candidate that calls no model: traceability, quotations, structure and source preservation.";
+
+const FLOORS_UNREADABLE_HINTS = new Map([
+  [
+    "malformed",
+    "A verdict record cannot be read. Restore the record from the vault's history.",
+  ],
+  ["read_failed", "git could not read the verdicts; try again."],
+]);
+
+export interface FloorsWords {
+  text: string;
+  tone: WordTone;
+  hint: string | null;
+}
+
+/** A count of failed verdicts is no judgement of the topic, so it has no colour. */
+export function floorsWords({
+  switch: state,
+  verdicts,
+}: TopicFloors): FloorsWords {
+  const led = (words: string) => `${spaced(state)} · ${words}`;
+  switch (verdicts.state) {
+    case "counted": {
+      if (verdicts.total === 0)
+        return { text: led("none judged"), tone: "muted", hint: FLOOR_MEANING };
+      const { total, failed, doubtful, passed, not_applicable } = verdicts;
+      const counts = `${failed} failed, ${doubtful} doubtful, ${passed} passed, ${not_applicable} not applicable.`;
+      return {
+        text: led(`${total} judged, ${failed} failed`),
+        tone: "neutral",
+        hint: [counts, floorsSwitchSentence(state)].filter(Boolean).join(" "),
+      };
+    }
+    case "unreadable":
+      return {
+        text: led("verdicts unreadable"),
+        tone: "neutral",
+        hint:
+          FLOORS_UNREADABLE_HINTS.get(verdicts.reason) ??
+          spaced(verdicts.reason),
+      };
+    default:
+      return {
+        text: led(spaced((verdicts as { state: string }).state)),
         tone: "neutral",
         hint: null,
       };

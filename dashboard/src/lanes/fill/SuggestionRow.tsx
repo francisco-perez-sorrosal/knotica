@@ -2,9 +2,11 @@ import { useState } from "preact/hooks";
 import type { JSX } from "preact";
 
 import { Icon } from "../../icons";
+import { spaced } from "../../overview/overviewWords";
 import { GapOriginBadge, ReputabilityBadge, tierKey } from "./badges";
 import { verbLabel } from "./verbLabel";
 import type {
+  FloorFailure,
   GateOutcome,
   SuggestionAction,
   SuggestionRecord,
@@ -302,6 +304,16 @@ export function SuggestionRow({
   );
 }
 
+/**
+ * The failed floors of a refusal by floors, which stand where its two numbers
+ * would; `null` for any other refusal. A refusal after the evaluation has
+ * numbers too: its stored sentence states them.
+ */
+export function failedFloors(outcome: GateOutcome): FloorFailure[] | null {
+  if (outcome.refusal_reason !== "floors_failed") return null;
+  return outcome.floors_verdict?.failures ?? [];
+}
+
 /** Refused-gate note: reason + top regressed questions (already in the record -- no extra call). */
 function GateOutcomeNote({
   outcome,
@@ -311,6 +323,10 @@ function GateOutcomeNote({
   const [expanded, setExpanded] = useState(false);
   if (outcome?.verdict !== "refused") return null;
   const regressed = outcome.regressed_questions ?? [];
+  const floors = failedFloors(outcome);
+  const named = floors
+    ?.map((one) => `${spaced(one.floor)} (${one.total_count})`)
+    .join(", ");
   // No reading, no difference: `null - null` would print as a measured 0.0000.
   const delta =
     outcome.scalar != null && outcome.baseline_scalar != null
@@ -323,7 +339,8 @@ function GateOutcomeNote({
         <span class="health-chip warn">
           <span aria-hidden="true">⚠</span> refused
         </span>{" "}
-        {delta != null ? `${delta.toFixed(4)} — ` : null}
+        {floors === null && delta != null ? `${delta.toFixed(4)} — ` : null}
+        {named ? `${named} — ` : null}
         {outcome.reason}
         {regressed.length > 0 ? (
           <button

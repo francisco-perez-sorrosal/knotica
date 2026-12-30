@@ -7,6 +7,7 @@ import { ActivityHint, type ReadActivity } from "./ActivityHint";
 import {
   ACTIVITY_WORDS,
   autonomyWords,
+  floorsWords,
   goalsWords,
   inFlightWords,
   relativeTime,
@@ -24,6 +25,7 @@ import type {
   OverviewTopic,
   OverviewTopicRead,
   Signal,
+  TopicFloors,
   Trend,
   WorkInFlight,
 } from "./types";
@@ -46,6 +48,7 @@ const COLUMNS = [
   "trend",
   "goals",
   "in flight",
+  "floors",
   "last activity",
   "needs you",
 ] as const;
@@ -145,6 +148,9 @@ function ReadRow({
       <td data-label="in flight">
         <InFlightCell id={id("in-flight")} counts={topic.work_in_flight} />
       </td>
+      <td data-label="floors">
+        <FloorsCell id={id("floors")} floors={topic.floors} />
+      </td>
       <td data-label="last activity">
         {lastActivity(id("activity"), topic.last_activity, now)}
       </td>
@@ -188,6 +194,22 @@ function InFlightCell({
   return (
     <span data-tone={tone}>
       <Worded id={id} title="In flight" words={text} hint={hint} />
+    </span>
+  );
+}
+
+function FloorsCell({
+  id,
+  floors,
+}: {
+  id: string;
+  floors: TopicFloors | undefined;
+}) {
+  if (floors === undefined) return <span data-tone="muted">—</span>;
+  const { text, tone, hint } = floorsWords(floors);
+  return (
+    <span data-tone={tone}>
+      <Worded id={id} title="Floors" words={text} hint={hint} />
     </span>
   );
 }

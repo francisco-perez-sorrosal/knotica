@@ -8,6 +8,7 @@ import {
   autonomyWords,
   CATALOG_BUILD_COMMAND,
   catalogStateWords,
+  floorsWords,
   managedWords,
   relativeTime,
   scoreHint,
@@ -492,5 +493,62 @@ describe("the second looks", () => {
     expect(ACTIVITY_HINT_NOTE).toMatch(
       /Unattributed: a commit with no trailer/,
     );
+  });
+});
+
+describe("floorsWords", () => {
+  const counted = (total: number, failed: number) => ({
+    state: "counted" as const,
+    total,
+    failed,
+    doubtful: 0,
+    passed: total - failed,
+    not_applicable: 0,
+  });
+
+  it("counts what was judged and failed, under the switch as it reads", () => {
+    const words = floorsWords({ switch: "off", verdicts: counted(3, 1) });
+    expect(words.text).toBe("off · 3 judged, 1 failed");
+    expect(words.tone).toBe("neutral");
+    expect(words.hint).toBe(
+      "1 failed, 0 doubtful, 2 passed, 0 not applicable. A failed floor is recorded and refuses nothing.",
+    );
+  });
+
+  it("says what a switched-on floor does", () => {
+    expect(
+      floorsWords({ switch: "on", verdicts: counted(1, 0) }).hint,
+    ).toContain(
+      "A candidate that fails a floor is refused before its evaluation.",
+    );
+  });
+
+  it("says none judged, muted", () => {
+    const words = floorsWords({ switch: "off", verdicts: counted(0, 0) });
+    expect(words.text).toBe("off · none judged");
+    expect(words.tone).toBe("muted");
+    expect(words.hint).toContain("calls no model");
+  });
+
+  it.each([
+    ["malformed", "Restore the record from the vault's history."],
+    ["read_failed", "try again"],
+    ["new_reason", "new reason"],
+  ])("tells an unreadable record for %s", (reason, way) => {
+    const words = floorsWords({
+      switch: "off",
+      verdicts: { state: "unreadable", reason },
+    });
+    expect(words.text).toBe("off · verdicts unreadable");
+    expect(words.hint).toContain(way);
+  });
+
+  it("shows a state and a switch it does not know as themselves", () => {
+    const words = floorsWords({
+      switch: "half_on",
+      verdicts: { state: "not_yet" } as never,
+    });
+    expect(words.text).toBe("half on · not yet");
+    expect(words.hint).toBeNull();
   });
 });
