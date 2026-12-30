@@ -941,6 +941,8 @@ selectors:
       - tests/test_floors_refusal.py
       - tests/test_floors_without_baseline.py
       - tests/test_leftover_verdicts.py
+      - tests/test_begin_shows_the_last_refusal.py
+      - tests/test_refusals_finished_and_pruned.py
       - tests/test_unfinished_endings.py
       - tests/test_verdict_shown.py
       - tests/test_gate_behaviour_before_the_fold.py
