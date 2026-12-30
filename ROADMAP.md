@@ -85,7 +85,7 @@ Status values: `planned` · `in progress` · `landed` · `dropped`.
 | 2.2 | Session protocol | PR 4 | no | landed | `49631e0`..`2d3f79d` | `dec-166`..`dec-169` |
 | 2.3 | Charters and the vault catalog | — | no | landed | `6d8cb83`..`f36937a` | `dec-171`..`dec-184`, `dec-185` |
 | 2.4 | Unattended writers | — | no | landed | `a3a55ef`..`7d21fcd` | `dec-152`, `dec-153`, `dec-158`, `dec-160`, `dec-162`..`dec-165` |
-| 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | in progress | | |
+| 3.1 | Deterministic floors and content candidates | PR 6 (half) | no | landed | `6eab8cec`..`594d6a6f` | nine drafts, numbered when `main` moves |
 | 3.2 | Real arena | PR 5 | yes | planned | | |
 | 3.3 | Budgets and adaptive depth | — | no | planned | | |
 | 3.4 | Worker seam and the headless-client worker | PR 7 | yes | planned | | |
@@ -988,6 +988,14 @@ Still client-driven. No invariant changes.
   page links out of its vault (`td-162`); the owner's choice of what one stream of the replay is; the
   owner's audit, which is the falsifier's first reading; the size ratio's first value; and the
   shrink threshold confirmed or changed.
+- **Part two, built 2026-12-30.** One gate judges work and source candidates, the floors first, on
+  the result of merging the candidate in a throwaway clone; it judges again just before the merge
+  when the wiki or the switch has changed. Each verdict is a record on the default branch. A failed
+  floor refuses only on a topic whose switch a person turned on, and every switch is off. A
+  candidate that cannot be merged is refused before it is evaluated, a refused one is kept whole,
+  and a refusal whose pass was stopped is finished later without a second evaluation. The verdicts
+  show in `improve floors`, `wiki_status`, `begin`, a source's submission and the dashboard. The
+  accepted limits are `td-168` to `td-175`.
 
 #### 3.2 Real arena
 
