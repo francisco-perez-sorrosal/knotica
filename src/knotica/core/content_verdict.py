@@ -14,6 +14,9 @@ Nor does the wiki's digest tell what git takes the candidate to add: once the de
 merged a part of it and taken that back, the wiki reads as before and a merge brings only the rest.
 So a kept verdict stands only while the two histories still part where they did
 (:func:`_digest_to_keep_under`).
+
+A record says refused before its candidate leaves its name. :func:`unfinished_ending` finds the
+refusal a pass recorded and was stopped before it finished.
 """
 
 from __future__ import annotations
@@ -21,9 +24,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
 from knotica.core import trial_merge
@@ -32,10 +35,12 @@ from knotica.core.errors import ErrorCode, KnoticaError
 from knotica.core.floors.judge import judge, unreadable_verdict
 from knotica.core.floors.read import ChangeReader, UnreadableChangeError
 from knotica.core.floors.recorded import (
+    ComparedRefusal,
     DecidedFrom,
     Fate,
     SwitchState,
     TopicVerdicts,
+    UncomparedRefusal,
     VerdictRecord,
     WaitingFate,
     new_record,
@@ -54,6 +59,9 @@ if TYPE_CHECKING:
     from knotica.core.loop import LoopRunner
 
 __all__ = [
+    "ReadBefore",
+    "UnfinishedEnding",
+    "asked_under",
     "cannot_merge",
     "first_unjudged",
     "had_no_merged_result",
@@ -65,6 +73,7 @@ __all__ = [
     "refuses",
     "standing_verdict",
     "the_wiki_moved",
+    "unfinished_ending",
     "what_conflicts",
     "what_the_guard_refuses",
 ]
@@ -114,13 +123,17 @@ def _has_its_verdict(
     must have a record under today's rules and switch that says it waits: with none but those of an
     ending, a pass died before the candidate left its name, or it was published again. And one that
     waits though it cannot be merged, or though a floor refuses it, is one whose pass died before
-    it ended it. A damaged record named for the commit is never passed by: taking the candidate up
+    it ended it. So is one with a refusal that is to be finished, whatever its other records say.
+    A damaged record named for the commit is never passed by: taking the candidate up
     answers it.
     """
     named_for_it = f"{replay_id(runner._topic, sha)}."
     if any(PurePosixPath(one.path).name.startswith(named_for_it) for one in kept.unreadable):
         return False
     its = [one for one in kept.records if one.verdict.commit == sha]
+    left = _left_unfinished(runner._vcs, its)
+    if left is not None and not left.by_a_floor:
+        return False
     today = [
         one for one in its if one.verdict.rules_version == RULES_VERSION and one.switch == switch
     ]
@@ -148,6 +161,84 @@ def _now_or_last(runner: LoopRunner, kept: Sequence[VerdictRecord]) -> VerdictRe
         vcs, runner._topic, newest.verdict.commit, base=tip, switch=newest.switch
     )
     return next((one for one in kept if one.wiki_digest == digest), newest)
+
+
+@dataclass(frozen=True)
+class UnfinishedEnding:
+    """A refusal on record whose candidate still waits: its pass was stopped before the move."""
+
+    record: VerdictRecord
+    fate: ComparedRefusal | UncomparedRefusal
+
+    @property
+    def by_a_floor(self) -> bool:
+        """Whether it follows from a verdict, and so may not stand any more; no other does."""
+        return self.fate.refusal_reason == "floors_failed"
+
+
+@dataclass(frozen=True)
+class ReadBefore:
+    """The reading an earlier pass paid for and its record holds, in the place of an evaluation.
+
+    Nothing else of that evaluation is kept, so the rest stands for nothing and is never stored.
+    """
+
+    scalar: float
+    generation: int = 0
+    harness_version: str = ""
+    corpus_ref: str = ""
+    clone_root: Path = Path()
+
+
+def unfinished_ending(vcs: VaultVcs, topic: str, sha: str) -> UnfinishedEnding | None:
+    """The refusal of the waiting candidate commit ``sha`` that was recorded and never finished.
+
+    Told from the records and the branches: a refusal that was finished keeps the commit under
+    the name it gives, also when the candidate is published again. One of a commit that the
+    default branch has come to hold is none.
+    """
+    records = read_verdicts(vcs, [topic])[topic].records
+    return _left_unfinished(vcs, [one for one in records if one.verdict.commit == sha])
+
+
+def _left_unfinished(vcs: VaultVcs, its: Sequence[VerdictRecord]) -> UnfinishedEnding | None:
+    """:func:`unfinished_ending` among the records of one commit, newest first."""
+    refusals = [
+        UnfinishedEnding(one, one.fate)
+        for one in its
+        if isinstance(one.fate, ComparedRefusal | UncomparedRefusal)
+    ]
+    # A floor's comes last: it may be on record for good, passed over because it stood no more.
+    refusals.sort(key=lambda one: one.by_a_floor)
+    left = next((one for one in refusals if not _is_kept(vcs, one)), None)
+    if left is None or vcs.is_ancestor(left.record.verdict.commit, vcs.default_ref()):
+        return None
+    return left
+
+
+def _is_kept(vcs: VaultVcs, ending: UnfinishedEnding) -> bool:
+    """Whether a branch the refusal gives the name of holds the commit.
+
+    A later version of a source takes the name, and the earlier one then has it with a suffix.
+    """
+    tips = vcs.list_branch_tips(ending.fate.kept_at)
+    return any(vcs.is_ancestor(ending.record.verdict.commit, tip) for _, tip in tips)
+
+
+def asked_under(vcs: VaultVcs, refused: VerdictRecord) -> VerdictRecord:
+    """The verdict the evaluation was asked under, of a candidate ``refused`` refuses since.
+
+    The newest other one that refuses nothing; ``refused`` itself when none is kept.
+    """
+    topic, sha = refused.verdict.topic, refused.verdict.commit
+    others = (
+        one
+        for one in read_verdicts(vcs, [topic])[topic].records
+        if one.verdict.commit == sha
+        and one.id != refused.id
+        and not (one.failed_floors and one.switch == "on")
+    )
+    return next(others, refused)
 
 
 def opening_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:

@@ -58,6 +58,7 @@ from knotica.core.content_gate import (
     merge_or_abort,
     require_default_checkout,
 )
+from knotica.core.content_verdict import ReadBefore
 from knotica.core.errors import KnoticaError
 from knotica.core.floors.recorded import SourceSubject
 from knotica.core.gate_inputs import INPUTS_KEY
@@ -207,14 +208,15 @@ class SourceCandidate:
         """Quarantine the source and leave its suggestion re-workable.
 
         Two things only a worse reading gives: the per-question dilution diff, and the words that
-        count its questions.
+        count its questions. Neither is left of a reading that an earlier pass took.
         """
         # Read first: a suggestions file that cannot be read stops here, with nothing moved.
         suggestion = _suggestion_behind(self.runner, *self._named)
         regressed: tuple[dict[str, object], ...] = ()
-        if refusal.reason == "worse" and outcome is not None:
-            regressed = _regressed_questions(outcome, self.topic)
-            refusal = replace(refusal, detail=_worse_in_words(outcome, state, regressed))
+        read_now = None if isinstance(outcome, ReadBefore) else outcome
+        if refusal.reason == "worse" and read_now is not None:
+            regressed = _regressed_questions(read_now, self.topic)
+            refusal = replace(refusal, detail=_worse_in_words(read_now, state, regressed))
         return keep_refused_source(
             self.runner,
             state,

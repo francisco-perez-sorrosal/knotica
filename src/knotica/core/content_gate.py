@@ -31,6 +31,10 @@ The rules every kind is held to stand here, not in the kinds:
   refusal is taken up too, and its record then says that it waits.
 * **known not to merge, no bill.** A candidate that conflicts, that the merge guard refuses or
   that shares no history ends before anything is evaluated, with a baseline or without one.
+* **a refusal that was recorded is finished, not replaced.** When a pass was stopped before the
+  candidate left its name, the next one ends it with the same reason, reading and baseline and
+  asks for nothing. A floor's refusal alone is asked for again: once its verdict stands no more,
+  the candidate is judged as any other, and the pass names the reading its record keeps.
 * **a refusal is an answer, never an error**, and it is recorded in one place, by the gate, with
   the candidate's cursor removed, so the same commit published again is judged again.
 * **never the arena.** Content is not prompt-fixable, and a variant that raced against it could
@@ -46,6 +50,9 @@ from typing import TYPE_CHECKING, Protocol
 from knotica.core.autonomy import Acting, refuse_if_switched_off
 from knotica.core.candidate_gate import GuardRefused, Merged, gate_principal, merge_or_refuse
 from knotica.core.content_verdict import (
+    ReadBefore,
+    UnfinishedEnding,
+    asked_under,
     cannot_merge,
     had_no_merged_result,
     on_one_line,
@@ -55,6 +62,7 @@ from knotica.core.content_verdict import (
     refuses,
     standing_verdict,
     the_wiki_moved,
+    unfinished_ending,
     what_conflicts,
     what_the_guard_refuses,
 )
@@ -189,7 +197,8 @@ class ContentKind(Protocol):
     def keep(self, state: LoopState, refusal: Refusal, outcome: EvalOutcome | None) -> Kept:
         """Move the refused candidate to the name it is kept under, every commit held.
 
-        Under the lock. ``outcome`` is ``None`` when no evaluation gave a reading.
+        Under the lock. ``outcome`` is ``None`` when no evaluation gave a reading, and a
+        :class:`~knotica.core.content_verdict.ReadBefore` when an earlier pass had it.
         """
 
     def after(self, landed: Landed) -> None:
@@ -210,6 +219,10 @@ def judge_candidate(
         if elsewhere is not None:
             return _left_as_it_is(candidate, elsewhere, evaluated=False)
         require_default_checkout(runner)
+        left = unfinished_ending(runner._vcs, candidate.topic, candidate.sha)
+        if left is not None and not left.by_a_floor:
+            as_it_was = _as_it_was_refused(runner, candidate, left)
+            return _finish(runner, state, candidate, left, as_it_was, left.record)
         judged = on_record(runner, judged)
         if _is_asked_for_again(judged):
             judged = on_record(runner, standing_verdict(runner, candidate))
@@ -217,6 +230,8 @@ def judge_candidate(
         refusal = _failed_before_the_evaluation(runner, judged)
         refusal = refusal or (candidate.refused_before() if has_baseline else None)
         refusal = refusal or _known_not_to_merge(runner, candidate, judged)
+        if refusal is not None and left is not None:
+            return _finish(runner, state, candidate, left, refusal, judged)
         if refusal is not None:
             stored_now = _state_to_end_on(runner, state, candidate)
             return _refuse(runner, stored_now, candidate, refusal, None, judged, evaluated=False)
@@ -224,14 +239,85 @@ def judge_candidate(
             # Its record may hold the ending of an earlier pass, and it waits now. Left so, every
             # pass would take it up again and none of those behind it.
             judged = record_ending(runner, judged, WaitingFate(state="waiting"))
-            return _waits_for_a_baseline(candidate, judged)
+            return _naming_an_earlier_reading(_waits_for_a_baseline(candidate, judged), left)
     state = record_evaluating(runner, state, candidate.branch, candidate.sha)
     try:
         outcome = runner._evaluate(runner._topic, runner._root, candidate.sha)
     except Exception as exc:  # noqa: BLE001 -- the failure is the candidate's ending
-        return end_failed(runner, state, candidate, exc, judged)
-    with discarded_clone(outcome.clone_root):
-        return end_evaluated(runner, state, candidate, outcome, judged)
+        ended = end_failed(runner, state, candidate, exc, judged)
+    else:
+        with discarded_clone(outcome.clone_root):
+            ended = end_evaluated(runner, state, candidate, outcome, judged)
+    return _naming_an_earlier_reading(ended, left)
+
+
+def _finish(
+    runner: LoopRunner,
+    state: LoopState,
+    candidate: ContentKind,
+    left: UnfinishedEnding,
+    refusal: Refusal,
+    judged: VerdictRecord,
+    *,
+    evaluated: bool = False,
+) -> LoopCycleResult:
+    """End the candidate with the reading that ``left`` holds, if any, and say so. Under the lock.
+
+    ``refusal`` is the one ``left`` recorded, or what refuses the candidate now that a floor's
+    fell away; ``judged`` is the verdict that stands.
+    """
+    stored_now, fate, read = _state_to_end_on(runner, state, candidate), left.fate, None
+    if isinstance(fate, ComparedRefusal):
+        read = ReadBefore(fate.scalar)
+        # For this refusal alone: the writer of the loop's state keeps the baseline stored there.
+        stored_now = stored_now.model_copy(update={"baseline_scalar": fate.baseline_scalar})
+        if refusal.reason == "floors_failed":
+            before = asked_under(runner._vcs, judged)
+            refusal = _failed_after_a_reading(
+                runner, before, judged, fate.scalar, fate.baseline_scalar
+            )
+    ended = _refuse(runner, stored_now, candidate, refusal, read, judged, evaluated=evaluated)
+    if refusal.reason != fate.refusal_reason:
+        return _naming_an_earlier_reading(ended, left)
+    return _saying(ended, _WAS_STOPPED if evaluated else f"{_WAS_STOPPED}, {_NONE_WAS_ASKED}")
+
+
+def _as_it_was_refused(
+    runner: LoopRunner, candidate: ContentKind, left: UnfinishedEnding
+) -> Refusal:
+    """The refusal ``left`` recorded, which no floor made.
+
+    The record holds the reason alone, so its cause is found again, if it is still there.
+    """
+    reason, scalar = left.fate.refusal_reason, left.fate.scalar
+    if reason == "worse" and scalar is not None:
+        return _worse(scalar)
+    now = None
+    if reason == "suggestion_not_approved":
+        now = candidate.refused_before()
+    elif reason in ("merge_conflicted", "merge_guarded"):
+        now = _cannot_be_merged_now(runner, candidate)
+    if now is not None and now.reason == reason:
+        return now
+    return Refusal(reason, "the pass that found it was stopped, and why is not on record")
+
+
+_WAS_STOPPED = "an earlier pass recorded this refusal and was stopped before it finished"
+_NONE_WAS_ASKED = "so no evaluation was asked"
+
+
+def _saying(ended: LoopCycleResult, more: str) -> LoopCycleResult:
+    return replace(ended, message=f"{ended.message}; {more}")
+
+
+def _naming_an_earlier_reading(
+    ended: LoopCycleResult, left: UnfinishedEnding | None
+) -> LoopCycleResult:
+    """``ended``, and what an earlier pass read before a refusal by a floor that does not stand."""
+    if left is None or not isinstance(left.fate, ComparedRefusal):
+        return ended
+    read = f"had read {left.fate.scalar:.4g} against {left.fate.baseline_scalar:.4g}"
+    return _saying(ended, f"an earlier pass {read}, and the floors' refusal it recorded fell away")
 
 
 def _waits_for_a_baseline(candidate: ContentKind, judged: VerdictRecord) -> LoopCycleResult:
@@ -292,18 +378,29 @@ def _failed_since_the_evaluation(
     outcome: EvalOutcome,
     baseline: float,
 ) -> Refusal | None:
-    """The refusal of a candidate that reads well and that a floor fails now, naming what moved.
+    """The refusal of a candidate that reads well and that a floor fails now, if one does."""
+    if not refuses(runner._vcs, judged):
+        return None
+    return _failed_after_a_reading(runner, before, judged, float(outcome.scalar), baseline)
+
+
+def _failed_after_a_reading(
+    runner: LoopRunner,
+    before: VerdictRecord,
+    judged: VerdictRecord,
+    scalar: float,
+    baseline: float,
+) -> Refusal:
+    """The refusal by the floors of a candidate that was evaluated, naming what moved.
 
     ``before`` is the verdict its evaluation was asked under, which refused nothing.
     """
-    if not refuses(runner._vcs, judged):
-        return None
     failed = _that_failed(judged)
     if the_wiki_moved(runner._vcs, before, judged):
         failed = f"{failed} against the wiki as it stands now"
     if judged.switch != before.switch:
         failed = f"{failed}, and the floors' switch was turned on while it was evaluated"
-    said = f"{failed}; the evaluation had read {outcome.scalar:.4g} against {baseline:.4g}"
+    said = f"{failed}; the evaluation had read {scalar:.4g} against {baseline:.4g}"
     return Refusal("floors_failed", said, said)
 
 
@@ -321,12 +418,20 @@ def _known_not_to_merge(
     Under the lock. The merge is tried again, since the verdict was reached before the lock and
     may have been recorded by another pass; and only where the floors had no merged result.
     """
-    trial = cannot_merge(runner, candidate.sha) if had_no_merged_result(judged) else None
+    return _cannot_be_merged_now(runner, candidate) if had_no_merged_result(judged) else None
+
+
+def _cannot_be_merged_now(runner: LoopRunner, candidate: ContentKind) -> Refusal | None:
+    trial = cannot_merge(runner, candidate.sha)
     if trial is None:
         return None
     if trial.reason == "merge_guarded":
         return Refusal(trial.reason, what_the_guard_refuses(trial.paths))
     return Refusal(trial.reason, what_conflicts(trial.paths))
+
+
+def _worse(scalar: float) -> Refusal:
+    return Refusal("worse", f"scalar {scalar:.4f} is worse than the baseline")
 
 
 def end_evaluated(
@@ -356,7 +461,7 @@ def end_evaluated(
             return _left_as_it_is(candidate, elsewhere, evaluated=True)
         stored_now = _state_to_end_on(runner, state, candidate)
         if not holds_the_baseline(runner, stored_now, outcome):
-            worse = Refusal("worse", f"scalar {outcome.scalar:.4f} is worse than the baseline")
+            worse = _worse(outcome.scalar)
             return _refuse(runner, stored_now, candidate, worse, outcome, judged)
         if again is not None:
             on_record(runner, again)
@@ -397,6 +502,11 @@ def end_failed(
         elsewhere = candidate.ended_elsewhere()
         if elsewhere is not None:
             return _left_as_it_is(candidate, elsewhere, evaluated=True)
+        left = unfinished_ending(runner._vcs, candidate.topic, candidate.sha)
+        if left is not None and left.record.id == judged.id:
+            # Another pass read the candidate meanwhile: this one would write over its reading.
+            as_it_was = _as_it_was_refused(runner, candidate, left)
+            return _finish(runner, state, candidate, left, as_it_was, judged, evaluated=True)
         stored_now = _state_to_end_on(runner, state, candidate)
         return _refuse(runner, stored_now, candidate, candidate.failed(exc), None, judged)
 
@@ -465,15 +575,19 @@ def _refuse(
         fate = _refused_fate(state, refusal, candidate.kept_at(refusal), outcome)
         judged = record_ending(runner, judged, fate)
         kept = candidate.keep(state, refusal, outcome)
+        # The loop's last reading names its instrument and generation, which no record of an
+        # earlier pass holds: it stays as it was, and the error says what was read.
+        read_now = None if isinstance(outcome, ReadBefore) else outcome
+        said = f"{refusal.reason}: {refusal.detail}" if read_now is not outcome else None
         record_verdict(
             runner,
             state,
             candidate.branch,
-            outcome,
+            read_now,
             stage=LoopStage.failed,
             decision=LoopDecision.fail,
             title=kept.title,
-            error=kept.error,
+            error=kept.error or said,
         )
     # A refusal by the floors has named them.
     by_a_floor = refusal.reason == "floors_failed"
