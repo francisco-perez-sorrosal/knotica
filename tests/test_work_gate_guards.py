@@ -164,6 +164,42 @@ def test_a_vault_off_its_default_branch_keeps_worse_work_where_it_is(
     assert vcs.branch_exists(branch)
 
 
+@pytest.mark.parametrize(
+    "moved_to",
+    [("-b", PERSON_BRANCH), ("--detach",)],
+    ids=["a person's branch", "a detached head"],
+)
+def test_a_checkout_moved_while_the_reading_was_compared_merges_nothing_and_the_work_waits(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, moved_to: tuple[str, ...]
+) -> None:
+    """The gate's lock holds no person's git: the checkout can move after the gate looked at it."""
+    runner, _ = _gate(template_vault, NOT_WORSE)
+    branch, _ = _publish(template_vault, "three-pages")
+    compared = runner._golden_manifest_sha
+    left: list[str] = []
+
+    def _a_person_moves_the_checkout() -> str | None:
+        run_git(template_vault, "checkout", "-q", *moved_to)
+        left.append(_every_ref(template_vault))
+        return compared()
+
+    with monkeypatch.context() as during_the_pass:
+        during_the_pass.setattr(runner, "_golden_manifest_sha", _a_person_moves_the_checkout)
+        with pytest.raises(KnoticaError) as refused:
+            _judge(runner, template_vault, branch)
+
+    assert refused.value.code is ErrorCode.GIT_ERROR
+    assert [_every_ref(template_vault)] == left
+
+    run_git(template_vault, "checkout", "-q", VaultVcs(template_vault).default_branch())
+    assert _loop_pass(runner, template_vault, branch).decision is LoopDecision.pass_
+
+
+def _every_ref(vault: Path) -> str:
+    """Each ref and its commit, ``HEAD`` first: a detached one is on no branch."""
+    return run_git(vault, "show-ref", "--head")
+
+
 def test_the_candidates_own_switch_is_checked_when_the_runner_acts_for_another_topic(
     template_vault: Path,
 ) -> None:

@@ -41,6 +41,7 @@ from knotica.core.content_gate import (
     merge_not_made,
     merge_or_abort,
     record_verdict,
+    require_default_checkout,
 )
 from knotica.core.loop_state import LoopDecision, LoopStage, LoopState
 from knotica.core.vcs import GitError
@@ -86,6 +87,9 @@ class WorkCandidate:
         runner, branch = self.runner, self.branch
         # Nested in the gate's span, which it reuses; each ref move stands inside one of its own.
         with runner._mutation_span():
+            # Asked again: the merge lands on whatever is checked out, and the lock holds no
+            # person's git.
+            require_default_checkout(runner)
             try:
                 merged = merge_or_abort(runner, self.sha, no_ff=True)
             except GitError as exc:
