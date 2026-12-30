@@ -52,7 +52,12 @@ from knotica.core.vcs import GitError
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopRunner
 
-__all__ = ["WorkCandidate"]
+__all__ = ["WorkCandidate", "refused_title"]
+
+
+def refused_title(reason: str, branch: str) -> str:
+    """How the loop's record of a refusal begins; ``begin`` finds a work item's last one by it."""
+    return f"work refused ({reason}) {branch}"
 
 
 @dataclass(frozen=True)
@@ -140,7 +145,7 @@ class WorkCandidate:
         error = f"{refusal.reason}: {refusal.detail}"
         return Kept(
             name=kept,
-            title=f"work refused ({refusal.reason}) {branch}",
+            title=refused_title(refusal.reason, branch),
             error=error,
             message=f"work refused ({error}); kept at {kept}",
         )

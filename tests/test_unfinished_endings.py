@@ -52,8 +52,9 @@ from knotica.core import source_quarantine
 from knotica.core.branch_namespaces import classify_candidate, failed_branch, refused_branch
 from knotica.core.floors.recorded import VerdictRecord
 from knotica.core.floors.verdict import Floor
+from knotica.core.gate_inputs import capture_floor_inputs
 from knotica.core.loop import LoopCycleResult
-from knotica.core.vcs import GitError
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore
 
 __all__ = ["floors"]
@@ -203,6 +204,8 @@ def test_a_late_refusal_that_was_not_finished_is_finished_with_its_reading_and_i
     assert _state(template_vault).last_error == f"floors_failed: {_SENTENCE}"
     assert _state(template_vault).candidate_branch is None
     if publishes is _a_source:
+        decided_from = capture_floor_inputs(VaultVcs(template_vault), TOPIC, kept)
+        assert decided_from is not None
         assert _stamp(template_vault) == {
             "verdict": "refused",
             "refusal_reason": "floors_failed",
@@ -211,6 +214,7 @@ def test_a_late_refusal_that_was_not_finished_is_finished_with_its_reading_and_i
             "ref": kept,
             "reason": _SENTENCE,
             "regressed_questions": [],
+            "inputs": decided_from.to_dict(),
         }
     _assert_clean(template_vault)
 

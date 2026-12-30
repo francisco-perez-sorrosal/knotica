@@ -6,7 +6,7 @@ published or refused item the record of the floors' verdict on it, which the gat
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import cache
@@ -26,9 +26,11 @@ from knotica.core.floors.recorded import (
     ComparedRefusal,
     UncomparedRefusal,
     VerdictRecord,
+    verdict_record_path,
     verdict_rows,
 )
 from knotica.core.floors.switch import read_switches, state_of
+from knotica.core.loop_state import loop_state_path
 from knotica.core.session.work_item import (
     ClaimHolder,
     ClaimName,
@@ -40,6 +42,7 @@ from knotica.core.session.work_item import (
 from knotica.core.trial_merge import wiki_digest
 from knotica.core.vcs import GitError, VaultVcs
 from knotica.core.verdict_shown import verdicts_of
+from knotica.core.work_gate import refused_title
 
 __all__ = [
     "LISTED_PER_KIND",
@@ -60,6 +63,9 @@ __all__ = [
 
 #: The most items of one kind a read lists; the kind's total still counts them all.
 LISTED_PER_KIND = 20
+
+#: The newest commits looked through for the refusal given last of work refused more than once.
+_ENDINGS_READ = 1000
 
 #: Why work was kept for rework: the gate refused it, or its evaluation failed.
 ReworkReason = Literal["refused", "evaluation_failed"]
@@ -300,9 +306,8 @@ def _with_records(vcs: VaultVcs, topic: str, flight: Flight) -> Flight:
         return flight
     standing = _standing_at_the_gate(vcs, topic, records, published.items)
     at_the_gate = tuple(replace(work, record=standing.get(work.branch)) for work in published.items)
-    refused = tuple(
-        replace(work, record=_refusal_kept_at(records, work.branch)) for work in kept.items
-    )
+    given_last = _refusals_given_last(vcs, topic, records, kept.items)
+    refused = tuple(replace(work, record=given_last.get(work.branch)) for work in kept.items)
     return replace(
         flight,
         awaiting_gate=replace(published, items=at_the_gate),
@@ -334,20 +339,59 @@ def _standing_at_the_gate(
     return {branch: by_commit[sha] for branch, sha in tips.items() if sha in by_commit}
 
 
-def _refusal_kept_at(records: Iterable[VerdictRecord], branch: str) -> VerdictRecord | None:
-    """The newest of ``records``, newest first, whose candidate was refused and kept at ``branch``.
+def _refusals_given_last(
+    vcs: VaultVcs, topic: str, records: Iterable[VerdictRecord], kept: Iterable[RefusedWork]
+) -> Mapping[str, VerdictRecord]:
+    """By branch, the record of the refusal given last of each kept item that has one.
 
-    The name holds the work item and the commit, so this is that refusal's own record, whatever
-    the switch and the wiki have done since.
+    The name holds the work item and the commit, so a record that names it is that work's own,
+    whatever the switch and the wiki have done since. Several do when the commit was refused more
+    than once, or when a refusal fell away before it was finished; the history then tells which
+    was given last, and it is read for those alone.
     """
-    return next(
-        (
-            one
-            for one in records
-            if isinstance(one.fate, ComparedRefusal | UncomparedRefusal)
-            and one.fate.kept_at == branch
-        ),
-        None,
+    refusals: dict[str, list[VerdictRecord]] = {work.branch: [] for work in kept}
+    for one in records:
+        if (
+            isinstance(one.fate, ComparedRefusal | UncomparedRefusal)
+            and one.fate.kept_at in refusals
+        ):
+            refusals[one.fate.kept_at].append(one)
+    in_doubt = [one for its in refusals.values() if len(its) > 1 for one in its]
+    titles = _titles_of_endings(vcs, topic, in_doubt) if in_doubt else ()
+    return {branch: _given_last(its, titles) for branch, its in refusals.items() if its}
+
+
+def _titles_of_endings(
+    vcs: VaultVcs, topic: str, records: Iterable[VerdictRecord]
+) -> Sequence[str]:
+    """The titles, newest first, of what the loop and the writer of ``records`` have committed."""
+    paths = [loop_state_path(topic), *(verdict_record_path(topic, one.id) for one in records)]
+    try:
+        return [commit.subject for commit in vcs.topic_log(paths, _ENDINGS_READ)]
+    except GitError:
+        return ()
+
+
+def _given_last(its: Sequence[VerdictRecord], titles: Iterable[str]) -> VerdictRecord:
+    """Of the refusals ``its`` of one commit, newest first, the one that ``titles`` name last.
+
+    A pass commits the verdict's record, which the title names by its id, and then the loop's,
+    which gives the reason. The first is missing when the record says so already, and the second
+    when the pass died. Two refusals of one reason that are both on record already are not told
+    apart: the one written last is taken.
+    """
+    for title in titles:
+        if len(its) == 1:
+            break
+        its = [one for one in its if _is_named_in(title, one)] or its
+    return its[0]
+
+
+def _is_named_in(title: str, record: VerdictRecord) -> bool:
+    fate = record.fate
+    return record.id in title or (
+        isinstance(fate, ComparedRefusal | UncomparedRefusal)
+        and refused_title(fate.refusal_reason, record.branch) in title
     )
 
 
