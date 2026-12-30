@@ -38,7 +38,9 @@ The owner chose the merged result on 2026-12-28.
 - **With no merged result every floor reads look** and says why, with the paths: a conflict, no shared history,
   the merge guard. No floor refuses such a candidate. A fault of git, of the disk or of the reading reads look
   too and never stops the pass.
-- **The verdict that stands is the one decided from the same commit, wiki, rules and switch.** The newest one
+- **The verdict that stands is the one decided from the same commit, wiki, rules and switch,
+  while the two histories still part where they did.** Once the default branch has merged a part of the candidate
+  and taken it back, the wiki reads as before and git's merge brings only the rest, so it is judged anew. The newest one
   is not enough: a switch turned off, on and off again leaves the verdict made under the other state as
   the newest.
 - **A verdict given with no merged result is never taken again.** The wiki's digest leaves out what lies below
