@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import import_module
@@ -167,7 +168,7 @@ def evaluations(
             asked.generations.append(_leave_the_evaluations_files(outcome.clone_root))
             outcome = replace(outcome, generation=asked.generations[-1])
         if of_a_candidate and still_to_happen:
-            still_to_happen.pop()()
+            _by_someone_else(still_to_happen.pop())
         return outcome
 
     modules = [import_module(name) for name in _BINDS_THE_EVALUATION]
@@ -179,6 +180,13 @@ def evaluations(
             patch("knotica.evals.train_bootstrap.bootstrap_trainset", lambda *_a, **_k: {})
         )
         yield asked
+
+
+def _by_someone_else(act: Callable[[], object]) -> None:
+    """Run ``act`` to its end in a thread of its own, as another process would: a tool call starts
+    an event loop, and the pass that evaluates may already run inside one."""
+    with ThreadPoolExecutor(max_workers=1) as another:
+        another.submit(act).result()
 
 
 def _leave_the_evaluations_files(clone: Path) -> int:
