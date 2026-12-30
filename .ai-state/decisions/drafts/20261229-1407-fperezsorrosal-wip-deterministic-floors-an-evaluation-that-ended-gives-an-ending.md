@@ -40,7 +40,9 @@ The owner approved the rule and its stored words on 2026-12-29.
   `merge_guarded`, `merge_conflicted`, `evaluation_failed`, `suggestion_not_approved`. A source's reason is
   stored on its suggestion as `refusal_reason`. Vaults hold these words, so none is renamed later.
 - **A refused source is kept whole** under `loop/x/`, counts among its topic's five newest, and can be
-  reopened while its suggestion is approved. Its cursor is removed, so the same commit can be judged again.
+  reopened while its suggestion is approved. One refused with `evaluation_failed` does not count and is
+  never pruned: the failure says nothing about the source, and a run of failures must not delete sources
+  nobody has judged (the owner's decision of 2026-12-30). Such branches have no limit. Its cursor is removed, so the same commit can be judged again.
 - **A history that shares no commit with the default branch is a conflict**, for both kinds.
 - **Files only the evaluation wrote are no conflict.** When they collide, the source's own tip is merged
   without the evaluation's commit. The reading stays in the loop's state and on the suggestion.
