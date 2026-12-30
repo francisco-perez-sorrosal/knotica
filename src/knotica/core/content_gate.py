@@ -17,6 +17,8 @@ The rules every kind is held to stand here, not in the kinds:
 * **the verdict is on record before anything is billed**, and the record takes the ending before
   the candidate leaves its name: a pass killed between the two leaves a candidate the next pass
   ends again, never a record that says it waits when it is gone. A failed floor only reports.
+* **no baseline, no bill.** With nothing to compare a reading with, a pass judges the next
+  candidate that has no verdict yet (:func:`first_unjudged`), records it and asks for nothing.
 * **a refusal is an answer, never an error**, and it is recorded in one place, by the gate, with
   the candidate's cursor removed, so the same commit published again is judged again.
 * **never the arena.** Content is not prompt-fixable, and a variant that raced against it could
@@ -25,9 +27,10 @@ The rules every kind is held to stand here, not in the kinds:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
 from knotica.core import trial_merge
@@ -42,14 +45,17 @@ from knotica.core.floors.recorded import (
     Fate,
     MergedFate,
     Subject,
+    SwitchState,
+    TopicVerdicts,
     UncomparedRefusal,
     VerdictRecord,
     new_record,
+    read_verdicts,
     verdict_by_id,
     verdict_for_commit,
 )
 from knotica.core.floors.switch import read_switches, state_of
-from knotica.core.floors.verdict import RULES_VERSION, Verdict
+from knotica.core.floors.verdict import RULES_VERSION, Verdict, replay_id
 from knotica.core.loop import LoopCycleResult
 from knotica.core.loop_state import (
     LoopDecision,
@@ -75,6 +81,7 @@ __all__ = [
     "end_evaluated",
     "end_failed",
     "ended_by_another_pass",
+    "first_unjudged",
     "judge_candidate",
     "merge_not_made",
     "merge_or_abort",
@@ -178,7 +185,10 @@ class ContentKind(Protocol):
 def judge_candidate(
     runner: LoopRunner, state: LoopState, candidate: ContentKind
 ) -> LoopCycleResult:
-    """Judge one waiting candidate: the floors first, then evaluate it, then land it or keep it."""
+    """Judge one waiting candidate: the floors first, then evaluate it, then land it or keep it.
+
+    With no baseline in ``state`` it stops at the floors' verdict, and the candidate waits.
+    """
     # No lock is held while the floors judge: it takes seconds on a large vault.
     judged = standing_verdict(runner, candidate)
     with runner._mutation_span():
@@ -187,6 +197,8 @@ def judge_candidate(
             return _left_as_it_is(candidate, elsewhere, evaluated=False)
         require_default_checkout(runner)
         judged = _on_record(runner, judged)
+        if state.baseline_scalar is None:
+            return _waits_for_a_baseline(candidate, judged)
         refusal = candidate.refused_before()
         if refusal is not None:
             stored_now = _state_to_end_on(runner, state, candidate)
@@ -198,6 +210,60 @@ def judge_candidate(
         return end_failed(runner, state, candidate, exc, judged)
     with discarded_clone(outcome.clone_root):
         return end_evaluated(runner, state, candidate, outcome, judged)
+
+
+def _waits_for_a_baseline(candidate: ContentKind, judged: VerdictRecord) -> LoopCycleResult:
+    """The answer of a pass that judged the floors and had nothing to compare a reading with."""
+    failed = ", ".join(judged.failed_floors)
+    found = f"failed: {failed}" if failed else judged.verdict.outcome.value
+    return LoopCycleResult(
+        acted=False,  # read as "paid for an evaluation" by those who answer a bill
+        branch=candidate.branch,
+        sha=candidate.sha,
+        decision=LoopDecision.none,
+        scalar=None,
+        message=f"floors judged ({found}); the candidate waits for a frozen baseline",
+        floors_verdict=judged,
+        evaluation_asked=False,
+    )
+
+
+def first_unjudged(
+    runner: LoopRunner, waiting: Iterable[tuple[str, str]]
+) -> tuple[str, str] | None:
+    """The first of ``waiting`` (branch, commit) with no verdict under today's rules and switch.
+
+    Told from what the records store, with no clone and no judging, so an idle watcher stays
+    cheap. The wiki a verdict was decided from is not asked: a change of it alone judges nothing
+    again until an evaluation is due.
+    """
+    candidates = list(waiting)
+    if not candidates:
+        return None
+    vcs, topic = runner._vcs, runner._topic
+    switch = state_of(read_switches(vcs, [topic])[topic])
+    kept = read_verdicts(vcs, [topic])[topic]
+    return next(
+        (one for one in candidates if not _has_its_verdict(runner, kept, one[1], switch)), None
+    )
+
+
+def _has_its_verdict(
+    runner: LoopRunner, kept: TopicVerdicts, sha: str, switch: SwitchState
+) -> bool:
+    """Whether a pass has nothing to judge on the candidate commit ``sha``.
+
+    A commit the default branch holds keeps the verdict it has, whatever changed since. A damaged
+    record named for the commit is never passed by: taking the candidate up answers it.
+    """
+    named_for_it = f"{replay_id(runner._topic, sha)}."
+    if any(PurePosixPath(one.path).name.startswith(named_for_it) for one in kept.unreadable):
+        return False
+    its = [one for one in kept.records if one.verdict.commit == sha]
+    if any(one.verdict.rules_version == RULES_VERSION and one.switch == switch for one in its):
+        return True
+    vcs = runner._vcs
+    return bool(its) and vcs.is_ancestor(sha, vcs.default_ref())
 
 
 def standing_verdict(runner: LoopRunner, candidate: ContentKind) -> VerdictRecord:

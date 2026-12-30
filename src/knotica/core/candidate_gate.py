@@ -82,17 +82,23 @@ def gate_principal(run: Principal) -> Principal:
 
 
 def poll_once(runner: "LoopRunner") -> LoopCycleResult:
-    """Process at most one unhandled ``loop/*`` tip; no-op when idle or off the default branch."""
+    """Process at most one unhandled ``loop/*`` tip; no-op when idle or off the default branch.
+
+    With no frozen baseline, only a content candidate with no verdict yet is taken up: the floors
+    judge it and nothing is evaluated.
+    """
     off_default = declined_off_default(runner)
     if off_default is not None:
         return off_default
     state = read_loop_state(runner._store, runner._topic) or empty_loop_state(runner._topic)
     if state.baseline_scalar is None:
-        return _idle("no baseline frozen; call set_baseline first")
-
-    pending = next_candidate(runner, state)
-    if pending is None:
-        return _idle(_idle_reason(runner, state))
+        pending = _next_to_judge(runner, state)
+        if pending is None:
+            return _idle("no baseline frozen; call set_baseline first")
+    else:
+        pending = next_candidate(runner, state)
+        if pending is None:
+            return _idle(_idle_reason(runner, state))
 
     branch, sha = pending
     return process_candidate(runner, state, branch, sha)
@@ -293,10 +299,23 @@ def _idle_reason(runner: "LoopRunner", state: LoopState) -> str:
 
 def next_candidate(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | None:
     """First of this runner's own tips (:func:`_own_tips`) whose SHA is not in ``state.cursors``."""
-    for branch, sha in _own_tips(runner):
-        if state.cursors.get(branch) != sha:
-            return branch, sha
-    return None
+    return next(_unhandled_tips(runner, state), None)
+
+
+def _next_to_judge(runner: "LoopRunner", state: LoopState) -> tuple[str, str] | None:
+    """The content candidate a pass with no baseline takes up; a prompt candidate has no floors."""
+    from knotica.core.content_gate import first_unjudged  # it imports this module
+
+    content = (
+        (branch, sha)
+        for branch, sha in _unhandled_tips(runner, state)
+        if classify_candidate(branch) in ("work", "source")
+    )
+    return first_unjudged(runner, content)
+
+
+def _unhandled_tips(runner: "LoopRunner", state: LoopState) -> Iterator[tuple[str, str]]:
+    return ((branch, sha) for branch, sha in _own_tips(runner) if state.cursors.get(branch) != sha)
 
 
 def _own_tips(runner: "LoopRunner") -> Iterator[tuple[str, str]]:
