@@ -1,3 +1,9 @@
+## v0.8.2 (2026-12-31)
+
+### Fix
+
+- **plugin**: Run one knotica server in Claude Code
+
 ## v0.8.1 (2026-12-31)
 
 ### Fix
