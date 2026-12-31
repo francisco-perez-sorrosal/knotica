@@ -35,6 +35,8 @@ Knotica is distributed through the external `bit-agora` marketplace. This repo i
 /plugin install knotica@bit-agora
 ```
 
+That is the whole install, done once. The server, the `/knotica:*` commands and the session hook all run the plugin's own build, so nothing else is needed in the terminal; `/plugin update knotica@bit-agora` moves them together.
+
 Then run the first-run wizard, `/knotica:setup`. It asks four questions — vault path (default `~/dev/data/knotica`), an optional initial topic, remote (`none` or `gh-private`), and whether to patch the Claude Desktop config — then runs `knotica init` with your answers and pre-warms the environment so the first real call is fast.
 
 `knotica init` runs these stages in order: resolve the MCP launch source; copy the packaged vault template and make the first git commit; create a private GitHub remote if you asked for one (best-effort — a failure warns, never aborts); write `~/.config/knotica/config.toml`; register the server with Claude Code at user scope, only when the plugin is not enabled there (skipped with a note if the `claude` CLI is absent); patch the Claude Desktop config if `--desktop` was passed; pre-warm the launch command.
@@ -64,7 +66,7 @@ Having both is never an override. Claude Code gives a plugin's server a name of 
 > [!NOTE]
 > **"Conflicting scopes" inside a clone of this repository.** Versions up to 0.8.1 declared the plugin's server in a `.mcp.json` at the repository's root, which Claude Code also read as the project's own server. Do not run the `claude mcp remove knotica -s project` it suggests: update the clone instead. The declaration now lives in `.claude-plugin/plugin.json`, which only the plugin loader reads.
 
-**Working on knotica itself.** `claude --plugin-dir <your clone>` loads the clone's plugin in place of the installed one, for that session only: one server, the clone's. `uvx` rebuilds the clone only when `pyproject.toml` changes, so after editing `src/` run `touch pyproject.toml` and reconnect the server with `/mcp`.
+**Working on knotica itself.** Leave the install as it is, and register nothing for the clone: a development server is something you start for one session. `claude --plugin-dir <your clone>` loads the clone's plugin in place of the installed one, for that session only: one server, the clone's, and commands that run the clone's code. `uvx` rebuilds the clone only when `pyproject.toml` changes, so after editing `src/` run `touch pyproject.toml` and reconnect the server with `/mcp`.
 
 ## Channel 2: the CLI and Claude Desktop
 

@@ -1,6 +1,7 @@
 ---
 description: "[Improve] End a working session on a topic: a dry run first, then one journal entry in one commit, and what becomes of the claim."
 argument-hint: "[topic] [work-item] [vault]"
+arguments: [topic, work_item, vault]
 allowed-tools:
   - AskUserQuestion
   - mcp__plugin_knotica_knotica__*
@@ -8,13 +9,13 @@ allowed-tools:
 End a working session on a topic: show a dry run, then write one journal entry in one commit and
 settle the session's claim, each only on the person's yes.
 
-If a vault was given (`$3`), pass `vault=$3` on every knotica call. Never hardcode a topic.
+If a vault was given (`$vault`), pass it as `vault` on every knotica call. Never hardcode a topic.
 Leave every principal field empty, unless this conversation was told to declare who acts (as the
 coordinator is: `agent`, `coordinator`); then put the same declaration on every call of the
 session, the one `/knotica:begin` judged for.
 
-1. Take `topic` from `$1` or the conversation (the topic `begin` read), as `/knotica:begin` does.
-   Take `work_item` from `$2`, else the item this conversation claimed or continued, else none (an
+1. Take `topic` from `$topic` or the conversation (the topic `begin` read), as `/knotica:begin` does.
+   Take `work_item` from `$work_item`, else the item this conversation claimed or continued, else none (an
    end that names no item moves no branch).
 2. If `work_item` has an open claim (this conversation claimed or continued it, or `begin` listed
    it under `open_claims`), ask with AskUserQuestion, with no option preselected: **Publish**

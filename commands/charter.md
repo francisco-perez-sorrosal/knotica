@@ -1,6 +1,7 @@
 ---
 description: "[Improve] Write a topic's or a vault's charter with its owner: what it covers and leaves out; for a topic, the goals it is held to."
 argument-hint: "[topic] [vault] | --vault <vault>"
+arguments: [topic, vault]
 allowed-tools:
   - AskUserQuestion
   - mcp__plugin_knotica_knotica__*
@@ -10,9 +11,9 @@ For a topic:
 Draft a topic's charter and goal list with the owner, then apply it only on their approval. The
 owner is the one acting: leave every principal field empty on every call.
 
-If a vault was given (`$2`), pass `vault=$2` on every knotica call. Never hardcode a topic.
+If a vault was given (`$vault`), pass it as `vault` on every knotica call. Never hardcode a topic.
 
-1. Take `topic` from `$1`, or infer it from the conversation; only if neither works, call
+1. Take `topic` from `$topic`, or infer it from the conversation; only if neither works, call
    `wiki_status(view="scope")` and ask once, offering the vault's topics.
 2. Call `improve action=goals goals_action=read`. If a charter exists, show it and the goals with
    their states, and ask what should change. If not, ask the owner for a few sentences: what the
@@ -34,7 +35,7 @@ If a vault was given (`$2`), pass `vault=$2` on every knotica call. Never hardco
 8. Offer the next step without taking it: a goal check is billed. Preview one with
    `improve action=goals goals_action=check goal_id=<id>` and confirm only if the owner agrees,
    or run the failing ones from a terminal with
-   `knotica improve goals check --topic <topic> --failing`.
+   `uvx --from "${CLAUDE_PLUGIN_ROOT}[evals]" knotica improve goals check --topic <topic> --failing`.
 
 Mutations stay user-gated: never apply a charter the owner has not approved in this conversation.
 
@@ -58,6 +59,6 @@ principal field empty: the owner is the one acting.
    commit, or that nothing changed.
 7. Offer the next step without taking it: building the catalog lists this vault with its charter
    (`vault action=catalog_build`, a dry run first). With no catalog on the machine, creating one is
-   the owner's act: `knotica vault catalog create --name NAME --path PATH`.
+   the owner's act: `uvx --from "${CLAUDE_PLUGIN_ROOT}" knotica vault catalog create --name NAME --path PATH`.
 
 Never apply a charter the owner has not approved in this conversation.

@@ -1504,7 +1504,7 @@ the same resolver `knotica prompt` and `read_protocol` use.
 ## Plugin aliases
 
 Every `/knotica:*` slash command in `commands/`, including `guillotine` — the one the previous
-README omitted despite it being a full, shipped alias.
+README omitted despite it being a full, shipped alias. They run the plugin's own build and need no `knotica` in the terminal. Arguments go by position, so quote one that holds spaces; `query`, `guillotine` and `note` take your words as you type them.
 
 | Alias | Argument | Does |
 |---|---|---|

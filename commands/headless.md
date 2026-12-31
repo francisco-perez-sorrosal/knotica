@@ -1,6 +1,7 @@
 ---
 description: "[Setup] Enable, disable, or check headless (server-side LLM) mode for knotica in Claude Code."
 argument-hint: "[on|off|status]"
+arguments: [mode]
 allowed-tools:
   - mcp__plugin_knotica_knotica__*
   - Read(~/.claude/settings.json)
@@ -8,7 +9,7 @@ allowed-tools:
   - Bash(claude mcp get knotica)
   - Bash(claude mcp remove --scope user knotica)
 ---
-Manage headless mode ($1 = on|off|status; default status). Headless is what powers the MCP
+Manage headless mode. Asked for: `$mode` (on, off or status; empty means status). Headless is what powers the MCP
 tool `query`, `improve action=compile`, and the loop's eval scoring — not Arena's healing race, which is a
 deterministic mutator with a keyword scorer and makes no model call. It needs the `evals`
 extra (`anthropic`, `dspy`) and LLM credentials. The plugin's `knotica` server is lean by default

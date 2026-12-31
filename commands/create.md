@@ -1,6 +1,7 @@
 ---
 description: "[Home] Create and initialize a new knotica knowledge base (vault) — asks for path, name, and topic."
 argument-hint: "[name]"
+arguments: [name]
 allowed-tools:
   - AskUserQuestion
   - mcp__plugin_knotica_knotica__*
@@ -10,7 +11,7 @@ dashboard's "New KB" button. Gather the same fields that form collects, then sca
 
 1. Collect the parameters (use AskUserQuestion for anything the user hasn't already given):
    - **Path** — where the vault lives on disk (required), e.g. `~/dev/data/<name>`.
-   - **Name** — the vault's config name (optional; default to the path's last segment, or `$1`).
+   - **Name** — the vault's config name (optional; given here: `$name`; if empty, default to the path's last segment).
    - **Topic** — an optional first topic to seed (blank to start empty).
 2. Call the knotica `vault` tool with `action`=create, `name`, `path`, `topic` (when given),
    and `make_default`=true (switch to the new KB). The vault is scaffolded **bare** — the

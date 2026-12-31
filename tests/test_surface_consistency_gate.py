@@ -371,7 +371,7 @@ def test_a_stale_invocation_inside_a_fenced_block_is_rejected(tree: Path) -> Non
     _edit(
         tree,
         "commands/guillotine.md",
-        lambda text: text.replace('knotica tend guillotine "$1"', 'knotica guillotine "$1"', 1),
+        lambda text: text.replace('knotica tend guillotine "<', 'knotica guillotine "<', 1),
     )
 
     result = _run(tree)
@@ -385,9 +385,7 @@ def test_a_stale_allowed_tools_entry_is_rejected(tree: Path) -> None:
     _edit(
         tree,
         "commands/guillotine.md",
-        lambda text: text.replace(
-            "Bash(knotica tend guillotine:*)", "Bash(knotica guillotine:*)", 1
-        ),
+        lambda text: text.replace("knotica tend guillotine:*)", "knotica guillotine:*)", 1),
     )
 
     result = _run(tree)

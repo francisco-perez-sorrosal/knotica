@@ -1220,6 +1220,7 @@ selectors:
       - tests/test_hooks_session_start.py
       - tests/test_lane_rename_invariants.py
       - tests/test_packaging_evals_extra.py
+      - tests/test_plugin_commands.py
       - tests/test_plugin_manifest.py
       - tests/test_referential_integrity_gate.py
       - tests/test_id_citation_gate_paths.py

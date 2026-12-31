@@ -2,7 +2,8 @@
 description: "[Setup] Interactive first-run wizard — scaffold a knotica vault, wire the MCP server, pre-warm."
 allowed-tools:
   - AskUserQuestion
-  - Bash(uvx:*)
+  - Bash(uvx --from "${CLAUDE_PLUGIN_ROOT}" knotica init:*)
+  - Bash(uvx --from "${CLAUDE_PLUGIN_ROOT}" knotica --version)
   - Bash(gh:*)
 ---
 Guide the user through knotica setup. Plugins have no install-time interactivity,

@@ -98,7 +98,7 @@ fi
 doctor_out="$(uvx --from "$SOURCE" knotica tend doctor 2>&1)"
 case "$doctor_out" in
 *"uncommitted changes"*)
-	echo "Knotica vault has uncommitted changes. Review and roll back scoped with: knotica tend doctor --fix"
+	echo "Knotica vault has uncommitted changes. Review and repair them with /knotica:doctor"
 	;;
 esac
 

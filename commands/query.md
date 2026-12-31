@@ -3,12 +3,12 @@ description: "[Answer] Answer a question from the knotica wiki, grounded in cura
 argument-hint: "<question> [topic]"
 allowed-tools:
   - mcp__plugin_knotica_knotica__*
-  - Bash(knotica prompt:*)
 ---
-Answer the user's wiki question.
+Answer the user's wiki question. Their words: `$ARGUMENTS`. They are the question, perhaps with a
+topic named after it.
 
-1. Prefer the MCP tool `query` with `question`=$1 and `topic`=$2 (when provided) — that is
+1. Prefer the MCP tool `query` with `question` and `topic` (when given) — that is
    the single wiki-answer API. Present `answer`, `citations`, and `pages_used`.
-2. Only if the user wants to explore pages, load the protocol instead:
-!`knotica prompt query --question "$1" --topic "$2"`
+2. If it reports that headless mode is not ready, or the user wants to explore pages, answer it
+   yourself: call `read_protocol(operation="query")`, with `topic` when given, and follow it.
 3. After answering, offer to save a curated example via `curate_example`.

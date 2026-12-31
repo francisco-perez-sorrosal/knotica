@@ -1,6 +1,7 @@
 ---
 description: "[Improve] Begin a working session on a topic: its bearings and the one recommended work item, with an offer to claim it."
 argument-hint: "[topic] [vault]"
+arguments: [topic, vault]
 allowed-tools:
   - AskUserQuestion
   - mcp__plugin_knotica_knotica__*
@@ -8,12 +9,12 @@ allowed-tools:
 Begin a working session on a topic: read its bearings, show the one work item recommended, and
 offer to claim it. Reading writes nothing; claiming is the person's choice.
 
-If a vault was given (`$2`), pass `vault=$2` on every knotica call. Never hardcode a topic.
+If a vault was given (`$vault`), pass it as `vault` on every knotica call. Never hardcode a topic.
 Leave every principal field empty, unless this conversation was told to declare who acts (as the
 coordinator is: `agent`, `coordinator`); then put the same declaration on every call of the
 session, so `/knotica:end` is filed by whoever this command judged for.
 
-1. Take `topic` from `$1`, or infer it from the conversation; only if neither works, call
+1. Take `topic` from `$topic`, or infer it from the conversation; only if neither works, call
    `wiki_status(view="scope")` and ask once, offering the vault's topics.
 2. Call `improve action=session session_action=begin`. On a refusal, show its message and fix and
    stop.
