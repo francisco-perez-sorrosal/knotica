@@ -1,3 +1,10 @@
+## v0.8.3 (2026-12-31)
+
+### Fix
+
+- **plugin**: Answer a question with no server model
+- **plugin**: Run every command from the plugin alone
+
 ## v0.8.2 (2026-12-31)
 
 ### Fix
