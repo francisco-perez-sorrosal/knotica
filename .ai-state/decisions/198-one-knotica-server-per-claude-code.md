@@ -1,7 +1,8 @@
 ---
-id: dec-draft-1bab4f7d
+id: dec-198
+draft_id: dec-draft-1bab4f7d
 title: One knotica server in Claude Code, declared in the plugin's manifest; headless is a variable on that server and never a second one
-status: proposed
+status: accepted
 category: architectural
 date: 2026-12-31
 summary: "The plugin's MCP server moves from a root .mcp.json into .claude-plugin/plugin.json, so opening this repository as a project declares no server. Headless is KNOTICA_EXTRAS=[evals] in the launch line of that one server. knotica init registers a server with Claude Code only when the plugin is not enabled, at user scope, and the published source is the repository's address, never the bare name knotica."
