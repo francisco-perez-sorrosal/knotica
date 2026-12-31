@@ -1,3 +1,10 @@
+## v0.8.1 (2026-12-31)
+
+### Fix
+
+- **loop**: Read a git that fails as no answer
+- **loop**: Bill no evaluation on a git failure
+
 ## v0.8.0 (2026-12-30)
 
 ### Feat
