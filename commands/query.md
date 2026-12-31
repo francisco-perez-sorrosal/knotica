@@ -9,6 +9,6 @@ topic named after it.
 
 1. Prefer the MCP tool `query` with `question` and `topic` (when given) — that is
    the single wiki-answer API. Present `answer`, `citations`, and `pages_used`.
-2. If it reports that headless mode is not ready, or the user wants to explore pages, answer it
-   yourself: call `read_protocol(operation="query")`, with `topic` when given, and follow it.
+2. If it answers with an error (by default the plugin's server has no model of its own), or the user
+   wants to explore pages, answer it yourself: call `read_protocol(operation="query")`, with `topic` when given, and follow it.
 3. After answering, offer to save a curated example via `curate_example`.
