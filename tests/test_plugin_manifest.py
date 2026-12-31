@@ -1,19 +1,21 @@
-"""Contract test for the shipped `.mcp.json` — the plugin's launch line.
+"""Contract test for the server the plugin manifest declares — its launch line.
 
-This file is every Claude Desktop and Claude Code user's first contact with
-knotica: the plugin loader reads it to learn how to start the server. Until
-now nothing asserted it. The manifest was correct, and a spec re-derivation
-recorded that it was verified *by inspection* — which is exactly the state
-that lets an edit ship undetected, because the next reader has no way to tell
-a checked claim from an unchecked one.
+`.claude-plugin/plugin.json` is every Claude Code user's first contact with
+knotica: the plugin loader reads it to learn how to start the server.
 
-Two properties, and they fail in opposite directions:
+Three properties:
 
-- **The launch line is exact.** `uvx --from ${CLAUDE_PLUGIN_ROOT} knotica mcp`
-  resolves the server from the plugin directory the loader substitutes. A
-  reordered or dropped argument does not degrade gracefully — `uvx` either
-  resolves a different package or none, so the user gets a server that fails
-  to start rather than one that misbehaves subtly.
+- **The launch line is exact.** `--from ${CLAUDE_PLUGIN_ROOT}${KNOTICA_EXTRAS:-}`
+  resolves the server from the plugin directory the loader substitutes, lean
+  unless the variable asks for the headless extra. A reordered or dropped
+  argument does not degrade gracefully — `uvx` either resolves a different
+  package or none, so the user gets a server that fails to start rather than
+  one that misbehaves subtly.
+- **The repository root holds no `.mcp.json`.** Claude Code reads that file twice:
+  as a plugin's servers, and as the servers of whoever opens this repository as a
+  project. The second reading is a server that cannot start (nothing sets the
+  plugin's root there) and a "Conflicting scopes" warning whose advice, removing
+  the project entry, deletes the plugin's own declaration.
 - **`alwaysLoad` is absent.** Setting it would start the server for every
   session whether or not the user is doing wiki work, which contradicts the
   cold-start discipline the import-boundary tests exist to protect. Its
@@ -34,7 +36,7 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MCP_MANIFEST = REPO_ROOT / ".mcp.json"
+PROJECT_SERVERS = REPO_ROOT / ".mcp.json"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 AUTOFIX_WORKFLOW = WORKFLOWS_DIR / "ci-autofix.yml"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -43,18 +45,18 @@ UV_LOCK = REPO_ROOT / "uv.lock"
 
 #: The launch line the plugin loader must find, argument for argument.
 EXPECTED_COMMAND = "uvx"
-EXPECTED_ARGS = ["--from", "${CLAUDE_PLUGIN_ROOT}", "knotica", "mcp"]
+EXPECTED_ARGS = ["--from", "${CLAUDE_PLUGIN_ROOT}${KNOTICA_EXTRAS:-}", "knotica", "mcp"]
 
 
 def _manifest() -> dict:
-    return json.loads(MCP_MANIFEST.read_text(encoding="utf-8"))
+    return json.loads(PLUGIN_MANIFEST.read_text(encoding="utf-8"))
 
 
 def test_the_manifest_is_present_and_parses_as_json() -> None:
     # A malformed manifest is indistinguishable from a missing plugin at the
     # loader, so parse failure is its own finding rather than a side effect of
     # the assertions below.
-    assert MCP_MANIFEST.is_file(), f"{MCP_MANIFEST} must ship with the repo"
+    assert PLUGIN_MANIFEST.is_file(), f"{PLUGIN_MANIFEST} must ship with the repo"
 
     assert isinstance(_manifest(), dict)
 
@@ -76,11 +78,18 @@ def test_the_manifest_declares_exactly_one_server_named_knotica() -> None:
     assert list(_manifest()["mcpServers"]) == ["knotica"]
 
 
+def test_opening_the_repository_as_a_project_declares_no_server() -> None:
+    assert not PROJECT_SERVERS.exists(), (
+        "a root .mcp.json is also read as this project's own servers, beside the plugin's: "
+        "declare the plugin's server in .claude-plugin/plugin.json"
+    )
+
+
 def test_the_manifest_never_sets_always_load() -> None:
     # Checked over the raw bytes rather than the parsed object: the key would
     # be a regression wherever it appeared in the tree, and reading it back
     # from one expected nesting level would miss it one level over.
-    raw = MCP_MANIFEST.read_text(encoding="utf-8")
+    raw = PLUGIN_MANIFEST.read_text(encoding="utf-8")
 
     assert "alwaysLoad" not in raw, (
         "alwaysLoad would start the server for every session regardless of "

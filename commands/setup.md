@@ -2,12 +2,12 @@
 description: "[Setup] Interactive first-run wizard — scaffold a knotica vault, wire the MCP server, pre-warm."
 allowed-tools:
   - AskUserQuestion
-  - Bash(knotica init:*)
   - Bash(uvx:*)
   - Bash(gh:*)
 ---
 Guide the user through knotica setup. Plugins have no install-time interactivity,
-so gather the choices here, then drive the deterministic `knotica init` CLI.
+so gather the choices here, then drive the deterministic `knotica init` CLI, run from the plugin
+itself: a plugin install puts no `knotica` command on the user's path.
 
 1. Use AskUserQuestion to collect:
    - **Vault path** — filesystem location for the new Obsidian vault (default `~/dev/data/knotica`).
@@ -16,9 +16,11 @@ so gather the choices here, then drive the deterministic `knotica init` CLI.
    - **Desktop** — whether to also patch the Claude Desktop config.
 
 2. Run the scaffold with the collected answers, mapping each to its flag:
-   `knotica init --vault <path> [--topic <name>] --remote <none|gh-private> [--desktop] --yes`
+   `uvx --from "${CLAUDE_PLUGIN_ROOT}" knotica init --vault <path> [--topic <name>] --remote <none|gh-private> [--desktop] --yes`
    (`--yes` because every value was already gathered above). If the user chose
-   `gh-private`, `init` invokes `gh` itself to create the private remote.
+   `gh-private`, `init` invokes `gh` itself to create the private remote. With the plugin enabled it
+   registers no server with Claude Code: the plugin already runs one. If it warns of two knotica
+   servers, show the user its `claude mcp remove` line and run it only on their yes.
 
 3. Foreground pre-warm the environment so the first real call is fast:
    !`uvx --from "${CLAUDE_PLUGIN_ROOT}" knotica --version`

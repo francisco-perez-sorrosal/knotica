@@ -10,5 +10,11 @@
   "homepage": "https://github.com/francisco-perez-sorrosal/knotica",
   "repository": "https://github.com/francisco-perez-sorrosal/knotica",
   "license": "MIT",
-  "keywords": ["knowledge-wiki", "mcp", "obsidian", "llm-wiki", "dspy"]
+  "keywords": ["knowledge-wiki", "mcp", "obsidian", "llm-wiki", "dspy"],
+  "mcpServers": {
+    "knotica": {
+      "command": "uvx",
+      "args": ["--from", "${CLAUDE_PLUGIN_ROOT}${KNOTICA_EXTRAS:-}", "knotica", "mcp"]
+    }
+  }
 }

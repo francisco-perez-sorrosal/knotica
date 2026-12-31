@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+from knotica.cli import init as init_mod
 from knotica.core import config as config_mod
 from knotica.core import config_write
 from support.vault import git_commit_count, git_head_sha, git_status_porcelain
@@ -331,10 +332,8 @@ def test_mcp_from_source_falls_back_to_cwd_when_file_is_outside_the_checkout(
     """A ``uv tool install``'d ``knotica`` binary runs from an isolated venv --
     ``__file__``'s parents never reach the repo root, only the current working
     directory does when the user invokes it from inside a checkout. Without the
-    cwd fallback this silently degrades to the bare ``"knotica"`` package name,
-    which ``uvx``/``uv tool run`` cannot resolve (not published)."""
-    from knotica.cli import init as init_mod
-
+    cwd fallback this silently degrades to the published repository, and the
+    checkout's own code is never the one served."""
     fake_venv_file = tmp_path / "isolated_venv" / "site-packages" / "knotica" / "cli" / "init.py"
     fake_venv_file.parent.mkdir(parents=True)
     fake_venv_file.touch()
@@ -345,14 +344,12 @@ def test_mcp_from_source_falls_back_to_cwd_when_file_is_outside_the_checkout(
     assert init_mod.mcp_from_source() == str(REPO_ROOT)
 
 
-def test_mcp_from_source_falls_back_to_package_name_outside_any_checkout(
+def test_mcp_from_source_falls_back_to_the_repository_outside_any_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Neither ``__file__`` nor cwd inside a repo checkout (e.g. a real published
-    install, or a shell outside any clone) -- falls back to the bare package
-    name, the pre-existing (correct) behavior for that case."""
-    from knotica.cli import init as init_mod
-
+    """The plugin's own setup runs this way. The bare name ``knotica`` would be looked up in
+    the public package index, where this project publishes nothing: whoever registers it
+    there would have their code installed and run."""
     fake_file = tmp_path / "site-packages" / "knotica" / "cli" / "init.py"
     fake_file.parent.mkdir(parents=True)
     fake_file.touch()
@@ -360,7 +357,7 @@ def test_mcp_from_source_falls_back_to_package_name_outside_any_checkout(
     monkeypatch.delenv(init_mod._MCP_FROM_ENV_VAR, raising=False)
     monkeypatch.chdir(tmp_path)
 
-    assert init_mod.mcp_from_source() == "knotica"
+    assert init_mod.mcp_from_source() == "git+https://github.com/francisco-perez-sorrosal/knotica"
 
 
 # ---------------------------------------------------------------------------
@@ -463,3 +460,83 @@ def test_init_writes_nothing_outside_the_temp_sandbox(
     assert _canary_snapshot() == before, (
         "init touched a real config/Desktop path outside the sandbox -- containment breach"
     )
+
+
+# ---------------------------------------------------------------------------
+# One knotica server in Claude Code
+# ---------------------------------------------------------------------------
+
+_PLUGIN_ENABLED = '[{"id": "knotica@some-market", "enabled": true}]'
+_PLUGIN_DISABLED = '[{"id": "knotica@some-market", "enabled": false}]'
+_OTHER_PLUGIN = '[{"id": "knotica-helper@some-market", "enabled": true}]'
+
+
+def _claude_that_answers(hermetic_bin: Path, *, plugins: str, registered: bool) -> Path:
+    """Replace the inert ``claude`` with one that logs its calls and answers the two questions."""
+    calls = hermetic_bin / "claude-calls.log"
+    stub = hermetic_bin / "claude"
+    stub.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{calls}"\n'
+        'case "$1 $2" in\n'
+        f"\"plugin list\") printf '%s' '{plugins}' ;;\n"
+        f'"mcp get") exit {0 if registered else 1} ;;\n'
+        "esac\n",
+        encoding="utf-8",
+    )
+    return calls
+
+
+def _registrations(calls: Path) -> list[str]:
+    return [line for line in calls.read_text(encoding="utf-8").splitlines() if "mcp add" in line]
+
+
+def test_init_registers_no_second_server_beside_the_plugin(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+) -> None:
+    calls = _claude_that_answers(hermetic_bin, plugins=_PLUGIN_ENABLED, registered=False)
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(tmp_path / "vault"))
+
+    assert result.returncode == 0, result.stderr
+    assert _registrations(calls) == []
+    assert "plugin already serves Claude Code" in result.stderr
+
+
+def test_init_names_the_leftover_server_beside_the_plugin_and_its_removal(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+) -> None:
+    calls = _claude_that_answers(hermetic_bin, plugins=_PLUGIN_ENABLED, registered=True)
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(tmp_path / "vault"))
+
+    assert result.returncode == 0, result.stderr
+    assert "two knotica servers" in result.stderr
+    assert "claude mcp remove knotica" in result.stderr
+    assert not any("mcp remove" in line for line in calls.read_text(encoding="utf-8").splitlines())
+    assert _registrations(calls) == []
+
+
+@pytest.mark.parametrize("plugins", [_PLUGIN_DISABLED, _OTHER_PLUGIN, "[]", "not json", "{}"])
+def test_init_registers_the_server_for_every_folder_without_the_plugin(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path, plugins: str
+) -> None:
+    calls = _claude_that_answers(hermetic_bin, plugins=plugins, registered=False)
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(tmp_path / "vault"))
+
+    assert result.returncode == 0, result.stderr
+    (registration,) = _registrations(calls)
+    assert registration.startswith("mcp add --scope user knotica -- uvx --from ")
+
+
+def test_init_leaves_a_registered_server_as_it_is(
+    isolated_home: Path, hermetic_bin: Path, tmp_path: Path
+) -> None:
+    calls = _claude_that_answers(hermetic_bin, plugins="[]", registered=True)
+
+    result = _run_init(_init_env(hermetic_bin), "--yes", "--vault", str(tmp_path / "vault"))
+
+    assert result.returncode == 0, result.stderr
+    assert _registrations(calls) == []
+    assert "already registered" in result.stderr

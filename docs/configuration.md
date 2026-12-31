@@ -273,7 +273,8 @@ This table never holds a credential — see the discovery pipeline in
 |---|---|---|
 | `KNOTICA_CONFIG` | Override the `config.toml` location | Falls back to `~/.config/knotica/config.toml` |
 | `KNOTICA_DESKTOP_CONFIG` | Override the Claude Desktop config file location (test/power-user hook) | Falls back to the macOS `claude_desktop_config.json` path |
-| `KNOTICA_MCP_FROM` | Override the `--from` source used when launching the MCP server via `uvx`/`uv run` | Falls back to source-checkout auto-detection, then the published package name |
+| `KNOTICA_EXTRAS` | Extras the Claude Code plugin's server and session hook start with: `[evals]` for headless, brackets included. Set by `/knotica:headless on` in `~/.claude/settings.json` | Lean server, no LLM SDK |
+| `KNOTICA_MCP_FROM` | Override the `--from` source used when launching the MCP server via `uvx`/`uv run` | Falls back to source-checkout auto-detection, then the public repository (`git+https://github.com/francisco-perez-sorrosal/knotica`) |
 | `KNOTICA_TELEMETRY_DIR` | Directory for the dispatch-telemetry sink: one JSONL file per UTC day, one record per tool call (tool, action, topic, routing outcome) | **Off by default** — no file is written and nothing is retained. The stderr log line emits either way |
 | `KNOTICA_YOUCOM_API_KEY` | Search-provider credential (you.com) | Provider unusable; discovery calls raise a not-configured error naming this variable |
 | `KNOTICA_EXA_API_KEY` | Search-provider credential (exa) — the config-key mapping is recognized, though the exa adapter itself is not currently shipped | Same as above |

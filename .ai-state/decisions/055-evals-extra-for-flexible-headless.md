@@ -11,7 +11,7 @@ made_by: agent
 agent_type: orchestrator
 branch: feat-kb-config-install-flexibility
 pipeline_tier: standard
-affected_files: [pyproject.toml, .mcp.json, commands/headless.md, docs/CLAUDE_DESKTOP.md]
+affected_files: [pyproject.toml, .claude-plugin/plugin.json, commands/headless.md, docs/CLAUDE_DESKTOP.md]
 supersedes: dec-013
 dissent: Declaring the eval deps in the wheel's optional-dependencies metadata reintroduces the exact leakage path dec-013 closed by construction — a downstream that installs knotica[evals], or a mis-set env marker, can now pull anthropic+dspy near the server where the group made that impossible; the isolation is now a matter of the launch command staying `--from <root>` (not `[evals]`) rather than an unforgeable metadata guarantee.
 ---

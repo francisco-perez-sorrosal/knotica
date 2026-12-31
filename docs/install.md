@@ -4,6 +4,7 @@ Knotica ships through two channels. Pick the one that matches the client you use
 
 - [Prerequisites](#prerequisites)
 - [Channel 1: the Claude Code plugin](#channel-1-the-claude-code-plugin)
+- [One server in Claude Code](#one-server-in-claude-code)
 - [Channel 2: the CLI and Claude Desktop](#channel-2-the-cli-and-claude-desktop)
 - [Which command should I run](#which-command-should-i-run)
 - [Lean vs headless: the evals extra](#lean-vs-headless-the-evals-extra)
@@ -36,14 +37,34 @@ Knotica is distributed through the external `bit-agora` marketplace. This repo i
 
 Then run the first-run wizard, `/knotica:setup`. It asks four questions — vault path (default `~/dev/data/knotica`), an optional initial topic, remote (`none` or `gh-private`), and whether to patch the Claude Desktop config — then runs `knotica init` with your answers and pre-warms the environment so the first real call is fast.
 
-`knotica init` runs these stages in order: resolve the MCP launch source; copy the packaged vault template and make the first git commit; create a private GitHub remote if you asked for one (best-effort — a failure warns, never aborts); write `~/.config/knotica/config.toml`; register the server with `claude mcp add knotica` (skipped with a note if the `claude` CLI is absent); patch the Claude Desktop config if `--desktop` was passed; pre-warm the launch command.
+`knotica init` runs these stages in order: resolve the MCP launch source; copy the packaged vault template and make the first git commit; create a private GitHub remote if you asked for one (best-effort — a failure warns, never aborts); write `~/.config/knotica/config.toml`; register the server with Claude Code at user scope, only when the plugin is not enabled there (skipped with a note if the `claude` CLI is absent); patch the Claude Desktop config if `--desktop` was passed; pre-warm the launch command.
 
 Two behaviours are worth knowing up front. **Every scaffolded vault is bare** — the template's demo content is stripped, so you start with a constitution and, optionally, one empty topic. And **scaffolding never clobbers**: an existing knotica vault's contents are never overwritten, while a non-empty directory that is *not* a knotica vault is refused outright. Re-running `init` on a live vault is still not a no-op — it seeds the `--topic` overlay if that topic is missing, and it commits anything currently uncommitted under the message `Initialize knotica vault`.
 
 > [!NOTE]
-> The plugin ships a **lean** MCP server — `.mcp.json` launches `uvx --from ${CLAUDE_PLUGIN_ROOT} knotica mcp` with no `evals` extra. That is enough for ingest, lint, curate, notes, and search. See [Enabling headless in Claude Code](#enabling-headless-in-claude-code) for the rest.
+> The plugin ships a **lean** MCP server — `.claude-plugin/plugin.json` launches `uvx --from ${CLAUDE_PLUGIN_ROOT} knotica mcp`, with no `evals` extra unless `KNOTICA_EXTRAS` asks for it (default: unset). That is enough for ingest, lint, curate, notes, and search. See [Enabling headless in Claude Code](#enabling-headless-in-claude-code) for the rest.
 
 The plugin also registers one `SessionStart` hook. It never blocks the session: it nudges you if knotica is unconfigured, if the vault schema is behind the plugin, if the vault has uncommitted changes, or if a topic needs attention.
+
+## One server in Claude Code
+
+Install knotica in Claude Code **one** way. The plugin is the recommended one: it brings the server, the `/knotica:*` commands, the session hook and the skill, and it updates as one thing.
+
+| | Plugin (recommended) | MCP server only |
+|---|---|---|
+| Install | `/plugin install knotica@bit-agora` | `claude mcp add --scope user knotica -- uvx --from git+https://github.com/francisco-perez-sorrosal/knotica knotica mcp` |
+| Server's name in `/mcp` | `plugin:knotica:knotica` | `knotica` |
+| Tools' names | `mcp__plugin_knotica_knotica__*` | `mcp__knotica__*` |
+| `/knotica:*` commands, hook, skill | Yes | No |
+| Headless | `/knotica:headless on` | Register with `'git+https://github.com/francisco-perez-sorrosal/knotica[evals]'` as the source |
+| Remove | `/plugin uninstall knotica@bit-agora` | `claude mcp remove knotica` |
+
+Having both is never an override. Claude Code gives a plugin's server a name of its own, so the two run side by side, every tool is offered twice, and the `/knotica:*` commands reach only the plugin's. To see what you have, run `claude mcp list`: exactly one line should name knotica. If there are two, keep the plugin and run `claude mcp remove knotica`. Versions up to 0.8.1 could leave that second server behind, from `/knotica:setup` or `/knotica:headless on`.
+
+> [!NOTE]
+> **"Conflicting scopes" inside a clone of this repository.** Versions up to 0.8.1 declared the plugin's server in a `.mcp.json` at the repository's root, which Claude Code also read as the project's own server. Do not run the `claude mcp remove knotica -s project` it suggests: update the clone instead. The declaration now lives in `.claude-plugin/plugin.json`, which only the plugin loader reads.
+
+**Working on knotica itself.** `claude --plugin-dir <your clone>` loads the clone's plugin in place of the installed one, for that session only: one server, the clone's. `uvx` rebuilds the clone only when `pyproject.toml` changes, so after editing `src/` run `touch pyproject.toml` and reconnect the server with `/mcp`.
 
 ## Channel 2: the CLI and Claude Desktop
 
@@ -109,7 +130,7 @@ The base package depends on `mcp` and `pydantic` and nothing else. It carries **
 | Claude Desktop (published source) | `uvx --from '<source>[evals]' knotica mcp` |
 | Claude Desktop (local checkout) | `uv run --directory <repo> --extra evals knotica mcp` |
 | Published package | `pip install 'knotica[evals]'` |
-| Claude Code | `/knotica:headless on` (hand-lists `anthropic` + `dspy`, not the extra) |
+| Claude Code (plugin) | `/knotica:headless on` (sets `KNOTICA_EXTRAS` to `[evals]`) |
 
 You do not write the two Desktop rows by hand — `knotica init --desktop` and `knotica desktop install` pick the right shape. A source checkout (a directory containing `pyproject.toml`) takes the `uv run` branch; anything else takes `uvx --refresh --from '<source>[evals]'`.
 
@@ -148,18 +169,16 @@ Claude Desktop does not inherit your shell, so a Desktop credential goes in the 
 
 ## Enabling headless in Claude Code
 
-Run `/knotica:headless on`. It registers a **user-scoped** server with the headless dependencies:
+Run `/knotica:headless on`. It sets one variable in `~/.claude/settings.json`, and the plugin's own server starts with the headless dependencies from the next session on:
 
-```bash
-claude mcp add --scope user knotica -- uvx --from 'git+https://github.com/francisco-perez-sorrosal/knotica[evals]' knotica mcp
+```json
+{ "env": { "KNOTICA_EXTRAS": "[evals]" } }
 ```
 
-Like every other install path, it requests the extra **by name**, so the `litellm<1.92` bound comes along. Note the quotes — unquoted brackets are a zsh glob.
-
-User scope outranks the plugin's server, so it replaces the lean default outright — there is no merge. `/knotica:headless off` runs `claude mcp remove --scope user knotica` and the lean default resumes.
+There is still one server: its launch line is `uvx --from ${CLAUDE_PLUGIN_ROOT}${KNOTICA_EXTRAS:-} knotica mcp`. Like every other install path, it requests the extra **by name**, so the `litellm<1.92` bound comes along. `/knotica:headless off` removes the variable and the lean default resumes. Exporting `KNOTICA_EXTRAS` in your shell works too; the settings file wins where both are set.
 
 > [!NOTE]
-> Both take effect on the **next server reconnect or new session**. Dependencies are chosen at process launch, so a running lean server cannot gain `dspy` in place. Credentials are likewise read at launch, from the environment the server inherits.
+> Both take effect in a **new session**. Dependencies are chosen at process launch, so a running lean server cannot gain `dspy` in place. Credentials are likewise read at launch, from the environment the server inherits. The first headless start downloads the extra; if the server shows as failed, reconnect it with `/mcp`.
 
 `/knotica:headless status` (or no argument) reports `deps_installed`, `credential_mode`, `ready`, and a detail line covering four states:
 

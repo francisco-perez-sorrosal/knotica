@@ -96,7 +96,7 @@ knotica loop      # the autonomous self-improvement watcher
 ## For AI agents and contributors
 
 - **Start with [`docs/architecture.md`](docs/architecture.md)** — the code-verified developer guide. The design canon (invariants, rationale, design target) is [`.ai-state/DESIGN.md`](.ai-state/DESIGN.md); decisions are ADRs in [`.ai-state/decisions/`](.ai-state/decisions/). [`CLAUDE.md`](CLAUDE.md) is the always-loaded index.
-- **Repo layout:** `src/knotica/` (the package) · `dashboard/` (Preact source) · `vault-template/` (what `init` scaffolds) · `.claude-plugin/` + `commands/` + `hooks/` + `skills/` + `.mcp.json` (the plugin) · `tests/` · `docs/` · `scripts/` · `.ai-state/` (committed project intelligence).
+- **Repo layout:** `src/knotica/` (the package) · `dashboard/` (Preact source) · `vault-template/` (what `init` scaffolds) · `.claude-plugin/` + `commands/` + `hooks/` + `skills/` (the plugin) · `tests/` · `docs/` · `scripts/` · `.ai-state/` (committed project intelligence).
 - **The vault is not in this repo** — it lives at a path you configure.
 - **Verification** — `make verify` is the canonical gate, in order: topology check → ADR health → architecture coverage → mypy → the full test suite → `ruff check` → `ruff format --check`. The three leading checks are cheap, and a failure there makes everything below it untrustworthy. For the inner loop, `make test-groups` lists the scoped groups and `make test-group GROUP=<id>` runs one in seconds.
 - **ADR finalize hooks** promote `.ai-state/decisions/drafts/` to numbered records on `main`. Git cannot install a repo's own hooks on clone, so `.claude/settings.json` re-asserts them at session start. To install by hand — a fresh clone, a new machine, or working outside Claude Code:

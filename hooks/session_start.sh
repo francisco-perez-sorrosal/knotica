@@ -25,6 +25,9 @@ ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 if [ -z "$ROOT" ]; then
 	ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 fi
+# The very source plugin.json launches the server from, headless extra included:
+# warming another environment would leave the server's own cold.
+SOURCE="$ROOT${KNOTICA_EXTRAS:-}"
 
 # Run a command with a hard time bound (portable; macOS has no `timeout`). The
 # watchdog kills the command if it outlives the budget; returns the command's
@@ -63,7 +66,7 @@ fi
 
 # (b) ALWAYS-backgrounded, idempotent pre-warm. The subshell detaches the child
 # so the hook returns immediately (no blocking wait); all streams are silenced.
-( uvx --from "$ROOT" knotica --version >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+( uvx --from "$SOURCE" knotica --version >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 
 # (d)/(e) need a resolved CLI. Probe warmth cheaply; if knotica is not already
 # resolvable within the bound (cold install still running), skip them this
@@ -75,14 +78,14 @@ fi
 # The override exists so a test can pin a bound that survives a slow machine --
 # never to widen the budget a real session pays.
 probe_secs="${KNOTICA_SESSION_PROBE_SECONDS:-1}"
-if ! run_bounded "$probe_secs" uvx --from "$ROOT" knotica --version >/dev/null 2>&1; then
+if ! run_bounded "$probe_secs" uvx --from "$SOURCE" knotica --version >/dev/null 2>&1; then
 	exit 0 # cold: pre-warm is backgrounding the install; richer nudges wait for next session.
 fi
 
 # Warm path (each call is sub-second): the richer nudges.
 
 # (d) Plugin-vs-vault schema mismatch: `tend migrate --check` exits 4 when available.
-if uvx --from "$ROOT" knotica tend migrate --check >/dev/null 2>&1; then
+if uvx --from "$SOURCE" knotica tend migrate --check >/dev/null 2>&1; then
 	: # exit 0 -> up to date, nothing to nudge.
 elif [ "$?" -eq 4 ]; then
 	echo "Knotica's vault schema is behind the plugin. Run /knotica:migrate to update it."
@@ -92,7 +95,7 @@ fi
 # Both call sites use the lane-nested form on purpose: this one captures with
 # `2>&1`, so a deprecation warning would land inside the string matched below,
 # and the instruction printed next must never tell a user to type a moved name.
-doctor_out="$(uvx --from "$ROOT" knotica tend doctor 2>&1)"
+doctor_out="$(uvx --from "$SOURCE" knotica tend doctor 2>&1)"
 case "$doctor_out" in
 *"uncommitted changes"*)
 	echo "Knotica vault has uncommitted changes. Review and roll back scoped with: knotica tend doctor --fix"
@@ -104,7 +107,7 @@ esac
 # the same wiki_status-shaped state: topics, pending suggestions,
 # refused-awaiting-rework, compile-ready). Prints nothing when there is
 # nothing to say (no topics, nothing pending).
-nudge_out="$(uvx --from "$ROOT" knotica status --nudge 2>/dev/null)"
+nudge_out="$(uvx --from "$SOURCE" knotica status --nudge 2>/dev/null)"
 if [ -n "$nudge_out" ]; then
 	echo "$nudge_out"
 fi

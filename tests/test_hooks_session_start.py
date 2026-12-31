@@ -232,6 +232,24 @@ def test_warm_path_makes_exactly_one_status_nudge_call_and_stays_fast(
     assert elapsed < 3.0, f"warm path with a fast stub took {elapsed:.2f}s -- unexpectedly slow"
 
 
+@pytest.mark.parametrize("extras", ["", "[evals]"])
+def test_every_call_resolves_the_source_the_server_starts_from(
+    tmp_path: Path, fake_uvx_dir: Path, call_log: Path, extras: str
+) -> None:
+    """Warming the lean environment would leave a headless server's first start cold."""
+    home = tmp_path / "home"
+    _write_config(home)
+
+    result = _run_hook(
+        home=home, call_log=call_log, uvx_dir=fake_uvx_dir, extra_env={"KNOTICA_EXTRAS": extras}
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = call_log.read_text(encoding="utf-8").splitlines()
+    assert calls
+    assert all(f"--from {REPO_ROOT}{extras} knotica" in call for call in calls), calls
+
+
 def test_the_prewarm_invokes_the_plugin_root_version_check_in_the_background() -> None:
     """The pre-warm's whole purpose is to be invisible, which is what makes it fragile.
 
@@ -249,7 +267,7 @@ def test_the_prewarm_invokes_the_plugin_root_version_check_in_the_background() -
 
     assert prewarm, "the pre-warm line must invoke `knotica --version` in the background"
     line = prewarm[0]
-    assert '--from "$ROOT"' in line, "the pre-warm must resolve from the plugin root"
+    assert '--from "$SOURCE"' in line, "the pre-warm must warm the server's own source"
     assert line.strip().startswith("("), (
         "the pre-warm must run in a subshell so the job-control notice never "
         "reaches the user's terminal"

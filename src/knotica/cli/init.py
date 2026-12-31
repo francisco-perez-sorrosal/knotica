@@ -65,6 +65,12 @@ _DEFAULT_VAULT_NAME = "main"
 _DEFAULT_VAULT_PATH = "~/dev/data/knotica"
 #: Name the MCP server is registered under (claude CLI + Desktop config).
 MCP_SERVER_NAME = "knotica"
+#: The plugin's name in ``claude plugin list``, before ``@<marketplace>``.
+_PLUGIN_NAME = "knotica"
+#: Where the package comes from when no checkout is at hand. Nothing publishes ``knotica`` to a
+#: package index, so its bare name must never reach a resolver: that would install and run
+#: whatever anyone registers there under it.
+_PUBLISHED_SOURCE = "git+https://github.com/francisco-perez-sorrosal/knotica"
 #: Env override for the Desktop config path (test hook; never bind $HOME early).
 _DESKTOP_CONFIG_ENV_VAR = "KNOTICA_DESKTOP_CONFIG"
 #: Env override for the MCP ``--from`` source (test hook / power-user escape).
@@ -282,18 +288,35 @@ def _wizard_refusal(refusal: KnoticaError) -> _InitError:
 
 
 def _register_mcp(console: Console, from_source: str) -> None:
-    """Register the MCP server with the ``claude`` CLI (skip if absent)."""
+    """Leave Claude Code with one knotica server: the plugin's, or else a registered one.
+
+    Claude Code names a plugin's server after its plugin, so a registration beside it
+    replaces nothing: both run, and every tool is offered twice.
+    """
     claude = shutil.which("claude")
     if claude is None:
-        console.info(
-            "claude CLI not found — skipping `claude mcp add` (register via /knotica:setup)"
-        )
+        console.info("claude CLI not found — skipping the registration with Claude Code")
+        return
+    is_registered = _run([claude, "mcp", "get", MCP_SERVER_NAME], check=False).returncode == 0
+    if _plugin_serves(claude):
+        if is_registered:
+            console.warn(
+                "Claude Code has two knotica servers, the plugin's and a registered one. "
+                f"To fix: keep the plugin's and run `claude mcp remove {MCP_SERVER_NAME}`."
+            )
+        else:
+            console.info("the knotica plugin already serves Claude Code — nothing to register")
+        return
+    if is_registered:
+        console.info(f"MCP server '{MCP_SERVER_NAME}' already registered with claude")
         return
     result = _run(
         [
             claude,
             "mcp",
             "add",
+            "--scope",
+            "user",
             MCP_SERVER_NAME,
             "--",
             "uvx",
@@ -305,13 +328,21 @@ def _register_mcp(console: Console, from_source: str) -> None:
         check=False,
     )
     if result.returncode == 0:
-        console.info(f"registered MCP server '{MCP_SERVER_NAME}' with claude")
-        return
-    combined = f"{result.stderr}\n{result.stdout}".lower()
-    if "already exists" in combined:
-        console.info(f"MCP server '{MCP_SERVER_NAME}' already registered with claude")
+        console.info(f"registered MCP server '{MCP_SERVER_NAME}' with claude, for every folder")
     else:
         console.warn(f"`claude mcp add` failed: {result.stderr.strip() or result.stdout.strip()}")
+
+
+def _plugin_serves(claude: str) -> bool:
+    """Whether Claude Code has the knotica plugin enabled; an unreadable listing counts as no."""
+    listing = _run([claude, "plugin", "list", "--json"], check=False)
+    try:
+        return any(
+            plugin["enabled"] and plugin["id"].startswith(f"{_PLUGIN_NAME}@")
+            for plugin in json.loads(listing.stdout)
+        )
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def patch_desktop(console: Console, from_source: str) -> None:
@@ -510,7 +541,7 @@ def _repo_root_from(start: Path) -> str | None:
 
 
 def mcp_from_source() -> str:
-    """Resolve the MCP ``--from`` source: env > source checkout > package name.
+    """Resolve the MCP ``--from`` source: env > source checkout > the published repository.
 
     The source-checkout probe checks two signals, since either can miss the repo
     root depending on how ``knotica`` was invoked: ``__file__``'s parents (works
@@ -523,7 +554,9 @@ def mcp_from_source() -> str:
     if override:
         return override
     return (
-        _repo_root_from(Path(__file__).resolve().parent) or _repo_root_from(Path.cwd()) or "knotica"
+        _repo_root_from(Path(__file__).resolve().parent)
+        or _repo_root_from(Path.cwd())
+        or _PUBLISHED_SOURCE
     )
 
 

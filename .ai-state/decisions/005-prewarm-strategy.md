@@ -10,7 +10,7 @@ made_by: agent
 agent_type: systems-architect
 branch: pipeline-wiki-mvp-core
 pipeline_tier: standard
-affected_files: [hooks/hooks.json, commands/setup.md, .mcp.json]
+affected_files: [hooks/hooks.json, commands/setup.md, .claude-plugin/plugin.json]
 affected_reqs: [REQ-PLUGIN-01, REQ-PLUGIN-02, REQ-PLUGIN-03]
 ---
 

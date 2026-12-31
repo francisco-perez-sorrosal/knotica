@@ -107,7 +107,7 @@ model {
 
     // ---- Distribution surface: not a Python package, but a shipped component. ----
     pluginLayer = component "Plugin layer" {
-      description "Claude plugin surface: manifest, .mcp.json, /knotica:* command aliases, hooks, the wiki-maintenance skill"
+      description "Claude plugin surface: manifest with its MCP server, /knotica:* command aliases, hooks, the wiki-maintenance skill"
     }
   }
 
