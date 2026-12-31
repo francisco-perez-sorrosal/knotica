@@ -125,13 +125,17 @@ def _git_fails(*_args: object, **_options: object) -> list[str]:
     raise GitError("git diff failed (exit 128): cannot allocate memory")
 
 
+def _git_does_not_start(*_args: object, **_options: object) -> list[str]:
+    raise BlockingIOError("Resource temporarily unavailable")
+
+
 def _observed_up_to(vault: Path, commit: str) -> None:
     state = empty_loop_state(TOPIC)
     cursors = {VaultVcs(vault).default_branch(): commit}
     write_loop_state(LocalFSStore(vault), vault, state.model_copy(update={"cursors": cursors}))
 
 
-@pytest.mark.parametrize("failure", [_git_times_out, _git_fails])
+@pytest.mark.parametrize("failure", [_git_times_out, _git_fails, _git_does_not_start])
 def test_a_pass_that_git_does_not_answer_bills_nothing_and_leaves_the_cursor(
     template_vault: Path, monkeypatch: pytest.MonkeyPatch, failure: Callable[..., list[str]]
 ) -> None:
@@ -145,6 +149,21 @@ def test_a_pass_that_git_does_not_answer_bills_nothing_and_leaves_the_cursor(
     assert (result.acted, result.evaluation_asked) == (False, False)
     assert "git did not say" in result.message
     assert VaultVcs(template_vault).head_sha() == head
+
+
+def test_a_git_that_answers_nothing_at_all_is_not_read_as_a_rewritten_history(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look for the old commit fails with the rest, and a failed look answers "not there"."""
+    _observed_up_to(template_vault, VaultVcs(template_vault).head_sha())
+    _commit_writes(template_vault, {PAGE_PATH: "# new\n"})
+    monkeypatch.setattr(VaultVcs, "changed_paths", _git_fails)
+    monkeypatch.setattr(VaultVcs, "commit_present", lambda *_args: False)
+
+    result = _runner(template_vault).observe_default()
+
+    assert (result.acted, result.evaluation_asked) == (False, False)
+    assert "git did not say" in result.message
 
 
 def test_a_cursor_the_history_no_longer_holds_still_wakes_the_loop(template_vault: Path) -> None:

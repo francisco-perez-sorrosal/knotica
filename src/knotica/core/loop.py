@@ -364,13 +364,14 @@ class LoopRunner:
         than on ``notes`` specifically means a future unscored family inherits
         the same inertness instead of silently re-billing.
 
-        A ``base`` the history no longer holds (it was rewritten) counts as a change. Any other
-        failure of git says nothing about the content, and is raised: a ``True`` bills.
+        A ``base`` the history no longer holds (it was rewritten) counts as a change, and only a
+        git that still finds ``head`` can say so. Any other failure says nothing about the
+        content, and is raised: a ``True`` bills.
         """
         try:
             changed = self._vcs.changed_paths(base, head)
         except GitError:
-            if self._vcs.commit_present(base):
+            if self._vcs.commit_present(base) or not self._vcs.commit_present(head):
                 raise
             return True
         for path in changed:

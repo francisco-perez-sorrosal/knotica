@@ -113,7 +113,7 @@ def observe_default(
     try:
         moved = cursor is None or runner._content_changed_since(cursor, head)
         retrying = is_same_content_retry(state, head, content_changed=runner._content_changed_since)
-    except (GitError, subprocess.TimeoutExpired) as failure:
+    except (GitError, subprocess.TimeoutExpired, OSError) as failure:
         # An evaluation is billed on a change that was seen, never on a doubt: the next pass asks.
         return _declined(
             f"git did not say whether the content changed ({type(failure).__name__}); "
