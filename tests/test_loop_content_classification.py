@@ -15,13 +15,17 @@ silence a bundled note-plus-page ingest.
 
 from __future__ import annotations
 
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from support.bound import LoopRunner
+from support.bound import LoopRunner, write_loop_state
+from knotica.core.loop_state import empty_loop_state
 from knotica.core.vault_layout import NOTES_DIR, SOURCES_DIR
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
+from knotica.store import LocalFSStore
 from support.vault import run_git
 
 TOPIC = "agentic-systems"
@@ -108,3 +112,42 @@ def test_a_note_bundled_with_a_page_still_wakes_the_loop(template_vault: Path) -
         "a commit touching both an unscored note and a scored page must still be observed -- "
         "the note must not silence its companion"
     )
+
+
+# --- when git does not answer ---------------------------------------------------------------------
+
+
+def _git_times_out(*_args: object, **_options: object) -> list[str]:
+    raise subprocess.TimeoutExpired("git diff", 60)
+
+
+def _git_fails(*_args: object, **_options: object) -> list[str]:
+    raise GitError("git diff failed (exit 128): cannot allocate memory")
+
+
+def _observed_up_to(vault: Path, commit: str) -> None:
+    state = empty_loop_state(TOPIC)
+    cursors = {VaultVcs(vault).default_branch(): commit}
+    write_loop_state(LocalFSStore(vault), vault, state.model_copy(update={"cursors": cursors}))
+
+
+@pytest.mark.parametrize("failure", [_git_times_out, _git_fails])
+def test_a_pass_that_git_does_not_answer_bills_nothing_and_leaves_the_cursor(
+    template_vault: Path, monkeypatch: pytest.MonkeyPatch, failure: Callable[..., list[str]]
+) -> None:
+    """Even with a new page there: the next pass asks git again and finds it."""
+    _observed_up_to(template_vault, VaultVcs(template_vault).head_sha())
+    head = _commit_writes(template_vault, {PAGE_PATH: "# new\n"})
+    monkeypatch.setattr(VaultVcs, "changed_paths", failure)
+
+    result = _runner(template_vault).observe_default()
+
+    assert (result.acted, result.evaluation_asked) == (False, False)
+    assert "git did not say" in result.message
+    assert VaultVcs(template_vault).head_sha() == head
+
+
+def test_a_cursor_the_history_no_longer_holds_still_wakes_the_loop(template_vault: Path) -> None:
+    head = VaultVcs(template_vault).head_sha()
+
+    assert _runner(template_vault)._content_changed_since("0" * 40, head) is True

@@ -26,6 +26,7 @@ per-call debounce would settle forever.
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -54,7 +55,7 @@ from knotica.core.loop_state import (
     write_loop_state,
 )
 from knotica.core.operation_classes import MergeOperation
-from knotica.core.vcs import VaultVcs, discarded_clone
+from knotica.core.vcs import GitError, VaultVcs, discarded_clone
 
 if TYPE_CHECKING:
     from knotica.core.loop import EvalOutcome, LoopCycleResult, LoopRunner
@@ -109,7 +110,16 @@ def observe_default(
     cursor = state.cursors.get(default)
     if cursor == head:
         return _declined("default branch unchanged since last observation")
-    if cursor is not None and not runner._content_changed_since(cursor, head):
+    try:
+        moved = cursor is None or runner._content_changed_since(cursor, head)
+        retrying = is_same_content_retry(state, head, content_changed=runner._content_changed_since)
+    except (GitError, subprocess.TimeoutExpired) as failure:
+        # An evaluation is billed on a change that was seen, never on a doubt: the next pass asks.
+        return _declined(
+            f"git did not say whether the content changed ({type(failure).__name__}); "
+            "nothing was evaluated, and the next pass looks again"
+        )
+    if not moved:
         # Only bookkeeping moved since the cursor (loop-state / metrics / log
         # commits written by the loop itself). Deliberately no state write:
         # the cursor stays put until real content lands, so the loop never
@@ -119,8 +129,6 @@ def observe_default(
     hold = observation_hold(runner, head)
     if hold is not None:
         return _declined(hold)
-
-    retrying = is_same_content_retry(state, head, content_changed=runner._content_changed_since)
 
     # ``force`` clears BOTH pacing holds, not cadence alone. Both pace the
     # *unattended* watcher; neither is a correctness gate. The retry floor in

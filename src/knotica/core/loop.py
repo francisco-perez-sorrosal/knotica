@@ -45,7 +45,7 @@ from knotica.core.operation_classes import TransactionOperation
 from knotica.core.principal import Principal
 from knotica.core.transaction import VaultTransaction, vault_mutation_span
 from knotica.core.vault_layout import SCORED_FAMILIES, family_of
-from knotica.core.vcs import VaultVcs
+from knotica.core.vcs import GitError, VaultVcs
 from knotica.store import LocalFSStore, VaultStore
 
 if TYPE_CHECKING:
@@ -363,10 +363,15 @@ class LoopRunner:
         personal note must never wake the loop. Keying on the scored set rather
         than on ``notes`` specifically means a future unscored family inherits
         the same inertness instead of silently re-billing.
+
+        A ``base`` the history no longer holds (it was rewritten) counts as a change. Any other
+        failure of git says nothing about the content, and is raised: a ``True`` bills.
         """
         try:
             changed = self._vcs.changed_paths(base, head)
-        except Exception:  # noqa: BLE001 — unknown base (e.g. rewritten history): observe
+        except GitError:
+            if self._vcs.commit_present(base):
+                raise
             return True
         for path in changed:
             if path == "log.md":
