@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -67,10 +68,11 @@ TOOL = "`read_page`"
 
 _STEPS = f"""# How to answer from this wiki
 
-Call `query` with the topic and the question. To look around, call `search` first and then
-{TOOL} for each page worth reading. Please {SHARED_WORDS}.
+Call `query` with the topic and the question. To look around, `search` and then
+{TOOL} each page worth reading. Please {SHARED_WORDS}.
 Every claim carries a citation, written as {WEB_ADDRESS} explains.
-Say plainly when the wiki has no answer, and ask the person before you add to it.
+Say plainly when the wiki has no answer, and ask before you add to it.
+Be down-to-earth, well-ordered, clear-cut, first-hand.
 """
 
 #: How many words every prompt has, unless a scenario asks for another length.
@@ -86,7 +88,17 @@ def prompt(mark: str, more: str = "", *, length: int = PROMPT_WORDS) -> str:
     """A whole prompt known by ``mark``: every tool and link of the others, ``length`` words
     long, with ``more`` after them."""
     known = f"{_STEPS}\nThis is the text called {mark}."
-    return f"{known}\n{words(length - len(known.split()), 'plain')}\n{more}\n".strip() + "\n"
+    padding = length - len(known.split())
+    assert padding >= 0, f"no prompt here is shorter than {length - padding} words"
+    return f"{known}\n{words(padding, 'plain')}\n{more}\n".strip() + "\n"
+
+
+def shortest_and_longest(text: str) -> list[set[int]]:
+    """0.8 and 1.5 times the length of ``text`` in words, for words that stand between spaces and
+    for words that are runs of letters or digits. The prompts here come to whole numbers."""
+    lengths = (len(text.split()), len(re.findall(r"[^\W_]+", text)))
+    assert all(length % 10 == 0 for length in lengths), lengths
+    return [{length * 8 // 10, length * 15 // 10} for length in lengths]
 
 
 # ---------------------------------------------------------------------------

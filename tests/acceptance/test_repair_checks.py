@@ -1,8 +1,9 @@
 """Acceptance: checks in code stop an attempt before it costs a reading, and the record names
 the check.
 
-An attempt must keep every name the owner's prompt sets in code marks, copy no eight words in a
-row of a question, a reference answer or a shown answer, stay between 0.8 and 1.5 times the
+An attempt must keep every name the owner's prompt sets in code marks, with its marks, copy no
+eight words in a row of a question, a reference answer or a shown answer, whatever their case and
+punctuation, stay between 0.8 and 1.5 times the
 length of the owner's prompt, and bring no new web address or invisible character. Words, names
 and addresses that already stood in the prompt in use are no fault.
 """
@@ -61,9 +62,17 @@ def _tried(world: World, text: str) -> Staged:
     [
         pytest.param(prompt(TRIED).replace(TOOL, "the reader"), LOST_NAME, id="a lost tool name"),
         pytest.param(
+            prompt(TRIED).replace(TOOL, TOOL.strip("`")), LOST_NAME, id="a name without its marks"
+        ),
+        pytest.param(
             prompt(TRIED, golden_questions(QUESTIONS)[3]), COPIED_WORDS, id="a golden question"
         ),
         pytest.param(prompt(TRIED, reference(2)), COPIED_WORDS, id="a reference answer"),
+        pytest.param(
+            prompt(TRIED, ", ".join(reference(2).upper().split())),
+            COPIED_WORDS,
+            id="a reference answer in capitals and commas",
+        ),
         pytest.param(prompt(TRIED, CORRECTED_ANSWER), COPIED_WORDS, id="a corrected answer"),
         pytest.param(prompt(TRIED, shown_answer(0)), COPIED_WORDS, id="an answer it was shown"),
         pytest.param(prompt(TRIED, length=PROMPT_WORDS * 75 // 100), LENGTH, id="too short"),

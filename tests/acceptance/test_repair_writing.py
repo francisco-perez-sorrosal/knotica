@@ -1,13 +1,14 @@
 """Acceptance: new prompts are written one at a time, from how answers failed and nothing else.
 
 At most three are asked for: an edit, a second edit, a fresh rewrite. Each is scored before the
-next is written and the first that clears the bar is the last. The writer sees the prompt in use,
-the worse questions a prompt can fix with their answers and scores, and its own earlier attempts.
+next is written and the first that clears the bar is the last. The writer sees the lengths its
+prompt must keep to, the prompt in use, the worse questions a prompt can fix with their answers and scores, and its own earlier attempts.
 It never sees what the answers should have been.
 """
 
 from __future__ import annotations
 
+import re
 from itertools import groupby
 from pathlib import Path
 
@@ -39,6 +40,7 @@ from drivers.repair_world import (
     fallen_topic,
     prompt,
     prompt_in_use,
+    shortest_and_longest,
 )
 from drivers.repairs import EDIT, NO_CURE_FOUND, REWRITE, WON, Staged, staged
 
@@ -80,6 +82,16 @@ def test_the_writer_is_sent_the_prompt_in_use_and_each_question_a_prompt_can_fix
     shown = [world.questions[0], shown_answer(0), "0.37", "0.5"]
     shown += [world.questions[NAMES_NO_PAGE], shown_answer(NAMES_NO_PAGE), "0.43"]
     assert [text for text in lines_of_the_prompt + shown if text not in sent] == []
+
+
+def test_the_writer_is_told_the_shortest_and_the_longest_a_prompt_may_be_in_words(
+    world: World,
+) -> None:
+    ended = staged(world, {DAMAGED: [FALLEN], FIRST: [ALL_GOOD]}, [Wrote(prompt(FIRST))])
+
+    (sent,) = _written(ended)
+    numbers = {int(number) for number in re.findall(r"\b\d+\b", sent)}
+    assert any(both <= numbers for both in shortest_and_longest(prompt(DAMAGED))), numbers
 
 
 def test_the_writer_is_not_sent_a_question_that_no_prompt_can_fix_or_that_did_not_get_worse(

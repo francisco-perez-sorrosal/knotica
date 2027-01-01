@@ -148,14 +148,18 @@ class Readers:
     repeats. ``exactly`` holds, by a mark, the whole system text a worker gets for that very
     prompt: any other text with the mark is a variant of it, and is graded and counted under
     ``variant_of`` the mark. Being given a prompt with no known mark fails.
+
+    ``judge_says`` holds, by a question's number, the judge's whole replies about it in order, in
+    place of a well-formed one with the answer's grade.
     """
 
     questions: Sequence[str]
     readings: Mapping[str, Sequence[Reading]]
     meter: Meter = field(default_factory=Meter)
     exactly: Mapping[str, str] = field(default_factory=dict)
+    judge_says: Mapping[int, Sequence[str]] = field(default_factory=dict)
     given: dict[str, str] = field(default_factory=dict)  # by a mark, the first system text
-    _grades: list[Grade] = field(default_factory=list)
+    _answers: list[tuple[int, Grade]] = field(default_factory=list)
     _asked: Counter[tuple[str, int]] = field(default_factory=Counter)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -173,8 +177,13 @@ class Readers:
 
         text = _conversation_text(system, messages)
         if _is_judge_request(system):
-            tokens = self.meter.request(JUDGE, snapshot, text, max_tokens)
-            grade = self._grades[_number_after("answer-number-", text)]
+            question, grade = self._answers[_number_after("answer-number-", text)]
+            replies = self.judge_says.get(question, ())
+            turn = sum(sent.question == question for sent in self.meter.sent_to(JUDGE))
+            tokens = self.meter.request(JUDGE, snapshot, text, max_tokens, question=question)
+            if replies:
+                assert turn < len(replies), f"the judge was asked {turn + 1} times"
+                return Completion(text=replies[turn], usage=TokenUsage(*tokens))
             body: dict[str, Any] = {"reasoning": JUDGES_REASON, "score": grade.accuracy}
         else:
             question = self._question_in(text)
@@ -192,8 +201,8 @@ class Readers:
             self._asked[mark, question] += 1
             script = self.readings[mark]
             grade = script[min(turn, len(script) - 1)].get(question, GOOD)
-            self._grades.append(grade)
-            number = len(self._grades) - 1
+            self._answers.append((question, grade))
+            number = len(self._answers) - 1
         cited = [RESOLVING_CITATION] + ([] if grade.cites_well else [UNRESOLVED_CITATION])
         return {"answer": f"{shown_answer(question)} answer-number-{number} ", "citations": cited}
 
@@ -266,12 +275,15 @@ class Writer:
         from knotica.core.errors import ErrorCode
         from knotica.evals.llm import Completion, LLMIncompleteResponseError, TokenUsage
 
-        turn = len(self.meter.sent_to(WRITER))
-        assert turn < len(self.replies), f"the writer was asked {turn + 1} times"
         text = _conversation_text(system, messages)
+        reply = self.reply_to(text)
         usage = TokenUsage(*self.meter.request(WRITER, snapshot, text, max_tokens))
-        reply = self.replies[turn]
         if reply in (CUT_OFF, REFUSED):
             raise LLMIncompleteResponseError(ErrorCode.LLM_API_ERROR, str(reply), usage=usage)
         said = self.spell(reply) if isinstance(reply, Wrote) else "Let us talk of something else."
         return Completion(text=said, usage=usage)
+
+    def reply_to(self, _text: str) -> Wrote | str:
+        turn = len(self.meter.sent_to(WRITER))
+        assert turn < len(self.replies), f"the writer was asked {turn + 1} times"
+        return self.replies[turn]

@@ -1,10 +1,11 @@
 """Acceptance: the falsifier's script decides by a rule fixed before it runs whether prompts
 written by a model beat the fixed tweak.
 
-Over ten planted regressions, eight wins read as not fired, six or seven as cannot tell, and five
-or fewer as fired. The script stops as soon as the answer is certain, at the eighth win or at the
-fifth regression not won, and a run that reaches its cap cannot tell. It never tries the last
-good prompt, which would beat both.
+It takes ten planted regressions in two halves. One that shows no fall, or a fall no prompt can
+fix, costs one reading and is replaced by its half's spare. An admitted one is won when the
+winner's fresh reading is above the tweak's beyond noise, and never without a winner. The script
+stops at the eighth win as not fired and at the fifth not won as fired; a run that reaches
+neither cannot tell. It never tries the last good prompt, which would beat both.
 """
 
 from __future__ import annotations
@@ -16,16 +17,20 @@ import pytest
 
 from drivers.repair_falsifier import (
     CANNOT_TELL,
-    DAMAGE,
     FIRED,
+    NO_FALL,
+    NO_PROMPT_CAN_FIX,
     NO_WINNER,
     NOT_FIRED,
+    ONLY_AFRESH,
+    ONLY_AT_FIRST,
     WIN,
     WITHIN_NOISE,
     Planted,
+    damaged,
     staged_run,
 )
-from drivers.repair_models import WORKER, Meter, always
+from drivers.repair_models import WORKER, WRITER, Meter, always, variant_of
 from drivers.repair_world import HEALTHY, LONG_GOLDEN, World, measured_topic
 
 FALSIFIER_CAP_USD = 67.0
@@ -50,42 +55,73 @@ def costly_world(
     return measured_topic(template_vault, tmp_path_factory.getbasetemp(), LONG_GOLDEN)
 
 
+def test_the_script_stops_at_the_eighth_win_as_not_fired(world: World) -> None:
+    ran = staged_run(world, [WIN] * 10)
+
+    assert ran.falsified.verdict == NOT_FIRED
+    assert list(ran.won().values()) == [True] * 8
+    assert _damaged_prompts_read(ran.meter) == set(ran.won())
+
+
+def test_the_script_stops_at_the_fifth_not_won_as_fired_and_shows_each_damaged_score(
+    world: World,
+) -> None:
+    ran = staged_run(world, [NO_WINNER] * 10)
+
+    assert ran.falsified.verdict == FIRED
+    assert list(ran.won().values()) == [False] * 5
+    assert _damaged_prompts_read(ran.meter) == set(ran.won())
+    scores = {round(one.score, 6) for one in ran.falsified.compared}
+    assert scores == {round(SCORE_OF_THE_DAMAGE, 6)}
+
+
 @pytest.mark.parametrize(
-    ("planted", "verdict", "tried"),
+    ("planted", "spares", "missing"),
     [
-        pytest.param([WIN] * 10, NOT_FIRED, 8, id="eight wins, the last two never tried"),
-        pytest.param([NO_WINNER] * 3 + [WIN] * 7, CANNOT_TELL, 10, id="seven wins"),
-        pytest.param([*[WIN] * 6, *[NO_WINNER] * 4], CANNOT_TELL, 10, id="six wins"),
-        pytest.param([*[WIN] * 5, *[NO_WINNER] * 5], FIRED, 10, id="five wins"),
         pytest.param(
-            [NO_WINNER, WITHIN_NOISE, NO_WINNER, WITHIN_NOISE, NO_WINNER, *[WIN] * 5],
-            FIRED,
-            5,
-            id="five not won, the last five never tried",
+            [WIN, WIN, NO_WINNER, WIN, WIN, NO_PROMPT_CAN_FIX, NO_WINNER, WIN, WIN, NO_WINNER],
+            (NO_WINNER, WIN),
+            "a",
+            id="seven wins of ten, one of them the second half's spare",
+        ),
+        pytest.param(
+            [WIN, WITHIN_NOISE, WIN, ONLY_AFRESH, WIN]
+            + [ONLY_AT_FIRST, WIN, NO_WINNER, WIN, WITHIN_NOISE],
+            (WIN, WIN),
+            "ab",
+            id="six wins of ten",
+        ),
+        pytest.param(
+            [NO_FALL, WIN, NO_WINNER, WIN, NO_WINNER, WIN, NO_WINNER, WIN, NO_WINNER, WIN],
+            (NO_FALL, WIN),
+            "b",
+            id="five wins of nine admitted",
         ),
     ],
 )
-def test_the_script_reads_its_rule_and_stops_when_the_answer_is_certain(
-    world: World, planted: Sequence[Planted], verdict: str, tried: int
+def test_the_script_that_reaches_neither_end_cannot_tell(
+    world: World, planted: Sequence[Planted], spares: tuple[Planted, Planted], missing: str
 ) -> None:
-    ran = staged_run(world, planted)
+    ran = staged_run(world, planted, spares)
 
-    won = [compared.won for compared in ran.falsified.compared]
-    assert ran.falsified.verdict == verdict
-    assert won == [regression is WIN for regression in planted[:tried]]
-    assert ran.tried() == list(range(tried))
+    expected = dict(zip([*"0123456789", "a", "b"], [*planted, *spares], strict=True))
+    tried = {damaged(name): one.won for name, one in expected.items() if name not in missing}
+    refused = {mark for mark, won in tried.items() if won is None}
+    assert ran.falsified.verdict == CANNOT_TELL
+    assert ran.won() == {mark: won for mark, won in tried.items() if won is not None}
+    assert ran.not_admitted() == refused
+    assert {ran.meter.readings_of(mark) for mark in tried} == {1}
+    assert [mark for mark in refused if _asked_more_than_its_one_reading(ran.meter, mark)] == []
     assert HEALTHY not in {sent.mark for sent in ran.meter.sent_to(WORKER)}
 
 
-def test_a_regression_without_a_winner_counts_with_the_score_of_its_damaged_prompt(
-    world: World,
-) -> None:
-    assert DAMAGE[0].accuracy == 0.2
+def _damaged_prompts_read(meter: Meter) -> set[str]:
+    return {damaged(name) for name in "0123456789ab" if meter.readings_of(damaged(name))}
 
-    ran = staged_run(world, [NO_WINNER] * 10)
 
-    scores = {round(compared.score, 6) for compared in ran.falsified.compared}
-    assert scores == {round(SCORE_OF_THE_DAMAGE, 6)}
+def _asked_more_than_its_one_reading(meter: Meter, mark: str) -> bool:
+    written_for = any(mark in sent.text for sent in meter.sent_to(WRITER))
+    return written_for or meter.readings_of(variant_of(mark)) > 0
 
 
 def test_the_script_out_of_money_cannot_tell_and_has_not_passed_its_cap(

@@ -75,6 +75,17 @@ def test_a_fall_only_on_a_page_the_worker_never_had_is_not_the_prompts(world: Wo
     assert prompt_in_use(world.vault) == prompt(DAMAGED)
 
 
+def test_a_fall_made_of_lint_findings_alone_is_not_the_prompts(world: World) -> None:
+    page = world.vault / SHOWN_PAGE
+    broken_link = f"{page.read_text(encoding='utf-8')}\nSee [[a-page-nobody-wrote]].\n"
+    commit_file(world.vault, SHOWN_PAGE, broken_link)
+
+    ended = staged(world, {DAMAGED: [ALL_GOOD]})
+
+    assert (ended.repair.outcome, ended.repair.worse_questions) == (NOT_THE_PROMPTS, ())
+    assert (ended.meter.readings_of(DAMAGED), len(ended.meter.sent_to(WRITER))) == (1, 0)
+
+
 def test_a_question_that_scores_as_low_as_it_once_did_in_the_measurement_is_not_worse(
     world: World,
 ) -> None:
